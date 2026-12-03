@@ -32,6 +32,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { ProfileManager } from '@/components/upload-profiles/profile-manager'
+import { WrappedEntry } from '@/components/wrapped/wrapped-entry'
 
 import { allows } from '@/lib/permissions/actions'
 import {
@@ -111,6 +112,7 @@ export function ProfileClient({
   initialPreference,
   initialEmbed,
   appearance,
+  wrappedYear,
 }: ProfileClientProps) {
   const { can, user: sessionUser } = usePermissions()
   const router = useRouter()
@@ -178,7 +180,12 @@ export function ProfileClient({
       sections={visibleSections}
       activeSection={displayedSection}
       onSectionChange={setSection}
-      actions={<LogoutButton />}
+      actions={
+        <>
+          <WrappedEntry year={wrappedYear} />
+          <LogoutButton />
+        </>
+      }
       asideNote="These settings belong to your account. Your preferences travel with you."
     >
       <PreferencesPanel active={displayedSection === 'account'}>

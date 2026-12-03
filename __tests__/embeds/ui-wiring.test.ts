@@ -168,6 +168,7 @@ describe('profile', () => {
       brand: DEFAULT_APPEARANCE.brand,
       sharing: DEFAULT_APPEARANCE.sharing,
     },
+    wrappedYear: 2026,
   }
 
   it('offers Embeds after Uploads to someone who may share files', () => {
