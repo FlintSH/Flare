@@ -157,6 +157,7 @@ export async function collectWrapped(
     wordSources,
     topTag,
     links,
+    linkTotals,
     counts,
     folders,
     tags,
@@ -248,6 +249,12 @@ export async function collectWrapped(
       take: LINK_LIMIT,
       select: { shortCode: true, targetUrl: true, clicks: true },
     }),
+    // The totals count every link; the limit is only for destinations.
+    prisma.shortenedUrl.aggregate({
+      where: { userId, createdAt: range },
+      _count: { _all: true },
+      _sum: { clicks: true },
+    }),
     // Everyone's upload count for the year, for where this account places.
     prisma.$queryRaw<{ uploads: number }[]>`
       SELECT count(*)::int AS "uploads" FROM "File"
@@ -309,9 +316,9 @@ export async function collectWrapped(
   }
 
   const domains = new Map<string, { links: number; clicks: number }>()
-  let linkClicks = 0
+  const linkCount = linkTotals._count._all
+  const linkClicks = linkTotals._sum.clicks ?? 0
   for (const link of links) {
-    linkClicks += link.clicks
     const domain = linkDomain(link.targetUrl)
     if (!domain) continue
     const entry = domains.get(domain) ?? { links: 0, clicks: 0 }
@@ -350,7 +357,7 @@ export async function collectWrapped(
       activeDays: days.filter((count) => count > 0).length,
       views: Number(totalRow?.views ?? 0),
       downloads: Number(totalRow?.downloads ?? 0),
-      links: links.length,
+      links: linkCount,
       linkClicks,
       folders,
       tags,
@@ -366,7 +373,7 @@ export async function collectWrapped(
     streak: longestStreak(year, days),
     busiestDay,
     mix,
-    archetype: archetype(mix, links.length),
+    archetype: archetype(mix, linkCount),
     language: language ? { name: language[0], files: language[1] } : null,
     hits: hits.map((file) => ({
       ...fileOf(file),

@@ -258,7 +258,6 @@ function Player({
   report: WrappedReport
   onYear: (year: number) => void
 }) {
-  const router = useRouter()
   const [index, setIndex] = useState(0)
   const frame = useRef<HTMLDivElement>(null)
   const moved = useRef(false)
@@ -287,7 +286,15 @@ function Player({
         className="wrapped-rise flex flex-wrap items-center gap-3"
         style={delay(600)}
       >
-        <button type="button" className={solidPill} onClick={() => setIndex(1)}>
+        <button
+          type="button"
+          className={solidPill}
+          onClick={() => {
+            // Start goes away with its slide; focus follows to the next one.
+            moved.current = true
+            setIndex(1)
+          }}
+        >
           Start
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -328,6 +335,12 @@ function Player({
     frame.current?.focus({ preventScroll: true })
   }, [index])
 
+  // A new year replaces the whole story, and with it the focused picker.
+  useEffect(() => {
+    if (document.activeElement === document.body)
+      frame.current?.focus({ preventScroll: true })
+  }, [])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (
@@ -339,9 +352,10 @@ function Player({
         return
       const target = event.target as HTMLElement | null
       const control = target?.closest('a,button,select,input,textarea')
-      if (event.key === 'Escape') {
-        router.push(PROFILE)
-      } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
+      // The year picker keeps its own arrow keys.
+      const field = target?.closest('select,input,textarea')
+      if (field) return
+      if (event.key === 'ArrowRight' || event.key === 'PageDown') {
         event.preventDefault()
         go(1)
       } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
@@ -354,7 +368,7 @@ function Player({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [go, router])
+  }, [go])
 
   const onTap = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement
@@ -453,6 +467,16 @@ export function WrappedStory({ initialYear }: { initialYear: number | null }) {
       layer.remove()
     }
   }, [])
+
+  // Esc closes the story from every screen: loading, failed and empty too.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented)
+        router.push(PROFILE)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [router])
 
   const query = useQuery({
     queryKey: ['wrapped', year, timeZone],

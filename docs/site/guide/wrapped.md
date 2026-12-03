@@ -57,7 +57,7 @@ A slide appears only when there is something for it to say. A year with no uploa
 - **Only what Flare still has.** Files and short links you deleted, or that expired and were deleted, are gone from your year too. A file set to become private on expiry still counts.
 - **Views and downloads are totals to date** for files uploaded in the year, not opens that happened during it. A view is counted each time the file's share page is opened, including by you, and a download each time someone chooses **Download**.
 - **Words need OCR.** The words slide reads text Flare already extracted from images when [OCR](/admin/#background-image-ocr) is turned on for the instance. It reads up to the 1,500 most recent images with text and the first 4,000 characters of each.
-- **Links count by when you made them.** Clicks are their totals so far. Up to 20,000 links are read for destinations.
+- **Links count by when you made them.** Clicks are their totals so far. Every link made in the year counts toward the totals; the favourite destination and most-clicked link come from the 20,000 most-clicked.
 
 ## Save or share your card
 
