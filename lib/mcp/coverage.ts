@@ -212,6 +212,9 @@ export const API_COVERAGE: Record<
   },
   // Which page tips an account hid is how Flare's own pages look to it.
   '/api/profile/tips': { POST: browser },
+  // Wrapped is a story the profile page plays; the files behind it are
+  // what search_files and get_file already read.
+  '/api/profile/wrapped': { GET: browser },
   '/api/profile/sessions': { GET: signIn, DELETE: signIn },
   '/api/profile/sessions/{id}': { DELETE: signIn },
   '/api/profile/login-history': { GET: signIn },

@@ -1,0 +1,96 @@
+/* Flare Wrapped's motion. Everything here is off for reduced motion. */
+
+.wrapped-rise {
+  animation: wrapped-rise 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: var(--wrapped-delay, 0ms);
+}
+
+.wrapped-pop {
+  animation: wrapped-pop 800ms cubic-bezier(0.2, 0.9, 0.25, 1.2) both;
+  animation-delay: var(--wrapped-delay, 0ms);
+}
+
+.wrapped-grow {
+  transform-origin: left center;
+  animation: wrapped-grow 900ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: var(--wrapped-delay, 0ms);
+}
+
+.wrapped-fade {
+  animation: wrapped-fade 600ms ease-out both;
+  animation-delay: var(--wrapped-delay, 0ms);
+}
+
+.wrapped-blob {
+  animation: wrapped-drift 18s ease-in-out infinite alternate;
+}
+
+.wrapped-blob-slow {
+  animation: wrapped-drift 26s ease-in-out infinite alternate-reverse;
+}
+
+.wrapped-progress-fill {
+  animation: wrapped-grow 450ms ease-out both;
+  transform-origin: left center;
+}
+
+@keyframes wrapped-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wrapped-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wrapped-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes wrapped-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes wrapped-drift {
+  from {
+    transform: translate3d(-8%, -6%, 0) scale(1);
+  }
+  to {
+    transform: translate3d(10%, 8%, 0) scale(1.15);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wrapped-rise,
+  .wrapped-pop,
+  .wrapped-grow,
+  .wrapped-fade,
+  .wrapped-blob,
+  .wrapped-blob-slow,
+  .wrapped-progress-fill {
+    animation: none;
+  }
+}

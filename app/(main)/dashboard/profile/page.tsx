@@ -14,6 +14,7 @@ import {
 } from '@/lib/preferences/navigation'
 import { storageQuotaBytes } from '@/lib/uploads/capacity'
 import { bytesToMB, formatFileSize } from '@/lib/utils'
+import { profileWrappedYear } from '@/lib/wrapped/insights'
 
 import { requireDashboardPage } from '../page-access'
 
@@ -45,6 +46,7 @@ export default async function ProfilePage({
       defaultFileExpiration: true,
       urlId: true,
       vanityId: true,
+      createdAt: true,
       _count: {
         select: { files: true, shortenedUrls: true },
       },
@@ -90,6 +92,7 @@ export default async function ProfilePage({
       initialSection={initialSection}
       initialPreference={readPersonalAppearance(user.preferences)}
       initialEmbed={readPersonalEmbed(user.preferences)}
+      wrappedYear={profileWrappedYear(user.createdAt)}
       // The embed preview names the instance. Its logos, which the layout
       // already sends, stay out of this page.
       appearance={{

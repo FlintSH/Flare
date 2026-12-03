@@ -103,6 +103,7 @@ export default defineConfig({
         ['Connect an agent', '/guide/agents'],
         ['Your account', '/guide/account'],
         ['Invite people', '/guide/invites'],
+        ['Flare Wrapped', '/guide/wrapped'],
         ['Two-factor authentication & passkeys', '/guide/security'],
         ['Personal appearance', '/guide/appearance'],
       ]),
