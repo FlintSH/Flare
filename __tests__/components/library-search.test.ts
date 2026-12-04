@@ -71,8 +71,10 @@ function Library({
   onSearch,
   onListed,
   types = fileTypes,
+  placeholder,
 }: {
   start?: LibraryFilters
+  placeholder?: string
   onSearch?: (words: string) => void
   onListed?: (listed: boolean) => void
   types?: string[]
@@ -97,6 +99,7 @@ function Library({
       },
       onNarrow: narrow,
       onListed,
+      placeholder,
       children: createElement(FilterPanel, {
         open: filtering,
         onOpenChange: setFiltering,
@@ -328,6 +331,23 @@ describe('the library’s search field', () => {
     cleanup()
     render(createElement(Library, { start: view('visibility=public') }))
     expect(field().placeholder).toBe('Search')
+  })
+
+  it('is named for what it searches, with or without tokens', () => {
+    render(createElement(Library, { placeholder: 'Search in Wallpapers' }))
+    const scoped = () =>
+      screen.getByRole('combobox', {
+        name: 'Search in Wallpapers',
+      }) as HTMLInputElement
+    expect(scoped().placeholder).toBe('Search in Wallpapers')
+    cleanup()
+    render(
+      createElement(Library, {
+        placeholder: 'Search in Wallpapers',
+        start: view('visibility=public'),
+      })
+    )
+    expect(scoped().placeholder).toBe('Search')
   })
 
   it('takes the last token out with Backspace in an empty field', () => {

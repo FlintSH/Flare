@@ -65,7 +65,7 @@ Everything that narrows the library is in the search field at its top: the words
 
 Type in the field. The library narrows as you type, with nothing to submit. Searches find matches in filenames and extracted OCR text. Matching ignores capitalization. Search does not read the contents of every text file, PDF, or document: searchable content comes from image text that Flare has extracted.
 
-Inside a folder the field says **Search in** and the folder's name, and searches that folder. When the folder or a filter keeps a match out of view, the list under the field offers **Search all files**, with what that changes under it; it also lists other folders your words name. See [The field in Files searches the library](./moving-around#the-field-in-files-searches-the-library). To search pages, settings and short links as well, press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>) for [search over the page](./moving-around#search-everything).
+Inside a folder the field says **Search in** and the folder's name, and searches that folder. A screen reader announces the field by the same name (**Search unfiled files** in Unfiled), so what it searches is said as well as shown. When the folder or a filter keeps a match out of view, the list under the field offers **Search all files**, with what that changes under it; it also lists other folders your words name. See [The field in Files searches the library](./moving-around#the-field-in-files-searches-the-library). To search pages, settings and short links as well, press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>) for [search over the page](./moving-around#search-everything).
 
 ### Filter
 

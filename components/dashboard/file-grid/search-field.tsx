@@ -62,7 +62,10 @@ export function SearchField({
   onListed?: (listed: boolean) => void
   /** The Filter button, at the field's end. */
   children: ReactNode
-  /** What an empty field says it searches: the open folder, or everything. */
+  /**
+   * What the field searches, the open folder or everything: its name, and
+   * what it says while it's empty.
+   */
   placeholder?: string
   /** The field's box, which the Filter panel opens under. */
   boxRef?: RefObject<HTMLDivElement | null>
@@ -276,7 +279,7 @@ export function SearchField({
           <input
             ref={input}
             role="combobox"
-            aria-label="Search your files"
+            aria-label={placeholder}
             aria-expanded={listed}
             aria-controls={listed ? listId : undefined}
             aria-autocomplete="list"
