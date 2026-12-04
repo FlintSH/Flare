@@ -3,6 +3,7 @@ import {
   type Ref,
   type RefObject,
   useCallback,
+  useEffect,
   useRef,
   useState,
 } from 'react'
@@ -146,6 +147,13 @@ export function FilterPanel({
   const kinds = useRef(new Map<string, HTMLButtonElement>())
   const [calendar, setCalendar] = useState(false)
   const [allTags, setAllTags] = useState(false)
+  // "Show all" leaves once the rest are shown: the keys go to the first tag
+  // it revealed.
+  const [revealed, setRevealed] = useState<string>()
+  const firstRevealed = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    firstRevealed.current?.focus()
+  }, [revealed])
   const { tags, loading: tagsLoading, error: tagsError, reload } = useTags()
   const { can } = usePermissions()
   const count = tokens.length
@@ -366,6 +374,7 @@ export function FilterPanel({
                   {shownTags.map((tag) => (
                     <Choice
                       key={tag.id}
+                      ref={tag.id === revealed ? firstRevealed : undefined}
                       pressed={filters.tag === tag.id}
                       onClick={() =>
                         onNarrow({
@@ -392,7 +401,12 @@ export function FilterPanel({
                   {tags.length > shownTags.length && (
                     <button
                       type="button"
-                      onClick={() => setAllTags(true)}
+                      onClick={() => {
+                        setRevealed(
+                          tags.find((tag) => !shownTags.includes(tag))?.id
+                        )
+                        setAllTags(true)
+                      }}
                       className={cn(quietButtonClassName, 'h-8 px-1')}
                     >
                       Show all {tags.length}

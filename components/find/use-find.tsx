@@ -55,6 +55,7 @@ import { LIBRARY_LISTS } from '@/lib/library/changes'
 import {
   type FileTimeline,
   type LibraryFilters,
+  UNFILED,
   libraryHref,
   listQuery,
   readLibraryFilters,
@@ -317,12 +318,24 @@ export function useFind({
     lookup.state === 'done' && lookup.query === trimmed
       ? lookup.results.files
       : null
+  // The words once typing pauses: what the counts below are asked for.
+  const [settled, setSettled] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(trimmed), DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [trimmed])
   // Whether the folder or filters keep a match out of the grid is the
-  // grid's own question, so the endpoint that fills it answers: the words
-  // counted in the whole library and in this view. (The lookup can't: it
-  // reads the text in images from three letters, the grid from two.) Asked
-  // once the lookup for these words is back, which is the pause in typing.
-  const counted = inLibrary && narrowed && !!filters && !reason && !!found
+  // grid's own question, so the endpoint that fills it answers, for any
+  // words the grid takes: the words counted in the whole library and in
+  // this view. (The lookup above can't: it wants two letters, and reads the
+  // text in images from three; the grid takes one.)
+  const counted =
+    inLibrary &&
+    narrowed &&
+    !!filters &&
+    (!reason || reason === 'short') &&
+    !!trimmed &&
+    settled === trimmed
   const matching = (view: LibraryFilters) =>
     `/api/files/timeline?${listQuery({ ...view, search: trimmed })}`
   const everywhere = useAccountQuery<FileTimeline>(
@@ -761,9 +774,11 @@ export function useFind({
       else groups.push({ heading: 'Files', rows: [all] })
     }
     // A folder or filter keeps some matches out of the library's grid: one
-    // row takes the words to every file. Only when that shows more.
+    // row takes the words to every file, named as the empty library's
+    // button for it is. Only when that shows more.
     if (narrow && filters && keptOut) {
-      const inFolder = Boolean(filters.folder)
+      const leaves =
+        filters.folder === UNFILED ? 'Leaves Unfiled' : 'Leaves this folder'
       const filtered = isNarrowed({ ...filters, search: '' })
       const these =
         filterTokens(filters, context, null).length === 1
@@ -772,12 +787,12 @@ export function useFind({
       const all: FindRow = {
         value: 'do:search-files',
         icon: <Search className="h-4 w-4" />,
-        title: `All files matching “${trimmed}”`,
+        title: 'Search all files',
         meta:
-          inFolder && filtered
-            ? `Leaves this folder and clears ${these}`
-            : inFolder
-              ? 'Leaves this folder'
+          filters.folder && filtered
+            ? `${leaves} and clears ${these}`
+            : filters.folder
+              ? leaves
               : `Clears ${these}`,
         whole: true,
         run: () =>

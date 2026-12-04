@@ -35,11 +35,11 @@ On **Files**, <kbd>Ctrl</kbd>+<kbd>K</kbd> works as it does everywhere else: it 
 
 The grid below is the list of matching files, so the list that opens under the field offers only what the grid can't show:
 
-| Row                        | What choosing it does                                                                                                                                                                                                     |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Filters**                | Turns the words into that filter, as a token in the field: `png`, `jpg`, `images`, `public`, a tag's name, `untagged`, `today`. A type whose kind is already on narrows the kind to it: `png` after **Images** leaves PNG |
-| **Folders**                | Opens the folder and takes your words out of the field. Filters stay on, as they do when you choose a folder in the folder browser. The folder that is open isn't listed                                                  |
-| **All files matching “…”** | Shown when a folder or a filter keeps a match out of the grid. Keeps your words, and says whether it leaves the folder, clears the filters, or both                                                                       |
+| Row                  | What choosing it does                                                                                                                                                                                                        |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Filters**          | Turns the words into that filter, as a token in the field: `png`, `jpg`, `images`, `public`, a tag's name, `untagged`, `today`. A type whose kind is already on narrows the kind to it: `png` after **Images** leaves PNG    |
+| **Folders**          | Opens the folder and takes your words out of the field. Filters stay on, as they do when you choose a folder in the folder browser. The folder that is open isn't listed                                                     |
+| **Search all files** | Shown when a folder or a filter keeps a match out of the grid, for any words you type. Keeps your words, and says under its name what it changes: whether it leaves the folder (or **Unfiled**), clears the filters, or both |
 
 <Screenshot src="/screenshots/library-search/suggestions.webp" alt="The library's search field with png typed: the grid already shows files with png in their names, and the list under the field offers one row under Filters, PNG, a file type" caption="Typing a filter's name offers the filter. The words stay a search until you choose it." />
 

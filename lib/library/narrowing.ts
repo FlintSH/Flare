@@ -291,7 +291,6 @@ function named(query: string, names: readonly string[]) {
 /** How people write a type whose name and MIME type don't say it. */
 const EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
-  'image/tiff': 'tif',
   'video/quicktime': 'mov',
   'text/plain': 'txt',
 }
