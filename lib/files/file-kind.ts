@@ -413,14 +413,33 @@ const TYPE_LABELS = new Map(
     'application/octet-stream': 'Other file',
     'text/plain': 'Plain text',
     'image/svg+xml': 'SVG',
+    'text/javascript': 'JavaScript',
+    'application/javascript': 'JavaScript',
+    'application/x-javascript': 'JavaScript',
+    'text/typescript': 'TypeScript',
+    'application/typescript': 'TypeScript',
+    'application/x-typescript': 'TypeScript',
+    'text/x-typescript': 'TypeScript',
+    'text/x-python': 'Python',
+    'application/x-python': 'Python',
+    'text/x-python-script': 'Python',
+    'text/markdown': 'Markdown',
+    'text/x-markdown': 'Markdown',
+    'application/x-sh': 'Shell script',
+    'text/x-shellscript': 'Shell script',
   })
 )
 
-/** The File type filter's name for a stored type. */
+/**
+ * The File type filter's name for a stored type: a known name, or the type's
+ * own ending in capitals without its `x-` or `vnd.` prefix.
+ */
 export function fileTypeLabel(mimeType: string) {
   return (
     TYPE_LABELS.get(mimeType) ||
-    (mimeType.split('/')[1] || mimeType).toUpperCase()
+    (mimeType.split('/')[1] || mimeType)
+      .replace(/^(x-|vnd\.)/, '')
+      .toUpperCase()
   )
 }
 

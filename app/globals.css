@@ -140,10 +140,12 @@ body {
   html:has([data-flare-scrim][data-state='open']) {
     background-color: var(--scrim-solid);
   }
-  /* A full-screen surface (Find on a phone or tablet) fills the gutter
-     with its own colour instead. */
-  html:has([data-flare-fullscreen][data-state='open']) {
-    background-color: var(--overlay);
+  /* A full-screen surface (search on a phone) fills the gutter with its own
+     colour instead. Wider screens show it as a card over the scrim. */
+  @media (max-width: 639px) {
+    html:has([data-flare-fullscreen][data-state='open']) {
+      background-color: var(--overlay);
+    }
   }
 
   /* Focus rings draw their 2px gap in the page colour; on the lifted

@@ -3,12 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 
 import {
-  DEFAULT_PAGE_SIZE,
   DEFAULT_SORT,
   type FileGrouping,
   type LibraryFilters,
   type SortOption,
-  type VisibilityFilter,
   isDateOrder,
   libraryQuery,
   librarySort,
@@ -36,21 +34,48 @@ export function useFileFilters() {
   }, [query])
 
   const updateFilters = useCallback(
-    (changes: Partial<LibraryFilters>) => {
+    (changes: Partial<LibraryFilters>, typing = false) => {
       const next = { ...currentFilters.current, ...changes }
       const nextQuery = libraryQuery(next)
       if (nextQuery === libraryQuery(currentFilters.current)) return
       currentFilters.current = next
       setFilters(next)
-      router.push(`${pathname}${nextQuery ? `?${nextQuery}` : ''}`, {
-        scroll: false,
-      })
+      const address = `${pathname}${nextQuery ? `?${nextQuery}` : ''}`
+      // Words being typed replace the address in place, so Back leaves the
+      // library instead of stepping through every pause. The sheets' own
+      // query (`file`, `link`) isn't a filter and stays as it is.
+      if (typing) {
+        const kept = new URLSearchParams(window.location.search)
+        const merged = new URLSearchParams(nextQuery)
+        for (const key of ['file', 'link']) {
+          const value = kept.get(key)
+          if (value) merged.set(key, value)
+        }
+        const query = merged.toString()
+        // State of our own (null), so the App Router takes the address in.
+        window.history.replaceState(
+          null,
+          '',
+          `${pathname}${query ? `?${query}` : ''}`
+        )
+      } else router.push(address, { scroll: false })
     },
     [pathname, router]
   )
 
+  /**
+   * Any change to what the library shows, from its first file. `replace`
+   * keeps it in the current history step, for a change that completes the
+   * one before it.
+   */
+  const narrow = useCallback(
+    (changes: Partial<LibraryFilters>, replace = false) =>
+      updateFilters({ ...changes, page: 1 }, replace),
+    [updateFilters]
+  )
+  /** The words in the search field, as they're typed. */
   const setSearch = useCallback(
-    (search: string) => updateFilters({ search, page: 1 }),
+    (search: string) => updateFilters({ search, page: 1 }, true),
     [updateFilters]
   )
   const setTag = useCallback(
@@ -59,19 +84,6 @@ export function useFileFilters() {
   )
   const setFolder = useCallback(
     (folder: string | null) => updateFilters({ folder, page: 1 }),
-    [updateFilters]
-  )
-  const setTypes = useCallback(
-    (types: string[]) => updateFilters({ types, page: 1 }),
-    [updateFilters]
-  )
-  const setDateRange = useCallback(
-    (dateFrom: string | null, dateTo: string | null) =>
-      updateFilters({ dateFrom, dateTo, page: 1 }),
-    [updateFilters]
-  )
-  const setVisibility = useCallback(
-    (visibility: VisibilityFilter[]) => updateFilters({ visibility, page: 1 }),
     [updateFilters]
   )
   const setSortBy = useCallback(
@@ -95,35 +107,15 @@ export function useFileFilters() {
       }),
     [updateFilters]
   )
-  const resetFilters = useCallback(
-    () =>
-      updateFilters({
-        search: '',
-        tag: null,
-        groupBy: 'none',
-        types: [],
-        dateFrom: null,
-        dateTo: null,
-        visibility: [],
-        sortBy: DEFAULT_SORT,
-        page: 1,
-        limit: DEFAULT_PAGE_SIZE,
-      }),
-    [updateFilters]
-  )
-
   return {
     filters,
     urlQuery: query,
     pathname,
+    narrow,
     setFolder,
     setTag,
     setSearch,
-    setTypes,
-    setDateRange,
-    setVisibility,
     setSortBy,
     setGroupBy,
-    resetFilters,
   }
 }

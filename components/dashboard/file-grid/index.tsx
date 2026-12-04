@@ -1,8 +1,8 @@
 import {
-  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -11,18 +11,15 @@ import Link from 'next/link'
 
 import type { FileType } from '@/types/components/file'
 import { useQueryClient } from '@tanstack/react-query'
-import { endOfDay, format } from 'date-fns'
+import { format } from 'date-fns'
 import {
   AlertCircle,
   CheckSquare,
   FolderOpen,
   RefreshCw,
   SearchX,
-  Tag,
   Upload,
-  X,
 } from 'lucide-react'
-import type { DateRange } from 'react-day-picker'
 
 import {
   type ArchiveFileRef,
@@ -36,7 +33,9 @@ import {
   fileActionAllowed,
 } from '@/components/dashboard/file-card/actions'
 import { FileCardSkeleton } from '@/components/dashboard/file-grid/file-card-skeleton'
-import { FileFilters } from '@/components/dashboard/file-grid/file-filters'
+import { FilterPanel } from '@/components/dashboard/file-grid/filter-panel'
+import { SearchField } from '@/components/dashboard/file-grid/search-field'
+import { SortMenu } from '@/components/dashboard/file-grid/sort-menu'
 import { VirtualFiles } from '@/components/dashboard/file-grid/virtual-files'
 import {
   ArchiveBrowserDialog,
@@ -48,7 +47,6 @@ import {
 } from '@/components/dashboard/library-dialogs'
 import { FolderBrowser } from '@/components/folders/folder-browser'
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
-import { TagFilter } from '@/components/tags/tag-filter'
 import { Button } from '@/components/ui/button'
 
 import {
@@ -56,7 +54,6 @@ import {
   openFileSheet,
   setSheetOrder,
 } from '@/lib/client/file-sheet'
-import { fileTypeLabel } from '@/lib/files/file-kind'
 import { fileUrls } from '@/lib/files/urls'
 import {
   LIBRARY_LISTS,
@@ -65,18 +62,23 @@ import {
 } from '@/lib/library/changes'
 import {
   BATCH_LIMIT,
-  DEFAULT_SORT,
   UNFILED,
   UNTAGGED,
-  VISIBILITY_FILTERS,
   folderDestination,
   isDateOrder,
   librarySort,
   uploadHref,
 } from '@/lib/library/contract'
+import {
+  filterTokens,
+  isNarrowed,
+  knownFileTypes,
+  nothingMatches,
+  searchPrompt,
+  suggestFilters,
+} from '@/lib/library/narrowing'
 import { allows } from '@/lib/permissions/actions'
 import type { PermissionSubject } from '@/lib/permissions/catalog'
-import { cn } from '@/lib/utils'
 
 import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
 import { useFileFilters } from '@/hooks/use-file-filters'
@@ -86,6 +88,7 @@ import { useFolders } from '@/hooks/use-folders'
 import { useFreshFileSelection } from '@/hooks/use-fresh-file-selection'
 import { useHydrated } from '@/hooks/use-hydrated'
 import { useImageGallery } from '@/hooks/use-image-gallery'
+import { useMatchCount } from '@/hooks/use-match-count'
 import { usePermissions } from '@/hooks/use-permissions'
 import {
   RequestLifetimeProvider,
@@ -93,32 +96,6 @@ import {
 } from '@/hooks/use-request-lifetime'
 import { useTags } from '@/hooks/use-tags'
 import { toast } from '@/hooks/use-toast'
-
-/** Every constraint is removable on its own, without losing the current scope. */
-function FilterChip({
-  label,
-  onRemove,
-  children,
-}: {
-  label: string
-  onRemove: () => void
-  children?: ReactNode
-}) {
-  return (
-    <button
-      data-flare-control
-      type="button"
-      onClick={onRemove}
-      aria-label={`Remove ${label} filter`}
-      title={label}
-      className="inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-lg border border-border/60 bg-muted px-2.5 py-1 text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-    >
-      {children}
-      <span className="truncate">{label}</span>
-      <X className="h-3 w-3 shrink-0" aria-hidden="true" />
-    </button>
-  )
-}
 
 /** What each selection action opens. */
 const BATCH_DIALOGS: Record<BatchAction, { preload: () => void }> = {
@@ -167,7 +144,8 @@ function FileLibrary({ scope }: { scope: string }) {
   const { user } = usePermissions()
   const libraryHeading = useRef<HTMLHeadingElement>(null)
   const selectionBar = useRef<HTMLDivElement>(null)
-  const dateControls = useRef<HTMLDivElement>(null)
+  const searchBox = useRef<HTMLDivElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
   const [files, setFiles] = useState<FileType[]>([])
   const [selectedFiles, setSelectedFiles] = useState<FileType[]>([])
   const [refreshKey, setRefreshKey] = useState(0)
@@ -185,6 +163,14 @@ function FileLibrary({ scope }: { scope: string }) {
     { retry: false }
   ).data?.types
   const [managingTags, setManagingTags] = useState(false)
+  const [filtering, setFiltering] = useState(false)
+  // What opens the date dialog, while the library is in date order and long
+  // enough to browse that way.
+  const [browseByDate, setBrowseByDate] = useState<(() => void) | null>(null)
+  const onBrowseByDate = useCallback(
+    (open: (() => void) | null) => setBrowseByDate(() => open),
+    []
+  )
   const [taggingFiles, setTaggingFiles] = useState<FileType[] | null>(null)
   const [movingFiles, setMovingFiles] = useState<FileType[] | null>(null)
   const [browsingArchive, setBrowsingArchive] = useState<ArchiveFileRef | null>(
@@ -210,7 +196,7 @@ function FileLibrary({ scope }: { scope: string }) {
         !allVisibleSelected && someVisibleSelected
   })
   const clearSelection = () => setSelectedFiles([])
-  const { tags } = useTags()
+  const { tags, loading: tagsLoading } = useTags()
   const {
     folders,
     loading: foldersLoading,
@@ -221,15 +207,12 @@ function FileLibrary({ scope }: { scope: string }) {
     filters,
     pathname,
     urlQuery,
+    narrow,
     setFolder,
     setTag,
     setSearch,
-    setTypes,
-    setDateRange,
-    setVisibility,
     setSortBy,
     setGroupBy,
-    resetFilters,
   } = useFileFilters()
   const { position: anchorIndex, record: recordPosition } =
     useFileLibraryPosition(filters, pathname, urlQuery, refreshFiles, scope)
@@ -332,29 +315,86 @@ function FileLibrary({ scope }: { scope: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [open]
   )
-  const hasActiveFilters = Boolean(
-    filters.tag ||
-    filters.search ||
-    filters.types.length ||
-    filters.visibility.length ||
-    filters.dateFrom ||
-    filters.dateTo
+  const hasActiveFilters = isNarrowed(filters)
+  const openFolder = folders.find((folder) => folder.id === filters.folder)
+  // The tags and types a filter can name.
+  const knownTypes = useMemo(
+    () => knownFileTypes(fileTypes, filters.types),
+    [fileTypes, filters.types]
   )
+  const narrowing = useMemo(
+    () => ({ tags, tagsLoading, fileTypes: knownTypes }),
+    [tags, tagsLoading, knownTypes]
+  )
+  // Every filter in effect, as the search field shows it.
+  const tokens = useMemo(
+    () =>
+      // Dates are named in the reader's time zone, which the server lacks.
+      filterTokens(filters, narrowing, hydrated ? new Date() : null),
+    [filters, narrowing, hydrated]
+  )
+  // Words find files by what they say. When they find none and are a
+  // filter's whole name (`today`), the empty library offers the filter.
+  const named = suggestFilters(
+    filters.search,
+    filters,
+    narrowing,
+    new Date(),
+    1
+  )[0]
+  // Words that left a folder or a filter with nothing are counted without
+  // them, so the way out the empty library offers leads to files: in the
+  // whole library, and in a folder with filters on, in the folder alone.
+  const words = filters.search.trim()
+  const lost =
+    timeline?.total === 0 &&
+    Boolean(words) &&
+    (tokens.length > 0 || Boolean(filters.folder))
+  const inLibrary = useMatchCount(words, null, lost)
+  const inFolder = useMatchCount(
+    words,
+    { folder: filters.folder },
+    lost && tokens.length > 0 && Boolean(filters.folder)
+  )
+  // A filter the words name is a way out too, where it has files: it's
+  // counted in this view, in the words' place.
+  const naming =
+    timeline?.total === 0 && Boolean(words) && Boolean(named?.exact)
+  const asFilter = useMatchCount(
+    '',
+    naming && named ? { ...filters, ...named.apply } : null,
+    naming
+  )
+  const counting = inLibrary.counting || inFolder.counting || asFilter.counting
+  const empty = nothingMatches(
+    filters,
+    tokens.length,
+    named?.exact ? named : undefined,
+    {
+      library: inLibrary.total,
+      folder: inFolder.total,
+      named: asFilter.total,
+    }
+  )
+  // While the field's list is open, the ways out are its rows: the empty
+  // library's button, often one of them, waits for the list to be put away.
+  const [listOpen, setListOpen] = useState(false)
+  /** A control that went with its change hands the keys to the search field. */
+  const focusSearch = () =>
+    (window.matchMedia('(pointer: coarse)').matches
+      ? // A touch screen keeps its keyboard down.
+        libraryHeading.current
+      : searchInput.current
+    )?.focus({ preventScroll: true })
   const activeTagName =
     filters.tag === UNTAGGED
       ? 'Untagged'
       : tags.find((tag) => tag.id === filters.tag)?.name || 'Selected tag'
-  const onlySearch =
-    !!filters.search &&
-    !filters.tag &&
-    !filters.types.length &&
-    !filters.visibility.length &&
-    !filters.dateFrom &&
-    !filters.dateTo &&
-    filters.sortBy === DEFAULT_SORT &&
-    filters.groupBy === 'none'
+  // A tag with no files anywhere: in a folder, the tag may have files
+  // elsewhere, and that is a filter that found nothing here.
   const onlyTagFilter =
     !!filters.tag &&
+    !filters.folder &&
     !filters.search &&
     !filters.types.length &&
     !filters.visibility.length &&
@@ -365,24 +405,6 @@ function FileLibrary({ scope }: { scope: string }) {
     setSelectedFiles([])
   }, [filters])
 
-  const handleDateChange = useCallback(
-    (range: DateRange | undefined) => {
-      setDateRange(
-        range?.from?.toISOString() || null,
-        range?.to ? endOfDay(range.to).toISOString() : null
-      )
-    },
-    [setDateRange]
-  )
-
-  const dateRangeValue =
-    filters.dateFrom || filters.dateTo
-      ? {
-          from: filters.dateFrom ? new Date(filters.dateFrom) : undefined,
-          to: filters.dateTo ? new Date(filters.dateTo) : undefined,
-        }
-      : undefined
-
   return (
     <div className="space-y-6">
       <section
@@ -390,11 +412,46 @@ function FileLibrary({ scope }: { scope: string }) {
         className={pagePanelClassName}
       >
         <PageHeader
-          className="mb-4 border-0 pb-0 [&_p]:hidden sm:[&_p]:block"
+          className="mb-4 border-0 pb-0"
           actionsBesideTitle
           headingRef={libraryHeading}
           title="Your files"
-          description="View and manage your uploaded files."
+          // One field holds everything that narrows the library: the words,
+          // and each filter as a token. The order follows it.
+          toolbar={
+            <div className="flex items-start gap-2">
+              <SearchField
+                boxRef={searchBox}
+                inputRef={searchInput}
+                filters={filters}
+                tokens={tokens}
+                onSearch={setSearch}
+                onNarrow={narrow}
+                onListed={setListOpen}
+                placeholder={searchPrompt(filters.folder, openFolder?.name)}
+              >
+                <FilterPanel
+                  open={filtering}
+                  onOpenChange={setFiltering}
+                  anchor={searchBox}
+                  filters={filters}
+                  fileTypes={knownTypes}
+                  tokens={tokens}
+                  onNarrow={narrow}
+                  onManageTags={() =>
+                    TagManager.show(() => setManagingTags(true), sameLibrary())
+                  }
+                />
+              </SearchField>
+              <SortMenu
+                sortBy={filters.sortBy}
+                onSortChange={setSortBy}
+                groupBy={filters.groupBy}
+                onGroupChange={setGroupBy}
+                onBrowseByDate={browseByDate}
+              />
+            </div>
+          }
           actions={
             <>
               <Button
@@ -447,115 +504,6 @@ function FileLibrary({ scope }: { scope: string }) {
             </>
           }
         />
-        <div className="flex flex-col gap-3 xl:flex-row">
-          <FileFilters
-            dateControl={
-              <div ref={dateControls} className="min-[1360px]:hidden" />
-            }
-            hasTagFilter={Boolean(filters.tag)}
-            sortBy={filters.sortBy}
-            onSortChange={setSortBy}
-            selectedTypes={filters.types}
-            onTypesChange={setTypes}
-            fileTypes={Array.isArray(fileTypes) ? fileTypes : []}
-            date={dateRangeValue}
-            onDateChange={handleDateChange}
-            groupBy={filters.groupBy}
-            onGroupChange={setGroupBy}
-            visibility={filters.visibility}
-            onVisibilityChange={setVisibility}
-            tagFilter={
-              <TagFilter
-                value={filters.tag || null}
-                onChange={setTag}
-                onManage={() =>
-                  TagManager.show(() => setManagingTags(true), sameLibrary())
-                }
-              />
-            }
-          />
-        </div>
-        {(hasActiveFilters ||
-          filters.sortBy !== DEFAULT_SORT ||
-          filters.groupBy !== 'none') && (
-          // A search alone shows in the bar on wider screens, which clears it
-          // too; phones keep its chip.
-          <div
-            className={cn(
-              'mt-3 flex flex-wrap items-center gap-2',
-              // The bar's track (and its search) shows from 900px for every
-              // account, earlier for some; below 900px the chip keeps the
-              // search in view.
-              onlySearch && 'min-[900px]:hidden'
-            )}
-          >
-            {filters.tag && (
-              <FilterChip label={activeTagName} onRemove={() => setTag(null)}>
-                <Tag className="h-3 w-3 shrink-0" aria-hidden="true" />
-              </FilterChip>
-            )}
-            {filters.search && (
-              <FilterChip
-                label={`Search: ${filters.search}`}
-                onRemove={() => setSearch('')}
-              />
-            )}
-            {filters.types.map((type) => (
-              <FilterChip
-                key={type}
-                label={fileTypeLabel(type)}
-                onRemove={() =>
-                  setTypes(filters.types.filter((entry) => entry !== type))
-                }
-              />
-            ))}
-            {filters.visibility.map((value) => (
-              <FilterChip
-                key={value}
-                label={
-                  VISIBILITY_FILTERS.find((filter) => filter.value === value)
-                    ?.label || value
-                }
-                onRemove={() =>
-                  setVisibility(
-                    filters.visibility.filter((entry) => entry !== value)
-                  )
-                }
-              />
-            ))}
-            {(filters.dateFrom || filters.dateTo) && (
-              <FilterChip
-                label={
-                  hydrated
-                    ? filters.dateFrom && filters.dateTo
-                      ? `Uploaded ${format(new Date(filters.dateFrom), 'MMM d, yyyy')} – ${format(new Date(filters.dateTo), 'MMM d, yyyy')}`
-                      : filters.dateFrom
-                        ? `Uploaded from ${format(new Date(filters.dateFrom), 'MMM d, yyyy')}`
-                        : `Uploaded through ${format(new Date(filters.dateTo!), 'MMM d, yyyy')}`
-                    : 'Upload date'
-                }
-                onRemove={() => setDateRange(null, null)}
-              />
-            )}
-            {filters.groupBy !== 'none' && (
-              <FilterChip
-                label={`Grouped by ${filters.groupBy}`}
-                onRemove={() => setGroupBy('none')}
-              />
-            )}
-            {!onlySearch && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 rounded-lg text-xs"
-                onClick={resetFilters}
-              >
-                <X className="mr-1 h-3 w-3" />
-                Reset filters
-              </Button>
-            )}
-          </div>
-        )}
         <FolderBrowser
           folders={folders}
           value={filters.folder ?? null}
@@ -640,7 +588,7 @@ function FileLibrary({ scope }: { scope: string }) {
         </div>
       )}
 
-      {isLoading && !gallery ? (
+      {(isLoading || counting) && !gallery ? (
         <div
           aria-busy="true"
           aria-label="Loading files"
@@ -678,38 +626,48 @@ function FileLibrary({ scope }: { scope: string }) {
               <FolderOpen className="h-7 w-7" />
             )}
           </div>
-          <h2 className="text-xl font-semibold">
+          <h2 className="max-w-full break-words text-xl font-semibold">
             {onlyTagFilter
               ? filters.tag === UNTAGGED
                 ? 'Every file has a tag'
                 : `No files tagged “${activeTagName}” yet`
               : hasActiveFilters
-                ? 'No files match your search'
+                ? empty.title
                 : filters.folder === UNFILED
                   ? 'Everything has a home'
                   : filters.folder
                     ? 'No files in this folder yet'
                     : 'No files uploaded'}
           </h2>
-          <p className="mb-6 mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
-            {onlyTagFilter
-              ? filters.tag === UNTAGGED
-                ? 'All your files are still together in your vault.'
-                : 'Add this tag from a file’s menu, select several files, or give it an automatic rule in Manage tags.'
-              : hasActiveFilters
-                ? 'Try another file name or reset your filters to see everything in your library.'
+          {/* A search or filter that found nothing says so, and offers the
+              one way out: no sentence between the two. A tag with no files
+              yet says how it gets some, to someone who can tag. */}
+          {(onlyTagFilter &&
+            filters.tag !== UNTAGGED &&
+            allows(user, 'tagFiles')) ||
+          !hasActiveFilters ? (
+            <p className="mb-6 mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
+              {onlyTagFilter
+                ? 'Add this tag from a file’s menu, select several files, or give it an automatic rule in Manage tags.'
                 : filters.folder === UNFILED
                   ? 'All your files are organized into folders. You can always find them in All files.'
                   : filters.folder
                     ? emptyFolderHint(user)
                     : 'Upload your first file to get started.'}
-          </p>
+            </p>
+          ) : (
+            <div className="h-5" />
+          )}
           {hasActiveFilters ? (
             <Button
               variant="outline"
-              onClick={onlyTagFilter ? () => setTag(null) : resetFilters}
+              className={listOpen ? 'invisible' : undefined}
+              onClick={() => {
+                narrow(empty.changes)
+                focusSearch()
+              }}
             >
-              {onlyTagFilter ? 'All files' : 'Reset filters'}
+              {empty.action}
             </Button>
           ) : filters.folder === UNFILED ? (
             <Button variant="outline" onClick={() => setFolder(null)}>
@@ -734,7 +692,7 @@ function FileLibrary({ scope }: { scope: string }) {
           <VirtualFiles
             library={library}
             selectionBarRef={selectionBar}
-            dateControlsRef={dateControls}
+            onBrowseByDate={onBrowseByDate}
             initialIndex={anchorIndex.current}
             chronological={isDateOrder(librarySort(filters.sortBy))}
             onVisibleFiles={onVisibleFiles}

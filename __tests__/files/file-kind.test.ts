@@ -424,5 +424,10 @@ describe('the File type filter', () => {
       )
     ).toBe('Word document')
     expect(fileTypeLabel('image/webp')).toBe('WEBP')
+    // Code goes by its language, and a made-up prefix isn't part of a name.
+    expect(fileTypeLabel('text/x-python')).toBe('Python')
+    expect(fileTypeLabel('application/x-sh')).toBe('Shell script')
+    expect(fileTypeLabel('text/x-ruby')).toBe('RUBY')
+    expect(fileTypeLabel('application/vnd.rar')).toBe('RAR')
   })
 })

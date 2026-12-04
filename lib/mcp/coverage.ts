@@ -138,7 +138,7 @@ export const API_COVERAGE: Record<
   // Short links
   '/api/search': {
     POST: noted(
-      'Find in the dashboard searches files, links and folders at once; agents search each with its own tool.',
+      'Search in the dashboard looks through files, links and folders at once; agents search each with its own tool.',
       'search_files',
       'list_short_links',
       'list_folders'

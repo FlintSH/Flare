@@ -1,21 +1,22 @@
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { CalendarDays } from 'lucide-react'
 import { createPortal } from 'react-dom'
 
-import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
-  DialogTrigger,
 } from '@/components/ui/dialog'
 
 import { cn } from '@/lib/utils'
 
 interface DateRailProps {
-  controlsRef: RefObject<HTMLDivElement | null>
+  /**
+   * Hands the library what opens the date dialog, for the Sort menu's
+   * Browse by date on screens without room for the rail; null when it goes.
+   */
+  onBrowse: (open: (() => void) | null) => void
   label: string
   firstLabel: string
   lastLabel: string
@@ -27,7 +28,7 @@ interface DateRailProps {
 
 /** A quiet companion to the native scrollbar; never intercepts page scrolling. */
 export function DateRail({
-  controlsRef,
+  onBrowse,
   label,
   firstLabel,
   lastLabel,
@@ -36,9 +37,25 @@ export function DateRail({
   scrolling,
   onSeek,
 }: DateRailProps) {
-  const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null)
-  useEffect(() => setControlsHost(controlsRef.current), [controlsRef])
+  const [browsing, setBrowsing] = useState(false)
   const openedAt = useRef(row)
+  const current = useRef(row)
+  useEffect(() => {
+    current.current = row
+  }, [row])
+  useEffect(() => {
+    onBrowse(() => {
+      openedAt.current = current.current
+      setBrowsing(true)
+    })
+    return () => onBrowse(null)
+  }, [onBrowse])
+  // What had focus when the dialog opened (the Sort button), read before the
+  // dialog takes it.
+  const opener = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (browsing) opener.current = document.activeElement as HTMLElement | null
+  }, [browsing])
   const track = useRef<HTMLDivElement>(null)
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
@@ -57,34 +74,19 @@ export function DateRail({
   if (typeof document === 'undefined') return null
   return (
     <>
-      {controlsHost &&
-        createPortal(
-          <>
-            <Dialog
-              modal={false}
-              onOpenChange={(open) => {
-                if (open) openedAt.current = row
-              }}
-            >
-              <DialogTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label="Browse by date"
-                  className="h-10 gap-1.5 rounded-lg bg-background/70 px-2 text-xs sm:px-3"
-                >
-                  <CalendarDays className="h-4 w-4" />
-                  <span className="sm:hidden">Dates</span>
-                  <span className="hidden sm:inline">Browse by date</span>
-                </Button>
-              </DialogTrigger>
-              <DialogContent
-                className="max-w-sm"
-                onCloseAutoFocus={(event) => {
-                  if (openedAt.current === row) return
-                  // Seeking can move the trigger above the viewport. Return
-                  // focus to the visible file without undoing that date jump.
-                  const file = [
+      <Dialog modal={false} open={browsing} onOpenChange={setBrowsing}>
+        <DialogContent
+          className="max-w-sm"
+          onCloseAutoFocus={(event) => {
+            // A click outside put focus where it was made.
+            if (document.activeElement !== document.body) return
+            event.preventDefault()
+            // Seeking can move what opened the dialog above the viewport:
+            // focus goes to a file in view, without undoing that date jump.
+            const file =
+              openedAt.current === row
+                ? undefined
+                : [
                     ...document.querySelectorAll<HTMLAnchorElement>(
                       '[data-file-index] a'
                     ),
@@ -92,39 +94,33 @@ export function DateRail({
                     const rect = element.getBoundingClientRect()
                     return rect.top >= 96 && rect.bottom <= window.innerHeight
                   })
-                  if (file) {
-                    event.preventDefault()
-                    file.focus({ preventScroll: true })
-                  }
-                }}
-              >
-                <DialogTitle>Browse by date</DialogTitle>
-                <DialogDescription>
-                  Drag to a date, then close to browse those files.
-                </DialogDescription>
-                <p className="text-sm font-medium" aria-live="polite">
-                  {label}
-                </p>
-                <input
-                  type="range"
-                  aria-label="Browse files by date"
-                  aria-valuetext={label}
-                  aria-valuenow={row + 1}
-                  min={1}
-                  max={rowCount}
-                  value={row + 1}
-                  onChange={(event) => onSeek(Number(event.target.value) - 1)}
-                  className="h-11 w-full cursor-pointer accent-primary"
-                />
-                <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>{firstLabel}</span>
-                  <span>{lastLabel}</span>
-                </div>
-              </DialogContent>
-            </Dialog>
-          </>,
-          controlsHost
-        )}
+            ;(file ?? opener.current)?.focus({ preventScroll: true })
+          }}
+        >
+          <DialogTitle>Browse by date</DialogTitle>
+          <DialogDescription>
+            Drag to a date, then close to browse those files.
+          </DialogDescription>
+          <p className="text-sm font-medium" aria-live="polite">
+            {label}
+          </p>
+          <input
+            type="range"
+            aria-label="Browse files by date"
+            aria-valuetext={label}
+            aria-valuenow={row + 1}
+            min={1}
+            max={rowCount}
+            value={row + 1}
+            onChange={(event) => onSeek(Number(event.target.value) - 1)}
+            className="h-11 w-full cursor-pointer accent-primary"
+          />
+          <div className="flex justify-between text-xs text-muted-foreground">
+            <span>{firstLabel}</span>
+            <span>{lastLabel}</span>
+          </div>
+        </DialogContent>
+      </Dialog>
       {createPortal(
         <div
           className="fixed hidden min-[1360px]:block bottom-[18vh] right-0 top-[max(8rem,28vh)] z-30 w-10 sm:right-2"

@@ -1,16 +1,14 @@
 'use client'
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 
 import Link from 'next/link'
-import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 
-import { ChevronDown, LogOut, Menu, Search, Wrench, X } from 'lucide-react'
+import { ChevronDown, LogOut, Menu, Search, Wrench } from 'lucide-react'
 import { useSession } from 'next-auth/react'
 
 import { InstanceBrand } from '@/components/customization/instance-brand'
-import { TagManager } from '@/components/dashboard/library-dialogs'
-import { onDemand } from '@/components/shared/on-demand'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -26,8 +24,7 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet'
 
-import { libraryHref } from '@/lib/library/contract'
-import type { InstanceFeatures } from '@/lib/navigation/places'
+import { openFind } from '@/lib/client/find'
 import { cn } from '@/lib/utils'
 
 import { useSignOut } from '@/hooks/use-sign-out'
@@ -219,87 +216,15 @@ function SheetLinks({
   })
 }
 
-const FindCommand = onDemand(() =>
-  import('@/components/find/find-command').then((module) => module.FindCommand)
-)
-
-/** ⌘K on Apple keyboards, Ctrl K elsewhere. */
-function useShortcutLabel() {
-  const [label, setLabel] = useState('Ctrl K')
-  useEffect(() => {
-    if (/Mac|iPhone|iPad/.test(navigator.userAgent)) setLabel('⌘K')
-  }, [])
-  return label
-}
-
-export function DashboardNav({ features }: { features: InstanceFeatures }) {
+export function DashboardNav() {
   const pathname = usePathname()
-  // On Files the bar is the library's search, and shows what it's searching.
-  const params = useSearchParams()
-  const librarySearch =
-    pathname === libraryHref() ? (params.get('search') ?? '') : ''
-  const router = useRouter()
-  const clearLibrarySearch = () => {
-    const next = new URLSearchParams(params.toString())
-    next.delete('search')
-    const query = next.toString()
-    router.replace(query ? `${pathname}?${query}` : pathname, {
-      scroll: false,
-    })
-  }
-  // Find takes the place of the pills: the bar becomes where you type.
-  const [finding, setFinding] = useState<'bar' | 'screen' | null>(null)
-  const [managingTags, setManagingTags] = useState(false)
-  const shortcut = useShortcutLabel()
-  const findButton = useRef<HTMLButtonElement>(null)
-  const startFinding = (layout: 'bar' | 'screen') =>
-    FindCommand.show(() => setFinding(layout))
-  const phoneFindButton = useRef<HTMLButtonElement>(null)
-  // Focus goes back to the Find button you can see, unless Find closed
-  // because you went somewhere or clicked something else.
-  const stopFinding = useCallback((restoreFocus = true) => {
-    setFinding(null)
-    if (!restoreFocus) return
-    requestAnimationFrame(() =>
-      (findButton.current?.offsetParent
-        ? findButton.current
-        : phoneFindButton.current
-      )?.focus()
-    )
-  }, [])
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (
-        event.key.toLowerCase() !== 'k' ||
-        !(event.metaKey || event.ctrlKey) ||
-        event.altKey ||
-        event.shiftKey ||
-        event.isComposing ||
-        // An editor that uses the keys itself (Paste's code editor) keeps them.
-        event.defaultPrevented
-      )
-        return
-      // A sheet or dialog has the page; Find waits until it's closed.
-      event.preventDefault()
-      if (
-        !finding &&
-        document.querySelector('[role="dialog"], [role="alertdialog"]')
-      )
-        return
-      if (finding) stopFinding()
-      else
-        // The bar when its track is on screen (its width depends on how many
-        // places the account has), full screen otherwise.
-        startFinding(findButton.current?.offsetParent ? 'bar' : 'screen')
-    }
-    window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
-  })
   const [open, setOpen] = useState(false)
   const { data: session, status } = useSession()
   const signOut = useSignOut()
   const { workspace, admin } = dashboardNavigation(session?.user)
   const close = () => setOpen(false)
+  // Search was chosen in the sheet: it opens once the sheet has closed.
+  const searching = useRef(false)
   const headingId = useId()
   // However many pages it holds, administration takes one place in the bar.
   const places = workspace.length + Math.min(admin.length, 1)
@@ -322,22 +247,6 @@ export function DashboardNav({ features }: { features: InstanceFeatures }) {
         <InstanceBrand iconClassName="h-6 w-6 text-primary" />
       </Link>
 
-      {/* An account with no pages in the bar (profile only) still has
-          Find, for its settings: its own button, full screen. */}
-      {!showMenuButton && (
-        <Button
-          ref={phoneFindButton}
-          variant="ghost"
-          size="icon"
-          className="ml-auto"
-          aria-label="Find"
-          aria-haspopup="dialog"
-          onPointerEnter={FindCommand.preload}
-          onClick={() => startFinding('screen')}
-        >
-          <Search className="h-5 w-5" />
-        </Button>
-      )}
       {showMenuButton && (
         <div
           className={cn(
@@ -345,39 +254,47 @@ export function DashboardNav({ features }: { features: InstanceFeatures }) {
             roomy ? 'md:hidden' : 'min-[900px]:hidden'
           )}
         >
-          <Button
-            variant="ghost"
-            size="icon"
-            ref={phoneFindButton}
-            aria-label="Find"
-            aria-haspopup="dialog"
-            onPointerEnter={FindCommand.preload}
-            onClick={() => startFinding('screen')}
-          >
-            <Search className="h-5 w-5" />
-          </Button>
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" aria-label="Open navigation">
                 <Menu className="h-5 w-5" />
               </Button>
             </SheetTrigger>
-            <SheetContent side="right" className="overflow-y-auto">
+            <SheetContent
+              side="right"
+              className="overflow-y-auto"
+              // Search opens once the sheet has closed and the menu button
+              // has focus again, where search returns it.
+              onCloseAutoFocus={() => {
+                if (!searching.current) return
+                searching.current = false
+                openFind()
+              }}
+            >
               <SheetTitle>Navigation</SheetTitle>
               <SheetDescription className="sr-only">
                 Navigate your files and tools, your account, and this
                 instance&apos;s administration.
               </SheetDescription>
               <div className="mt-4 space-y-6">
-                {workspace.length > 0 && (
-                  <div className="space-y-1">
-                    <SheetLinks
-                      items={workspace}
-                      pathname={pathname}
-                      onNavigate={close}
-                    />
-                  </div>
-                )}
+                <div className="space-y-1">
+                  <Button
+                    variant="ghost"
+                    className={sheetItemClassName}
+                    onClick={() => {
+                      searching.current = true
+                      close()
+                    }}
+                  >
+                    <Search className="h-4 w-4" aria-hidden="true" />
+                    Search
+                  </Button>
+                  <SheetLinks
+                    items={workspace}
+                    pathname={pathname}
+                    onNavigate={close}
+                  />
+                </div>
                 {admin.length > 0 && (
                   <section
                     aria-labelledby={`${headingId}-admin`}
@@ -436,109 +353,22 @@ export function DashboardNav({ features }: { features: InstanceFeatures }) {
         >
           {/* In light mode the track is a step darker, so the raised white
               pill of the current page stands out from it. */}
-          <div
-            className={cn(
-              'flex items-center gap-1 rounded-xl border border-border/40 bg-muted/60 p-1 transition-[width] duration-200 dark:bg-muted/25 motion-reduce:transition-none',
-              finding === 'bar' && 'w-[min(40rem,100%)]'
+          <div className="flex items-center gap-1 rounded-xl border border-border/40 bg-muted/60 p-1 dark:bg-muted/25">
+            {workspace.map((item) => (
+              <NavPill key={item.href} item={item} pathname={pathname} />
+            ))}
+            {workspace.length > 0 && admin.length > 0 && (
+              <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
             )}
-          >
-            {finding === 'bar' ? (
-              <FindCommand
-                layout="bar"
-                onClose={stopFinding}
-                features={features}
-                onManageTags={() =>
-                  TagManager.show(() => setManagingTags(true))
-                }
-              />
+            {admin.length === 1 ? (
+              <NavPill item={admin[0]} pathname={pathname} />
             ) : (
-              <>
-                {workspace.map((item) => (
-                  <NavPill key={item.href} item={item} pathname={pathname} />
-                ))}
-                {workspace.length > 0 && admin.length > 0 && (
-                  <span
-                    aria-hidden="true"
-                    className="mx-1 h-5 w-px bg-border"
-                  />
-                )}
-                {admin.length === 1 ? (
-                  <NavPill item={admin[0]} pathname={pathname} />
-                ) : (
-                  admin.length > 1 && (
-                    <AdminMenu items={admin} pathname={pathname} />
-                  )
-                )}
-                <Button
-                  ref={findButton}
-                  variant="ghost"
-                  // Its name includes the search it shows.
-                  aria-label={librarySearch ? `Find: ${librarySearch}` : 'Find'}
-                  aria-keyshortcuts="Meta+K Control+K"
-                  aria-haspopup="listbox"
-                  title={`Find (${shortcut})`}
-                  onPointerEnter={FindCommand.preload}
-                  onFocus={FindCommand.preload}
-                  onClick={() => startFinding('bar')}
-                  className={cn(
-                    pillClassName,
-                    // A search is a state of the page, not another page, so
-                    // it isn't raised like the current one.
-                    librarySearch
-                      ? 'max-w-40 pl-2.5 pr-1 text-foreground'
-                      : 'w-9 px-0'
-                  )}
-                >
-                  <Search
-                    className={cn('h-4 w-4', librarySearch && 'text-primary')}
-                    aria-hidden="true"
-                  />
-                  {librarySearch && (
-                    <span className="truncate">{librarySearch}</span>
-                  )}
-                </Button>
-                {librarySearch && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Clear the search for ${librarySearch}`}
-                    title="Clear search"
-                    onClick={() => {
-                      clearLibrarySearch()
-                      // This button goes with the search; focus stays here.
-                      requestAnimationFrame(() => findButton.current?.focus())
-                    }}
-                    className="-ml-1 h-9 w-7 rounded-lg text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Button>
-                )}
-              </>
+              admin.length > 1 && (
+                <AdminMenu items={admin} pathname={pathname} />
+              )
             )}
           </div>
         </div>
-      )}
-      {finding === 'screen' && (
-        <FindCommand
-          layout="screen"
-          onClose={stopFinding}
-          features={features}
-          onManageTags={() => TagManager.show(() => setManagingTags(true))}
-        />
-      )}
-      {managingTags && (
-        <TagManager
-          open={managingTags}
-          onOpenChange={setManagingTags}
-          // Files filtered by a tag that's gone would show nothing.
-          onDeleted={(id) => {
-            if (pathname !== libraryHref() || params.get('tag') !== id) return
-            const next = new URLSearchParams(params)
-            next.delete('tag')
-            const kept = next.toString()
-            router.replace(kept ? `${pathname}?${kept}` : pathname)
-          }}
-        />
       )}
     </nav>
   )

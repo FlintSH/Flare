@@ -43,7 +43,8 @@ interface VirtualFilesProps {
   renderFile: (file: FileType) => ReactNode
   onVisibleFiles: (files: FileType[], firstIndex: number) => void
   onRefresh: () => void
-  dateControlsRef: RefObject<HTMLDivElement | null>
+  /** What opens the date dialog, while the library can be browsed by date. */
+  onBrowseByDate: (open: (() => void) | null) => void
   selectionBarRef: RefObject<HTMLDivElement | null>
 }
 
@@ -55,7 +56,7 @@ export function VirtualFiles({
   onVisibleFiles,
   onRefresh,
   selectionBarRef,
-  dateControlsRef,
+  onBrowseByDate,
 }: VirtualFilesProps) {
   'use no memo'
   // TanStack exposes a mutable instance. Compiler memoization would freeze its
@@ -419,7 +420,7 @@ export function VirtualFiles({
       </div>
       {chronological && layout.rowCount > 3 && (
         <DateRail
-          controlsRef={dateControlsRef}
+          onBrowse={onBrowseByDate}
           label={label}
           firstLabel={bucketLabel(
             timeline!.buckets[0],

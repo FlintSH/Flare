@@ -1,10 +1,14 @@
 import type { QueryClient } from '@tanstack/react-query'
 
-/** The account queries that hold lists drawn from the library's files. */
+/**
+ * The account queries drawn from the library's files: its lists, and the
+ * counts of the files that words match.
+ */
 export const LIBRARY_LISTS = {
   tags: 'vault-tags',
   folders: 'vault-folders',
   fileTypes: 'library-file-types',
+  matchCounts: 'library-match-counts',
 } as const
 
 export type LibraryList = (typeof LIBRARY_LISTS)[keyof typeof LIBRARY_LISTS]
@@ -14,8 +18,8 @@ const openLibraries = new Set<() => void>()
 
 /**
  * Shows a change to the library everywhere, once each: every open library
- * reloads its files, and the tag, folder and file type lists load again.
- * Resolves once the lists have loaded.
+ * reloads its files, and the tag, folder and file type lists and the match
+ * counts load again. Resolves once they have loaded.
  */
 export async function libraryChanged(client: QueryClient) {
   openLibraries.forEach((reload) => reload())

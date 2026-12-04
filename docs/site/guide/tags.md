@@ -24,7 +24,7 @@ Tag names can be up to 40 characters. Use short names that will make sense when 
 
 <Screenshot src="/screenshots/timeline/library-tags.webp" alt="Edit tags showing Favorites unchecked after another client removed it from a selected file and the library was refreshed" caption="The editor reads current assignments before showing checked, unchecked, or mixed tags." />
 
-You can also open the tag manager from the **Tags** button on **Upload** and **Paste** (**New tag…** before you have one, **Manage tags…** after), or by searching for `tags` in [Find](./moving-around#find-anything).
+You can also open the tag manager from the **Tags** button on **Upload** and **Paste** (**New tag…** before you have one, **Manage tags…** after), or by typing `tags` into [search](./moving-around#search-everything).
 
 ## Tag several files together
 
@@ -42,17 +42,17 @@ This works well after a one-off upload batch. For a recurring source, let an upl
 
 ## Find files by tag
 
-Choose **Tags** beside the library filters, or click a tag on a file. On a phone, first open **Filters** to reveal **Tags**. The selected tag stays visible as a chip below search even when the filter controls are closed; choose its **×** to clear only that tag. A [file card](./library#read-a-file-card) shows up to two tags, or one tag beside its folder name; choose **+N** to see the rest in the file's sheet when your role can edit tags. Search, dates, sorting, folders, and image browsing continue to work inside that tag selection. [Continuous scrolling and the date rail](./library#scroll-through-your-library) cover every matching file with that tag.
+Click a tag on a file, choose it under **Tag** in the library's [Filter panel](./library#filter), or type its name in the library's search field, press <kbd>↓</kbd> to choose it in the list, then <kbd>Enter</kbd>. The tag sits in the search field as a token; choose its **×** to clear only that tag. A [file card](./library#read-a-file-card) shows up to two tags, or one tag beside its folder name; choose **+N** to see the rest in the file's sheet when your role can edit tags. Search, dates, sorting, folders, and image browsing continue to work inside that tag selection. [Continuous scrolling and the date rail](./library#scroll-through-your-library) cover every matching file with that tag.
 
-- Choose **Untagged** to find files without tags.
-- Choose **All files** in the tag filter to clear the tag selection.
-- Choose **Reset filters** to clear the other filters too; your current folder remains selected.
+- Choose **Untagged** in the Filter panel to find files without tags.
+- Choose the selected tag again in the panel, or its token's **×**, to clear the tag selection.
+- Choose **Clear filters** at the end of the Filter panel to clear the other filters too; your words and your current folder remain.
 
 Tags filter your own library. A bookmarked tagged view is not a public collection link. Use a [shared folder](./folders#share-a-folder) when you want to give another person a browsable collection.
 
 ## Rename and remove tags
 
-Open **Tags → Manage tags** to edit the tag list. Renaming updates the label wherever that tag is used. Deleting a tag removes the label from files and upload profiles while keeping all files intact.
+Open **Filter** in the library's search field and choose **Manage tags** beside **Tag** to edit the tag list. Renaming updates the label wherever that tag is used. Deleting a tag removes the label from files and upload profiles while keeping all files intact.
 
 Deleting a tag also removes its matching rule. Disabling a rule without deleting the tag leaves existing assignments in place.
 
