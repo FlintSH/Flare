@@ -140,12 +140,6 @@ const features = [
   ],
   [
     'Personalize',
-    'Flare Wrapped',
-    'Play back your year as a story: your busiest day and longest streak, the hour you upload most, your biggest hits, the words in your screenshots, and a summary card to save or share.',
-    '/guide/wrapped',
-  ],
-  [
-    'Personalize',
     'Two-factor authentication',
     'Protect password sign-in with authenticator codes (2FA) and keep one-time recovery codes for a lost device.',
     '/guide/security',

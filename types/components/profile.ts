@@ -33,8 +33,6 @@ export interface ProfileClientProps {
   initialEmbed: PersonalEmbed
   /** The published instance appearance that embeds are written from. */
   appearance: Pick<AppearanceDocument, 'brand' | 'sharing'>
-  /** The year the profile's Wrapped button opens. */
-  wrappedYear: number
 }
 
 export interface ProfileStorageProps {
