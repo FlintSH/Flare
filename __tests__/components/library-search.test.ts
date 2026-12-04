@@ -20,9 +20,22 @@ import { type Narrowing, filterTokens } from '@/lib/library/narrowing'
 vi.mock('@/components/find/find-host', () => ({
   useFindHost: () => ({ features: {}, manageTags: () => {} }),
 }))
-// The list of suggestions has its own checks in the browser suite.
+// The list of suggestions has its own checks in the browser suite. Here it
+// only keeps what the field hands it, so a test can do what a list would.
+const list = vi.hoisted(() => ({
+  props: undefined as
+    | undefined
+    | {
+        onState: (state: { expanded: boolean; widens?: boolean }) => void
+        leaving: () => void
+        close: (restoreFocus?: boolean) => void
+      },
+}))
 vi.mock('@/components/find/library-suggestions', () => ({
-  LibrarySuggestions: () => null,
+  LibrarySuggestions: (props: NonNullable<typeof list.props>) => {
+    list.props = props
+    return null
+  },
 }))
 vi.mock('@/hooks/use-tags', () => ({
   useTags: () => ({
@@ -56,10 +69,12 @@ const view = (query = '') => readLibraryFilters(new URLSearchParams(query))
 function Library({
   start = view(),
   onSearch,
+  onWidens,
   types = fileTypes,
 }: {
   start?: LibraryFilters
   onSearch?: (words: string) => void
+  onWidens?: (offered: boolean) => void
   types?: string[]
 }) {
   const [filters, setFilters] = useState(start)
@@ -81,6 +96,7 @@ function Library({
         narrow({ search: words })
       },
       onNarrow: narrow,
+      onWidens,
       children: createElement(FilterPanel, {
         open: filtering,
         onOpenChange: setFiltering,
@@ -191,6 +207,47 @@ describe('the library’s search field', () => {
     fireEvent.blur(field())
     expect(field().value).toBe('canyon')
     expect(filters().search).toBe('canyon')
+  })
+
+  it('says while its open list offers every file, and no longer', async () => {
+    const onWidens = vi.fn()
+    render(createElement(Library, { onWidens, start: view('folder=f1') }))
+    fireEvent.focus(field())
+    type('canyon')
+    await act(async () => {
+      await vi.dynamicImportSettled()
+    })
+    expect(onWidens.mock.calls.at(-1)).toEqual([false])
+    act(() => list.props?.onState({ expanded: true, widens: true }))
+    expect(onWidens.mock.calls.at(-1)).toEqual([true])
+    // A list without that row offers nothing of the kind.
+    act(() => list.props?.onState({ expanded: true }))
+    expect(onWidens.mock.calls.at(-1)).toEqual([false])
+    act(() => list.props?.onState({ expanded: true, widens: true }))
+    // Esc puts the list away, and its offer with it.
+    fireEvent.keyDown(field(), { key: 'Escape' })
+    expect(onWidens.mock.calls.at(-1)).toEqual([false])
+    expect(field().value).toBe('canyon')
+  })
+
+  it('keeps a link out of the search when its row puts the search back and leaves', async () => {
+    const onSearch = vi.fn()
+    render(createElement(Library, { onSearch, start: view('search=canyon') }))
+    act(() => field().focus())
+    type('https://example.com/pricing')
+    await act(async () => {
+      await vi.dynamicImportSettled()
+    })
+    // What the Shorten row does once the link is made, in one go.
+    act(() => {
+      list.props?.leaving()
+      list.props?.close(false)
+    })
+    rest()
+    expect(onSearch).not.toHaveBeenCalled()
+    expect(filters().search).toBe('canyon')
+    expect(field().value).toBe('canyon')
+    expect(document.activeElement).not.toBe(field())
   })
 
   it('searches for a filter’s name like any other words', () => {

@@ -11,7 +11,10 @@ import {
 import { Search, X } from 'lucide-react'
 
 import { useFindHost } from '@/components/find/find-host'
-import type { SuggestionControls } from '@/components/find/library-suggestions'
+import type {
+  SuggestionControls,
+  SuggestionState,
+} from '@/components/find/library-suggestions'
 import { onDemand } from '@/components/shared/on-demand'
 
 import { asLink, linkCarriesCredential, searchHold } from '@/lib/client/give'
@@ -42,6 +45,7 @@ export function SearchField({
   tokens,
   onSearch,
   onNarrow,
+  onWidens,
   children,
   placeholder = 'Search your files',
   boxRef,
@@ -54,6 +58,8 @@ export function SearchField({
   onSearch: (words: string) => void
   /** Any other change to what the library shows. */
   onNarrow: (changes: Narrowing) => void
+  /** Whether the open list offers to take the words to every file. */
+  onWidens?: (offered: boolean) => void
   /** The Filter button, at the field's end. */
   children: ReactNode
   /** What an empty field says it searches: the open folder, or everything. */
@@ -65,13 +71,19 @@ export function SearchField({
 }) {
   const { features, manageTags } = useFindHost()
   const [text, setText] = useState(filters.search)
+  // The same words, as soon as they change. A row can put other words in the
+  // field and take the focus away in one go; what the field then holds is
+  // these, not the words it last drew.
+  const now = useRef(text)
+  const write = useCallback((words: string) => {
+    now.current = words
+    setText(words)
+  }, [])
   const [focused, setFocused] = useState(false)
   // The list waits for words typed in this visit to the field, and stays
   // away once Enter or Esc put it away, until the words change.
   const [suggesting, setSuggesting] = useState(false)
-  const [list, setList] = useState<{ expanded: boolean; active?: string }>({
-    expanded: false,
-  })
+  const [list, setList] = useState<SuggestionState>({ expanded: false })
   const ownInput = useRef<HTMLInputElement>(null)
   const input = inputRef ?? ownInput
   const controls = useRef<SuggestionControls | null>(null)
@@ -95,9 +107,9 @@ export function SearchField({
     clearTimeout(pending.current)
     pending.current = undefined
     held.current = false
-    setText(filters.search)
+    write(filters.search)
     setSuggesting(false)
-  }, [filters.search])
+  }, [filters.search, write])
   useEffect(() => () => clearTimeout(pending.current), [])
 
   const apply = useCallback(
@@ -111,7 +123,7 @@ export function SearchField({
     [onSearch]
   )
   const type = (next: string) => {
-    setText(next)
+    write(next)
     setSuggesting(true)
     clearTimeout(pending.current)
     pending.current = undefined
@@ -124,12 +136,12 @@ export function SearchField({
   }
   /** The words in the field are the search now, not after the pause. */
   const flush = () => {
-    if (!held.current) apply(text.trim())
+    if (!held.current) apply(now.current.trim())
   }
   /** The field shows the library's search again. */
   const show = (words: string) => {
     held.current = false
-    setText(words)
+    write(words)
     setSuggesting(false)
   }
   /** The library goes back to the search it had before these words. */
@@ -148,12 +160,10 @@ export function SearchField({
     onNarrow({ ...changes, search: words })
   }
 
-  const setState = useCallback(
-    (state: { expanded: boolean; active?: string }) => setList(state),
-    []
-  )
   const showList = focused && suggesting && Boolean(text.trim())
   const listed = showList && list.expanded
+  const widens = listed && Boolean(list.widens)
+  useEffect(() => onWidens?.(widens), [onWidens, widens])
   // A phone's field has room for the words or for one token, not for both
   // and not for several: the Filter button counts the filters there instead
   // (it reads `data-crowded`), and its panel shows which they are. A token
@@ -405,7 +415,7 @@ export function SearchField({
           filters={filters}
           listId={listId}
           controlsRef={controls}
-          onState={setState}
+          onState={setList}
           features={features}
           onManageTags={manageTags}
           close={(restoreFocus) => {

@@ -122,15 +122,35 @@ export function SortMenu({
         <DropdownMenuSeparator />
         <DropdownMenuLabel>Group by upload date</DropdownMenuLabel>
         <DropdownMenuRadioGroup
+          aria-label="Group by upload date"
           value={groupBy}
           onValueChange={(value) => onGroupChange(value as FileGrouping)}
           className="flex gap-1 px-1 pb-1"
+          // Side by side, so the side arrows move along the row too.
+          onKeyDown={(event) => {
+            const step =
+              event.key === 'ArrowRight'
+                ? 1
+                : event.key === 'ArrowLeft'
+                  ? -1
+                  : 0
+            if (!step) return
+            const choices = [
+              ...event.currentTarget.querySelectorAll<HTMLElement>(
+                '[role="menuitemradio"]'
+              ),
+            ]
+            const next =
+              choices[choices.indexOf(event.target as HTMLElement) + step]
+            if (!next) return
+            event.preventDefault()
+            next.focus()
+          }}
         >
           {GROUP_OPTIONS.map((option) => (
             <DropdownMenuRadioItem
               key={option.value}
               value={option.value}
-              aria-label={option.label}
               // One of a row: the border marks the choice, not a dot.
               className="flex-1 justify-center rounded-md border border-transparent px-1 text-muted-foreground data-[state=checked]:border-primary data-[state=checked]:bg-primary/10 data-[state=checked]:font-medium data-[state=checked]:text-foreground [&>span:first-child]:hidden"
             >

@@ -59,8 +59,25 @@ export interface NarrowingContext {
   tags: readonly { id: string; name: string }[]
   /** Whether those are still being fetched. */
   tagsLoading?: boolean
-  /** The MIME types the account's files have. */
+  /** The MIME types a filter can name: `knownFileTypes`. */
   fileTypes: readonly string[]
+}
+
+/**
+ * The MIME types a filter can name: the ones the account's files have, as
+ * `GET /api/files/types` lists them, and the ones a view has chosen. A type
+ * chosen from an old address stays among them after its last file went, so
+ * the field's tokens, its suggestions and the Filter panel agree on what a
+ * whole kind is.
+ */
+export function knownFileTypes(
+  listed: unknown,
+  chosen: readonly string[] = []
+): string[] {
+  const types = Array.isArray(listed)
+    ? listed.filter((type): type is string => typeof type === 'string')
+    : []
+  return [...new Set([...types, ...chosen])]
 }
 
 const GROUP_ORDER: readonly FileTypeGroup[] = [
@@ -455,19 +472,29 @@ const QUOTED = 40
  * the one change most likely to bring files back. Words that are a filter's
  * whole name (`today`, with no file called that) become the filter; otherwise
  * filters go before the words, and a folder's search widens to every file.
+ * Neither would bring a file back for words that match nothing in the whole
+ * library: those are what goes.
  */
 export function nothingMatches(
   filters: LibraryFilters,
   /** How many filters are in effect, as the field's tokens count them. */
   filterCount: number,
   /** The filter the words name in full, if they name one. */
-  named?: Pick<FilterSuggestion, 'label' | 'apply'>
+  named?: Pick<FilterSuggestion, 'label' | 'apply'>,
+  /** The words match no file in the whole library either. */
+  nowhere = false
 ): { title: string; action: string; changes: Narrowing } {
   const words = filters.search.trim()
   const quoted = `“${words.length > QUOTED ? `${words.slice(0, QUOTED)}…` : words}”`
   const these = filterCount === 1 ? 'this filter' : 'these filters'
   const clear = filterCount === 1 ? 'Clear filter' : 'Clear filters'
   const found = ((): { title: string; action: string; changes: Narrowing } => {
+    if (words && nowhere)
+      return {
+        title: `No files match ${quoted}`,
+        action: 'Clear search',
+        changes: { search: '' },
+      }
     if (words && filterCount)
       return {
         title: `No files match ${quoted} with ${these}`,

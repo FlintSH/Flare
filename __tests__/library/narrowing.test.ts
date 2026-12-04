@@ -14,6 +14,7 @@ import {
   dateRangeLabel,
   filterTokens,
   isNarrowed,
+  knownFileTypes,
   nothingMatches,
   presetRange,
   suggestFilters,
@@ -414,6 +415,46 @@ describe('what an empty result says', () => {
     })
   })
 
+  it('clears words that match nothing in the whole library, whatever else is on', () => {
+    // Clearing the filter or leaving the folder would find nothing either.
+    const cleared = {
+      title: 'No files match “zebra”',
+      action: 'Clear search',
+      changes: { search: '' },
+    }
+    expect(
+      nothingMatches(view({ search: 'zebra', tag: 't1' }), 1, undefined, true)
+    ).toEqual(cleared)
+    expect(
+      nothingMatches(
+        view({ search: 'zebra', folder: 'f1' }),
+        0,
+        undefined,
+        true
+      )
+    ).toEqual(cleared)
+    expect(
+      nothingMatches(
+        view({ search: 'zebra', folder: UNFILED, types: ['image/png'] }),
+        1,
+        undefined,
+        true
+      )
+    ).toEqual(cleared)
+    // Words that are a filter's name still become the filter.
+    const [today] = suggestFilters('today', view(), context, now, 1)
+    expect(
+      nothingMatches(view({ search: 'today', tag: 't1' }), 1, today, true)
+    ).toMatchObject({
+      title: 'No files match “today”',
+      action: 'Filter by Today',
+    })
+    // Filters alone have no words to clear.
+    expect(
+      nothingMatches(view({ types: ['image/png'] }), 1, undefined, true).action
+    ).toBe('Clear filter')
+  })
+
   it('says only what found nothing and the one way out', () => {
     expect(
       Object.keys(nothingMatches(view({ search: 'canyon' }), 0)).sort()
@@ -429,5 +470,46 @@ describe('what an empty result says', () => {
     expect(
       nothingMatches(view({ types: ['image/png'], tag: 't1' }), 2).title
     ).toBe('No files match these filters')
+  })
+})
+
+describe('the types a filter can name', () => {
+  it('are the account’s and the ones a view has chosen', () => {
+    expect(knownFileTypes(['image/jpeg', 'video/webm'])).toEqual([
+      'image/jpeg',
+      'video/webm',
+    ])
+    expect(knownFileTypes(['image/jpeg'], ['image/jpeg', 'image/png'])).toEqual(
+      ['image/jpeg', 'image/png']
+    )
+    // A list that didn't load, or isn't one, leaves the chosen types.
+    expect(knownFileTypes(undefined, ['image/png'])).toEqual(['image/png'])
+    expect(knownFileTypes(['image/png', 7, null])).toEqual(['image/png'])
+  })
+
+  it('keep a type chosen from an old address a whole kind’s part', () => {
+    // A bookmark for JPEG and PNG, opened after the last PNG was deleted.
+    const chosen = view({ types: ['image/jpeg', 'image/png'] })
+    const known = {
+      tags: [],
+      fileTypes: knownFileTypes(['image/jpeg'], chosen.types),
+    }
+    // Both types are still all of Images: one token, as the panel shows it.
+    expect(
+      filterTokens(chosen, known, now).map((token) => token.label)
+    ).toEqual(['Images'])
+    // So typed words can narrow the kind to JPEG, as the panel can.
+    const [jpeg] = suggestFilters('jpeg', chosen, known, now)
+    expect(jpeg).toMatchObject({ label: 'JPEG', kind: 'type' })
+    expect(jpeg.apply).toEqual({ types: ['image/jpeg'] })
+    // With the account's types alone, JPEG would be all of Images already.
+    expect(
+      suggestFilters(
+        'jpeg',
+        chosen,
+        { tags: [], fileTypes: ['image/jpeg'] },
+        now
+      )
+    ).toEqual([])
   })
 })

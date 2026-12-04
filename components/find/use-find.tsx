@@ -53,11 +53,9 @@ import { hasThumbnail } from '@/lib/files/file-kind'
 import { fileUrls, thumbnailLoader } from '@/lib/files/urls'
 import { LIBRARY_LISTS } from '@/lib/library/changes'
 import {
-  type FileTimeline,
   type LibraryFilters,
   UNFILED,
   libraryHref,
-  listQuery,
   readLibraryFilters,
 } from '@/lib/library/contract'
 import {
@@ -67,6 +65,7 @@ import {
   type Narrowing,
   filterTokens,
   isNarrowed,
+  knownFileTypes,
   suggestFilters,
 } from '@/lib/library/narrowing'
 import { shortLinkUrl } from '@/lib/links/schema'
@@ -83,13 +82,11 @@ import type { TagView } from '@/lib/tags/schema'
 import { formatFileSize } from '@/lib/utils'
 
 import { useAccountQuery, useAccountRefresh } from '@/hooks/use-account-query'
+import { useMatchCount } from '@/hooks/use-match-count'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 
 const DEBOUNCE_MS = 150
-
-/** Names the counts of the files that match the words, for their cache. */
-const MATCH_COUNTS = 'library-match-counts'
 
 /** A button inside the list keeps Enter and Space, which the field would take. */
 export const ownKeys = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -253,20 +250,27 @@ export function useFind({
     '/api/files/types',
     { retry: false, enabled: canFiles }
   ).data?.types
+  // The same types as the library's tokens and Filter panel go by.
+  const chosenTypes = filters?.types
   const context = useMemo(
     () => ({
       tags: Array.isArray(tags) ? tags : [],
-      fileTypes: Array.isArray(fileTypes)
-        ? fileTypes.filter((type): type is string => typeof type === 'string')
-        : [],
+      fileTypes: knownFileTypes(fileTypes, chosenTypes),
     }),
-    [tags, fileTypes]
+    [tags, fileTypes, chosenTypes]
   )
 
   // Typed words are asked for after a pause; each new keystroke drops the
   // request before it, and an answer for older words is ignored.
   const canSearch = canFiles || allows(user, 'viewLinks')
-  const latest = useRef('')
+  // The words in the field now; none once the list has gone.
+  const latest = useRef<string | null>('')
+  useEffect(
+    () => () => {
+      latest.current = null
+    },
+    []
+  )
   useEffect(() => {
     latest.current = trimmed
     // Nothing to search when the role can list none of what's searched.
@@ -336,18 +340,8 @@ export function useFind({
     (!reason || reason === 'short') &&
     !!trimmed &&
     settled === trimmed
-  const matching = (view: LibraryFilters) =>
-    `/api/files/timeline?${listQuery({ ...view, search: trimmed })}`
-  const everywhere = useAccountQuery<FileTimeline>(
-    MATCH_COUNTS,
-    matching(readLibraryFilters(new URLSearchParams())),
-    { retry: false, enabled: counted }
-  ).data?.total
-  const here = useAccountQuery<FileTimeline>(
-    MATCH_COUNTS,
-    matching(filters ?? readLibraryFilters(new URLSearchParams())),
-    { retry: false, enabled: counted }
-  ).data?.total
+  const everywhere = useMatchCount(trimmed, null, counted).total
+  const here = useMatchCount(trimmed, filters ?? null, counted).total
   const keptOut =
     counted &&
     everywhere !== undefined &&
@@ -479,6 +473,7 @@ export function useFind({
   const recentRows = useRecentRows(openFile, inLibrary || Boolean(trimmed))
 
   const groups: FindGroup[] = []
+  let widens = false
   if (!trimmed) {
     if (recentRows.length) groups.push({ heading: 'Recent', rows: recentRows })
   } else {
@@ -534,6 +529,9 @@ export function useFind({
                     </ToastAction>
                   ),
                 })
+                // The link leaves the field it was in. Words typed while it
+                // was being made stay: the field is theirs now.
+                if (latest.current !== trimmed) return
                 leaving()
                 close(false)
               } catch (failure) {
@@ -801,6 +799,7 @@ export function useFind({
       const files = groups.find((group) => group.heading === 'Files')
       if (files) files.rows.push(all)
       else groups.push({ heading: 'Files', rows: [all] })
+      widens = true
     }
   }
 
@@ -830,13 +829,14 @@ export function useFind({
     setAnnouncement(
       lookup.state === 'loading'
         ? ''
-        : lookup.state === 'failed'
-          ? 'Couldn’t search'
-          : // The library's grid announces its own count of files.
-            inLibrary
-            ? count
-              ? `${count} ${count === 1 ? 'suggestion' : 'suggestions'}`
-              : ''
+        : // The library's grid announces its own count of files, and says
+          // when its search failed: the list only what it has to offer.
+          inLibrary
+          ? count
+            ? `${count} ${count === 1 ? 'suggestion' : 'suggestions'}`
+            : ''
+          : lookup.state === 'failed'
+            ? 'Couldn’t search'
             : `${count} ${count === 1 ? 'result' : 'results'}`
     )
   }, [count, lookup.state, trimmed, inLibrary])
@@ -860,6 +860,8 @@ export function useFind({
     /** What a credential link carries, when this role can't hand it to Links. */
     linkNoted: linkNoted ? (carried ?? 'a token') : null,
     nothingFound,
+    /** The list offers to take the words to every file. */
+    widens,
     announcement,
     busy,
     /** New words are on their way to an answer. */

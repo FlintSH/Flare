@@ -95,7 +95,7 @@ The **×** at the end of the field is there once you've typed words. It clears t
 
 All of these keep the folder you are browsing and the order. A date token names the dates in your browser’s time zone. To leave the folder too, choose **All files** in the folder browser.
 
-When nothing matches, the empty library says what found nothing and has one button, the change most likely to help: **Clear filters** when filters are on (**Clear filter** for one; your words and the folder stay), **Search all files** when you searched inside a folder, or **Clear search**. When your words are a filter's whole name, such as `today`, and no file is called that, the button makes them the filter instead: **Filter by Today**. A tag that no file has yet says so and, if you can tag files, how to give it some. Inside a folder, a tag with files elsewhere is a filter that found nothing there.
+When nothing matches, the empty library says what found nothing and has one button, the change most likely to help: **Clear filters** when filters are on (**Clear filter** for one; your words and the folder stay), **Search all files** when you searched inside a folder, or **Clear search**. When your words match nothing in your whole library, the button is **Clear search** even in a folder or with filters on, since changing those would find nothing either. While the list under the field offers **Search all files**, the empty library leaves its own button for the same change out until the list closes. When your words are a filter's whole name, such as `today`, and no file is called that, the button makes them the filter instead: **Filter by Today**. A tag that no file has yet says so and, if you can tag files, how to give it some. Inside a folder, a tag with files elsewhere is a filter that found nothing there.
 
 ### Combine them
 
@@ -113,7 +113,7 @@ Existing bookmarks with `page` and `limit` still open near the corresponding fil
 
 ## Browse by date
 
-Open the Sort menu and, under **Group by upload date**, choose **Week**, **Month**, or **Year**; **None** turns it off. Grouping works with **Newest first** and **Oldest first**. Choosing a size or activity sort turns date grouping off; enabling grouping from those sorts returns to newest first. Earlier builds had these choices under **Upload date → Group files**.
+Open the Sort menu and, under **Group by upload date**, choose **Week**, **Month**, or **Year**; **None** turns it off. From a keyboard, the Left/Right arrow keys move along that row, as Up/Down do. Grouping works with **Newest first** and **Oldest first**. Choosing a size or activity sort turns date grouping off; enabling grouping from those sorts returns to newest first. Earlier builds had these choices under **Upload date → Group files**.
 
 To see only files from a period, use **Uploaded** in the [Filter panel](#filter). On a short screen the panel scrolls to **Choose dates** and its calendar, with **Clear filters** after them.
 

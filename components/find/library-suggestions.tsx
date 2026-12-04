@@ -9,6 +9,16 @@ import type { InstanceFeatures } from '@/lib/navigation/places'
 import { FindList, optionId, useChoice } from './find-list'
 import { useFind } from './use-find'
 
+/** What the list tells the library's field about itself. */
+export interface SuggestionState {
+  /** Whether the list is showing. */
+  expanded: boolean
+  /** The row the keys are on. */
+  active?: string
+  /** It offers to take the words to every file. */
+  widens?: boolean
+}
+
 /** What the library's field asks of its list from the keyboard. */
 export interface SuggestionControls {
   /** Moves the choice. False when there's no list to move in. */
@@ -41,8 +51,7 @@ export function LibrarySuggestions({
   filters: LibraryFilters
   listId: string
   controlsRef: Ref<SuggestionControls>
-  /** Whether the list is showing, and the row the keys are on. */
-  onState: (state: { expanded: boolean; active?: string }) => void
+  onState: (state: SuggestionState) => void
   features: InstanceFeatures
   close: (restoreFocus?: boolean) => void
   leaving: () => void
@@ -81,9 +90,10 @@ export function LibrarySuggestions({
       if (active?.copy) void find.copy(active.copy)
     },
   }))
+  const widens = expanded && find.widens
   useEffect(
-    () => onState({ expanded, active: activeId }),
-    [onState, expanded, activeId]
+    () => onState({ expanded, active: activeId, widens }),
+    [onState, expanded, activeId, widens]
   )
   useEffect(() => () => onState({ expanded: false }), [onState])
   // New words start from the field again, not from a row among the old ones.

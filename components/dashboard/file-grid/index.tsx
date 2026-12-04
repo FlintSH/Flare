@@ -72,6 +72,7 @@ import {
 import {
   filterTokens,
   isNarrowed,
+  knownFileTypes,
   nothingMatches,
   suggestFilters,
 } from '@/lib/library/narrowing'
@@ -86,6 +87,7 @@ import { useFolders } from '@/hooks/use-folders'
 import { useFreshFileSelection } from '@/hooks/use-fresh-file-selection'
 import { useHydrated } from '@/hooks/use-hydrated'
 import { useImageGallery } from '@/hooks/use-image-gallery'
+import { useMatchCount } from '@/hooks/use-match-count'
 import { usePermissions } from '@/hooks/use-permissions'
 import {
   RequestLifetimeProvider,
@@ -314,19 +316,10 @@ function FileLibrary({ scope }: { scope: string }) {
   )
   const hasActiveFilters = isNarrowed(filters)
   const openFolder = folders.find((folder) => folder.id === filters.folder)
-  const accountTypes = useMemo(
-    () =>
-      Array.isArray(fileTypes)
-        ? fileTypes.filter((type): type is string => typeof type === 'string')
-        : [],
-    [fileTypes]
-  )
-  // The tags and types a filter can name. Types chosen from an old address
-  // stay among them after their last file went, so the field's tokens and
-  // the Filter panel agree on what a whole kind is.
+  // The tags and types a filter can name.
   const knownTypes = useMemo(
-    () => [...new Set([...accountTypes, ...filters.types])],
-    [accountTypes, filters.types]
+    () => knownFileTypes(fileTypes, filters.types),
+    [fileTypes, filters.types]
   )
   const narrowing = useMemo(
     () => ({ tags, tagsLoading, fileTypes: knownTypes }),
@@ -348,11 +341,26 @@ function FileLibrary({ scope }: { scope: string }) {
     new Date(),
     1
   )[0]
+  // Words that left a folder or a filter with nothing are counted in the
+  // whole library, so the way out the empty library offers leads somewhere.
+  const lost =
+    timeline?.total === 0 &&
+    Boolean(filters.search.trim()) &&
+    (tokens.length > 0 || Boolean(filters.folder))
+  const elsewhere = useMatchCount(filters.search.trim(), null, lost)
   const empty = nothingMatches(
     filters,
     tokens.length,
-    named?.exact ? named : undefined
+    named?.exact ? named : undefined,
+    elsewhere.total === 0
   )
+  // The field's open list is offering the same way out: every file the
+  // words match. It's said once, there, and here when the list is put away.
+  const [listWidens, setListWidens] = useState(false)
+  const saidInList =
+    listWidens &&
+    !('search' in empty.changes) &&
+    !(filters.folder && tokens.length > 0)
   /** A control that went with its change hands the keys to the search field. */
   const focusSearch = () =>
     (window.matchMedia('(pointer: coarse)').matches
@@ -401,6 +409,7 @@ function FileLibrary({ scope }: { scope: string }) {
                 tokens={tokens}
                 onSearch={setSearch}
                 onNarrow={narrow}
+                onWidens={setListWidens}
                 placeholder={
                   filters.folder === UNFILED
                     ? 'Search unfiled files'
@@ -567,7 +576,7 @@ function FileLibrary({ scope }: { scope: string }) {
         </div>
       )}
 
-      {isLoading && !gallery ? (
+      {(isLoading || elsewhere.counting) && !gallery ? (
         <div
           aria-busy="true"
           aria-label="Loading files"
@@ -640,6 +649,7 @@ function FileLibrary({ scope }: { scope: string }) {
           {hasActiveFilters ? (
             <Button
               variant="outline"
+              className={saidInList ? 'invisible' : undefined}
               onClick={() => {
                 narrow(empty.changes)
                 focusSearch()
