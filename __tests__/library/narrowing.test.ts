@@ -416,6 +416,35 @@ describe('what an empty result says', () => {
     })
   })
 
+  it('leaves a named filter out where it has no files either', () => {
+    const [today] = suggestFilters('today', view(), context, now, 1)
+    // Counted, and it has files in this view: still the way out.
+    expect(
+      nothingMatches(view({ search: 'today', folder: 'f1' }), 0, today, {
+        named: 3,
+      }).action
+    ).toBe('Filter by Today')
+    // No file from today in this folder: the ordinary way out instead.
+    expect(
+      nothingMatches(view({ search: 'today', folder: 'f1' }), 0, today, {
+        library: 2,
+        named: 0,
+      })
+    ).toEqual({
+      title: 'Nothing in this folder matches “today”',
+      action: 'Search all files',
+      changes: { ...NO_FILTERS, folder: null },
+    })
+    // And none anywhere, with no file called that: the words go.
+    expect(
+      nothingMatches(view({ search: 'today' }), 0, today, { named: 0 })
+    ).toEqual({
+      title: 'No files match “today”',
+      action: 'Clear search',
+      changes: { search: '' },
+    })
+  })
+
   it('clears words that match nothing in the whole library, whatever else is on', () => {
     // Clearing the filter or leaving the folder would find nothing either.
     const nowhere = { library: 0 }

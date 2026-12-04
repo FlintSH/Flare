@@ -356,12 +356,25 @@ function FileLibrary({ scope }: { scope: string }) {
     { folder: filters.folder },
     lost && tokens.length > 0 && Boolean(filters.folder)
   )
-  const counting = inLibrary.counting || inFolder.counting
+  // A filter the words name is a way out too, where it has files: it's
+  // counted in this view, in the words' place.
+  const naming =
+    timeline?.total === 0 && Boolean(words) && Boolean(named?.exact)
+  const asFilter = useMatchCount(
+    '',
+    naming && named ? { ...filters, ...named.apply } : null,
+    naming
+  )
+  const counting = inLibrary.counting || inFolder.counting || asFilter.counting
   const empty = nothingMatches(
     filters,
     tokens.length,
     named?.exact ? named : undefined,
-    { library: inLibrary.total, folder: inFolder.total }
+    {
+      library: inLibrary.total,
+      folder: inFolder.total,
+      named: asFilter.total,
+    }
   )
   // While the field's list is open, the ways out are its rows: the empty
   // library's button, often one of them, waits for the list to be put away.

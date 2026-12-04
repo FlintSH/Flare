@@ -481,10 +481,10 @@ export function searchPrompt(folder: string | null, name?: string): string {
 /**
  * What an empty library says when words or filters left nothing in it, and
  * the one change that brings files back. Words that are a filter's whole
- * name (`today`, with no file called that) become the filter. Otherwise the
- * filters go before the words where that finds a file, a folder's search
- * widens to every file, and words that match nothing in the whole library
- * are what goes.
+ * name (`today`, with no file called that) become the filter, where the
+ * filter has files. Otherwise the filters go before the words where that
+ * finds a file, a folder's search widens to every file, and words that match
+ * nothing in the whole library are what goes.
  */
 export function nothingMatches(
   filters: LibraryFilters,
@@ -493,11 +493,12 @@ export function nothingMatches(
   /** The filter the words name in full, if they name one. */
   named?: Pick<FilterSuggestion, 'label' | 'apply'>,
   /**
-   * How many files the words match without this view's narrowing, where
-   * that was counted: in the whole library, and in this folder with its
-   * filters off. Uncounted, the nearest change is the one offered.
+   * How many files each way out would show, where that was counted: the
+   * words in the whole library, the words in this folder with its filters
+   * off, and this view with the filter the words name in their place.
+   * Uncounted, the nearest change is the one offered.
    */
-  elsewhere: { library?: number; folder?: number } = {}
+  elsewhere: { library?: number; folder?: number; named?: number } = {}
 ): { title: string; action: string; changes: Narrowing } {
   const words = filters.search.trim()
   const quoted = `“${words.length > QUOTED ? `${words.slice(0, QUOTED)}…` : words}”`
@@ -539,7 +540,7 @@ export function nothingMatches(
       changes: NO_FILTERS,
     }
   })()
-  return words && named
+  return words && named && elsewhere.named !== 0
     ? {
         title: found.title,
         action: `Filter by ${named.label}`,
