@@ -473,7 +473,6 @@ export function useFind({
   const recentRows = useRecentRows(openFile, inLibrary || Boolean(trimmed))
 
   const groups: FindGroup[] = []
-  let widens = false
   if (!trimmed) {
     if (recentRows.length) groups.push({ heading: 'Recent', rows: recentRows })
   } else {
@@ -533,7 +532,8 @@ export function useFind({
                 // was being made stay: the field is theirs now.
                 if (latest.current !== trimmed) return
                 leaving()
-                close(false)
+                // Nothing opened, so the keys go back to where they were.
+                close()
               } catch (failure) {
                 toast({
                   title: 'Couldn’t shorten the link',
@@ -799,7 +799,6 @@ export function useFind({
       const files = groups.find((group) => group.heading === 'Files')
       if (files) files.rows.push(all)
       else groups.push({ heading: 'Files', rows: [all] })
-      widens = true
     }
   }
 
@@ -860,8 +859,6 @@ export function useFind({
     /** What a credential link carries, when this role can't hand it to Links. */
     linkNoted: linkNoted ? (carried ?? 'a token') : null,
     nothingFound,
-    /** The list offers to take the words to every file. */
-    widens,
     announcement,
     busy,
     /** New words are on their way to an answer. */

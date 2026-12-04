@@ -341,26 +341,30 @@ function FileLibrary({ scope }: { scope: string }) {
     new Date(),
     1
   )[0]
-  // Words that left a folder or a filter with nothing are counted in the
-  // whole library, so the way out the empty library offers leads somewhere.
+  // Words that left a folder or a filter with nothing are counted without
+  // them, so the way out the empty library offers leads to files: in the
+  // whole library, and in a folder with filters on, in the folder alone.
+  const words = filters.search.trim()
   const lost =
     timeline?.total === 0 &&
-    Boolean(filters.search.trim()) &&
+    Boolean(words) &&
     (tokens.length > 0 || Boolean(filters.folder))
-  const elsewhere = useMatchCount(filters.search.trim(), null, lost)
+  const inLibrary = useMatchCount(words, null, lost)
+  const inFolder = useMatchCount(
+    words,
+    { folder: filters.folder },
+    lost && tokens.length > 0 && Boolean(filters.folder)
+  )
+  const counting = inLibrary.counting || inFolder.counting
   const empty = nothingMatches(
     filters,
     tokens.length,
     named?.exact ? named : undefined,
-    elsewhere.total === 0
+    { library: inLibrary.total, folder: inFolder.total }
   )
-  // The field's open list is offering the same way out: every file the
-  // words match. It's said once, there, and here when the list is put away.
-  const [listWidens, setListWidens] = useState(false)
-  const saidInList =
-    listWidens &&
-    !('search' in empty.changes) &&
-    !(filters.folder && tokens.length > 0)
+  // While the field's list is open, the ways out are its rows: the empty
+  // library's button, often one of them, waits for the list to be put away.
+  const [listOpen, setListOpen] = useState(false)
   /** A control that went with its change hands the keys to the search field. */
   const focusSearch = () =>
     (window.matchMedia('(pointer: coarse)').matches
@@ -409,7 +413,7 @@ function FileLibrary({ scope }: { scope: string }) {
                 tokens={tokens}
                 onSearch={setSearch}
                 onNarrow={narrow}
-                onWidens={setListWidens}
+                onListed={setListOpen}
                 placeholder={
                   filters.folder === UNFILED
                     ? 'Search unfiled files'
@@ -576,7 +580,7 @@ function FileLibrary({ scope }: { scope: string }) {
         </div>
       )}
 
-      {(isLoading || elsewhere.counting) && !gallery ? (
+      {(isLoading || counting) && !gallery ? (
         <div
           aria-busy="true"
           aria-label="Loading files"
@@ -649,7 +653,7 @@ function FileLibrary({ scope }: { scope: string }) {
           {hasActiveFilters ? (
             <Button
               variant="outline"
-              className={saidInList ? 'invisible' : undefined}
+              className={listOpen ? 'invisible' : undefined}
               onClick={() => {
                 narrow(empty.changes)
                 focusSearch()

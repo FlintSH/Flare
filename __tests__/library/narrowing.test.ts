@@ -417,20 +417,26 @@ describe('what an empty result says', () => {
 
   it('clears words that match nothing in the whole library, whatever else is on', () => {
     // Clearing the filter or leaving the folder would find nothing either.
+    const nowhere = { library: 0 }
     const cleared = {
       title: 'No files match “zebra”',
       action: 'Clear search',
       changes: { search: '' },
     }
     expect(
-      nothingMatches(view({ search: 'zebra', tag: 't1' }), 1, undefined, true)
+      nothingMatches(
+        view({ search: 'zebra', tag: 't1' }),
+        1,
+        undefined,
+        nowhere
+      )
     ).toEqual(cleared)
     expect(
       nothingMatches(
         view({ search: 'zebra', folder: 'f1' }),
         0,
         undefined,
-        true
+        nowhere
       )
     ).toEqual(cleared)
     expect(
@@ -438,21 +444,61 @@ describe('what an empty result says', () => {
         view({ search: 'zebra', folder: UNFILED, types: ['image/png'] }),
         1,
         undefined,
-        true
+        { library: 0, folder: 0 }
       )
     ).toEqual(cleared)
     // Words that are a filter's name still become the filter.
     const [today] = suggestFilters('today', view(), context, now, 1)
     expect(
-      nothingMatches(view({ search: 'today', tag: 't1' }), 1, today, true)
+      nothingMatches(view({ search: 'today', tag: 't1' }), 1, today, nowhere)
     ).toMatchObject({
       title: 'No files match “today”',
       action: 'Filter by Today',
     })
     // Filters alone have no words to clear.
     expect(
-      nothingMatches(view({ types: ['image/png'] }), 1, undefined, true).action
+      nothingMatches(view({ types: ['image/png'] }), 1, undefined, nowhere)
+        .action
     ).toBe('Clear filter')
+  })
+
+  it('leaves a folder whose filters aren’t what hides the match', () => {
+    const narrowed = view({
+      search: 'canyon',
+      folder: 'f1',
+      types: ['image/png'],
+    })
+    // The folder has a match with the filter off: the filter goes, the
+    // folder stays.
+    expect(
+      nothingMatches(narrowed, 1, undefined, { library: 4, folder: 2 })
+    ).toMatchObject({
+      title: 'No files match “canyon” with this filter',
+      action: 'Clear filter',
+      changes: NO_FILTERS,
+    })
+    // It has none: only every file has one, so both go.
+    const everywhere = nothingMatches(narrowed, 1, undefined, {
+      library: 4,
+      folder: 0,
+    })
+    expect(everywhere).toMatchObject({
+      title: 'Nothing in this folder matches “canyon”',
+      action: 'Search all files',
+      changes: { ...NO_FILTERS, folder: null },
+    })
+    expect(everywhere.changes).not.toHaveProperty('search')
+    expect(
+      nothingMatches({ ...narrowed, folder: UNFILED }, 1, undefined, {
+        library: 4,
+        folder: 0,
+      }).title
+    ).toBe('No unfiled files match “canyon”')
+    // Not counted (yet, or the count failed): the nearest change.
+    expect(nothingMatches(narrowed, 1).action).toBe('Clear filter')
+    expect(nothingMatches(narrowed, 1, undefined, { library: 4 }).action).toBe(
+      'Clear filter'
+    )
   })
 
   it('says only what found nothing and the one way out', () => {

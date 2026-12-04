@@ -469,11 +469,11 @@ const QUOTED = 40
 
 /**
  * What an empty library says when words or filters left nothing in it, and
- * the one change most likely to bring files back. Words that are a filter's
- * whole name (`today`, with no file called that) become the filter; otherwise
- * filters go before the words, and a folder's search widens to every file.
- * Neither would bring a file back for words that match nothing in the whole
- * library: those are what goes.
+ * the one change that brings files back. Words that are a filter's whole
+ * name (`today`, with no file called that) become the filter. Otherwise the
+ * filters go before the words where that finds a file, a folder's search
+ * widens to every file, and words that match nothing in the whole library
+ * are what goes.
  */
 export function nothingMatches(
   filters: LibraryFilters,
@@ -481,21 +481,27 @@ export function nothingMatches(
   filterCount: number,
   /** The filter the words name in full, if they name one. */
   named?: Pick<FilterSuggestion, 'label' | 'apply'>,
-  /** The words match no file in the whole library either. */
-  nowhere = false
+  /**
+   * How many files the words match without this view's narrowing, where
+   * that was counted: in the whole library, and in this folder with its
+   * filters off. Uncounted, the nearest change is the one offered.
+   */
+  elsewhere: { library?: number; folder?: number } = {}
 ): { title: string; action: string; changes: Narrowing } {
   const words = filters.search.trim()
   const quoted = `“${words.length > QUOTED ? `${words.slice(0, QUOTED)}…` : words}”`
   const these = filterCount === 1 ? 'this filter' : 'these filters'
   const clear = filterCount === 1 ? 'Clear filter' : 'Clear filters'
   const found = ((): { title: string; action: string; changes: Narrowing } => {
-    if (words && nowhere)
+    if (words && elsewhere.library === 0)
       return {
         title: `No files match ${quoted}`,
         action: 'Clear search',
         changes: { search: '' },
       }
-    if (words && filterCount)
+    // The filters go first, unless the folder has no match without them
+    // either: then only every file has one.
+    if (words && filterCount && !(filters.folder && elsewhere.folder === 0))
       return {
         title: `No files match ${quoted} with ${these}`,
         action: clear,
@@ -508,7 +514,7 @@ export function nothingMatches(
             ? `No unfiled files match ${quoted}`
             : `Nothing in this folder matches ${quoted}`,
         action: 'Search all files',
-        changes: { folder: null },
+        changes: { ...NO_FILTERS, folder: null },
       }
     if (words)
       return {

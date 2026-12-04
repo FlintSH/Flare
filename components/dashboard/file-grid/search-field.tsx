@@ -45,7 +45,7 @@ export function SearchField({
   tokens,
   onSearch,
   onNarrow,
-  onWidens,
+  onListed,
   children,
   placeholder = 'Search your files',
   boxRef,
@@ -58,8 +58,8 @@ export function SearchField({
   onSearch: (words: string) => void
   /** Any other change to what the library shows. */
   onNarrow: (changes: Narrowing) => void
-  /** Whether the open list offers to take the words to every file. */
-  onWidens?: (offered: boolean) => void
+  /** Whether the list under the field is showing. */
+  onListed?: (listed: boolean) => void
   /** The Filter button, at the field's end. */
   children: ReactNode
   /** What an empty field says it searches: the open folder, or everything. */
@@ -162,8 +162,7 @@ export function SearchField({
 
   const showList = focused && suggesting && Boolean(text.trim())
   const listed = showList && list.expanded
-  const widens = listed && Boolean(list.widens)
-  useEffect(() => onWidens?.(widens), [onWidens, widens])
+  useEffect(() => onListed?.(listed), [onListed, listed])
   // A phone's field has room for the words or for one token, not for both
   // and not for several: the Filter button counts the filters there instead
   // (it reads `data-crowded`), and its panel shows which they are. A token
@@ -420,7 +419,14 @@ export function SearchField({
           onManageTags={manageTags}
           close={(restoreFocus) => {
             setSuggesting(false)
-            if (restoreFocus === false) input.current?.blur()
+            // A row that went somewhere took the keys with it. One that
+            // didn't leaves them in the field, except on a touch screen,
+            // where that would keep the keyboard up.
+            if (
+              restoreFocus === false ||
+              window.matchMedia('(pointer: coarse)').matches
+            )
+              input.current?.blur()
           }}
           leaving={putBack}
           // Words that became a filter come out of the field; words taken to

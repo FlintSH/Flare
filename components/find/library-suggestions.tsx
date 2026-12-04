@@ -15,8 +15,6 @@ export interface SuggestionState {
   expanded: boolean
   /** The row the keys are on. */
   active?: string
-  /** It offers to take the words to every file. */
-  widens?: boolean
 }
 
 /** What the library's field asks of its list from the keyboard. */
@@ -90,10 +88,9 @@ export function LibrarySuggestions({
       if (active?.copy) void find.copy(active.copy)
     },
   }))
-  const widens = expanded && find.widens
   useEffect(
-    () => onState({ expanded, active: activeId, widens }),
-    [onState, expanded, activeId, widens]
+    () => onState({ expanded, active: activeId }),
+    [onState, expanded, activeId]
   )
   useEffect(() => () => onState({ expanded: false }), [onState])
   // New words start from the field again, not from a row among the old ones.
