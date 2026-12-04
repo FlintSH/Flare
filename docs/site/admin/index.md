@@ -63,7 +63,7 @@ What it costs:
 
 - **Disk:** the 156 MB model, kept in `uploads/.models` (on the Docker volume) so updates don't download it again. About 0.5 KB in the database for each image and 4 KB for each video.
 - **CPU:** one core while indexing: 100 to 150 ms an image, reading the file included, and under a second for a short video. Indexing 10,000 images takes roughly 15 to 25 minutes. Reading a search's words takes about 5 ms.
-- **Memory:** the model runs in a separate process that Flare starts when there is something to index or search for and stops after 5 idle minutes. While it runs it uses about 350 MB. While it is stopped, visual search uses no memory, and the first search after that waits 1 to 2 seconds for it to start.
+- **Memory:** the model runs in a separate process that Flare starts when there is something to index or search for and stops after 5 idle minutes. While it runs it uses about 350 MB, and the first search after it stops waits 1 to 2 seconds for it to start again. The web server also keeps the vectors of accounts that searched recently, about 0.5 KB an image and 4 KB a video, up to 128 MB in all. An account with more than that (roughly 230,000 images) is read from the database for each search instead.
 
 Visual search understands English descriptions of things, scenes, colours and styles. It is weaker at people's identities, counting, and reading text (that is what OCR is for). It matches by resemblance, so a search can bring up a picture that only looks like what you described; each search shows at most the close matches, and nothing for words that match nothing well. Queries that look like file names or codes, such as `IMG_4102` or `report.pdf`, are matched by name only.
 

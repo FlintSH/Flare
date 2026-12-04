@@ -17,6 +17,7 @@ vi.setConfig({ testTimeout: 30_000 })
 const mocks = vi.hoisted(() => ({
   frames: vi.fn(),
   embed: vi.fn(),
+  embedText: vi.fn(),
   ocr: vi.fn(),
 }))
 // The model and the bytes are stand-ins; the queue, claims, vectors and
@@ -27,11 +28,12 @@ vi.mock('@/lib/search/visual/frames', async (original) => ({
 }))
 vi.mock('@/lib/search/visual/embedder', () => ({
   embedFrames: mocks.embed,
-  embedText: vi.fn(),
+  embedText: mocks.embedText,
 }))
 vi.mock('@/lib/search/visual/model', async (original) => ({
   ...(await original<typeof import('@/lib/search/visual/model')>()),
   modelState: async () => ({ status: 'ready' }),
+  modelPresent: async () => true,
 }))
 vi.mock('@/lib/ocr', () => ({ ocrQueue: { request: mocks.ocr } }))
 
@@ -46,6 +48,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
   let indexer: typeof import('@/lib/search/visual/indexer')
   let store: typeof import('@/lib/search/visual/store')
+  let search: typeof import('@/lib/search/visual/search')
   let config: typeof import('@/lib/config')
   const owner = 'visual-owner'
   const other = 'visual-other'
@@ -93,6 +96,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     prisma = (await import('@/lib/database/prisma')).prisma
     indexer = await import('@/lib/search/visual/indexer')
     store = await import('@/lib/search/visual/store')
+    search = await import('@/lib/search/visual/search')
     config = await import('@/lib/config')
   })
 
@@ -124,7 +128,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
         where: { id: fileId },
         data: { isOcrProcessed: true, ocrConfidence: 80 },
       })
-      return { status: 'done' }
+      return { status: 'done', result: { success: true } }
     })
   })
 
@@ -262,5 +266,93 @@ suite('visual search indexing against disposable PostgreSQL', () => {
         where: { searchIndexPendingAt: { not: null } },
       })
     ).toBe(1)
+  })
+
+  it('stops before the next claimed file once the queue is cleared', async () => {
+    await settings(true, false)
+    await indexer.queueExistingFiles()
+    // Stop arrives while the first file is being read.
+    mocks.frames.mockImplementationOnce(async () => {
+      await indexer.clearQueue()
+      return [Buffer.alloc(1)]
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.frames).toHaveBeenCalledOnce()
+    expect(await prisma.fileVisualIndex.count()).toBe(1)
+  })
+
+  it('keeps an image queued when OCR turns the request away', async () => {
+    await settings(false, true)
+    mocks.ocr.mockResolvedValue({ status: 'busy' })
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.file.count({
+        where: { searchIndexPendingAt: { gt: new Date() } },
+      })
+    ).toBe(3)
+
+    // Recognition that ran and failed is not retried by the worker.
+    await indexer.clearQueue()
+    mocks.ocr.mockResolvedValue({
+      status: 'done',
+      result: { success: false, error: 'unreadable' },
+    })
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.file.count({
+        where: { searchIndexPendingAt: { not: null } },
+      })
+    ).toBe(0)
+  })
+
+  it('never lets a deleted file decide which live files match', async () => {
+    await settings(true, false)
+    // Images look like the query; the video only a little.
+    mocks.embed.mockImplementation(async (frames: Buffer[]) =>
+      frames.map(() => vector(frames.length > 1 ? 2 : 0))
+    )
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    const query = vector(0)
+    query[2] = 0.3
+    mocks.embedText.mockResolvedValue(query)
+    const ids = async (text: string) =>
+      (await search.visualMatches(owner, text))
+        .map(({ fileId }) => fileId)
+        .sort()
+    // The images are far better matches, so the video is left out.
+    expect(await ids('red lighthouse')).toEqual(['photo-new', 'photo-old'])
+
+    // With the images deleted, the video's own score stands, though the
+    // vectors held in memory still include the images.
+    await prisma.file.deleteMany({
+      where: { id: { in: ['photo-new', 'photo-old'] } },
+    })
+    expect(await ids('blue lighthouse')).toEqual(['clip'])
+  })
+
+  it('reads a row written late with an earlier time', async () => {
+    await settings(true, false)
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    await store.scoreAccount(owner, vector(5))
+    // Another worker's write commits after this process read the newest.
+    await file('late', 'image/jpeg', 0)
+    const values = new Int8Array(WIDTH)
+    values[5] = 127
+    await prisma.fileVisualIndex.create({
+      data: {
+        fileId: 'late',
+        userId: owner,
+        model: 'clip-vit-b32-int8',
+        vectors: new Uint8Array(values.buffer),
+        frames: 1,
+        createdAt: new Date(Date.now() - 60_000),
+      },
+    })
+    const scores = await store.scoreAccount(owner, vector(5))
+    expect(scores.find(({ fileId }) => fileId === 'late')?.score).toBeCloseTo(1)
   })
 })

@@ -4,10 +4,10 @@ import { VISUAL_MODEL } from './model'
 import { type Scored, bestSimilarity, queryWeights } from './vectors'
 
 /**
- * One account's vectors, kept in memory so a search reads them once. New
- * rows are read on each search after the newest one seen; deleted files are
- * dropped when the whole set is read again, and their IDs never reach a
- * result because results are read back from the files table.
+ * One account's vectors, kept in memory so a search reads them once. Each
+ * search reads the rows written since shortly before the newest one seen.
+ * Deleted files are dropped when the whole set is read again: after
+ * `RELOAD_MS`, or sooner when a search finds one (`forgetDeleted`).
  */
 type AccountVectors = {
   ids: string[]
@@ -16,6 +16,8 @@ type AccountVectors = {
   starts: Uint32Array
   vectors: Int8Array
   newest: Date
+  /** Rows written within `OVERLAP_MS` of `newest`, by file, as read. */
+  recent: Map<string, number>
   loadedAt: number
   bytes: number
 }
@@ -24,6 +26,12 @@ type AccountVectors = {
 const CACHE_BYTES = 128 * 1024 ** 2
 /** The whole set is read again after this, dropping deleted files. */
 const RELOAD_MS = 10 * 60 * 1000
+/**
+ * Rows are read again from this long before the newest one seen: a row's
+ * time is set just before it is written, so with several workers an earlier
+ * time can commit after a later one.
+ */
+const OVERLAP_MS = 5 * 60 * 1000
 
 type StoreState = {
   /** Least recently used first. */
@@ -91,32 +99,69 @@ function build(rows: Row[], base?: AccountVectors): AccountVectors {
     (latest, row) => (row.createdAt > latest ? row.createdAt : latest),
     base?.newest ?? new Date(0)
   )
+  const recent = new Map<string, number>()
+  const since = newest.getTime() - OVERLAP_MS
+  for (const [id, at] of base?.recent ?? []) if (at >= since) recent.set(id, at)
+  for (const row of rows)
+    if (row.createdAt.getTime() >= since)
+      recent.set(row.fileId, row.createdAt.getTime())
   return {
     ids: kept.map(({ id }) => id),
     frames,
     starts,
     vectors,
     newest,
+    recent,
     loadedAt: base?.loadedAt ?? Date.now(),
     bytes: vectors.length + kept.length * 64,
   }
 }
 
-function read(userId: string, after?: Date): Promise<Row[]> {
+function read(userId: string): Promise<Row[]> {
   return prisma.fileVisualIndex.findMany({
-    where: {
-      userId,
-      model: VISUAL_MODEL.id,
-      ...(after && { createdAt: { gt: after } }),
-    },
+    where: { userId, model: VISUAL_MODEL.id },
     select: { fileId: true, vectors: true, frames: true, createdAt: true },
   })
 }
 
-function keep(userId: string, entry: AccountVectors) {
-  const replaced = state.accounts.get(userId)
-  if (replaced) state.bytes -= replaced.bytes
+/**
+ * Rows written since shortly before the newest held one that aren't held
+ * already. Their times are read first, so the vectors of rows held already
+ * aren't read again.
+ */
+async function readChanged(
+  userId: string,
+  held: AccountVectors
+): Promise<Row[]> {
+  const stamps = await prisma.fileVisualIndex.findMany({
+    where: {
+      userId,
+      model: VISUAL_MODEL.id,
+      createdAt: { gt: new Date(held.newest.getTime() - OVERLAP_MS) },
+    },
+    select: { fileId: true, createdAt: true },
+  })
+  const changed = stamps
+    .filter((row) => held.recent.get(row.fileId) !== row.createdAt.getTime())
+    .map(({ fileId }) => fileId)
+  if (!changed.length) return []
+  return prisma.fileVisualIndex.findMany({
+    where: { userId, model: VISUAL_MODEL.id, fileId: { in: changed } },
+    select: { fileId: true, vectors: true, frames: true, createdAt: true },
+  })
+}
+
+function drop(userId: string) {
+  const held = state.accounts.get(userId)
+  if (!held) return
   state.accounts.delete(userId)
+  state.bytes -= held.bytes
+}
+
+function keep(userId: string, entry: AccountVectors) {
+  drop(userId)
+  // An account larger than the whole cache is read for each search instead.
+  if (entry.bytes > CACHE_BYTES) return
   state.accounts.set(userId, entry)
   state.bytes += entry.bytes
   for (const [oldest, kept] of state.accounts) {
@@ -133,9 +178,18 @@ async function accountVectors(userId: string): Promise<AccountVectors> {
   const fresh =
     held && Date.now() - held.loadedAt < RELOAD_MS ? held : undefined
   const load = (async () => {
-    const entry = fresh
-      ? build(await read(userId, fresh.newest), fresh)
-      : build(await read(userId))
+    if (!fresh) {
+      const entry = build(await read(userId))
+      keep(userId, entry)
+      return entry
+    }
+    const rows = await readChanged(userId, fresh)
+    if (!rows.length) {
+      // Most recently used, without copying anything.
+      keep(userId, fresh)
+      return fresh
+    }
+    const entry = build(rows, fresh)
     keep(userId, entry)
     return entry
   })().finally(() => state.loading.delete(userId))
@@ -163,6 +217,14 @@ export async function scoreAccount(
       ),
     }
   })
+}
+
+/**
+ * Forgets an account's vectors after a search found files deleted since
+ * they were read, so the next search reads the set again without them.
+ */
+export function forgetDeleted(userId: string) {
+  drop(userId)
 }
 
 /** Forgets every account's vectors, as when indexing starts over. */

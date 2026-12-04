@@ -26,12 +26,19 @@ const OPTIONS = {
   graphOptimizationLevel: 'all',
 }
 
-let text
-let vision
+// Each model loads once: requests that arrive while it loads share the load.
+// A failed load is forgotten so the next request tries again.
+const sessions = new Map()
 let tokenizer
 
 function session(name) {
-  return ort.InferenceSession.create(join(directory, name), OPTIONS)
+  let loading = sessions.get(name)
+  if (!loading) {
+    loading = ort.InferenceSession.create(join(directory, name), OPTIONS)
+    loading.catch(() => sessions.delete(name))
+    sessions.set(name, loading)
+  }
+  return loading
 }
 
 function unit(values) {
@@ -49,7 +56,7 @@ function rows(tensor) {
 }
 
 async function embedText(query) {
-  text ??= await session('text_model_quantized.onnx')
+  const text = await session('text_model_quantized.onnx')
   tokenizer ??= new Tokenizer(
     JSON.parse(readFileSync(join(directory, 'tokenizer.json'), 'utf8')),
     JSON.parse(readFileSync(join(directory, 'tokenizer_config.json'), 'utf8'))
@@ -67,7 +74,7 @@ async function embedText(query) {
 }
 
 async function embedFrames(frames) {
-  vision ??= await session('vision_model_quantized.onnx')
+  const vision = await session('vision_model_quantized.onnx')
   const plane = SIZE * SIZE
   const pixels = new Float32Array(frames.length * 3 * plane)
   frames.forEach((frame, index) => {

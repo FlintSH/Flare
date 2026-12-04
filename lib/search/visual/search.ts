@@ -1,10 +1,11 @@
 import { getConfig } from '@/lib/config'
+import { prisma } from '@/lib/database/prisma'
 import { loggers } from '@/lib/logger'
 
 import { embedText } from './embedder'
 import { modelPresent } from './model'
-import { scoreAccount } from './store'
-import { type Scored, selectMatches } from './vectors'
+import { forgetDeleted, scoreAccount } from './store'
+import { MATCH_FLOOR, type Scored, selectMatches } from './vectors'
 
 const logger = loggers.visualSearch
 
@@ -19,6 +20,8 @@ const VISUAL_MAXIMUM = 300
 const WAIT_MS = 8_000
 /** Recent queries' vectors, so paging and the timeline don't embed again. */
 const REMEMBERED_QUERIES = 256
+/** The best-scoring files checked against the files table, at most. */
+const CANDIDATES = 2_000
 
 const stateKey = Symbol.for('flare.search.visualQueries')
 const processState = globalThis as typeof globalThis & {
@@ -43,6 +46,30 @@ function queryVector(text: string): Promise<Float32Array> {
     queries.delete(oldest)
   }
   return vector
+}
+
+/**
+ * The scores of files that still exist. Held vectors can include files
+ * deleted since they were read, and a deleted file's score would otherwise
+ * set the bar the live matches are held to.
+ */
+async function liveOnly(userId: string, scored: Scored[]) {
+  const candidates = scored
+    .filter(({ score }) => score >= MATCH_FLOOR)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, CANDIDATES)
+  if (!candidates.length) return candidates
+  const live = new Set(
+    (
+      await prisma.file.findMany({
+        where: { userId, id: { in: candidates.map(({ fileId }) => fileId) } },
+        select: { id: true },
+      })
+    ).map(({ id }) => id)
+  )
+  if (live.size === candidates.length) return candidates
+  forgetDeleted(userId)
+  return candidates.filter(({ fileId }) => live.has(fileId))
 }
 
 /**
@@ -95,7 +122,9 @@ export async function visualMatches(
       }),
     ])
     if (!vector) return []
-    return selectMatches(await scoreAccount(userId, vector))
+    return selectMatches(
+      await liveOnly(userId, await scoreAccount(userId, vector))
+    )
   } catch (error) {
     logger.debug('Visual search unavailable for a query', {
       error: error instanceof Error ? error.message : String(error),

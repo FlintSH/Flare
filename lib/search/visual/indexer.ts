@@ -90,12 +90,34 @@ async function indexVisually(file: Claimed) {
 
 /**
  * Reads an image's text through the OCR queue, which joins recognition
- * already running for the file, as after an upload.
+ * already running for the file, as after an upload. Throws when the queue
+ * turns the request away, so the file waits for another run. Recognition
+ * that ran and failed isn't retried here: the image may never be readable,
+ * and indexing existing files queues it again.
  */
 async function readText(file: Claimed) {
-  await ocrQueue.request(
+  const outcome = await ocrQueue.request(
     { filePath: file.path, fileId: file.id },
     { waitMs: OCR_WAIT_MS }
+  )
+  // Pending work finishes in the background and records its own result.
+  if (outcome.status === 'done' || outcome.status === 'pending') {
+    if (outcome.status === 'done' && !outcome.result.success)
+      logger.debug('OCR could not read an image', {
+        fileId: file.id,
+        error: outcome.result.error,
+      })
+    return
+  }
+  throw new Error(`OCR did not start (${outcome.status})`)
+}
+
+/** Whether the file is still waiting: Stop clears what a run has claimed. */
+async function stillQueued(id: string) {
+  return (
+    (await prisma.file.count({
+      where: { id, searchIndexPendingAt: { not: null } },
+    })) > 0
   )
 }
 
@@ -128,6 +150,7 @@ export async function indexPendingFiles(): Promise<number> {
   if (!can || (!can.visual && !can.ocr)) return 0
   const files = await claim(BATCH)
   for (const file of files) {
+    if (!(await stillQueued(file.id))) continue
     let retry = false
     try {
       if (can.visual && visuallyIndexable(file.mimeType))
