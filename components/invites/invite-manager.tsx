@@ -238,7 +238,7 @@ function InviteWorkspace({
       <div className="flex flex-col gap-3 pb-1 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-1.5">
           <h2 className="font-semibold leading-none tracking-tight">
-            {context === 'profile' ? 'Invite people' : 'Invite links'}
+            Invite links
           </h2>
           <CardDescription className="max-w-xl">
             Anyone with an active link can create an account, even while

@@ -311,7 +311,7 @@ function AccountSignInSecurity() {
       <CardHeader>
         <CardTitle>Sign-in security</CardTitle>
         <CardDescription>
-          Add another layer of protection, or sign in with a passkey.
+          Two-factor authentication and passkeys.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">

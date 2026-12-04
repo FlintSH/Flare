@@ -84,7 +84,7 @@ export function PersonalEmbedSettings({
   const modeOptions: EmbedModeOption<PersonalEmbed['mode']>[] = [
     {
       value: 'inherit',
-      title: 'Use the instance’s',
+      title: 'Instance default',
       description: `Currently ${EMBED_MODE_CHOICES[sharing.embedMode].title.toLowerCase()}.`,
       glyph: <SlidersHorizontal className="h-5 w-5 text-muted-foreground" />,
     },

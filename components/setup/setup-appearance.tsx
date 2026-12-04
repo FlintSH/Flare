@@ -23,13 +23,7 @@ import {
 import { SetupOption } from '@/components/shared/setup-option'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup } from '@/components/ui/radio-group'
@@ -164,13 +158,7 @@ export function SetupAppearance({
   return (
     <form onSubmit={(event) => void publish(event)} className="space-y-6">
       <Card className="overflow-hidden">
-        <CardHeader>
-          <CardTitle>Your name. Your style.</CardTitle>
-          <CardDescription>
-            A few personal touches to make this space feel like yours.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
+        <CardContent className="space-y-6 pt-4 sm:pt-6">
           {error && (
             <Alert variant="destructive">
               <AlertTitle>Appearance needs your attention</AlertTitle>
@@ -256,9 +244,6 @@ export function SetupAppearance({
                     maxLength={180}
                     disabled={locked}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    A short introduction, if you want one.
-                  </p>
                 </div>
                 <div className="space-y-3">
                   <Label id={`${id}-presets`}>Choose a starting look</Label>
@@ -304,7 +289,6 @@ export function SetupAppearance({
                           </span>
                         }
                         title={option.name}
-                        description={option.description}
                       />
                     ))}
                   </RadioGroup>
@@ -373,8 +357,8 @@ export function SetupAppearance({
                   </div>
                 </div>
                 <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
-                  Try a look here. It goes live when you save and continue.
-                  Logos, share pages, and every detail can be customized later.
+                  Nothing is published until you save and continue. Logos and
+                  share pages are in Settings → Appearance.
                 </p>
               </div>
             </div>

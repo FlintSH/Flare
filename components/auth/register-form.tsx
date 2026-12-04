@@ -126,7 +126,6 @@ export function RegisterForm({
           <Input
             id="name"
             name="name"
-            placeholder="Create a username"
             required
             disabled={isLoading}
             className="h-11 bg-background/50 focus:bg-background transition-colors"
@@ -161,7 +160,6 @@ export function RegisterForm({
             disabled={isLoading}
             className="h-11 bg-background/50 focus:bg-background transition-colors"
             autoComplete="new-password"
-            placeholder="Create a password"
             minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
             aria-describedby="password-hint"
           />
@@ -181,7 +179,6 @@ export function RegisterForm({
             disabled={isLoading}
             className="h-11 bg-background/50 focus:bg-background transition-colors"
             autoComplete="new-password"
-            placeholder="Confirm your password"
           />
         </div>
         {error && (

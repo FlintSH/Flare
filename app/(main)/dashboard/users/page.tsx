@@ -15,15 +15,7 @@ export default async function UsersPage({
 
   return (
     <div className="container space-y-7">
-      <PageHeader
-        eyebrow="Your community"
-        title="Users"
-        description={
-          showInvites
-            ? 'Manage user accounts, roles, permissions, and invite links.'
-            : 'Manage user accounts, roles, and permissions.'
-        }
-      />
+      <PageHeader title="Users" />
       <UsersWorkspace
         initialTab={tab === 'invites' ? 'invites' : 'accounts'}
         showInvites={showInvites}

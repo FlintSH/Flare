@@ -191,7 +191,7 @@ export function FlameshotTool({
   return (
     <ToolRow
       title="Flameshot"
-      description="Capture and upload on Linux only. Choose your environment options, then run the downloaded script with Bash."
+      description="Linux. Run the downloaded script with Bash."
       action={dialog}
     />
   )

@@ -90,31 +90,31 @@ const sections = [
     id: 'identity',
     name: 'Identity',
     icon: Globe2,
-    description: 'Your name and marks',
+    description: 'Name, tagline, logos, footer',
   },
   {
     id: 'theme',
     name: 'Theme',
     icon: PaletteIcon,
-    description: 'Color, type and atmosphere',
+    description: 'Palettes, typeface, background',
   },
   {
     id: 'sharing',
     name: 'Sharing',
     icon: Layers3,
-    description: 'The page behind every link',
+    description: 'Share page layout and details',
   },
   {
     id: 'embeds',
     name: 'Embeds',
     icon: MessageSquareShare,
-    description: 'How links look where they are pasted',
+    description: 'Link previews in chat apps',
   },
   {
     id: 'packs',
     name: 'Appearance packs',
     icon: Download,
-    description: 'Save it. Share it. Make it yours.',
+    description: 'Import and export',
   },
 ] as const
 
@@ -122,17 +122,17 @@ const styleOptions = [
   {
     value: 'minimal',
     title: 'Minimal',
-    description: 'Let the image do the talking.',
+    description: 'The file on the page, without a card.',
   },
   {
     value: 'framed',
     title: 'Framed',
-    description: 'A familiar frame for every file.',
+    description: 'The file in a card, the uploader in the header.',
   },
   {
     value: 'delivery',
     title: 'Delivery',
-    description: 'A polished handoff, with room to breathe.',
+    description: 'A wide card that opens with “A file for you”.',
   },
 ] as const
 
@@ -498,9 +498,9 @@ export function CustomizationStudio({
                 {section === 'identity' && (
                   <>
                     <CardHeader>
-                      <CardTitle>Give your instance an identity</CardTitle>
+                      <CardTitle className="sr-only">Identity</CardTitle>
                       <CardDescription>
-                        The details people see when they open one of your links.
+                        What people see when they open one of your links.
                       </CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-6">
@@ -532,7 +532,7 @@ export function CustomizationStudio({
                         />
                       </div>
                       <div>
-                        <Label>Your logo</Label>
+                        <Label>Logo</Label>
                         <p className="text-xs text-muted-foreground mt-1 mb-3">
                           PNG, JPEG or WebP, up to 256 KB. Included in your
                           appearance pack.
@@ -658,17 +658,13 @@ export function CustomizationStudio({
                 )}
                 {section === 'theme' && (
                   <>
-                    <CardHeader>
-                      <CardTitle>Set the atmosphere</CardTitle>
-                      <CardDescription>
-                        A matched light and dark palette, with room for your own
-                        details.
-                      </CardDescription>
+                    <CardHeader className="pb-0">
+                      <CardTitle className="sr-only">Theme</CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-6">
                       <SettingRow
                         label="Use studio theme"
-                        description="Apply these palettes and surfaces. Your current colors stay active until you turn this on."
+                        description="Your current colors stay active until you turn this on."
                       >
                         <Switch
                           aria-label="Use studio theme"
@@ -994,10 +990,10 @@ export function CustomizationStudio({
                 {section === 'sharing' && (
                   <>
                     <CardHeader>
-                      <CardTitle>Make every link feel intentional</CardTitle>
+                      <CardTitle className="sr-only">Share page</CardTitle>
                       <CardDescription>
-                        Choose the default page for new and existing shares.
-                        Upload profiles can select a different layout.
+                        Applies to new and existing shares. Upload profiles can
+                        pick a different layout.
                       </CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-5">
@@ -1059,7 +1055,7 @@ export function CustomizationStudio({
                         </SettingRow>
                         <SettingRow
                           label="Show filename"
-                          description="Display the name in the page heading and embeds."
+                          description="In the page heading and embeds."
                         >
                           <Switch
                             aria-label="Show filename"
@@ -1071,7 +1067,7 @@ export function CustomizationStudio({
                         </SettingRow>
                         <SettingRow
                           label="Show file size"
-                          description="Include the size on the share page and in its title."
+                          description="On the share page and in its title."
                         >
                           <Switch
                             aria-label="Show file size"
@@ -1083,7 +1079,7 @@ export function CustomizationStudio({
                         </SettingRow>
                         <SettingRow
                           label="Show expiration"
-                          description="Tell visitors how long a file with a scheduled expiration has left."
+                          description="How long a file with an expiration date has left."
                         >
                           <Switch
                             aria-label="Show expiration"
@@ -1145,9 +1141,9 @@ export function CustomizationStudio({
                         </Select>
                       </div>
                       <p className="text-xs text-muted-foreground leading-relaxed">
-                        These controls change presentation. Existing URLs and
-                        downloaded files can still contain their original names.
-                        File access stays governed by visibility and passwords.
+                        These change presentation only. URLs and downloads can
+                        still carry the original name, and access still follows
+                        visibility and passwords.
                       </p>
                     </CardContent>
                   </>
@@ -1155,7 +1151,7 @@ export function CustomizationStudio({
                 {section === 'embeds' && (
                   <>
                     <CardHeader>
-                      <CardTitle>Decide how links unfold</CardTitle>
+                      <CardTitle className="sr-only">Embeds</CardTitle>
                       <CardDescription>
                         What chat apps and social networks show when someone
                         pastes a link to a file.
@@ -1197,12 +1193,10 @@ export function CustomizationStudio({
                 )}
                 {section === 'packs' && (
                   <>
-                    <CardHeader>
-                      <CardTitle>A design worth passing along</CardTitle>
-                      <CardDescription>
-                        Bring an appearance into Flare, or give someone a
-                        starting point of their own.
-                      </CardDescription>
+                    <CardHeader className="pb-0">
+                      <CardTitle className="sr-only">
+                        Appearance packs
+                      </CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-5">
                       <div className="space-y-4 rounded-xl border-2 border-dashed border-control bg-muted/20 p-7 text-center">
@@ -1245,7 +1239,7 @@ export function CustomizationStudio({
                       <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
                         <div className="space-y-1">
                           <p className="text-sm font-medium">
-                            Take this appearance with you
+                            Export this appearance
                           </p>
                           <p className="text-pretty text-sm text-muted-foreground">
                             Export the design you are previewing: identity,

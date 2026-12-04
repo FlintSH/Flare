@@ -51,7 +51,7 @@ Use the builder to see how your choices change a request. It generates a command
 | Build browser session history or audit views                       | [Sessions and audit contracts](./activity)                                |
 | Understand the rest of the application's routes                    | [Endpoint inventory](./endpoint-inventory)                                |
 
-For ShareX, iTake, Flameshot, Spectacle, and Bash, Flare can generate the uploader configuration for you in **Profile → Uploads → Screenshot tools and scripts**. Those downloads already contain your account upload credential. Named tokens are useful when building a custom connection, restricting permissions, or revoking one tool independently.
+For ShareX, iTake, Flameshot, Spectacle, and Bash, Flare can generate the uploader configuration for you in **Profile → Uploads → Screenshot tools**. Those downloads already contain your account upload credential. Named tokens are useful when building a custom connection, restricting permissions, or revoking one tool independently.
 
 ## Machine-readable references
 

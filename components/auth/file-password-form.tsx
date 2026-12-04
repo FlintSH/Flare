@@ -54,7 +54,6 @@ export function FilePasswordForm({
           type="password"
           name="password"
           autoComplete="current-password"
-          placeholder="Enter the file password"
           className="h-11"
           aria-invalid={invalid || undefined}
           aria-describedby={problem ? 'share-password-error' : undefined}

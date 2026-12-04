@@ -1,16 +1,14 @@
 'use client'
 
-import { FormEvent, type ReactNode, useState } from 'react'
+import { FormEvent, useState } from 'react'
 
 import Link from 'next/link'
 
 import {
   AlertCircle,
-  ArrowUpRight,
   Bot,
   Check,
   Copy,
-  Info,
   Plus,
   RefreshCw,
   Send,
@@ -116,48 +114,6 @@ const deliveryTone = (status: string) =>
     : status === 'delivered'
       ? 'success'
       : 'neutral'
-// Text links, underlined like the other links on the profile tabs.
-const tipLinkClassName =
-  'inline-flex items-center gap-1 rounded-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
-
-/**
- * A pointer to another tab. Tips sit between the cards, so they take the
- * card surface and its 24px inner edges; the info icon and the text link
- * mark them as guidance rather than content. Both tips on this tab use it.
- */
-function Tip({
-  title,
-  children,
-  action,
-}: {
-  title?: string
-  children: ReactNode
-  action: ReactNode
-}) {
-  return (
-    <Card className="flex gap-3 p-6 text-sm">
-      <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden="true" />
-      <div className="flex min-w-0 flex-1 flex-col gap-x-6 gap-y-2 sm:flex-row sm:items-start sm:justify-between">
-        {/* The lead line is in the text colour; a description under a
-            title is muted, like a card description. */}
-        <div className="min-w-0 space-y-1">
-          {title && <h2 className="font-medium">{title}</h2>}
-          <p
-            className={
-              title
-                ? 'max-w-xl text-pretty text-muted-foreground'
-                : 'text-pretty'
-            }
-          >
-            {children}
-          </p>
-        </div>
-        <div className="shrink-0">{action}</div>
-      </div>
-    </Card>
-  )
-}
-
 export function IntegrationsPanel({
   embedded = false,
   active = true,
@@ -287,34 +243,7 @@ export function IntegrationsPanel({
       }
     >
       {!embedded && (
-        <div>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-primary">
-            Your workflow, connected
-          </p>
-          <h1 className="text-3xl font-bold tracking-tight">Integrations</h1>
-          <p className="mt-2 max-w-2xl text-muted-foreground">
-            Connect your favorite tools to Flare. Give each connection the
-            access it needs and keep uploads moving your way.
-          </p>
-        </div>
-      )}
-      {allows(user, 'uploaderTools') && (
-        <Tip
-          title="Setting up a screenshot tool?"
-          action={
-            <Link
-              href="/dashboard/profile?section=uploads#upload-tools"
-              onNavigate={onSetupTool}
-              className={tipLinkClassName}
-            >
-              Set up a tool
-              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-            </Link>
-          }
-        >
-          ShareX, iTake, Flameshot, Spectacle, and Bash have ready-to-use
-          downloads with your upload token included. No API key setup needed.
-        </Tip>
+        <h1 className="text-3xl font-bold tracking-tight">Integrations</h1>
       )}
       {error && !form && (
         <Alert variant="destructive">
@@ -401,8 +330,8 @@ export function IntegrationsPanel({
                 <div className="min-w-0 space-y-1.5">
                   <h2 className={cardTitle}>API tokens</h2>
                   <CardDescription>
-                    Optional keys for custom apps and scripts that need specific
-                    permissions, an expiration date, or separate revocation.
+                    For your own apps and scripts. Each token has its own
+                    permissions, expiry and revocation.
                   </CardDescription>
                 </div>
                 {/* Peer card actions share the outline style. */}
@@ -516,8 +445,21 @@ export function IntegrationsPanel({
                   )}
                   {data?.tokens.length === 0 && (
                     <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-                      No API tokens yet. Built-in tool downloads work without
-                      one.
+                      No API tokens yet.
+                      {allows(user, 'uploaderTools') && (
+                        <>
+                          {' '}
+                          Screenshot tools don&rsquo;t need one:{' '}
+                          <Link
+                            href="/dashboard/profile?section=uploads#upload-tools"
+                            onNavigate={onSetupTool}
+                            className="font-medium text-primary underline underline-offset-4"
+                          >
+                            set one up in Uploads
+                          </Link>
+                          .
+                        </>
+                      )}
                     </p>
                   )}
                   {data?.tokens.map((token) => {
@@ -639,8 +581,8 @@ export function IntegrationsPanel({
                 <div className="min-w-0 space-y-1.5">
                   <h2 className={cardTitle}>Webhooks</h2>
                   <CardDescription>
-                    Tell your other tools when a file is ready. Connect
-                    automations, notifications, and your own services.
+                    Flare sends a signed request to your URL each time one of
+                    your files is ready.
                   </CardDescription>
                 </div>
                 <DialogTrigger asChild>
@@ -723,7 +665,7 @@ export function IntegrationsPanel({
                   )}
                   {data?.webhooks.length === 0 && (
                     <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-                      Connect a receiver to start automating your uploads.
+                      No webhooks yet.
                     </p>
                   )}
                   {data?.webhooks.map((hook) => (
@@ -939,22 +881,6 @@ export function IntegrationsPanel({
           </CardContent>
         </Card>
       </PermissionGate>
-      {/* A tip, not an empty slot: dashed outlines mean empty or drop
-          targets. */}
-      <Tip
-        action={
-          <Link
-            href="/dashboard/profile?section=uploads"
-            className={tipLinkClassName}
-          >
-            Explore workflows
-            <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
-        }
-      >
-        Pair your connection with an upload profile to make every upload feel
-        automatic.
-      </Tip>
     </div>
   )
 }

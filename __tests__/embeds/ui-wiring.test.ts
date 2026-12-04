@@ -63,15 +63,13 @@ describe('appearance studio', () => {
       nav.getAllByRole('button').map((button) => button.textContent)
     ).toEqual(['Identity', 'Theme', 'Sharing', 'Embeds', 'Appearance packs'])
     expect(nav.getByRole('button', { name: 'Embeds' }).title).toBe(
-      'How links look where they are pasted'
+      'Link previews in chat apps'
     )
     fireEvent.click(nav.getByRole('button', { name: 'Sharing' }))
     expect(screen.queryByText(/Social preview/i)).toBeNull()
     expect(screen.queryByText(/social previews/i)).toBeNull()
     expect(screen.getByText(/attribution in embeds\./)).toBeTruthy()
-    expect(
-      screen.getByText('Display the name in the page heading and embeds.')
-    ).toBeTruthy()
+    expect(screen.getByText('In the page heading and embeds.')).toBeTruthy()
     expect(
       screen.getByRole('region', { name: 'Appearance preview' })
     ).toBeTruthy()
@@ -81,7 +79,12 @@ describe('appearance studio', () => {
   it('edits the embed inside the draft and previews it', () => {
     const nav = mount()
     fireEvent.click(nav.getByRole('button', { name: 'Embeds' }))
-    expect(screen.getByText('Decide how links unfold')).toBeTruthy()
+    expect(
+      screen.getByText(
+        'What chat apps and social networks show when someone pastes a link to a file.',
+        { exact: false }
+      )
+    ).toBeTruthy()
     expect(
       screen.queryByRole('region', { name: 'Appearance preview' })
     ).toBeNull()
@@ -181,13 +184,8 @@ describe('profile', () => {
       .getAllByRole('button')
       .map((button) => button.textContent)
     expect(titles[1]).toContain('Uploads')
-    expect(titles[2]).toBe('EmbedsHow your links preview')
+    expect(titles[2]).toBe('EmbedsLink previews in chat apps')
     expect(screen.getByRole('heading', { name: 'Embeds' })).toBeTruthy()
-    expect(
-      screen.getByText(
-        'Choose what apps show when you paste one of your links.'
-      )
-    ).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Save embed' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Rich embed/ }))
     expect(screen.getAllByText('Uploaded by Ada')).toHaveLength(2)

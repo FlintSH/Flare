@@ -326,12 +326,6 @@ export function ArchiveBrowserContent({
                     ? 'Loading file and folder details.'
                     : 'Preview entries without adding them to your account.'}
           </p>
-          {/* Wider screens explain this in the empty preview panel. */}
-          {listing && (
-            <p className="text-pretty text-xs text-muted-foreground md:hidden">
-              Open a file to preview it or download it on its own.
-            </p>
-          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {source.kind === 'owner' && (

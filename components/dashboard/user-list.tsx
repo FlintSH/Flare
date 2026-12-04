@@ -1206,10 +1206,8 @@ export function UserList() {
         <DialogContent className={formDialogClassName}>
           <DialogHeader className="shrink-0">
             <DialogTitle>{editingUser ? 'Edit user' : 'New user'}</DialogTitle>
-            <DialogDescription>
-              {editingUser
-                ? 'Edit user details and permissions.'
-                : 'Create a new user account.'}
+            <DialogDescription className={editingUser ? undefined : 'sr-only'}>
+              {editingUser ? editingUser.email : 'Create a new user account.'}
             </DialogDescription>
           </DialogHeader>
           <form
@@ -1426,9 +1424,7 @@ export function UserList() {
         >
           <DialogHeader className="shrink-0">
             <DialogTitle>{viewingUser?.name}&apos;s content</DialogTitle>
-            <DialogDescription>
-              View and manage this user&apos;s files and shortened URLs.
-            </DialogDescription>
+            <DialogDescription>{viewingUser?.email}</DialogDescription>
           </DialogHeader>
 
           {/* The tables scroll under the title, with a fade while more

@@ -41,11 +41,11 @@ export function BashTool({ profileId, compact, disabled }: UploaderToolProps) {
       title="Bash script"
       description={
         <>
-          Upload from your terminal. Run{' '}
+          Upload from a terminal. Run{' '}
           <code className="whitespace-nowrap rounded bg-muted px-1 py-0.5 text-xs">
             bash &lt;script.sh&gt; &lt;file&gt;
-          </code>{' '}
-          with your downloaded script and the file to upload.
+          </code>
+          .
         </>
       }
       action={button}

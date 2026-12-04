@@ -33,7 +33,6 @@ export function PdfViewer({ name, src }: { name: string; src?: string }) {
           icon={FileText}
           title="This browser opens PDFs in their own tab"
           titleAs="h2"
-          description="Open the document to read it, or download it to keep a copy."
           className="py-10"
         >
           {/* Outline, so Download stays the page's one filled button. */}

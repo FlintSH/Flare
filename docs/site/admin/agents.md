@@ -207,7 +207,7 @@ Every tool call an agent makes is recorded in the [audit log](./audit). Set **Ca
 
 The changes themselves also appear as the usual events, such as `file.create`, `user.update`, or `upload_profile.create`, in their own categories. To see what agents changed in the instance, filter **Category** to `mcp` and look for the administration tools, or search by **Action**, such as `mcp.update_instance_settings`. The [reference](/api/mcp#audit) has the details.
 
-<Screenshot src="/screenshots/agents/audit-mcp.webp" alt="Audit log filtered to the mcp category: a denied MCP delete files call, then successful set file sharing, search files, tag files, move files and transfer upload events by Alex, with invoice-2026-10.pdf, 2 files and team-offsite.png as targets" caption="Two agents at work on demonstration files. The read-only one was refused when it tried to delete." />
+<Screenshot src="/screenshots/agents/audit-mcp.webp" alt="Audit log filtered to the mcp category: a denied MCP delete files call, then successful set file sharing, search files, tag files, move files and upload file events by Alex Morgan, with resize.py, 2 files, lavender-hills.jpg and release-notes.md as targets" caption="Two agents at work on demonstration files. The read-only one was refused when it tried to delete." />
 
 Connecting is recorded in the `authentication` category, beside the sign-ins of people. Set **Category** to `authentication` and choose an **Action**, or search for `agent_connection` or `oauth`:
 

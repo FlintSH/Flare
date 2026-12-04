@@ -36,9 +36,9 @@ export function PreferencesShell<T extends string>({
   actions,
   asideNote,
 }: {
-  eyebrow: string
+  eyebrow?: string
   title: string
-  description: string
+  description?: string
   sections: readonly PreferenceSection<T>[]
   activeSection: T
   onSectionChange: (section: T) => void
@@ -86,16 +86,16 @@ export function PreferencesShell<T extends string>({
       <div className="grid min-w-0 gap-6 pt-6 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
         <aside className="min-w-0 self-start lg:sticky lg:top-24 lg:-m-1 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto lg:p-1">
           <div className="space-y-2 lg:hidden">
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-              <Label htmlFor={mobileSectionId}>Section</Label>
-              {dirtySections.length > 0 && (
-                <span className="text-xs text-muted-foreground">
-                  {dirtySections.length}{' '}
-                  {dirtySections.length === 1 ? 'section has' : 'sections have'}{' '}
-                  unsaved changes
-                </span>
-              )}
-            </div>
+            <Label htmlFor={mobileSectionId} className="sr-only">
+              Section
+            </Label>
+            {dirtySections.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                {dirtySections.length}{' '}
+                {dirtySections.length === 1 ? 'section has' : 'sections have'}{' '}
+                unsaved changes
+              </p>
+            )}
             <Select
               value={activeSection}
               onValueChange={(value) => selectSection(value as T)}
@@ -168,20 +168,19 @@ export function PreferencesShell<T extends string>({
           )}
         </aside>
 
-        <div className="min-w-0 space-y-6">
+        <div className="min-w-0 space-y-6 max-lg:[&>h2+*]:!mt-0">
+          {/* The sidebar (or the phone's section picker) already describes the
+              section, so the heading stands alone. On phones the picker
+              shows the name too, so the heading is for screen readers and
+              focus only. */}
           {selected && (
-            <div>
-              <h2
-                ref={sectionHeading}
-                tabIndex={-1}
-                className="scroll-mt-28 text-xl font-semibold tracking-tight outline-none"
-              >
-                {selected.title}
-              </h2>
-              <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-                {selected.description}
-              </p>
-            </div>
+            <h2
+              ref={sectionHeading}
+              tabIndex={-1}
+              className="scroll-mt-28 text-xl font-semibold tracking-tight outline-none max-lg:sr-only"
+            >
+              {selected.title}
+            </h2>
           )}
           {children}
         </div>

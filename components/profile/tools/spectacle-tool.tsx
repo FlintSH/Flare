@@ -315,7 +315,7 @@ export function SpectacleTool({
   return (
     <ToolRow
       title="Spectacle"
-      description="Screenshots and screen recordings on KDE. Choose your capture options, then run the downloaded script with Bash."
+      description="KDE Plasma, screenshots and recordings. Run the downloaded script with Bash."
       action={dialog}
     />
   )

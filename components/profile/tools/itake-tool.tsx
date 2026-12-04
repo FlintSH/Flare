@@ -110,7 +110,7 @@ export function ITakeTool({
   return (
     <ToolRow
       title="iTake"
-      description="Screenshots and screen recording on macOS 15 or newer. Import a ready-to-use config to upload and copy links automatically."
+      description="macOS 15 or newer. Imports a config that uploads and copies the link."
       action={dialog}
     />
   )
