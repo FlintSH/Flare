@@ -17,6 +17,7 @@ import {
   knownFileTypes,
   nothingMatches,
   presetRange,
+  searchPrompt,
   suggestFilters,
   typeGroups,
   withType,
@@ -557,5 +558,17 @@ describe('the types a filter can name', () => {
         now
       )
     ).toEqual([])
+  })
+})
+
+describe('searchPrompt', () => {
+  it('names what the field searches', () => {
+    expect(searchPrompt(null)).toBe('Search your files')
+    expect(searchPrompt(UNFILED)).toBe('Search unfiled files')
+    expect(searchPrompt('f1', 'Wallpapers')).toBe('Search in Wallpapers')
+  })
+
+  it('doesn’t call a folder the whole library before its name is in', () => {
+    expect(searchPrompt('f1')).toBe('Search')
   })
 })

@@ -687,15 +687,19 @@ export function useFind({
             run: () =>
               narrow
                 ? narrow({ folder: folder.id })
-                : go(
-                    libraryHref({
-                      ...(onFiles &&
-                        readLibraryFilters(new URLSearchParams(params))),
-                      folder: folder.id,
-                      search: '',
-                      page: 1,
-                    })
-                  ),
+                : // Over the folder itself, it's already open, as it is: it
+                  // keeps its words too, as Files does for its own row.
+                  onFiles && folder.id === params.get('folder')
+                  ? close()
+                  : go(
+                      libraryHref({
+                        ...(onFiles &&
+                          readLibraryFilters(new URLSearchParams(params))),
+                        folder: folder.id,
+                        search: '',
+                        page: 1,
+                      })
+                    ),
           })),
         })
       if (links.length && !inLibrary)

@@ -468,6 +468,17 @@ export const NOTHING_NARROWED: Narrowing = { search: '', ...NO_FILTERS }
 const QUOTED = 40
 
 /**
+ * What the library's field says it searches, and is named: the open folder,
+ * or everything. A folder whose name isn't in yet is still not the whole
+ * library, so the field doesn't say it is.
+ */
+export function searchPrompt(folder: string | null, name?: string): string {
+  if (folder === UNFILED) return 'Search unfiled files'
+  if (name) return `Search in ${name}`
+  return folder ? 'Search' : 'Search your files'
+}
+
+/**
  * What an empty library says when words or filters left nothing in it, and
  * the one change that brings files back. Words that are a filter's whole
  * name (`today`, with no file called that) become the filter. Otherwise the

@@ -74,6 +74,7 @@ import {
   isNarrowed,
   knownFileTypes,
   nothingMatches,
+  searchPrompt,
   suggestFilters,
 } from '@/lib/library/narrowing'
 import { allows } from '@/lib/permissions/actions'
@@ -414,13 +415,7 @@ function FileLibrary({ scope }: { scope: string }) {
                 onSearch={setSearch}
                 onNarrow={narrow}
                 onListed={setListOpen}
-                placeholder={
-                  filters.folder === UNFILED
-                    ? 'Search unfiled files'
-                    : openFolder
-                      ? `Search in ${openFolder.name}`
-                      : 'Search your files'
-                }
+                placeholder={searchPrompt(filters.folder, openFolder?.name)}
               >
                 <FilterPanel
                   open={filtering}
