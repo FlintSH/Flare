@@ -390,11 +390,10 @@ function FileLibrary({ scope }: { scope: string }) {
         className={pagePanelClassName}
       >
         <PageHeader
-          className="mb-4 border-0 pb-0 [&_p]:hidden sm:[&_p]:block"
+          className="mb-4 border-0 pb-0"
           actionsBesideTitle
           headingRef={libraryHeading}
           title="Your files"
-          description="View and manage your uploaded files."
           actions={
             <>
               <Button
@@ -686,24 +685,30 @@ function FileLibrary({ scope }: { scope: string }) {
               : hasActiveFilters
                 ? 'No files match your search'
                 : filters.folder === UNFILED
-                  ? 'Everything has a home'
+                  ? 'Every file is in a folder'
                   : filters.folder
                     ? 'No files in this folder yet'
-                    : 'No files uploaded'}
+                    : 'No files yet'}
           </h2>
-          <p className="mb-6 mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
-            {onlyTagFilter
+          {(() => {
+            const hint = onlyTagFilter
               ? filters.tag === UNTAGGED
-                ? 'All your files are still together in your vault.'
+                ? null
                 : 'Add this tag from a file’s menu, select several files, or give it an automatic rule in Manage tags.'
-              : hasActiveFilters
-                ? 'Try another file name or reset your filters to see everything in your library.'
-                : filters.folder === UNFILED
-                  ? 'All your files are organized into folders. You can always find them in All files.'
-                  : filters.folder
-                    ? emptyFolderHint(user)
-                    : 'Upload your first file to get started.'}
-          </p>
+              : hasActiveFilters || filters.folder === UNFILED
+                ? null
+                : filters.folder
+                  ? emptyFolderHint(user)
+                  : allows(user, 'uploadFiles')
+                    ? 'Drop files anywhere on this page.'
+                    : null
+            return hint ? (
+              <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
+                {hint}
+              </p>
+            ) : null
+          })()}
+          <div aria-hidden="true" className="h-6" />
           {hasActiveFilters ? (
             <Button
               variant="outline"
@@ -723,7 +728,7 @@ function FileLibrary({ scope }: { scope: string }) {
               <Button asChild>
                 <Link href={uploadHref(filters.folder)}>
                   <Upload className="mr-2 h-4 w-4" />
-                  {filters.folder ? 'Upload here' : 'Upload your first file'}
+                  {filters.folder ? 'Upload here' : 'Upload files'}
                 </Link>
               </Button>
             )

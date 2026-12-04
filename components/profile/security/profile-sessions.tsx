@@ -197,7 +197,7 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
             <div className="space-y-1.5">
               <CardTitle>Active sessions</CardTitle>
               <CardDescription>
-                See where you are signed in and end access to a browser.
+                Browsers signed in to your account.
               </CardDescription>
             </div>
             <Button
@@ -291,10 +291,9 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
           ))}
           <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="max-w-lg text-xs text-muted-foreground">
-              Sessions expire {BROWSER_SESSION_DAYS} days after sign-in. Browser
-              and IP details come from the request; they may be shared or
-              inaccurate. Revocation takes effect on the next request and does
-              not revoke API tokens.
+              Sessions expire {BROWSER_SESSION_DAYS} days after sign-in.
+              Revoking one signs that browser out on its next request; API
+              tokens keep working. Browser and IP details may be inaccurate.
             </p>
             <Button
               variant="destructive"
@@ -313,8 +312,7 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
             <div className="space-y-1.5">
               <CardTitle>Login history</CardTitle>
               <CardDescription>
-                Your successful and failed sign-in attempts from the last{' '}
-                {LOGIN_HISTORY_DAYS} days.
+                Sign-in attempts from the last {LOGIN_HISTORY_DAYS} days.
               </CardDescription>
             </div>
             <div className="w-full space-y-1 sm:w-44">
@@ -397,10 +395,8 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
             </Button>
           )}
           <p className="text-xs text-muted-foreground">
-            History starts when this feature is installed. A failed attempt
-            means someone tried to sign in to your account; it does not prove
-            they had your password. Provider-side SSO failures and attempts
-            blocked by rate limits may not appear.
+            A failed attempt means someone tried to sign in to your account; it
+            does not prove they had your password.
           </p>
         </CardContent>
       </Card>

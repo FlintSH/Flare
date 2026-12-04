@@ -38,7 +38,7 @@ Each app draws previews its own way, and not every app shows every line. Flare i
 **Profile → Embeds** appears for accounts with the `files.share` permission. If the instance has turned personal embeds off, it shows **This instance uses one embed for every account.** and a preview of that embed, with no controls.
 
 1. Open **Profile → Embeds**.
-2. Choose **Use the instance's**, **Direct media**, or **Rich embed**.
+2. Choose **Instance default**, **Direct media**, or **Rich embed**.
 3. To write your own card, turn on **Use my own card**. It starts as a copy of the instance's card.
 4. Edit the lines. The preview follows as you type.
 5. Choose **Save embed**.

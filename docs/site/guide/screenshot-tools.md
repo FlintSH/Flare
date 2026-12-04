@@ -7,7 +7,7 @@ description: Set up ShareX, iTake, Flameshot, Spectacle, or a Bash uploader with
 
 The screenshot tools in Profile require both `tokens.manage` and `files.upload`. Managing or downloading credentials uses `tokens.manage`; performing an upload also requires `files.upload`. Your account’s [roles](/admin/roles) apply even to previously downloaded configurations. Removing upload permission stops their authenticated uploads without changing the credential. The **Use this profile in your tools** buttons on a saved [upload profile](./upload-profiles) follow the same rule.
 
-Capture, upload, and copy a link without opening your browser. **Profile → Uploads → Screenshot tools and scripts** provides ready-to-use downloads for common capture tools and a general Bash uploader.
+Capture, upload, and copy a link without opening your browser. **Profile → Uploads → Screenshot tools** provides ready-to-use downloads for common capture tools and a general Bash uploader.
 
 You do not need to create or manually paste an API key for these downloads. Flare includes your account upload token automatically.
 
@@ -35,7 +35,7 @@ Keep these configurations and scripts private. Do not commit them to a public re
 ## ShareX on Windows
 
 1. Install and open ShareX.
-2. In Flare, open **Profile → Uploads → Screenshot tools and scripts** and download the ShareX configuration.
+2. In Flare, open **Profile → Uploads → Screenshot tools** and download the ShareX configuration.
 3. Open the downloaded `.sxcu` file to import it into ShareX.
 4. Select the imported custom uploader for the relevant file or image destination in ShareX.
 5. Capture or upload a small test file, then open the returned link.

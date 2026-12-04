@@ -517,10 +517,8 @@ export function VirtualFiles({
           document.body
         )}
       <p className="py-6 text-center text-xs text-muted-foreground">
-        {timeline!.total.toLocaleString()}{' '}
-        {timeline!.total === 1 ? 'file' : 'files'} ·{' '}
         {windowStart + TIMELINE_WINDOW_ROWS >= layout.rowCount
-          ? 'You’re all caught up'
+          ? 'End of your files'
           : 'Continue scrolling'}
       </p>
     </>

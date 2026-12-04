@@ -25,14 +25,12 @@ export function ProfileStorage({
               <div className="flex items-center justify-between">
                 <div className="flex flex-col">
                   <span className="text-lg font-medium">{formattedUsed}</span>
-                  <span className="text-sm text-muted-foreground">
-                    Used space
-                  </span>
+                  <span className="text-sm text-muted-foreground">Used</span>
                 </div>
                 <div className="flex flex-col text-right">
                   <span className="text-lg font-medium">{formattedQuota}</span>
                   <span className="text-sm text-muted-foreground">
-                    Total space
+                    Your limit
                   </span>
                 </div>
               </div>
@@ -88,9 +86,7 @@ export function ProfileStorage({
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-muted/30 p-4">
             <div className="flex flex-col">
               <span className="text-lg font-medium">{formattedUsed}</span>
-              <span className="text-sm text-muted-foreground">
-                Total space used
-              </span>
+              <span className="text-sm text-muted-foreground">Used</span>
             </div>
             <div className="flex items-center text-muted-foreground">
               <Icons.infinity className="h-5 w-5" />
@@ -102,7 +98,7 @@ export function ProfileStorage({
           <div className="flex items-center justify-between rounded-xl border bg-muted/30 p-4">
             <div className="flex flex-col">
               <span className="text-lg font-medium">{fileCount}</span>
-              <span className="text-sm text-muted-foreground">Total files</span>
+              <span className="text-sm text-muted-foreground">Files</span>
             </div>
             <Icons.file className="h-5 w-5 text-muted-foreground" />
           </div>

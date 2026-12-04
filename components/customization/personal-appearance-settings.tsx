@@ -68,10 +68,9 @@ export function PersonalAppearanceSettings({
       )}
       <Card>
         <CardHeader>
-          <CardTitle>Your workspace, your preference</CardTitle>
+          <CardTitle>Appearance</CardTitle>
           <CardDescription>
-            Choose how Flare looks when you sign in. This follows your account
-            across devices.
+            Follows your account across devices.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -82,7 +81,7 @@ export function PersonalAppearanceSettings({
                   value: 'inherit',
                   title: 'From instance',
                   icon: SlidersHorizontal,
-                  description: 'Use the operator’s choice',
+                  description: '',
                 },
                 {
                   value: 'system',
@@ -94,13 +93,13 @@ export function PersonalAppearanceSettings({
                   value: 'light',
                   title: 'Light',
                   icon: Sun,
-                  description: 'A brighter workspace',
+                  description: '',
                 },
                 {
                   value: 'dark',
                   title: 'Dark',
                   icon: Moon,
-                  description: 'Keep things comfortable',
+                  description: '',
                 },
               ] as const
             ).map((item) => (
@@ -119,9 +118,11 @@ export function PersonalAppearanceSettings({
               >
                 <item.icon className="h-5 w-5 mb-5 text-muted-foreground" />
                 <span className="font-medium text-sm block">{item.title}</span>
-                <span className="mt-1 block text-balance text-xs text-muted-foreground">
-                  {item.description}
-                </span>
+                {item.description && (
+                  <span className="mt-1 block text-balance text-xs text-muted-foreground">
+                    {item.description}
+                  </span>
+                )}
               </button>
             ))}
           </div>

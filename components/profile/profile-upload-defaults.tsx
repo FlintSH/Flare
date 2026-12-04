@@ -60,8 +60,7 @@ export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
           <div className="min-w-0 space-y-1">
             <Label htmlFor="vanity-url">Vanity URL</Label>
             <p className="text-pretty text-sm text-muted-foreground">
-              Set a custom URL path for your uploads instead of the default ID.
-              Your files will be accessible at{' '}
+              Use a name instead of your ID in file links. Links look like{' '}
               {/* One chip: it moves to the next line whole, and only wraps
                   inside itself when it's longer than a line. */}
               <code className="inline-block max-w-full break-all rounded bg-muted px-1 py-0.5 text-xs">
@@ -162,8 +161,7 @@ export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
         <div className="min-w-0 flex-1 space-y-1">
           <Label htmlFor="randomize-urls">Randomize file URLs</Label>
           <p className="text-pretty text-sm text-muted-foreground">
-            When enabled, new uploads use randomized URLs unless an upload
-            profile or the upload form overrides this choice.
+            New uploads get a random name in their link.
           </p>
         </div>
         <Switch
@@ -181,10 +179,38 @@ export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
 
       <div className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 space-y-1">
-          <Label htmlFor="default-expiry-action">When files expire</Label>
-          <p className="text-pretty text-sm text-muted-foreground">
-            Set the default file expiry action when creating a new upload.
-          </p>
+          <Label htmlFor="default-expiry-time">Expire after</Label>
+        </div>
+        <div className="w-full sm:w-48 sm:shrink-0">
+          <Select
+            disabled={isLoading}
+            value={user.defaultFileExpiration ?? 'DISABLED'}
+            onValueChange={(v) =>
+              handleValueChange(
+                {
+                  defaultFileExpiration:
+                    v as ProfilePatch['defaultFileExpiration'],
+                },
+                'Default file expiration time updated successfully'
+              )
+            }
+          >
+            <SelectTrigger id="default-expiry-time">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="DISABLED">Never</SelectItem>
+              <SelectItem value="HOUR">One hour</SelectItem>
+              <SelectItem value="DAY">One day</SelectItem>
+              <SelectItem value="WEEK">One week</SelectItem>
+              <SelectItem value="MONTH">One month</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 space-y-1">
+          <Label htmlFor="default-expiry-action">When a file expires</Label>
         </div>
         <div className="w-full sm:w-48 sm:shrink-0">
           <Select
@@ -206,41 +232,6 @@ export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
             <SelectContent>
               <SelectItem value="DELETE">Delete file</SelectItem>
               <SelectItem value="SET_PRIVATE">Set to private</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 space-y-1">
-          <Label htmlFor="default-expiry-time">Default expiration</Label>
-          <p className="text-pretty text-sm text-muted-foreground">
-            Set the default relative time before an upload expires.
-          </p>
-        </div>
-        <div className="w-full sm:w-48 sm:shrink-0">
-          <Select
-            disabled={isLoading}
-            value={user.defaultFileExpiration ?? 'DISABLED'}
-            onValueChange={(v) =>
-              handleValueChange(
-                {
-                  defaultFileExpiration:
-                    v as ProfilePatch['defaultFileExpiration'],
-                },
-                'Default file expiration time updated successfully'
-              )
-            }
-          >
-            <SelectTrigger id="default-expiry-time">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="DISABLED">Disabled</SelectItem>
-              <SelectItem value="HOUR">One hour</SelectItem>
-              <SelectItem value="DAY">One day</SelectItem>
-              <SelectItem value="WEEK">One week</SelectItem>
-              <SelectItem value="MONTH">One month</SelectItem>
             </SelectContent>
           </Select>
         </div>

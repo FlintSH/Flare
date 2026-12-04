@@ -478,21 +478,8 @@ function AccountAuditLog() {
   return (
     <div className="container space-y-7">
       <PageHeader
-        eyebrow="Your instance"
         title="Audit log"
-        description={
-          <>
-            Trace file activity, sign-ins, account changes, and background
-            processing across your instance.
-            {/* Balanced: the header's pretty wrapping (inherited) still
-                left a three-word last line. */}
-            <span className="mt-2 block text-balance text-xs leading-relaxed">
-              Includes private filenames and historical account names. Events
-              are retained after account or file deletion. History begins when
-              audit logging was installed.
-            </span>
-          </>
-        }
+        description="Shows private filenames and past account names. Events stay after an account or file is deleted, and history starts when audit logging was installed."
         actions={
           <Button
             variant="outline"
@@ -565,9 +552,7 @@ function AccountAuditLog() {
             ))}
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Presets apply immediately and keep your search, time range, and
-            exact IDs. Failed activity shows failures; choose Denied under
-            Outcome to investigate access refusals.
+            For access refusals, choose Denied under Outcome.
           </p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

@@ -488,9 +488,7 @@ export function InstanceSettings({
     {
       id: 'general',
       title: 'General',
-      hint: 'Features, credits, and version',
-      description:
-        'Manage everyday features and keep your instance up to date.',
+      description: 'Image search, credits, version',
       icon: Settings2,
       dirty:
         !deepEqual(
@@ -505,8 +503,7 @@ export function InstanceSettings({
     {
       id: 'access',
       title: 'Access',
-      hint: 'Registration and sign-in',
-      description: 'Choose who can join and how they sign in.',
+      description: 'Registration, invites, SSO, MCP',
       icon: ShieldCheck,
       dirty:
         inviteAccessChanged ||
@@ -526,8 +523,7 @@ export function InstanceSettings({
     {
       id: 'storage',
       title: 'Storage',
-      hint: 'Storage, limits, and quotas',
-      description: 'A home for your files, with limits that fit your server.',
+      description: 'Provider, upload size, quotas',
       icon: HardDrive,
       dirty: !deepEqual(
         savedConfig.settings.general.storage,
@@ -537,9 +533,7 @@ export function InstanceSettings({
     {
       id: 'appearance',
       title: 'Appearance',
-      hint: 'Branding, themes, and custom styles',
-      description:
-        'Shape your instance with branding, themes, sharing, and custom styles.',
+      description: 'Branding, theme, share page, CSS',
       icon: Palette,
       dirty:
         studioDirty ||
@@ -556,9 +550,7 @@ export function InstanceSettings({
     {
       id: 'email',
       title: 'Email',
-      hint: 'Recovery and verification',
-      description:
-        'Account recovery and verification, delivered by your mail provider.',
+      description: 'Password recovery, verification',
       icon: Mail,
     },
   ] as const
@@ -581,9 +573,7 @@ export function InstanceSettings({
     .map((section) => section.title)
   return (
     <PreferencesShell
-      eyebrow="Your instance"
       title="Settings"
-      description="Make Flare feel at home. Everything you manage for your instance lives here."
       sections={sections}
       activeSection={activeSection}
       onSectionChange={setSection}
@@ -629,17 +619,14 @@ export function InstanceSettings({
             <Card id="image-search" className="scroll-mt-28">
               <CardHeader>
                 <CardTitle>Image search</CardTitle>
-                <CardDescription className="text-pretty">
-                  Find your images by the words inside them.
-                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <Label>Background OCR processing</Label>
                     <p className="text-pretty text-sm text-muted-foreground">
-                      Enable OCR to allow searching through text content in
-                      uploaded images.
+                      Reads the text in uploaded images so people can search for
+                      it.
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
@@ -663,17 +650,11 @@ export function InstanceSettings({
             <Card id="credits" className="scroll-mt-28">
               <CardHeader>
                 <CardTitle>Credits</CardTitle>
-                <CardDescription className="text-pretty">
-                  Manage footer credits visibility.
-                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <Label>Show credits footer</Label>
-                    <p className="text-pretty text-sm text-muted-foreground">
-                      Display Flare credits in the footer.
-                    </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {isFieldChanged('general', ['credits', 'showFooter']) && (
@@ -708,10 +689,7 @@ export function InstanceSettings({
             </Card>
             <Card id="instance-information" className="scroll-mt-28">
               <CardHeader>
-                <CardTitle>Instance information</CardTitle>
-                <CardDescription className="text-pretty">
-                  View and manage your Flare instance details.
-                </CardDescription>
+                <CardTitle>Version</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
                 <InstanceVersion buildInfo={buildInfo} />
@@ -754,17 +732,11 @@ export function InstanceSettings({
             <Card id="registration" className="scroll-mt-28">
               <CardHeader>
                 <CardTitle>Registration</CardTitle>
-                <CardDescription className="text-pretty">
-                  Decide whether your instance is open to new accounts.
-                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <Label>Allow registrations</Label>
-                    <p className="text-pretty text-sm text-muted-foreground">
-                      Enable or disable new user registrations.
-                    </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {isFieldChanged('general', [
@@ -821,8 +793,7 @@ export function InstanceSettings({
                       ]) && <ChangeIndicator />}
                     </div>
                     <p className="text-pretty text-sm text-muted-foreground">
-                      This message will be shown to users on the login page when
-                      registrations are disabled.
+                      Shown on the sign-in page.
                     </p>
                   </div>
                 )}
@@ -966,18 +937,11 @@ export function InstanceSettings({
             <Card id="single-sign-on" className="scroll-mt-28">
               <CardHeader>
                 <CardTitle>Single sign-on (OIDC)</CardTitle>
-                <CardDescription className="text-pretty">
-                  Let users sign in through an external OpenID Connect identity
-                  provider.
-                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <Label>Enable OIDC sign-in</Label>
-                    <p className="text-pretty text-sm text-muted-foreground">
-                      Enable or disable single sign-on with OIDC.
-                    </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {isFieldChanged('general', ['oidc', 'enabled']) && (
@@ -1161,9 +1125,9 @@ export function InstanceSettings({
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <Label>Require verified email</Label>
                         <p className="text-pretty text-sm text-muted-foreground">
-                          Require OIDC provider to confirm user email is
-                          verified. Disable only if you trust all accounts that
-                          may register with your provider.
+                          The provider must confirm the address first. Turn off
+                          only if you trust every account your provider can
+                          create.
                         </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
@@ -1393,9 +1357,6 @@ export function InstanceSettings({
             <Card id="file-storage" className="scroll-mt-28">
               <CardHeader>
                 <CardTitle>File storage</CardTitle>
-                <CardDescription className="text-pretty">
-                  Choose where uploads live and how large each file can be.
-                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
                 <div className="space-y-2">
@@ -1621,8 +1582,8 @@ export function InstanceSettings({
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <Label>Force path style</Label>
                         <p className="text-pretty text-sm text-muted-foreground">
-                          Enable this for S3-compatible services that require
-                          path-style URLs.
+                          For services that expect endpoint/bucket/key URLs
+                          instead of a bucket subdomain.
                         </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
@@ -1739,17 +1700,11 @@ export function InstanceSettings({
             <Card id="storage-quotas" className="scroll-mt-28">
               <CardHeader>
                 <CardTitle>Storage quotas</CardTitle>
-                <CardDescription className="text-pretty">
-                  Set a fair amount of space for each account.
-                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <Label>User quotas</Label>
-                    <p className="text-pretty text-sm text-muted-foreground">
-                      Enable storage limits per user.
-                    </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {isFieldChanged('general', [
@@ -1888,10 +1843,6 @@ export function InstanceSettings({
                 <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
                   <div className="space-y-1.5">
                     <CardTitle>Favicon</CardTitle>
-                    <CardDescription className="text-pretty">
-                      Upload a custom favicon for your instance, or remove it to
-                      use Flare&apos;s icon.
-                    </CardDescription>
                   </div>
                   {hasFaviconChanged() && <ChangeIndicator />}
                 </CardHeader>
@@ -2038,22 +1989,17 @@ export function InstanceSettings({
                     Custom CSS and HTML
                   </summary>
                   <p className="mt-2 text-sm text-muted-foreground">
-                    Add your own styles and head content. These changes apply
-                    when you save settings.
+                    These apply when you save settings.
                   </p>
                   <div className="mt-5 space-y-6">
                     <Card>
                       <CardHeader>
-                        <CardTitle>Custom styling</CardTitle>
-                        <CardDescription className="text-pretty">
-                          Add custom CSS to your instance.
-                        </CardDescription>
+                        <CardTitle>Custom CSS</CardTitle>
                       </CardHeader>
                       <CardContent>
                         <div className="space-y-2">
                           <div className="flex items-center justify-between gap-4">
                             <div className="flex shrink-0 items-center gap-2">
-                              <Label>Custom CSS</Label>
                               {isFieldChanged('advanced', ['customCSS']) && (
                                 <ChangeIndicator />
                               )}
@@ -2071,18 +2017,7 @@ export function InstanceSettings({
                             <Card
                               className={`mt-4 rounded-xl ${isFieldChanged('advanced', ['customCSS']) ? 'border-primary' : ''}`}
                             >
-                              <CardHeader className="flex flex-row items-center justify-between">
-                                <div>
-                                  <CardTitle>Custom CSS editor</CardTitle>
-                                  <CardDescription className="text-pretty">
-                                    Add custom CSS to customize your instance.
-                                  </CardDescription>
-                                </div>
-                                {isFieldChanged('advanced', ['customCSS']) && (
-                                  <ChangeIndicator />
-                                )}
-                              </CardHeader>
-                              <CardContent>
+                              <CardContent className="pt-6">
                                 <CodeMirror
                                   value={
                                     workingConfig.settings.advanced.customCSS
@@ -2105,16 +2040,15 @@ export function InstanceSettings({
                     </Card>
                     <Card>
                       <CardHeader>
-                        <CardTitle>HTML head content</CardTitle>
+                        <CardTitle>Head HTML</CardTitle>
                         <CardDescription className="text-pretty">
-                          Add custom HTML to the head section.
+                          Added to the head of every page.
                         </CardDescription>
                       </CardHeader>
                       <CardContent>
                         <div className="space-y-2">
                           <div className="flex items-center justify-between gap-4">
                             <div className="flex shrink-0 items-center gap-2">
-                              <Label>Custom HTML</Label>
                               {isFieldChanged('advanced', ['customHead']) && (
                                 <ChangeIndicator />
                               )}
@@ -2132,19 +2066,7 @@ export function InstanceSettings({
                             <Card
                               className={`mt-4 rounded-xl ${isFieldChanged('advanced', ['customHead']) ? 'border-primary' : ''}`}
                             >
-                              <CardHeader className="flex flex-row items-center justify-between">
-                                <div>
-                                  <CardTitle>Custom HTML editor</CardTitle>
-                                  <CardDescription className="text-pretty">
-                                    Add custom HTML to the head of your
-                                    instance.
-                                  </CardDescription>
-                                </div>
-                                {isFieldChanged('advanced', ['customHead']) && (
-                                  <ChangeIndicator />
-                                )}
-                              </CardHeader>
-                              <CardContent>
+                              <CardContent className="pt-6">
                                 <CodeMirror
                                   value={
                                     workingConfig.settings.advanced.customHead

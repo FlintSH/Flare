@@ -25,7 +25,7 @@ export function SetupOption({
   value: string
   selected: boolean
   title: ReactNode
-  description: ReactNode
+  description?: ReactNode
   /** An icon tile or swatch beside the radio; the text takes its place if omitted. */
   visual?: ReactNode
   className?: string
@@ -33,9 +33,11 @@ export function SetupOption({
   const text = (
     <span className="block min-w-0 space-y-1">
       <span className="block text-sm font-medium">{title}</span>
-      <span className="block text-pretty text-xs leading-relaxed text-muted-foreground">
-        {description}
-      </span>
+      {description && (
+        <span className="block text-pretty text-xs leading-relaxed text-muted-foreground">
+          {description}
+        </span>
+      )}
     </span>
   )
   return (

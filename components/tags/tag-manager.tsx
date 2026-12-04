@@ -176,8 +176,8 @@ export function TagManager({
           </DialogTitle>
           <DialogDescription>
             {editing
-              ? 'Give related files a name to find them by.'
-              : 'Your files stay together. Tags help you find a few.'}
+              ? 'A tag with a rule is added to matching new uploads.'
+              : 'Tags group related files across folders. A file can have several.'}
           </DialogDescription>
         </DialogHeader>
         {editing ? (

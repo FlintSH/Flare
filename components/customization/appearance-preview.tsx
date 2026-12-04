@@ -66,10 +66,7 @@ export function AppearancePreview({
     <section className="space-y-4" aria-label="Appearance preview">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="font-medium text-sm">Your share page</h2>
-          <p className="text-xs text-muted-foreground mt-1">
-            A preview of your draft
-          </p>
+          <h2 className="font-medium text-sm">Preview of your draft</h2>
         </div>
         {/* The app's segmented style: no track, the selected mode filled. */}
         <div className="flex gap-1">
@@ -306,9 +303,8 @@ export function AppearancePreview({
         <Alert variant="info" role="status">
           <InfoIcon aria-hidden="true" />
           <AlertDescription>
-            The preview shows your studio palette. Turn on “Use studio theme” to
-            publish its colors and surfaces. Existing custom CSS remains active
-            on your live instance.
+            The preview uses the studio palette. Turn on Use studio theme to
+            publish it. Custom CSS stays active on your live instance.
           </AlertDescription>
         </Alert>
       )}

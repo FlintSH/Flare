@@ -43,7 +43,7 @@ export function ShareXTool({
   return (
     <ToolRow
       title="ShareX"
-      description="Screenshots and file sharing on Windows. Open the downloaded .sxcu file in ShareX and confirm the import."
+      description="Windows. Open the downloaded .sxcu file to import it into ShareX."
       action={button}
     />
   )

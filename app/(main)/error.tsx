@@ -17,9 +17,8 @@ export default function Error({
 }) {
   return (
     <PublicState
-      statusCode="500"
       title="Something went wrong"
-      description="We couldn’t load this page. Try again or return to your files."
+      description="This page couldn’t be loaded."
     >
       <div className="flex flex-col gap-3">
         <Button className="h-11 w-full" onClick={() => retry()}>

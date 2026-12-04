@@ -5,25 +5,21 @@ export const SETUP_APPEARANCE_PRESETS = [
   {
     id: 'flare',
     name: 'Flare default',
-    description: 'The original, familiar Flare.',
     ...PALETTE_PRESETS.midnight,
   },
   {
     id: 'orbit',
     name: 'Orbit',
-    description: 'A little violet after dark.',
     ...PALETTE_PRESETS.orbit,
   },
   {
     id: 'tide',
     name: 'Tide',
-    description: 'Deep teal, fresh perspective.',
     ...PALETTE_PRESETS.tide,
   },
   {
     id: 'ember',
     name: 'Ember',
-    description: 'A warm welcome for your files.',
     ...PALETTE_PRESETS.ember,
   },
 ] as const

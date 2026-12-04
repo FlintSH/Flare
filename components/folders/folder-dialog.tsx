@@ -148,9 +148,9 @@ export function FolderDialog({
           </DialogTitle>
           <DialogDescription className="break-words">
             {action.kind === 'create'
-              ? 'Give a group of files a home. You can still find everything in All files.'
+              ? 'Files in a folder still appear in All files.'
               : action.kind === 'rename'
-                ? 'Choose a name that makes this folder easy to find.'
+                ? `“${existing?.name}”`
                 : action.kind === 'delete'
                   ? `“${existing?.name}” will be removed. Its files and subfolders move ${existing?.parentId ? 'up to the parent folder' : 'out of this folder'}. No files are deleted. Its folder link stops working.`
                   : `Share the public files directly inside “${existing?.name}” with one link.`}

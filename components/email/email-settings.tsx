@@ -398,10 +398,12 @@ export function EmailSettings({
           <CardTitle>
             {setup ? 'Add email to your instance' : 'Email delivery'}
           </CardTitle>
-          <CardDescription>
-            Connect your own mail provider for account recovery and email
-            verification. You choose which features to enable.
-          </CardDescription>
+          {setup && (
+            <CardDescription>
+              Lets people reset a forgotten password and, if you choose, confirm
+              their address.
+            </CardDescription>
+          )}
         </CardHeader>
         <CardContent className="space-y-5">
           {setup && (
@@ -433,12 +435,11 @@ export function EmailSettings({
           {toggle(
             'enabled',
             'Enable email',
-            'Email is optional. Enabling delivery does not automatically require anyone to verify their address.'
+            'Turning it on does not require anyone to verify their address.'
           )}
           {!config.enabled && (
             <p className="text-pretty text-sm text-muted-foreground">
-              Email is off. Users can continue signing in as before. Settings
-              below can be prepared and tested before enabling email.
+              Email is off. You can fill in and test the settings below first.
             </p>
           )}
           {setup && config.enabled && (
@@ -454,11 +455,7 @@ export function EmailSettings({
 
       <Card>
         <CardHeader>
-          <CardTitle>Connect your mail provider</CardTitle>
-          <CardDescription>
-            Use the SMTP details supplied by your email provider or your own
-            mail server.
-          </CardDescription>
+          <CardTitle>Mail provider</CardTitle>
         </CardHeader>
         <CardContent className="space-y-5">
           <div className="grid gap-4 sm:grid-cols-2">
@@ -509,7 +506,7 @@ export function EmailSettings({
                 'password',
                 settings.passwordConfigured
                   ? 'A password is saved. Leave blank to keep it.'
-                  : 'Use the password or application password provided by your mail service.'
+                  : undefined
               )}
             </div>
           )}
@@ -591,8 +588,7 @@ export function EmailSettings({
           <CardHeader>
             <CardTitle>Account features</CardTitle>
             <CardDescription>
-              Configure recovery and verification separately. Existing accounts
-              keep access unless you explicitly include them.
+              Existing accounts keep access unless you include them.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
@@ -606,7 +602,7 @@ export function EmailSettings({
               'Require email verification',
               [
                 ['off', 'Off'],
-                ['optional', 'Optional — users may verify'],
+                ['optional', 'Optional'],
                 ['new_users', 'Required for new users only'],
                 ['all_users', 'Required for all users'],
               ],
@@ -839,8 +835,7 @@ export function EmailSettings({
           <section className="space-y-4">
             <h3 className="font-medium">Email appearance</h3>
             <p className="text-pretty text-sm text-muted-foreground">
-              Customize the built-in templates. Text is escaped automatically,
-              and security links are supplied by Flare.
+              Text is escaped, and Flare adds the security links.
             </p>
             <div className="grid gap-4 sm:grid-cols-2">
               {field('branding.instanceName', 'Instance name')}

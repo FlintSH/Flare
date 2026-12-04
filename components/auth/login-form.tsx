@@ -316,7 +316,6 @@ export function LoginForm({
                 id="password"
                 name="password"
                 type="password"
-                placeholder="Enter your password"
                 required
                 disabled={busy}
                 className="h-11 bg-background/50 focus:bg-background transition-colors"
