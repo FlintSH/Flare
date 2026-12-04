@@ -165,6 +165,27 @@ async function withSlot<T>(
   }
 }
 
+const POSTER_OUTPUT = [
+  ...['-vf', FILTER, '-f', 'image2pipe', '-c:v', 'png'],
+  // Uncompressed: sharp reads it at once, and deflating it in ffmpeg took a
+  // quarter of the whole frame's time.
+  ...['-compression_level', '0', 'pipe:1'],
+]
+
+type VideoSource = { input: string; protocols: string }
+
+/**
+ * Where ffmpeg reads a stored video: the file itself on local storage, or
+ * ranges of a short-lived signed URL from S3. Null when there is neither.
+ */
+async function videoSource(path: string): Promise<VideoSource | null> {
+  const storage = await getStorageProvider()
+  const local = storage.localPath?.(path)
+  const input = local ?? (await storage.getPublicUrl(path))
+  if (!input) return null
+  return { input, protocols: local ? 'file' : 'http,https,tcp,tls' }
+}
+
 class FfmpegMissing extends Error {}
 /** ffmpeg ran on the video and gave no frame. */
 class FrameFailed extends Error {}
@@ -175,9 +196,11 @@ class FrameFailed extends Error {}
  * running at `deadline`, a time in milliseconds.
  */
 function frame(
-  source: { input: string; protocols: string },
+  source: VideoSource,
   seconds: number,
-  deadline: number
+  deadline: number,
+  output: string[] = POSTER_OUTPUT,
+  maxBytes = MAX_FRAME_BYTES
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const left = deadline - Date.now()
@@ -195,10 +218,7 @@ function frame(
         ...['-ss', String(seconds), '-i', source.input],
         // The first real video stream, never cover art.
         ...['-map', '0:V:0', '-frames:v', '1', '-an', '-sn', '-dn'],
-        ...['-vf', FILTER, '-f', 'image2pipe', '-c:v', 'png'],
-        // Uncompressed: sharp reads it at once, and deflating it in ffmpeg
-        // took a quarter of the whole frame's time.
-        ...['-compression_level', '0', 'pipe:1'],
+        ...output,
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] }
     )
@@ -211,7 +231,7 @@ function frame(
     }, left)
     child.stdout.on('data', (chunk: Buffer) => {
       size += chunk.length
-      if (size > MAX_FRAME_BYTES) {
+      if (size > maxBytes) {
         child.kill('SIGKILL')
         return
       }
@@ -226,7 +246,7 @@ function frame(
     })
     child.on('close', (code) => {
       clearTimeout(timer)
-      if (size > MAX_FRAME_BYTES) reject(new Error('Frame too large'))
+      if (size > maxBytes) reject(new Error('Frame too large'))
       else if (code === 0) resolve(Buffer.concat(chunks))
       else
         reject(
@@ -239,13 +259,9 @@ function frame(
 }
 
 async function make(file: { id: string; path: string }): Promise<Poster> {
-  const storage = await getStorageProvider()
-  // ffmpeg reads only the parts it needs: the file itself on local storage,
-  // or ranges of a short-lived signed URL from S3.
-  const local = storage.localPath?.(file.path)
-  const input = local ?? (await storage.getPublicUrl(file.path))
-  if (!input) return null
-  const source = { input, protocols: local ? 'file' : 'http,https,tcp,tls' }
+  // ffmpeg reads only the parts it needs.
+  const source = await videoSource(file.path)
+  if (!source) return null
   const deadline = Date.now() + MAX_SECONDS * 1000
   // A video shorter than a second has no frame there, so it starts over.
   let png = await frame(source, 1, deadline)
@@ -442,4 +458,105 @@ export async function readyVideoPoster(file: {
   }
   if (known === undefined) void videoPoster(file)
   return null
+}
+
+/** How long reading a video's length and its stills for search may take in all. */
+const STILLS_SECONDS = 60
+
+/**
+ * The video's length in seconds, from the header ffmpeg prints while opening
+ * it, or null when it doesn't say.
+ */
+function duration(
+  source: VideoSource,
+  deadline: number
+): Promise<number | null> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      /* turbopackIgnore: true */ ffmpegCommand(),
+      [
+        ...['-nostdin', '-hide_banner', '-loglevel', 'info'],
+        ...['-protocol_whitelist', source.protocols],
+        ...['-format_whitelist', FORMATS],
+        // No output: ffmpeg describes the input and stops.
+        ...['-i', source.input],
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'] }
+    )
+    let errors = ''
+    const timer = setTimeout(
+      () => {
+        child.kill('SIGKILL')
+        reject(new Error('No video length in time'))
+      },
+      Math.max(0, deadline - Date.now())
+    )
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (errors.length < 20_000) errors += chunk.toString()
+    })
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      clearTimeout(timer)
+      reject(error.code === 'ENOENT' ? new FfmpegMissing() : error)
+    })
+    child.on('close', () => {
+      clearTimeout(timer)
+      const match = /Duration: (\d+):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(errors)
+      resolve(
+        match
+          ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])
+          : null
+      )
+    })
+  })
+}
+
+/**
+ * Up to `count` stills spread evenly through a stored video, each `size` ×
+ * `size` RGB pixels (3 bytes each), the frame scaled to cover the square and
+ * cut to its middle, as image models expect. Empty when the video has no
+ * picture or can't be read. Throws when ffmpeg is missing.
+ */
+export async function videoStills(
+  file: { path: string },
+  count: number,
+  size: number
+): Promise<{ seconds: number; pixels: Buffer }[]> {
+  const source = await videoSource(file.path)
+  if (!source) return []
+  const deadline = Date.now() + STILLS_SECONDS * 1000
+  const length = await duration(source, deadline).catch((error: unknown) => {
+    if (error instanceof FfmpegMissing) throw error
+    return null
+  })
+  // One still a ten seconds or so, at least one and no more than `count`.
+  const stills = length
+    ? Math.min(count, Math.max(1, Math.round(length / 10)))
+    : 1
+  const output = [
+    ...[
+      '-vf',
+      [
+        'scale=w=trunc(iw*sar/2)*2:h=ih',
+        'setsar=1',
+        `scale=${size}:${size}:force_original_aspect_ratio=increase`,
+        `crop=${size}:${size}`,
+      ].join(','),
+    ],
+    ...['-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
+  ]
+  const bytes = size * size * 3
+  const found: { seconds: number; pixels: Buffer }[] = []
+  for (let index = 0; index < stills; index++) {
+    const seconds = length ? ((index + 0.5) * length) / stills : 0
+    try {
+      const pixels = await frame(source, seconds, deadline, output, bytes)
+      if (pixels.length === bytes) found.push({ seconds, pixels })
+    } catch (error) {
+      if (error instanceof FfmpegMissing)
+        throw new Error('ffmpeg is not installed')
+      // A still past a damaged part, or out of time: keep what was found.
+      if (Date.now() >= deadline) break
+    }
+  }
+  return found
 }

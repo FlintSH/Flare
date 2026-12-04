@@ -19,6 +19,8 @@ export const UNEXPOSED_REASONS = {
   preflight:
     'It answers a CORS preflight for browser apps and carries no data.',
   mcp: 'It is the MCP server itself.',
+  maintenance:
+    'Starting and stopping background work across every account stays in the browser.',
 } as const
 export type UnexposedReason = keyof typeof UNEXPOSED_REASONS
 
@@ -354,7 +356,7 @@ export const API_COVERAGE: Record<
       'get_instance_settings'
     ),
     PATCH: noted(
-      'update_instance_settings changes registrations, storage, credits, OCR and the classic theme only; a new storage destination needs both S3 keys.',
+      'update_instance_settings changes registrations, storage, credits, OCR, visual search and the classic theme only; a new storage destination needs both S3 keys.',
       'update_instance_settings'
     ),
     // The legacy write replaces every setting at once, sign-in and custom
@@ -367,6 +369,11 @@ export const API_COVERAGE: Record<
       'update_instance_settings sets it with `everyone_can_invite`, refused while the Everyone role holds a key permission.',
       'update_instance_settings'
     ),
+  },
+  '/api/settings/search-index': {
+    GET: not('maintenance'),
+    POST: not('maintenance'),
+    DELETE: not('maintenance'),
   },
   '/api/settings/email': {
     GET: noted(

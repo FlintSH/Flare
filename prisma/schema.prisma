@@ -237,32 +237,37 @@ model EmailRateLimit {
 }
 
 model File {
-  id               String         @id @default(cuid())
-  name             String
-  urlPath          String         @unique
-  mimeType         String
-  size             Float
-  visibility       FileVisibility @default(PUBLIC)
-  uploadedAt       DateTime       @default(now())
-  userId           String
-  path             String
-  storageTarget    Json?
-  isOcrProcessed   Boolean        @default(false)
-  ocrText          String?
-  password         String?
-  isPaste          Boolean        @default(false)
-  ocrConfidence    Float?
-  ocrTagsPendingAt DateTime?
-  views            Int            @default(0)
-  downloads        Int            @default(0)
-  uploadOptions    Json           @default("{}")
-  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tags             VaultFileTag[]
-  folderId         String?        @map("vaultFolderId")
-  folder           VaultFolder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
-  videoFrame       VideoFrame?
+  id                   String           @id @default(cuid())
+  name                 String
+  urlPath              String           @unique
+  mimeType             String
+  size                 Float
+  visibility           FileVisibility   @default(PUBLIC)
+  uploadedAt           DateTime         @default(now())
+  userId               String
+  path                 String
+  storageTarget        Json?
+  isOcrProcessed       Boolean          @default(false)
+  ocrText              String?
+  password             String?
+  isPaste              Boolean          @default(false)
+  ocrConfidence        Float?
+  ocrTagsPendingAt     DateTime?
+  /// Waiting for search indexing from this time; a future time is a claim
+  /// a worker holds. Null when nothing is waiting.
+  searchIndexPendingAt DateTime?
+  views                Int              @default(0)
+  downloads            Int              @default(0)
+  uploadOptions        Json             @default("{}")
+  user                 User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tags                 VaultFileTag[]
+  folderId             String?          @map("vaultFolderId")
+  folder               VaultFolder?     @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  videoFrame           VideoFrame?
+  visualIndex          FileVisualIndex?
 
   @@index([ocrTagsPendingAt])
+  @@index([searchIndexPendingAt])
   @@index([userId, folderId])
   @@index([userId, uploadedAt(sort: Desc), id])
   @@index([userId, mimeType])
@@ -282,6 +287,23 @@ model VideoFrame {
   width     Int?
   height    Int?
   createdAt DateTime @default(now())
+}
+
+// What an image or video looks like to visual search: one vector per frame,
+// made by the model named in `model`. A row with no frames records a file
+// that had nothing to read, so it isn't tried again. Rows go with their file.
+model FileVisualIndex {
+  fileId    String   @id
+  file      File     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  /// The file's owner, so one account's vectors are read without a join.
+  userId    String
+  model     String
+  /// `frames` vectors back to back, each number a signed byte.
+  vectors   Bytes
+  frames    Int
+  createdAt DateTime @default(now())
+
+  @@index([userId, model, createdAt])
 }
 
 // Independent of retired Folder tables: folders organize existing files without

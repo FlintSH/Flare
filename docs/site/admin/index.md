@@ -39,11 +39,41 @@ Stable builds open the archive for their installed release; rolling builds open 
 
 Reading instance settings needs `settings.read`; changing General needs `settings.general`. Access, SSO, and the [MCP server](/admin/agents) switch use `settings.security`, while [administration through MCP](/admin/agents#administration-through-mcp) needs Administrator; Storage uses `settings.storage`, Email uses `settings.email`, and instance appearance uses `appearance.manage`. Custom CSS/head HTML requires Administrator because it can execute browser code. Give the read permission alongside the relevant edit permission when delegating dashboard settings work.
 
-### Background image OCR
+### Search
+
+The **Search** card holds two switches that decide what people can search for besides file names, and the progress of indexing existing files.
+
+#### Background image OCR
 
 OCR extracts text from uploaded images so it can be searched and used by OCR-based tag rules. It is enabled by default. Disable **Background OCR processing** if you do not need it or want to reduce processing work on a small server.
 
 OCR processing outcomes can be investigated in [Audit log](./audit); the audit details do not include extracted text. Changing this switch does not erase existing OCR text. Upload options can opt individual uploads out of OCR, and extracting text is asynchronous. A successful upload does not mean text recognition is already finished or that the image contains recognizable text.
+
+Images uploaded while OCR was off, or whose text couldn't be read, are read when you choose **Index existing files** (below).
+
+#### Visual search
+
+**Visual search** lets people find images and videos by describing what they show, such as `dog on a beach` or `whiteboard`, even when the file is called `IMG_4102.jpg` and has no text in it. It is off by default. It works alongside OCR and file names, not instead of them: a search matches a file by its name, its text, or what it shows.
+
+It runs inside Flare, on your server. No file or search leaves it, and there is no other service to run. Turning it on and saving downloads the model once: [CLIP ViT-B/32](https://huggingface.co/Xenova/clip-vit-base-patch32) (MIT licence), 156 MB, from Hugging Face, pinned to one revision and checked against its SHA-256 before it is used. The card shows the download while it runs, and its error if it fails; Flare tries again within 15 minutes. Servers without internet access can be given the files instead: see [`FLARE_VISUAL_SEARCH_MODEL_DIR`](/hosting/configuration#core-environment-variables).
+
+Once the model is ready, new images and videos are indexed as they are uploaded, usually within 15 seconds. Flare reads an image once, and up to eight stills spread through a video (about one every ten seconds), so a video is found by any scene in it. SVG images and images over 64 MB are not read. Files uploaded before you turned it on are indexed only when you choose **Index existing files**.
+
+What it costs:
+
+- **Disk:** the 156 MB model, kept in `uploads/.models` (on the Docker volume) so updates don't download it again. About 0.5 KB in the database for each image and 4 KB for each video.
+- **CPU:** one core while indexing: 100 to 150 ms an image, reading the file included, and under a second for a short video. Indexing 10,000 images takes roughly 15 to 25 minutes. Reading a search's words takes about 5 ms.
+- **Memory:** the model runs in a separate process that Flare starts when there is something to index or search for and stops after 5 idle minutes. While it runs it uses about 350 MB. While it is stopped, visual search uses no memory, and the first search after that waits 1 to 2 seconds for it to start.
+
+Visual search understands English descriptions of things, scenes, colours and styles. It is weaker at people's identities, counting, and reading text (that is what OCR is for). It matches by resemblance, so a search can bring up a picture that only looks like what you described; each search shows at most the close matches, and nothing for words that match nothing well. Queries that look like file names or codes, such as `IMG_4102` or `report.pdf`, are matched by name only.
+
+Turning visual search off stops new indexing and searches by what files show at once. The vectors already made stay in the database, so turning it on again needs no new indexing. Deleting a file deletes its vectors.
+
+#### Index existing files
+
+Below the switches, **Existing files** shows how many images and videos visual search has read, and how many images OCR has read, for every account on the instance. **Index existing files** queues every file that an enabled switch hasn't read yet. Flare indexes them in the background, newest uploads first, one at a time, and the counts update while it works. Files already queued keep their place, so choosing it again is safe. While files wait, the button becomes **Stop**, which takes the waiting files off the queue; choose **Index existing files** again to continue later.
+
+The queue is kept in the database, so a restart or a new version continues where it stopped. Text reading through OCR is slower than visual search, about 1 to 3 seconds an image, so with both switches on, a large library takes longer. A file that can't be read, such as a damaged video, is counted as done; the next **Index existing files** tries it again. Starting and stopping indexing needs `settings.general` and is recorded in the [Audit log](./audit) as `search_index.queued` or `search_index.cleared`, with the number of files.
 
 ### Credits
 

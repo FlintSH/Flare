@@ -8,6 +8,7 @@ import {
   isDateOrder,
   isGrouping,
 } from '@/lib/library/contract'
+import { visualMatchIds } from '@/lib/search/visual/search'
 
 /** A database-clock read plus one aggregate; no file metadata or IDs are loaded. */
 export async function fileTimeline(
@@ -32,7 +33,11 @@ export async function fileTimeline(
   const snapshot = clock.snapshot.toISOString()
   const filters = new URLSearchParams(params)
   filters.set('snapshot', snapshot)
-  const { where, sql } = fileListFilters(userId, filters)
+  const { where, sql } = fileListFilters(
+    userId,
+    filters,
+    await visualMatchIds(userId, params.get('search'))
+  )
   const sort = fileSort(params.get('sortBy') || 'newest')
   if (!isDateOrder(sort)) {
     const total = await prisma.file.count({ where })

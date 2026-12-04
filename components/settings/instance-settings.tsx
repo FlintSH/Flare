@@ -41,6 +41,7 @@ import {
   PreferencesShell,
 } from '@/components/preferences/preferences-shell'
 import { InstanceVersion } from '@/components/settings/instance-version'
+import { SearchIndexing } from '@/components/settings/search-indexing'
 import {
   destructiveActionClassName,
   numberFieldClassName,
@@ -498,6 +499,10 @@ export function InstanceSettings({
           workingConfig.settings.general.ocr
         ) ||
         !deepEqual(
+          savedConfig.settings.general.visualSearch,
+          workingConfig.settings.general.visualSearch
+        ) ||
+        !deepEqual(
           savedConfig.settings.general.credits,
           workingConfig.settings.general.credits
         ),
@@ -628,9 +633,10 @@ export function InstanceSettings({
           <div className="space-y-6">
             <Card id="image-search" className="scroll-mt-28">
               <CardHeader>
-                <CardTitle>Image search</CardTitle>
+                <CardTitle>Search</CardTitle>
                 <CardDescription className="text-pretty">
-                  Find your images by the words inside them.
+                  Find images and videos by the words inside them and by what
+                  they show.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
@@ -658,6 +664,48 @@ export function InstanceSettings({
                     />
                   </div>
                 </div>
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <Label htmlFor="visual-search">Visual search</Label>
+                    <p
+                      id="visual-search-description"
+                      className="text-pretty text-sm text-muted-foreground"
+                    >
+                      Find images and videos by describing them, like &ldquo;dog
+                      on a beach&rdquo;. Runs on this server; turning it on
+                      downloads a 156 MB model once.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {isFieldChanged('general', ['visualSearch', 'enabled']) && (
+                      <ChangeIndicator />
+                    )}
+                    <Switch
+                      id="visual-search"
+                      aria-describedby="visual-search-description"
+                      checked={
+                        workingConfig.settings.general.visualSearch.enabled
+                      }
+                      onCheckedChange={(checked) =>
+                        handleSettingChange('general', {
+                          visualSearch: { enabled: checked },
+                        })
+                      }
+                      className={getFieldClasses('general', [
+                        'visualSearch',
+                        'enabled',
+                      ])}
+                    />
+                  </div>
+                </div>
+                <SearchIndexing
+                  canManage={can('settings.general')}
+                  saved={{
+                    visualSearch:
+                      savedConfig.settings.general.visualSearch.enabled,
+                    ocr: savedConfig.settings.general.ocr.enabled,
+                  }}
+                />
               </CardContent>
             </Card>
             <Card id="credits" className="scroll-mt-28">

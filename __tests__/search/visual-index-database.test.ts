@@ -1,0 +1,266 @@
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
+
+// A database of its own: these tests claim every waiting file.
+const databaseUrl = process.env.FLARE_VISUAL_SEARCH_DATABASE_URL
+const suite = databaseUrl ? describe : describe.skip
+
+vi.setConfig({ testTimeout: 30_000 })
+
+const mocks = vi.hoisted(() => ({
+  frames: vi.fn(),
+  embed: vi.fn(),
+  ocr: vi.fn(),
+}))
+// The model and the bytes are stand-ins; the queue, claims, vectors and
+// counts are real.
+vi.mock('@/lib/search/visual/frames', async (original) => ({
+  ...(await original<typeof import('@/lib/search/visual/frames')>()),
+  framesFor: mocks.frames,
+}))
+vi.mock('@/lib/search/visual/embedder', () => ({
+  embedFrames: mocks.embed,
+  embedText: vi.fn(),
+}))
+vi.mock('@/lib/search/visual/model', async (original) => ({
+  ...(await original<typeof import('@/lib/search/visual/model')>()),
+  modelState: async () => ({ status: 'ready' }),
+}))
+vi.mock('@/lib/ocr', () => ({ ocrQueue: { request: mocks.ocr } }))
+
+const WIDTH = 512
+const vector = (hot: number) => {
+  const values = new Float32Array(WIDTH)
+  values[hot] = 1
+  return values
+}
+
+suite('visual search indexing against disposable PostgreSQL', () => {
+  let prisma: typeof import('@/lib/database/prisma').prisma
+  let indexer: typeof import('@/lib/search/visual/indexer')
+  let store: typeof import('@/lib/search/visual/store')
+  let config: typeof import('@/lib/config')
+  const owner = 'visual-owner'
+  const other = 'visual-other'
+
+  async function settings(visualSearch: boolean, ocr: boolean) {
+    const value = structuredClone(config.DEFAULT_CONFIG)
+    value.settings.general.visualSearch.enabled = visualSearch
+    value.settings.general.ocr.enabled = ocr
+    await prisma.config.upsert({
+      where: { key: 'flare_config' },
+      create: { key: 'flare_config', value: value as object },
+      update: { value: value as object },
+    })
+  }
+
+  async function file(
+    id: string,
+    mimeType: string,
+    minutesAgo: number,
+    data: { userId?: string; ocrConfidence?: number } = {}
+  ) {
+    await prisma.file.create({
+      data: {
+        id,
+        name: id,
+        urlPath: `/${id}`,
+        path: `uploads/${id}`,
+        mimeType,
+        size: 1,
+        userId: owner,
+        uploadedAt: new Date(Date.now() - minutesAgo * 60_000),
+        ...data,
+      },
+    })
+  }
+
+  beforeAll(async () => {
+    const url = new URL(databaseUrl!)
+    if (
+      !['localhost', '127.0.0.1'].includes(url.hostname) ||
+      !url.pathname.endsWith('_test')
+    )
+      throw new Error('Use an explicitly named disposable local _test database')
+    vi.stubEnv('DATABASE_URL', url.toString())
+    prisma = (await import('@/lib/database/prisma')).prisma
+    indexer = await import('@/lib/search/visual/indexer')
+    store = await import('@/lib/search/visual/store')
+    config = await import('@/lib/config')
+  })
+
+  beforeEach(async () => {
+    vi.resetAllMocks()
+    store.forgetVectors()
+    await prisma.user.deleteMany()
+    for (const id of [owner, other])
+      await prisma.user.create({
+        data: { id, name: id, urlId: id, uploadToken: id },
+      })
+    await file('photo-new', 'image/jpeg', 1)
+    await file('photo-old', 'image/png', 60, { ocrConfidence: 90 })
+    await file('clip', 'video/mp4', 30)
+    await file('drawing', 'image/svg+xml', 5)
+    await file('notes', 'text/plain', 2)
+    await file('theirs', 'image/webp', 10, { userId: other })
+    mocks.frames.mockImplementation(async ({ mimeType }) =>
+      mimeType.startsWith('video/')
+        ? [Buffer.alloc(1), Buffer.alloc(1)]
+        : [Buffer.alloc(1)]
+    )
+    mocks.embed.mockImplementation(async (frames: Buffer[]) =>
+      frames.map((_, index) => vector(index))
+    )
+    // Recognition records its confidence, as the real OCR task does.
+    mocks.ocr.mockImplementation(async ({ fileId }) => {
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { isOcrProcessed: true, ocrConfidence: 80 },
+      })
+      return { status: 'done' }
+    })
+  })
+
+  afterAll(async () => {
+    await prisma?.user.deleteMany()
+    await prisma?.$disconnect()
+  })
+
+  it('queues only what the enabled kinds of search have not read', async () => {
+    await settings(true, false)
+    // Images and videos without vectors; never SVG or text.
+    expect(await indexer.queueExistingFiles()).toBe(4)
+    // Files already waiting keep their place.
+    expect(await indexer.queueExistingFiles()).toBe(0)
+    await indexer.clearQueue()
+
+    await settings(false, true)
+    // Images whose text hasn't been read, SVG included as OCR always has.
+    expect(await indexer.queueExistingFiles()).toBe(3)
+    await indexer.clearQueue()
+
+    await settings(false, false)
+    expect(await indexer.queueExistingFiles()).toBe(0)
+  })
+
+  it('indexes the newest first, records vectors, and reads missing text', async () => {
+    await settings(true, true)
+    await indexer.queueExistingFiles()
+    expect(await indexer.indexPendingFiles()).toBe(5)
+    // Newest upload first.
+    expect(mocks.frames.mock.calls.map(([file]) => file.path)).toEqual([
+      'uploads/photo-new',
+      'uploads/theirs',
+      'uploads/clip',
+      'uploads/photo-old',
+    ])
+    // Text only for images that have none: not photo-old, not the video.
+    expect(mocks.ocr.mock.calls.map(([task]) => task.fileId).sort()).toEqual([
+      'drawing',
+      'photo-new',
+      'theirs',
+    ])
+    const rows = await prisma.fileVisualIndex.findMany({
+      orderBy: { fileId: 'asc' },
+    })
+    expect(rows.map((row) => [row.fileId, row.userId, row.frames])).toEqual([
+      ['clip', owner, 2],
+      ['photo-new', owner, 1],
+      ['photo-old', owner, 1],
+      ['theirs', other, 1],
+    ])
+    expect(rows[0].vectors).toHaveLength(2 * WIDTH)
+
+    const status = await indexer.searchIndexStatus()
+    expect(status.visualSearch).toMatchObject({
+      files: 4,
+      indexed: 4,
+      unreadable: 0,
+    })
+    expect(status.queued).toBe(0)
+    expect(await indexer.queueExistingFiles()).toBe(0)
+  })
+
+  it('remembers a file with nothing to read, and retries a model failure', async () => {
+    await settings(true, false)
+    mocks.frames.mockImplementation(async ({ path }) =>
+      path === 'uploads/clip' ? [] : [Buffer.alloc(1)]
+    )
+    mocks.embed.mockImplementation(async () => {
+      throw new Error('model crashed')
+    })
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    // The video had nothing to read: recorded, not retried.
+    const rows = await prisma.fileVisualIndex.findMany()
+    expect(rows.map((row) => [row.fileId, row.frames])).toEqual([['clip', 0]])
+    // The images wait again, after the claim's time.
+    const waiting = await prisma.file.findMany({
+      where: { searchIndexPendingAt: { gt: new Date() } },
+      select: { id: true },
+    })
+    expect(waiting.map(({ id }) => id).sort()).toEqual([
+      'photo-new',
+      'photo-old',
+      'theirs',
+    ])
+    expect((await indexer.searchIndexStatus()).visualSearch.unreadable).toBe(1)
+    // Indexing existing files again tries the video again; the images are
+    // still waiting.
+    expect(await indexer.queueExistingFiles()).toBe(1)
+  })
+
+  it('scores only the account’s own files, and sees new and deleted ones', async () => {
+    await settings(true, false)
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    const query = vector(1)
+    const scores = async () =>
+      Object.fromEntries(
+        (await store.scoreAccount(owner, query)).map(({ fileId, score }) => [
+          fileId,
+          Math.round(score * 100) / 100,
+        ])
+      )
+    // The video's second frame is the query; images only have the first.
+    expect(await scores()).toEqual({ clip: 1, 'photo-new': 0, 'photo-old': 0 })
+
+    // A file indexed later is read without reading the rest again.
+    await file('later', 'image/jpeg', 0)
+    mocks.embed.mockImplementation(async () => [vector(1)])
+    await indexer.queueUpload({ id: 'later', mimeType: 'image/jpeg' })
+    await indexer.indexPendingFiles()
+    expect((await scores()).later).toBe(1)
+
+    // Deleting a file deletes its vectors with it.
+    await prisma.file.delete({ where: { id: 'clip' } })
+    expect(
+      await prisma.fileVisualIndex.count({ where: { fileId: 'clip' } })
+    ).toBe(0)
+  })
+
+  it('queues uploads only while visual search is on', async () => {
+    await settings(false, true)
+    await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
+    await settings(true, true)
+    await indexer.queueUpload({ id: 'notes', mimeType: 'text/plain' })
+    expect(
+      await prisma.file.count({
+        where: { searchIndexPendingAt: { not: null } },
+      })
+    ).toBe(0)
+    await indexer.queueUpload({ id: 'clip', mimeType: 'video/mp4' })
+    expect(
+      await prisma.file.count({
+        where: { searchIndexPendingAt: { not: null } },
+      })
+    ).toBe(1)
+  })
+})

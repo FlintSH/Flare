@@ -12,6 +12,7 @@ import {
 } from '@/lib/permissions/catalog'
 
 import { FIND_LIMIT, FIND_OCR_MINIMUM } from './contract'
+import { visualMatches } from './visual/search'
 
 /**
  * What Find shows for a few typed characters: the account's own files
@@ -54,10 +55,16 @@ export async function findOwnContent(
 
 /**
  * Files named like the query first, newest first; then, from three
- * characters, newer files whose image text matches, to fill the rest.
+ * characters, newer files whose image text matches; then images and videos
+ * that look like what the query describes, closest first, to fill the rest.
  */
 async function findOwnFiles(userId: string, query: string) {
   const contains = { contains: query, mode: 'insensitive' as const }
+  // The model starts while names and text are matched.
+  const looks =
+    query.length < FIND_OCR_MINIMUM
+      ? Promise.resolve([])
+      : visualMatches(userId, query).catch(() => [])
   const named = await prisma.file.findMany({
     where: { userId, name: contains },
     orderBy: fileOrderBy('newest'),
@@ -76,5 +83,20 @@ async function findOwnFiles(userId: string, query: string) {
     take: FIND_LIMIT - named.length,
     select: fileListSelect,
   })
-  return [...named, ...read]
+  const found = [...named, ...read]
+  if (found.length === FIND_LIMIT) return found
+  const taken = new Set(found.map(({ id }) => id))
+  const candidates = (await looks)
+    .map(({ fileId }) => fileId)
+    .filter((id) => !taken.has(id))
+    .slice(0, FIND_LIMIT * 4)
+  if (!candidates.length) return found
+  // Read back from the files table: only the account's files that still exist.
+  const shown = await prisma.file.findMany({
+    where: { userId, id: { in: candidates } },
+    select: fileListSelect,
+  })
+  const byId = new Map(shown.map((file) => [file.id, file]))
+  const alike = candidates.flatMap((id) => byId.get(id) ?? [])
+  return [...found, ...alike.slice(0, FIND_LIMIT - found.length)]
 }

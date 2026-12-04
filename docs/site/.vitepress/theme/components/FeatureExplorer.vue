@@ -87,7 +87,7 @@ const features = [
   [
     'Organize',
     'Search & filters',
-    'Find files by name or OCR text. Type, visibility, tag and upload date filters sit in the same search field as tokens, from one Filter panel or by typing them.',
+    'Find files by name, OCR text, or what they show. Type, visibility, tag and upload date filters sit in the same search field as tokens, from one Filter panel or by typing them.',
     '/guide/library',
   ],
   [
@@ -107,6 +107,12 @@ const features = [
     'Archives',
     'Browse ZIP, TAR, and TAR.GZ archives of any size, preview images, video, audio, and text inside them, or extract and create ZIP/TAR.GZ files in your own library.',
     '/guide/archives',
+  ],
+  [
+    'Organize',
+    'Visual search',
+    'Find images and videos by describing them, with a model that runs on your server. Optional.',
+    '/admin/index#visual-search',
   ],
   [
     'Organize',
@@ -326,7 +332,7 @@ onUnmounted(() => {
         <a
           v-for="item in group.items"
           :key="item[1]"
-          :href="withBase(item[3] + '.html')"
+          :href="withBase(item[3].replace(/(#|$)/, '.html$1'))"
           class="feature-card"
         >
           <h3>{{ item[1] }}</h3>

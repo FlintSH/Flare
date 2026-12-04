@@ -163,6 +163,18 @@ Inspect delivery history under Profile → Integrations. Confirm the receiver re
 
 Private IPs and HTTP are denied unless the operator explicitly enables `FLARE_WEBHOOK_ALLOW_PRIVATE_NETWORK=true`. Redirecting a webhook URL is not a substitute for setting its final destination. If all existing webhooks fail after a secret change, check the encryption key before changing receiver signatures. [API and webhook documentation](/api/).
 
+## Visual search finds nothing
+
+Check the **Search** card in **Settings → General**:
+
+- **The model could not be downloaded.** The card shows the error, and the log has `Visual search model is unavailable` at `warn` from the `visual-search` component. Flare needs to reach `huggingface.co` over HTTPS once; it tries again within 15 minutes. Without internet access, put the model's files in a directory and set [`FLARE_VISUAL_SEARCH_MODEL_DIR`](./configuration#core-environment-variables). A download that doesn't match its checksum is deleted and never used.
+- **Older files aren't counted as indexed.** Files uploaded before visual search was on are indexed only after **Index existing files**. Watch the count rise; new uploads are indexed within about 15 seconds.
+- **Videos aren't read.** Visual search takes stills from videos with ffmpeg, as [video thumbnails](#video-thumbnails-are-missing) do. Without ffmpeg, videos are counted as done with nothing to read. Install ffmpeg, then choose **Index existing files**: files with nothing read are tried again.
+- **Searches still match only names.** Short queries (under three characters) and ones that look like file names or codes, such as `IMG_4102`, are not matched visually. Describe what the picture shows in English words.
+- **A search waits a second or two.** That is the model starting after 5 idle minutes. If it takes more than 8 seconds, the search answers with name and text matches only and the model keeps starting for the next one.
+
+The model process logs nothing on success. If it exits, the next search or indexing run starts it again; an indexing failure leaves the file queued and logs `Search indexing failed for a file; it will be retried`.
+
 ## OCR, expiration, or delivery jobs seem delayed
 
 Flare's application process must remain running for background work. Check startup logs, database reachability, memory pressure, and whether the host sleeps the service. OCR is enabled in Settings → General and may be opted out for an upload. Processing an image takes time and does not guarantee useful extracted text.
