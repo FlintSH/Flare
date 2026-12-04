@@ -16,7 +16,7 @@ description: Shorten a link under your Flare domain, choose its ending, change w
 3. Check the ending after `/u/`. Flare suggests one from the address's words when it can: `https://github.com/FlintSH/Flare/releases/tag/v3.1.0` suggests `flare-releases-v3-1-0`. Press <kbd>Tab</kbd> in the ending field, or choose **Tab** (**Use** on a touch screen) at its end, to take it. Type your own instead, or leave it empty for a random six-character ending.
 4. Press <kbd>Enter</kbd> or choose **Shorten**.
 
-Shortening also copies the new link, so it's ready to paste. To shorten without opening Links, paste the address on any other dashboard page and press <kbd>Enter</kbd> on the card that appears, or type it into **Find** and choose **Shorten**: both use a random ending, and the notice's **Manage** opens the new link's [sheet](./moving-around#a-sheet-for-every-file-and-link) ([paste anywhere](./moving-around#paste-anywhere)). The link appears at the top of the list, briefly highlighted, with **Copied** on its button. If the browser didn't allow the copy, **Link created** appears instead and the row's **Copy** works as usual. If a search is active, creating a link clears it so the new one shows.
+Shortening also copies the new link, so it's ready to paste. To shorten without opening Links, paste the address on any other dashboard page and press <kbd>Enter</kbd> on the card that appears, or type it into [search](./moving-around#search-everything) and choose **Shorten**: both use a random ending, and the notice's **Manage** opens the new link's [sheet](./moving-around#a-sheet-for-every-file-and-link) ([paste anywhere](./moving-around#paste-anywhere)). The link appears at the top of the list, briefly highlighted, with **Copied** on its button. If the browser didn't allow the copy, **Link created** appears instead and the row's **Copy** works as usual. If a search is active, creating a link clears it so the new one shows.
 
 While you compose, Flare reads the address in your browser, without visiting it:
 
@@ -36,7 +36,7 @@ Each row shows the short link, then where it leads without `https://`. The full 
 - **Copy** copies the complete short link. If the browser refuses clipboard access, press and hold or right-click the short link and copy its address.
 - **⋯ → Open destination** opens where the link leads, without counting a click.
 - **⋯ → Delete** stops the redirect after you confirm (see below).
-- Choose the short link itself to open its [sheet](./moving-around#a-sheet-for-every-file-and-link), the same panel as a file's. Find and **Manage** after shortening open it too.
+- Choose the short link itself to open its [sheet](./moving-around#a-sheet-for-every-file-and-link), the same panel as a file's. Search and **Manage** after shortening open it too.
 
 The sheet holds everything else about the link:
 

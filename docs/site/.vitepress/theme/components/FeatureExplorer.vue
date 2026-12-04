@@ -26,8 +26,8 @@ const features = [
   ],
   [
     'Organize',
-    'Find anything',
-    'The bar becomes the search: Ctrl+K or ⌘K on any page reaches your files, links, folders, pages and settings by the words you’d use, such as “sharex” or “2fa”.',
+    'Search everything',
+    'Ctrl+K or ⌘K on any page opens one search for your files, links, folders, pages and settings, by the words you’d use, such as “sharex” or “2fa”.',
     '/guide/moving-around',
   ],
   [
@@ -87,7 +87,7 @@ const features = [
   [
     'Organize',
     'Search & filters',
-    'Find files by name or OCR text, and narrow the library by date, type, tags, and visibility.',
+    'Find files by name or OCR text. Type, visibility, tag and upload date filters sit in the same search field as tokens, from one Filter panel or by typing them.',
     '/guide/library',
   ],
   [

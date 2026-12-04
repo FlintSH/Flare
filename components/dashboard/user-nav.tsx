@@ -1,11 +1,11 @@
 'use client'
 
-import { useId } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 
-import { LogOut } from 'lucide-react'
+import { LogOut, Search } from 'lucide-react'
 import { useSession } from 'next-auth/react'
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -16,9 +16,11 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
+import { findShortcut, openFind } from '@/lib/client/find'
 import { cn } from '@/lib/utils'
 
 import { useSignOut } from '@/hooks/use-sign-out'
@@ -26,7 +28,7 @@ import { useSignOut } from '@/hooks/use-sign-out'
 import { barMenuItemClassName, barMenuProps } from './nav'
 import { PROFILE_ITEM, isCurrentPage } from './navigation'
 
-/** The account menu: who is signed in, their profile, and signing out. */
+/** The account menu: who is signed in, search, their profile, and signing out. */
 export function UserNav() {
   const { data: session } = useSession()
   const pathname = usePathname()
@@ -40,6 +42,10 @@ export function UserNav() {
     .toUpperCase()
   const onProfile = isCurrentPage(pathname, PROFILE_ITEM.href)
   const accountId = useId()
+  // Search was chosen: it opens once the menu has closed and let go of focus.
+  const searching = useRef(false)
+  const [shortcut, setShortcut] = useState('')
+  useEffect(() => setShortcut(findShortcut()), [])
 
   return (
     <DropdownMenu modal={false}>
@@ -67,7 +73,16 @@ export function UserNav() {
         </Button>
       </DropdownMenuTrigger>
       {/* Named after the account, so screen readers hear who is signed in. */}
-      <DropdownMenuContent {...barMenuProps} aria-labelledby={accountId}>
+      <DropdownMenuContent
+        {...barMenuProps}
+        aria-labelledby={accountId}
+        onCloseAutoFocus={(event) => {
+          if (!searching.current) return barMenuProps.onCloseAutoFocus(event)
+          searching.current = false
+          // The button takes focus back first, so search returns it there.
+          openFind()
+        }}
+      >
         <DropdownMenuLabel
           id={accountId}
           className="flex flex-col px-2.5 py-2 font-normal"
@@ -86,6 +101,17 @@ export function UserNav() {
           </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator className="-mx-1.5" />
+        {/* The pointer's way to what ⌘K opens. */}
+        <DropdownMenuItem
+          onSelect={() => {
+            searching.current = true
+          }}
+          className={barMenuItemClassName}
+        >
+          <Search className="text-muted-foreground" aria-hidden="true" />
+          Search
+          {shortcut && <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>}
+        </DropdownMenuItem>
         <DropdownMenuItem asChild className={barMenuItemClassName}>
           <Link
             href={PROFILE_ITEM.href}

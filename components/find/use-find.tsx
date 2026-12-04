@@ -1,0 +1,919 @@
+'use client'
+
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+
+import { FileType } from '@/types/components/file'
+import { formatDistanceToNowStrict } from 'date-fns'
+import {
+  AlertCircle,
+  ArrowRight,
+  CalendarDays,
+  Eye,
+  FileText,
+  Folder,
+  Link as LinkIcon,
+  Loader2,
+  Moon,
+  Search,
+  Settings2,
+  Shapes,
+  ShieldAlert,
+  Sun,
+  Tag,
+  Upload,
+  Wrench,
+} from 'lucide-react'
+import { useTheme } from 'next-themes'
+
+import { PERSONAL_APPEARANCE } from '@/components/customization/appearance-provider'
+import { FileTypeIcon } from '@/components/file/file-type-icon'
+import { ToastAction } from '@/components/ui/toast'
+
+import { copyText } from '@/lib/client/clipboard'
+import { openFileSheet, openLinkSheet } from '@/lib/client/file-sheet'
+import {
+  SEARCHABLE_MAX,
+  asLink,
+  linkCarriesCredential,
+  searchHold,
+  shortenAndCopy,
+} from '@/lib/client/give'
+import { handOff } from '@/lib/client/handoff'
+import { apiRequest } from '@/lib/client/request'
+import { hasThumbnail } from '@/lib/files/file-kind'
+import { fileUrls, thumbnailLoader } from '@/lib/files/urls'
+import { LIBRARY_LISTS } from '@/lib/library/changes'
+import {
+  type FileTimeline,
+  type LibraryFilters,
+  libraryHref,
+  listQuery,
+  readLibraryFilters,
+} from '@/lib/library/contract'
+import {
+  NARROW_HINTS,
+  NOTHING_NARROWED,
+  type NarrowKind,
+  type Narrowing,
+  filterTokens,
+  isNarrowed,
+  suggestFilters,
+} from '@/lib/library/narrowing'
+import { shortLinkUrl } from '@/lib/links/schema'
+import {
+  type InstanceFeatures,
+  type Place,
+  matchPlaces,
+  normalizeQuery,
+  placesFor,
+} from '@/lib/navigation/places'
+import { allows } from '@/lib/permissions/actions'
+import { FIND_LIMIT, type FindResults } from '@/lib/search/contract'
+import type { TagView } from '@/lib/tags/schema'
+import { formatFileSize } from '@/lib/utils'
+
+import { useAccountQuery, useAccountRefresh } from '@/hooks/use-account-query'
+import { usePermissions } from '@/hooks/use-permissions'
+import { useToast } from '@/hooks/use-toast'
+
+const DEBOUNCE_MS = 150
+
+/** Names the counts of the files that match the words, for their cache. */
+const MATCH_COUNTS = 'library-match-counts'
+
+/** A button inside the list keeps Enter and Space, which the field would take. */
+export const ownKeys = (event: KeyboardEvent<HTMLButtonElement>) => {
+  if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+}
+
+/** The search a result was last opened from, for the next opening. */
+let lastFind: {
+  query: string
+  row: string
+  at: number
+  /** Whose: another account signed in in this tab doesn't get it. */
+  user: string | undefined
+} | null = null
+/** How long it's remembered: long enough to look at the next match. */
+const RESUME_MS = 5 * 60_000
+
+/** The search to open with again, once, if it's this account's and recent. */
+export function takeLastFind(user: string | undefined) {
+  const last = lastFind
+  lastFind = null
+  return last && last.user === user && Date.now() - last.at < RESUME_MS
+    ? last
+    : null
+}
+/** Reads it without taking it (React may run an initializer twice). */
+export function peekLastFind(user: string | undefined) {
+  const last = lastFind
+  return last && last.user === user && Date.now() - last.at < RESUME_MS
+    ? last
+    : null
+}
+
+const readable = (url: string) => url.replace(/^https?:\/\//, '')
+
+type Lookup =
+  | { state: 'idle' }
+  | { state: 'loading'; query: string; previous: FindResults | null }
+  | { state: 'done'; query: string; results: FindResults }
+  | { state: 'failed'; query: string }
+
+export interface FindRow {
+  value: string
+  icon: ReactNode
+  title: string
+  meta?: string
+  /** What Enter does. */
+  run: () => void | Promise<void>
+  /** What ⌘/Ctrl+Enter copies. */
+  copy?: string
+  /** An answer to earlier words, shown until the new one comes, not chosen. */
+  stale?: boolean
+  /** The second line says what the row changes: shown whole, never cut. */
+  whole?: boolean
+}
+
+export interface FindGroup {
+  heading: string
+  rows: FindRow[]
+  state?: ReactNode
+}
+
+/** The page each "do" row opens, so it isn't listed twice. */
+const DO_PAGES: Record<string, string> = {
+  'do:upload': '/dashboard/upload',
+  'do:paste': '/dashboard/paste',
+  'do:shorten': '/dashboard/urls',
+}
+
+const FILTER_ICONS: Record<NarrowKind, ReactNode> = {
+  type: <Shapes className="h-4 w-4" />,
+  visibility: <Eye className="h-4 w-4" />,
+  tag: <Tag className="h-4 w-4" />,
+  date: <CalendarDays className="h-4 w-4" />,
+}
+
+export interface FindOptions {
+  /** What's in the field, as typed. */
+  query: string
+  /**
+   * Where search is. The library's own field narrows the grid below it as you
+   * type, so it lists only what belongs to the library and the grid can't
+   * show: filters and folders. The overlay, opened with ⌘K on any page, lists
+   * files, links, pages and settings too.
+   */
+  place: 'library' | 'overlay'
+  features: InstanceFeatures
+  /** Puts the list away. `false` when a row went somewhere: focus stays there. */
+  close: (restoreFocus?: boolean) => void
+  /**
+   * Called before a row leaves the page or opens something over it. The
+   * library's field puts back the search it had before these words.
+   */
+  leaving: () => void
+  onManageTags: () => void
+  /** The library's field: adds the filter the words named, in place. */
+  narrow?: (changes: Narrowing) => void
+  /** The library's field: what's narrowing the grid now. */
+  filters?: LibraryFilters
+}
+
+/**
+ * Every page and setting, and your files, links, folders and filters, for the
+ * words in a search field. Typed words are searched once they could mean
+ * something; pasted secrets, links and long text never are.
+ */
+export function useFind({
+  query,
+  place,
+  features,
+  close,
+  leaving,
+  onManageTags,
+  narrow,
+  filters,
+}: FindOptions) {
+  const router = useRouter()
+  const { toast } = useToast()
+  const { user, can } = usePermissions()
+  const { resolvedTheme } = useTheme()
+  const refreshAppearance = useAccountRefresh(PERSONAL_APPEARANCE)
+  const pathname = usePathname()
+  const params = useSearchParams()
+  const onFiles = pathname === libraryHref()
+  const inLibrary = place === 'library'
+  // A folder or filter hides the rest of the library from the grid, so the
+  // list shows matching files from everywhere as well.
+  const narrowed =
+    onFiles &&
+    [...params.keys()].some(
+      (key) => !['search', 'sortBy', 'groupBy', 'file', 'link'].includes(key)
+    )
+  const [lookup, setLookup] = useState<Lookup>({ state: 'idle' })
+  const [retry, setRetry] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const shortening = useRef(false)
+  const places = useMemo(() => placesFor(user, features), [user, features])
+  // Once per change of words: a long paste is scanned once, not per render.
+  const { reason, secret: heldTextSecret } = useMemo(
+    () => searchHold(query),
+    [query]
+  )
+  const trimmed = query.trim()
+  const privatePaste = allows(user, 'createPaste') && allows(user, 'shareFiles')
+  // A credential link this role can't hand to Links: said so, not dropped
+  // (and offered as a private paste where that's allowed).
+  const carried =
+    reason === 'link' ? linkCarriesCredential(asLink(trimmed) ?? '') : null
+  const linkNoted =
+    Boolean(carried) && !(can('links.create') && allows(user, 'viewLinks'))
+
+  // The filters words could mean come from the account's tags and file types.
+  const canFiles = allows(user, 'viewFiles')
+  // Suggestions are optional; search works without them.
+  const tags = useAccountQuery<TagView[]>(LIBRARY_LISTS.tags, '/api/tags', {
+    retry: false,
+    enabled: canFiles,
+  }).data
+  const fileTypes = useAccountQuery<{ types?: unknown }>(
+    LIBRARY_LISTS.fileTypes,
+    '/api/files/types',
+    { retry: false, enabled: canFiles }
+  ).data?.types
+  const context = useMemo(
+    () => ({
+      tags: Array.isArray(tags) ? tags : [],
+      fileTypes: Array.isArray(fileTypes)
+        ? fileTypes.filter((type): type is string => typeof type === 'string')
+        : [],
+    }),
+    [tags, fileTypes]
+  )
+
+  // Typed words are asked for after a pause; each new keystroke drops the
+  // request before it, and an answer for older words is ignored.
+  const canSearch = canFiles || allows(user, 'viewLinks')
+  const latest = useRef('')
+  useEffect(() => {
+    latest.current = trimmed
+    // Nothing to search when the role can list none of what's searched.
+    if (reason || !canSearch) {
+      setLookup({ state: 'idle' })
+      return
+    }
+    const controller = new AbortController()
+    // The last answer stays on screen while the next one comes.
+    setLookup((current) =>
+      current.state === 'done' && current.query === trimmed
+        ? current
+        : {
+            state: 'loading',
+            query: trimmed,
+            previous:
+              current.state === 'done'
+                ? current.results
+                : current.state === 'loading'
+                  ? current.previous
+                  : null,
+          }
+    )
+    const timer = setTimeout(() => {
+      apiRequest<FindResults>('/api/search', {
+        body: { q: trimmed },
+        signal: controller.signal,
+        fallback: 'Search failed.',
+      }).then(
+        (results) => {
+          if (latest.current === trimmed)
+            setLookup({ state: 'done', query: trimmed, results })
+        },
+        () => {
+          if (!controller.signal.aborted && latest.current === trimmed)
+            setLookup({ state: 'failed', query: trimmed })
+        }
+      )
+    }, DEBOUNCE_MS)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [trimmed, reason, retry, canSearch])
+
+  // Only an answer to these words says what they'd find: one to earlier
+  // words is still in state for a render after the words change.
+  const found =
+    lookup.state === 'done' && lookup.query === trimmed
+      ? lookup.results.files
+      : null
+  // Whether the folder or filters keep a match out of the grid is the
+  // grid's own question, so the endpoint that fills it answers: the words
+  // counted in the whole library and in this view. (The lookup can't: it
+  // reads the text in images from three letters, the grid from two.) Asked
+  // once the lookup for these words is back, which is the pause in typing.
+  const counted = inLibrary && narrowed && !!filters && !reason && !!found
+  const matching = (view: LibraryFilters) =>
+    `/api/files/timeline?${listQuery({ ...view, search: trimmed })}`
+  const everywhere = useAccountQuery<FileTimeline>(
+    MATCH_COUNTS,
+    matching(readLibraryFilters(new URLSearchParams())),
+    { retry: false, enabled: counted }
+  ).data?.total
+  const here = useAccountQuery<FileTimeline>(
+    MATCH_COUNTS,
+    matching(filters ?? readLibraryFilters(new URLSearchParams())),
+    { retry: false, enabled: counted }
+  ).data?.total
+  const keptOut =
+    counted &&
+    everywhere !== undefined &&
+    here !== undefined &&
+    everywhere > here
+
+  const go = (href: string) => {
+    // The page you're on is already open, as it is: Files keeps its folder
+    // and filters.
+    if (href === pathname) return close()
+    // Another page takes the keys with it. Files showing another folder
+    // hands them back to what opened the list.
+    close(onFiles && href.startsWith(`${pathname}?`))
+    // Typing narrowed Files as a preview; leaving for somewhere else puts
+    // its search back first, so Back returns to the view it was.
+    leaving()
+    router.push(href)
+  }
+
+  const placeRow = (place: Place): FindRow => ({
+    value: `place:${place.id}`,
+    icon:
+      place.group === 'Pages' ? (
+        <ArrowRight className="h-4 w-4" />
+      ) : place.group === 'Instance settings' ? (
+        <Wrench className="h-4 w-4" />
+      ) : (
+        <Settings2 className="h-4 w-4" />
+      ),
+    title: place.title,
+    meta: place.off ? `Off · turn it on in ${place.off}` : place.where,
+    run: () => {
+      if (place.opens !== 'tags') return go(place.href)
+      leaving()
+      close(false)
+      onManageTags()
+    },
+  })
+
+  const doRows: FindRow[] = [
+    ...(allows(user, 'uploadFiles')
+      ? [
+          {
+            value: 'do:upload',
+            icon: <Upload className="h-4 w-4" />,
+            title: 'Upload files',
+            run: () => go('/dashboard/upload'),
+          },
+        ]
+      : []),
+    ...(allows(user, 'createPaste')
+      ? [
+          {
+            value: 'do:paste',
+            icon: <FileText className="h-4 w-4" />,
+            title: 'New paste',
+            run: () => go('/dashboard/paste'),
+          },
+        ]
+      : []),
+    // Links (the page) also needs its own view permission.
+    ...(can('links.create') && allows(user, 'viewLinks')
+      ? [
+          {
+            value: 'do:shorten',
+            icon: <LinkIcon className="h-4 w-4" />,
+            title: 'Shorten a link',
+            run: () => go('/dashboard/urls'),
+          },
+        ]
+      : []),
+    ...(can('appearance.personal') && resolvedTheme
+      ? [
+          {
+            value: 'do:theme',
+            icon:
+              resolvedTheme === 'dark' ? (
+                <Sun className="h-4 w-4" />
+              ) : (
+                <Moon className="h-4 w-4" />
+              ),
+            title:
+              resolvedTheme === 'dark'
+                ? 'Switch to light theme'
+                : 'Switch to dark theme',
+            run: async () => {
+              leaving()
+              const themeMode = resolvedTheme === 'dark' ? 'light' : 'dark'
+              setBusy(true)
+              try {
+                await apiRequest('/api/customization/preferences', {
+                  method: 'PATCH',
+                  body: { themeMode },
+                  fallback: 'Your theme couldn’t be saved.',
+                })
+                await refreshAppearance()
+                close()
+              } catch (failure) {
+                toast({
+                  title: 'Couldn’t switch theme',
+                  description:
+                    failure instanceof Error ? failure.message : undefined,
+                  variant: 'destructive',
+                })
+              } finally {
+                setBusy(false)
+              }
+            },
+          },
+        ]
+      : []),
+  ]
+
+  const openFile = (file: FileType) => {
+    if (trimmed && !inLibrary)
+      lastFind = {
+        query,
+        row: `file:${file.id}`,
+        at: Date.now(),
+        user: user?.id,
+      }
+    // Files stays as it was before typing, as for every other row.
+    leaving()
+    close(false)
+    openFileSheet(file.id)
+  }
+  // With nothing typed the overlay lists the newest files; the library's
+  // field has the library right below it.
+  const recentRows = useRecentRows(openFile, inLibrary || Boolean(trimmed))
+
+  const groups: FindGroup[] = []
+  if (!trimmed) {
+    if (recentRows.length) groups.push({ heading: 'Recent', rows: recentRows })
+  } else {
+    const url = reason === 'link' ? asLink(trimmed) : null
+    const carries = url ? linkCarriesCredential(url) : null
+    if (url && carries && can('links.create') && allows(user, 'viewLinks'))
+      // A link holding a token is never shortened from a key press here:
+      // Links shows it, and making it public there is a deliberate step.
+      groups.push({
+        heading: 'Link',
+        rows: [
+          {
+            value: 'do:open-in-links',
+            icon: <ShieldAlert className="h-4 w-4" />,
+            title: 'Open this link in Links',
+            meta: `It carries ${carries}, so it isn’t shortened from here`,
+            run: () => {
+              handOff({ kind: 'link', url })
+              go('/dashboard/urls')
+            },
+          },
+        ],
+      })
+    // Never shortened from here when it carries a credential, whatever
+    // else the role may do.
+    else if (url && !carries && can('links.create'))
+      groups.push({
+        heading: 'Link',
+        rows: [
+          {
+            value: 'do:shorten-this',
+            icon: <LinkIcon className="h-4 w-4" />,
+            title: `Shorten ${readable(url)}`,
+            meta: 'Makes a short link and copies it',
+            run: async () => {
+              // Once, however fast the presses.
+              if (shortening.current) return
+              shortening.current = true
+              setBusy(true)
+              try {
+                // The same ending as a pasted link's: the address, and the
+                // link's sheet.
+                const made = await shortenAndCopy(url)
+                toast({
+                  title: made.copied ? 'Short link copied' : 'Short link made',
+                  description: made.link.replace(/^https?:\/\//, ''),
+                  action: !allows(user, 'viewLinks') ? undefined : (
+                    <ToastAction
+                      altText="Manage the link"
+                      onClick={() => openLinkSheet(made.id)}
+                    >
+                      Manage
+                    </ToastAction>
+                  ),
+                })
+                leaving()
+                close(false)
+              } catch (failure) {
+                toast({
+                  title: 'Couldn’t shorten the link',
+                  description:
+                    failure instanceof Error ? failure.message : undefined,
+                  variant: 'destructive',
+                })
+              } finally {
+                shortening.current = false
+                setBusy(false)
+              }
+            },
+          },
+        ],
+      })
+    // Without short links, a link can still become a paste.
+    else if (url && !carries && allows(user, 'createPaste'))
+      groups.push({
+        heading: 'Link',
+        rows: [
+          {
+            value: 'do:paste-link',
+            icon: <FileText className="h-4 w-4" />,
+            title: 'Open this link in Paste',
+            meta: 'Links aren’t searched',
+            run: () => {
+              handOff({ kind: 'text', text: url })
+              go('/dashboard/paste')
+            },
+          },
+        ],
+      })
+    // Long text goes to Paste; text holding a secret only as a private
+    // paste (the same rule as the paste card).
+    // (A secret on several lines, or long, is text to keep, not a search.)
+    const asText =
+      reason === 'long' ||
+      (reason === 'secret' &&
+        (/\n/.test(trimmed) || trimmed.length > SEARCHABLE_MAX))
+    const textSecret = asText ? heldTextSecret : null
+    if (asText && allows(user, 'createPaste') && (!textSecret || privatePaste))
+      groups.push({
+        heading: 'Text',
+        rows: [
+          {
+            value: 'do:paste-this',
+            icon: <FileText className="h-4 w-4" />,
+            title: 'Open this text in Paste',
+            meta: textSecret
+              ? `It holds ${textSecret}, so it opens as a private paste`
+              : 'Long text isn’t searched',
+            run: () => {
+              handOff({ kind: 'text', text: query, private: !!textSecret })
+              go('/dashboard/paste')
+            },
+          },
+        ],
+      })
+    // A credential link the role can't hand to Links: a private paste.
+    if (linkNoted && privatePaste)
+      groups.push({
+        heading: 'Link',
+        rows: [
+          {
+            value: 'do:paste-private',
+            icon: <ShieldAlert className="h-4 w-4" />,
+            title: 'Open this link in Paste',
+            meta: 'As a private paste',
+            run: () => {
+              handOff({ kind: 'text', text: url ?? trimmed, private: true })
+              go('/dashboard/paste')
+            },
+          },
+        ],
+      })
+
+    // Words that name a filter become one: in place in the library's field,
+    // or by opening Files with it from anywhere else. Not in the overlay over
+    // Files, where it would replace the filters of the library behind it.
+    if (canFiles && !reason && (inLibrary || !onFiles)) {
+      const current = filters ?? readLibraryFilters(new URLSearchParams())
+      const suggestions = suggestFilters(trimmed, current, context, new Date())
+      if (suggestions.length)
+        groups.push({
+          heading: 'Filters',
+          rows: suggestions.map((suggestion) => ({
+            value: `filter:${suggestion.id}`,
+            icon: FILTER_ICONS[suggestion.kind],
+            title: suggestion.label,
+            meta: NARROW_HINTS[suggestion.kind],
+            run: () =>
+              narrow
+                ? narrow(suggestion.apply)
+                : go(libraryHref(suggestion.apply)),
+          })),
+        })
+    }
+
+    // Pages, settings and short links are the overlay's; the library's field
+    // stays with the library.
+    const matched = inLibrary ? [] : matchPlaces(places, trimmed)
+    const pages = matched.filter((place) => place.group === 'Pages')
+    const settings = matched.filter((place) => place.group !== 'Pages')
+    const normalized = normalizeQuery(trimmed)
+    // Not a second row for a page already listed (upload, paste, shorten).
+    const listed = new Set(pages.map((place) => place.href))
+    const doMatched = inLibrary
+      ? []
+      : doRows.filter(
+          (row) =>
+            normalizeQuery(row.title).includes(normalized) &&
+            !listed.has(DO_PAGES[row.value] ?? '')
+        )
+    if (pages.length || doMatched.length)
+      groups.push({
+        heading: 'Go to',
+        rows: [...pages.map(placeRow), ...doMatched],
+      })
+    if (settings.length)
+      groups.push({ heading: 'Settings', rows: settings.map(placeRow) })
+    if (!reason) {
+      const results =
+        lookup.state === 'done'
+          ? lookup.results
+          : lookup.state === 'loading'
+            ? lookup.previous
+            : null
+      const files = results?.files ?? []
+      const links = results?.links ?? []
+      const fileRows = files.map((file) =>
+        fileRow(file, openFile, allows(user, 'shareFiles'))
+      )
+      // Files come first in the overlay. The library's grid shows them as
+      // you type, so its field doesn't list them again.
+      if (files.length && !inLibrary)
+        groups.unshift({ heading: 'Files', rows: fileRows })
+      // The folder that's open isn't somewhere to go.
+      const folders = (results?.folders ?? []).filter(
+        (folder) => !(inLibrary && folder.id === filters?.folder)
+      )
+      if (folders.length)
+        groups.push({
+          heading: 'Folders',
+          rows: folders.map((folder) => ({
+            value: `folder:${folder.id}`,
+            icon: <Folder className="h-4 w-4" />,
+            title: folder.name,
+            // A folder from either list opens with the library's filters
+            // still on and without its words: the field's own, which found
+            // the folder, or the ones the library behind the overlay had.
+            run: () =>
+              narrow
+                ? narrow({ folder: folder.id })
+                : go(
+                    libraryHref({
+                      ...(onFiles &&
+                        readLibraryFilters(new URLSearchParams(params))),
+                      folder: folder.id,
+                      search: '',
+                      page: 1,
+                    })
+                  ),
+          })),
+        })
+      if (links.length && !inLibrary)
+        groups.push({
+          heading: 'Links',
+          rows: links.map((link) => {
+            const short = shortLinkUrl(link.shortCode, window.location.origin)
+            return {
+              value: `link:${link.id}`,
+              icon: <LinkIcon className="h-4 w-4" />,
+              title: `/u/${link.shortCode}`,
+              meta: `→ ${readable(link.targetUrl)} · ${link.clicks} ${link.clicks === 1 ? 'click' : 'clicks'}`,
+              // Its sheet, where it's managed; opening it counts no click.
+              run: () => {
+                if (!inLibrary)
+                  lastFind = {
+                    query,
+                    row: `link:${link.id}`,
+                    at: Date.now(),
+                    user: user?.id,
+                  }
+                leaving()
+                close(false)
+                openLinkSheet(link.id)
+              },
+              copy: short,
+            }
+          }),
+        })
+      // The overlay says it's searching, or that it couldn't; the library's
+      // grid says both for itself.
+      const loading = lookup.state === 'loading' && !lookup.previous
+      const failed = lookup.state === 'failed'
+      if (!inLibrary && (loading || failed))
+        groups.push({
+          heading: 'Your files and links',
+          rows: [],
+          state: failed ? (
+            <span className="flex items-center gap-2 text-destructive">
+              <AlertCircle className="h-4 w-4" aria-hidden="true" />
+              Couldn’t search.
+              <button
+                type="button"
+                className="underline underline-offset-4"
+                onClick={() => setRetry((value) => value + 1)}
+                // Its own keys: Enter would run a row instead.
+                onKeyDown={ownKeys}
+              >
+                Try again
+              </button>
+            </span>
+          ) : (
+            <span className="flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              Searching…
+            </span>
+          ),
+        })
+    }
+    // "All files matching" only when the library has more than is listed,
+    // and only for typed words: a link or secret would end up in its address.
+    // Not over Files, where it would rewrite the library behind the overlay:
+    // the library's own field is for that.
+    const more = (found?.length ?? 0) >= FIND_LIMIT
+    if (canFiles && !reason && !inLibrary && !onFiles && more) {
+      const all: FindRow = {
+        value: 'do:search-files',
+        icon: <Search className="h-4 w-4" />,
+        title: `All files matching “${trimmed}”`,
+        run: () => go(libraryHref({ search: trimmed })),
+      }
+      const files = groups.find((group) => group.heading === 'Files')
+      if (files) files.rows.push(all)
+      else groups.push({ heading: 'Files', rows: [all] })
+    }
+    // A folder or filter keeps some matches out of the library's grid: one
+    // row takes the words to every file. Only when that shows more.
+    if (narrow && filters && keptOut) {
+      const inFolder = Boolean(filters.folder)
+      const filtered = isNarrowed({ ...filters, search: '' })
+      const these =
+        filterTokens(filters, context, null).length === 1
+          ? 'the filter'
+          : 'the filters'
+      const all: FindRow = {
+        value: 'do:search-files',
+        icon: <Search className="h-4 w-4" />,
+        title: `All files matching “${trimmed}”`,
+        meta:
+          inFolder && filtered
+            ? `Leaves this folder and clears ${these}`
+            : inFolder
+              ? 'Leaves this folder'
+              : `Clears ${these}`,
+        whole: true,
+        run: () =>
+          narrow({ ...NOTHING_NARROWED, folder: null, search: trimmed }),
+      }
+      const files = groups.find((group) => group.heading === 'Files')
+      if (files) files.rows.push(all)
+      else groups.push({ heading: 'Files', rows: [all] })
+    }
+  }
+
+  // Results for earlier words stay in place while the new ones load, so the
+  // list doesn't jump, but they can't be chosen.
+  if (lookup.state === 'loading')
+    for (const group of groups)
+      if (['Files', 'Folders', 'Links'].includes(group.heading))
+        group.rows = group.rows.map((row) =>
+          row.value.startsWith('do:') ? row : { ...row, stale: true }
+        )
+  const rows = groups.flatMap((group) => group.rows)
+  const choosable = rows.filter((row) => !row.stale)
+  // Typed words that found nothing (and whose search didn't fail, which its
+  // group says): never shown for a secret, a link or long text.
+  const nothingFound =
+    Boolean(trimmed) &&
+    (!reason || reason === 'short') &&
+    !rows.length &&
+    lookup.state !== 'loading' &&
+    lookup.state !== 'failed'
+
+  const count = rows.length
+  const [announcement, setAnnouncement] = useState('')
+  useEffect(() => {
+    if (!trimmed) return setAnnouncement('')
+    setAnnouncement(
+      lookup.state === 'loading'
+        ? ''
+        : lookup.state === 'failed'
+          ? 'Couldn’t search'
+          : // The library's grid announces its own count of files.
+            inLibrary
+            ? count
+              ? `${count} ${count === 1 ? 'suggestion' : 'suggestions'}`
+              : ''
+            : `${count} ${count === 1 ? 'result' : 'results'}`
+    )
+  }, [count, lookup.state, trimmed, inLibrary])
+
+  const copy = async (text: string) => {
+    if (await copyText(text)) toast({ title: 'Link copied' })
+    else
+      toast({
+        title: 'Couldn’t copy',
+        description: 'Open it and copy the address from your browser.',
+        variant: 'destructive',
+      })
+  }
+
+  return {
+    groups,
+    rows,
+    choosable,
+    /** Why the words aren't searched, if they aren't. */
+    reason,
+    /** What a credential link carries, when this role can't hand it to Links. */
+    linkNoted: linkNoted ? (carried ?? 'a token') : null,
+    nothingFound,
+    announcement,
+    busy,
+    /** New words are on their way to an answer. */
+    searching: lookup.state === 'loading',
+    /** The words have their answer. */
+    answered: lookup.state === 'done',
+    trimmed,
+    copy,
+  }
+}
+
+export type Find = ReturnType<typeof useFind>
+
+function fileRow(
+  file: FileType,
+  open: (file: FileType) => void,
+  /** ⌘/Ctrl+Enter copies its link only for a role that may share it. */
+  canCopy: boolean
+): FindRow {
+  const page = fileUrls(file, { origin: window.location.origin }).page
+  return {
+    value: `file:${file.id}`,
+    // A picture tells three image.png apart better than their names.
+    icon: hasThumbnail(file) ? (
+      <img
+        src={thumbnailLoader({ src: fileUrls(file).thumbnail, width: 64 })}
+        alt=""
+        loading="lazy"
+        className="h-full w-full object-cover"
+      />
+    ) : (
+      <FileTypeIcon file={file} className="h-4 w-4" />
+    ),
+    title: file.name,
+    meta: [
+      formatDistanceToNowStrict(new Date(file.uploadedAt), {
+        addSuffix: true,
+      }),
+      formatFileSize(file.size),
+      file.visibility === 'PUBLIC' ? 'Public' : 'Private',
+      file.hasPassword ? 'Password' : null,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    run: () => open(file),
+    copy: canCopy ? page : undefined,
+  }
+}
+
+/** The account's newest files, for the overlay before anything is typed. */
+function useRecentRows(
+  open: (file: FileType) => void,
+  /** Not shown (the library's field, or once there are words). */
+  skip: boolean
+): FindRow[] {
+  const { can, user } = usePermissions()
+  const [files, setFiles] = useState<FileType[]>([])
+  const enabled = can('files.read') && !skip
+  useEffect(() => {
+    if (!enabled) return
+    const controller = new AbortController()
+    apiRequest<FileType[]>('/api/files?limit=4', {
+      signal: controller.signal,
+    }).then(
+      (list) => setFiles(Array.isArray(list) ? list : []),
+      () => {}
+    )
+    return () => controller.abort()
+  }, [enabled])
+  const canCopy = allows(user, 'shareFiles')
+  return skip ? [] : files.map((file) => fileRow(file, open, canCopy))
+}

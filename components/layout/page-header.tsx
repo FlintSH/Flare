@@ -15,6 +15,7 @@ export function PageHeader({
   className,
   headingRef,
   actionsBesideTitle = false,
+  toolbar,
 }: {
   eyebrow?: ReactNode
   title: ReactNode
@@ -29,6 +30,12 @@ export function PageHeader({
    * the compact header used inside a panel.
    */
   actionsBesideTitle?: boolean
+  /**
+   * The compact header's controls for what's under it (the library's search
+   * and order): between the title and the actions on wide screens, on a line
+   * of their own below them on narrower ones.
+   */
+  toolbar?: ReactNode
 }) {
   const heading = (
     <h1
@@ -59,15 +66,44 @@ export function PageHeader({
     return (
       <header className={cn('border-b border-border/60 pb-5', className)}>
         {eyebrowLine}
-        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3">
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-x-5 gap-y-3',
+            // Controls can grow by a line; the title stays on their first.
+            toolbar && 'lg:flex-nowrap lg:items-start'
+          )}
+        >
           <h1
             ref={headingRef}
             tabIndex={headingRef ? -1 : undefined}
-            className="text-2xl font-semibold tracking-tight outline-none"
+            className={cn(
+              'text-2xl font-semibold tracking-tight outline-none',
+              toolbar && 'lg:flex lg:h-11 lg:shrink-0 lg:items-center'
+            )}
           >
             {title}
           </h1>
-          {actionGroup}
+          {/* Beside a toolbar the actions come before it on narrow screens
+              and after it on wide ones. Tab order follows the markup, so
+              they're in the markup at both places, and one is hidden. */}
+          {toolbar && actions && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2 lg:hidden">
+              {actions}
+            </div>
+          )}
+          {toolbar && (
+            <div className="w-full min-w-0 lg:w-auto lg:flex-1">{toolbar}</div>
+          )}
+          {actions && (
+            <div
+              className={cn(
+                'shrink-0 flex-wrap items-center gap-2',
+                toolbar ? 'hidden lg:flex lg:h-11 lg:flex-nowrap' : 'flex'
+              )}
+            >
+              {actions}
+            </div>
+          )}
         </div>
         {description && (
           <p className="mt-2 max-w-3xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
