@@ -13,7 +13,7 @@ On a phone or narrow window, open the section menu at the top to see all your av
 
 Switching sections keeps unfinished edits available in the same page, but does not save them. Use each card's save action before leaving or reloading Profile.
 
-<Screenshot src="/screenshots/preferences-grouping/profile-account-desktop.png" alt="Profile Account section showing the demonstration account's Admin and Everyone roles above its identity fields, security, and personal preferences" caption="Your roles shows the account’s current grants alongside identity and personal preferences." />
+<Screenshot src="/screenshots/preferences-grouping/profile-account-desktop.png" alt="Profile Account section showing identity, email address, sign-in security, sessions and personal preferences, with the demonstration account's Admin and Everyone roles listed at the end" caption="Your roles are listed at the end of Account, after identity and personal preferences." />
 
 Verification, recovery-address enrollment, password recovery, and confirmed email-change flows remain available under their own identity and email-policy checks, even without `profile.update`. Role restrictions on application preferences do not remove those account-security paths.
 

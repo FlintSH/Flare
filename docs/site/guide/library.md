@@ -51,7 +51,7 @@ Signing in as another account, or starting a new session for the same account, l
 
 Filters in the page address remain bookmark settings. If an old folder or tag filter leaves the new account's view empty, choose **All files**, then **Reset filters**. Start any unfinished file action again after checking the new selection. Changing accounts cannot undo an operation the server already accepted.
 
-<Screenshot src="/screenshots/timeline/library-account-switch.webp" alt="The original library tab after signing in as Alex in another tab, showing Alex's 17 demonstration files with no previous selection or archive dialog" caption="After an account switch, the original tab shows only the new account's files. This is the demonstration account's library with no selection or dialog open, not a recording of the switch. Filenames and images are disposable demonstration data." />
+<Screenshot src="/screenshots/timeline/library-account-switch.webp" alt="The original library tab after signing in as Jamie in another tab, showing only Jamie's 97 demonstration files with no previous selection or archive dialog" caption="After an account switch, the original tab shows only the new account's files. This is the demonstration account's library with no selection or dialog open, not a recording of the switch. Filenames and images are disposable demonstration data." />
 
 The gallery uses two compact columns on phones and adds columns as the available content width grows, up to four. Cards and the filter panel share the navbar’s content width. Date navigation uses a separate control on narrower screens, without reserving space beside the cards. Phone cards keep the filename, size, visibility, and any tags in view. View/download counters stay on wider cards; the upload-age badge appears on wider screens. Tap a card to open its sheet; tap the picture there to see it at full size. Existing files and saved filters need no migration.
 
@@ -72,7 +72,7 @@ Use the controls at the top of the library to narrow it. On a phone, choose **So
 
 The file-type picker keeps **Other files** after the named categories. Type a MIME value such as `text/` or a readable label such as `Plain text` in **Find a file type** to narrow its choices. These captures show the real gallery with isolated demonstration data, on desktop and at a phone viewport.
 
-![Desktop gallery file-type picker listing Images (JPEG, PNG) above Documents (Plain text, TypeScript, X-Python).](/screenshots/file-types/order.webp)
+![Desktop gallery file-type picker listing Images (JPEG, PNG) above Documents (JSON, Plain text, TypeScript, X-Python).](/screenshots/file-types/order.webp)
 
 ![Phone gallery with Sort & filters open and the file-type picker searching text/, showing Plain text, TypeScript and X-Python as matches.](/screenshots/file-types/mobile-search.webp)
 

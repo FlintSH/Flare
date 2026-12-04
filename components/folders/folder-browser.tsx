@@ -193,9 +193,7 @@ export function FolderBrowser({
             )}
           </nav>
         ) : (
-          <p className="text-sm text-muted-foreground">
-            A place for everything, when you need it.
-          </p>
+          <p className="text-sm text-muted-foreground">No folders yet</p>
         )}
         <div className="flex items-center gap-1">
           {current && canShare && (

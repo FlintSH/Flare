@@ -90,7 +90,7 @@ Flare checks the grants again when someone uses the link. If the creator has los
 
 Accounts created with an invite show **Invited by** and the creator's name in the Users list. Each invite lists the accounts that joined with it. The [audit log](./audit) records invites under the `invites` category: `invite.create`, `invite.update` for uses and revocation, `invite.redeem` with the new account's name and granted role IDs, and `invite.delete` when an account deletion removes its creator's invites. Invite tokens never appear in audit details.
 
-<Screenshot src="/screenshots/invites/users-invited-by.webp" alt="Users list where Jordan Lee shows Invited by Alex Rivera with the Moderator and Everyone roles" caption="Accounts created with an invite show who invited them." />
+<Screenshot src="/screenshots/invites/users-invited-by.webp" alt="Users list where Sam Rivera shows Invited by Alex Morgan with the Moderator and Everyone roles" caption="Accounts created with an invite show who invited them." />
 
 Deleting an account also deletes the invites it created, so they stop working. Accounts that joined with those invites remain, but no longer show **Invited by**; the audit log keeps the history.
 
@@ -172,7 +172,7 @@ If the request fails, the confirmation stays open and shows an error so you can 
 
 The [audit log](./audit) records account/session, role, and moderation activity. Reading it requires the separate `audit.read` permission; account-management access alone does not expose the instance-wide history.
 
-<Screenshot src="/screenshots/roles/sessions-revoked.webp" alt="Users list with a Sessions revoked notification saying Morgan Lee will need to sign in again" caption="Successful session revocation closes the confirmation and reports that the account must sign in again." />
+<Screenshot src="/screenshots/roles/sessions-revoked.webp" alt="Users list with a Sessions revoked notification saying Casey Nguyen will need to sign in again" caption="Successful session revocation closes the confirmation and reports that the account must sign in again." />
 
 ## Delete an account
 
