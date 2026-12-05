@@ -417,10 +417,10 @@ function placePiece(piece) {
 }
 
 /**
- * Read pieces in reading order: grouped into lines by how close their
- * centres sit across the line's slant, so the rows of a tilted page stay
- * apart; each line in order along it, joined by spaces, lines top to bottom
- * by newlines.
+ * Read pieces in reading order: grouped into lines by how much they
+ * overlap across the line's slant, so the rows of a tilted page stay apart;
+ * each line in order along it, joined by spaces, lines top to bottom by
+ * newlines.
  */
 export function arrangeLines(pieces) {
   const placed = pieces.filter((piece) => piece.text).map(placePiece)
@@ -430,12 +430,16 @@ export function arrangeLines(pieces) {
   const lines = []
   for (const piece of placed) {
     const line = lines.find(({ first }) => {
-      // How far the piece's centre is from the line, across its slant.
-      const across = Math.abs(
+      // Where the piece's centre sits across the line's slant, then how much
+      // the two overlap that way, as boxes of text of different sizes do on
+      // one line.
+      const offset =
         -Math.sin(first.angle) * (piece.x - first.x) +
-          Math.cos(first.angle) * (piece.y - first.y)
-      )
-      return across < 0.5 * Math.min(piece.thickness, first.thickness)
+        Math.cos(first.angle) * (piece.y - first.y)
+      const overlap =
+        Math.min(offset + piece.thickness / 2, first.thickness / 2) -
+        Math.max(offset - piece.thickness / 2, -first.thickness / 2)
+      return overlap > 0.5 * Math.min(piece.thickness, first.thickness)
     })
     if (line) line.pieces.push(piece)
     else

@@ -172,6 +172,13 @@ describe('OCR pipeline', () => {
         { text: '', quad: quad(10, 70, 40, 10) },
       ])
     ).toBe('hello world\nsecond line')
+    // Text of two sizes on one line, as on a receipt.
+    expect(
+      arrangeLines([
+        { text: '$20', quad: quad(100, 10, 80, 40) },
+        { text: 'Total', quad: quad(10, 30, 70, 20) },
+      ])
+    ).toBe('Total $20')
   })
 
   it('keeps the rows of a tilted page apart and in order', () => {
