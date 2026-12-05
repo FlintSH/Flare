@@ -286,65 +286,105 @@ async function release(
       : retry
         ? new Date(Date.now() + LEASE_MS * attempts)
         : null
-  await prisma.$transaction(async (tx) => {
-    // The settings lock comes before the file's row, as when switched-off
-    // work is dropped, so the two never wait on each other. Held only for
-    // this short transaction, and only for an image whose picture is left.
-    const askVisual = text.pictureLeft && !next
-    if (askVisual) await lockSettings(tx)
-    const { count } = await tx.file.updateMany({
-      where: { id: file.id, searchIndexPendingAt: held },
-      data: {
-        searchIndexPendingAt: next,
-        // A file waiting for a model isn't finished with, and a lapse that
-        // did nothing isn't indexed; one whose other part failed meanwhile
-        // shows under Just finished as to be tried again.
-        ...((outcome.ok !== 'later' || outcome.error) &&
-          !text.idle && {
-            searchIndexedAt: new Date(),
+  await prisma.$transaction(
+    async (tx) => {
+      // The settings lock comes before the file's row, as when switched-off
+      // work is dropped, so the two never wait on each other. Held only for
+      // this short transaction, and only for an image whose picture is left.
+      const askVisual = text.pictureLeft && !next
+      if (askVisual) await lockSettings(tx)
+      const { count } = await tx.file.updateMany({
+        where: { id: file.id, searchIndexPendingAt: held },
+        data: {
+          searchIndexPendingAt: next,
+          // A file waiting for a model isn't finished with, and a lapse that
+          // did nothing isn't indexed; one whose other part failed meanwhile
+          // shows under Just finished as to be tried again.
+          ...((outcome.ok !== 'later' || outcome.error) &&
+            !text.idle && {
+              searchIndexedAt: new Date(),
+            }),
+          // Done asking for its text once this run read it or gave up on
+          // it. Dropping a request is left to whatever dropped it, so one
+          // made since stands.
+          ...((text.done ||
+            (text.failed && outcome.ok === false && !retry)) && {
+            ocrQueued: false,
           }),
-        // Done asking for its text once this run read it or gave up on
-        // it. Dropping a request is left to whatever dropped it, so one
-        // made since stands.
-        ...((text.done || (text.failed && outcome.ok === false && !retry)) && {
-          ocrQueued: false,
-        }),
-      },
-    })
-    if (!count) {
-      // Pause took it off the queue while this run read it: what this run
-      // found stands, without queueing it again. Only while it is still
-      // off the queue, and only over records older than this run: after
-      // Index existing files, another run's word is newer.
-      if (outcome.ok === 'later' || text.idle) return
-      const { count: off } = await tx.file.updateMany({
-        where: {
-          id: file.id,
-          searchIndexPendingAt: null,
-          // Nor finished by a newer run, which leaves no record to compare.
-          OR: [
-            { searchIndexedAt: null },
-            { searchIndexedAt: { lt: startedAt } },
-          ],
         },
-        data: { searchIndexedAt: new Date() },
       })
-      if (!off) return
-      if (outcome.ok === true)
-        await tx.searchIndexFailure.deleteMany({
-          where: { fileId: file.id, updatedAt: { lt: startedAt } },
+      if (!count) {
+        // Pause took it off the queue while this run read it: what this run
+        // found stands, without queueing it again. Only while it is still
+        // off the queue, and only over records older than this run: after
+        // Index existing files, another run's word is newer.
+        if (outcome.ok === 'later' || text.idle) return
+        const { count: off } = await tx.file.updateMany({
+          where: {
+            id: file.id,
+            searchIndexPendingAt: null,
+            // Nor finished by a newer run, which leaves no record to compare.
+            OR: [
+              { searchIndexedAt: null },
+              { searchIndexedAt: { lt: startedAt } },
+            ],
+          },
+          data: { searchIndexedAt: new Date() },
         })
-      else if (outcome.ok === false) {
-        const existing = await tx.searchIndexFailure.findUnique({
-          where: { fileId: file.id },
-          select: { updatedAt: true },
+        if (!off) return
+        if (outcome.ok === true)
+          await tx.searchIndexFailure.deleteMany({
+            where: { fileId: file.id, updatedAt: { lt: startedAt } },
+          })
+        else if (outcome.ok === false) {
+          const existing = await tx.searchIndexFailure.findUnique({
+            where: { fileId: file.id },
+            select: { updatedAt: true },
+          })
+          if (!existing || existing.updatedAt < startedAt) {
+            const record = {
+              userId: file.userId,
+              attempts,
+              error: outcome.error,
+              gaveUpAt: retry ? null : new Date(),
+            }
+            await tx.searchIndexFailure.upsert({
+              where: { fileId: file.id },
+              create: { fileId: file.id, ...record },
+              update: record,
+            })
+          }
+        }
+        return
+      }
+      // Its text is asked for and wasn't read, as when Index existing files
+      // asked while this run held it: it waits for the next run.
+      if (text.askable && !next)
+        await tx.file.updateMany({
+          where: { id: file.id, ocrQueued: true, searchIndexPendingAt: null },
+          data: { searchIndexPendingAt: new Date() },
         })
-        if (!existing || existing.updatedAt < startedAt) {
+      // The same for its picture, when visual search is on now. Read under
+      // the settings lock, so Index existing files after turning it on comes
+      // after this release, or this release sees it on.
+      if (askVisual) {
+        if ((await readConfig(tx)).settings.general.visualSearch.enabled)
+          await tx.file.updateMany({
+            where: { id: file.id, searchIndexPendingAt: null },
+            data: { searchIndexPendingAt: new Date() },
+          })
+      }
+      if (outcome.ok === 'later') {
+        // Not counted as a try, which the waiting part would use up, but
+        // listed, so a failure behind a missing model isn't hidden. An earlier
+        // failure stays until the whole file is done: the record doesn't say
+        // which part failed.
+        if (outcome.error) {
           const record = {
             userId: file.userId,
-            attempts,
+            attempts: file.attempts ?? 0,
             error: outcome.error,
-            gaveUpAt: retry ? null : new Date(),
+            gaveUpAt: null,
           }
           await tx.searchIndexFailure.upsert({
             where: { fileId: file.id },
@@ -352,65 +392,30 @@ async function release(
             update: record,
           })
         }
+        return
       }
-      return
-    }
-    // Its text is asked for and wasn't read, as when Index existing files
-    // asked while this run held it: it waits for the next run.
-    if (text.askable && !next)
-      await tx.file.updateMany({
-        where: { id: file.id, ocrQueued: true, searchIndexPendingAt: null },
-        data: { searchIndexPendingAt: new Date() },
+      if (outcome.ok) {
+        // Everything that is on worked, so nothing tries the failed part
+        // again: with OCR off, a failure reading text goes too.
+        if (file.attempts !== null && !text.idle)
+          await tx.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
+        return
+      }
+      const record = {
+        userId: file.userId,
+        attempts,
+        error: outcome.error,
+        gaveUpAt: retry ? null : new Date(),
+      }
+      await tx.searchIndexFailure.upsert({
+        where: { fileId: file.id },
+        create: { fileId: file.id, ...record },
+        update: record,
       })
-    // The same for its picture, when visual search is on now. Read under
-    // the settings lock, so Index existing files after turning it on comes
-    // after this release, or this release sees it on.
-    if (askVisual) {
-      if ((await readConfig(tx)).settings.general.visualSearch.enabled)
-        await tx.file.updateMany({
-          where: { id: file.id, searchIndexPendingAt: null },
-          data: { searchIndexPendingAt: new Date() },
-        })
-    }
-    if (outcome.ok === 'later') {
-      // Not counted as a try, which the waiting part would use up, but
-      // listed, so a failure behind a missing model isn't hidden. An earlier
-      // failure stays until the whole file is done: the record doesn't say
-      // which part failed.
-      if (outcome.error) {
-        const record = {
-          userId: file.userId,
-          attempts: file.attempts ?? 0,
-          error: outcome.error,
-          gaveUpAt: null,
-        }
-        await tx.searchIndexFailure.upsert({
-          where: { fileId: file.id },
-          create: { fileId: file.id, ...record },
-          update: record,
-        })
-      }
-      return
-    }
-    if (outcome.ok) {
-      // Everything that is on worked, so nothing tries the failed part
-      // again: with OCR off, a failure reading text goes too.
-      if (file.attempts !== null && !text.idle)
-        await tx.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
-      return
-    }
-    const record = {
-      userId: file.userId,
-      attempts,
-      error: outcome.error,
-      gaveUpAt: retry ? null : new Date(),
-    }
-    await tx.searchIndexFailure.upsert({
-      where: { fileId: file.id },
-      create: { fileId: file.id, ...record },
-      update: record,
-    })
-  })
+    },
+    // It may wait on the settings lock while switched-off work is dropped.
+    { maxWait: 10_000, timeout: 60_000 }
+  )
 }
 
 /**

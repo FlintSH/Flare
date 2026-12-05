@@ -1196,13 +1196,17 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       await other.$executeRaw`SELECT pg_advisory_lock(721150092)`
       const run = indexer.indexPendingFiles()
       // The release waits on the settings lock...
-      for (let i = 0; i < 200; i++) {
-        const [{ waiting }] = await other.$queryRaw<{ waiting: number }[]>`
+      let waiting = 0
+      for (let i = 0; i < 200 && !waiting; i++) {
+        ;[{ waiting }] = await other.$queryRaw<{ waiting: number }[]>`
           SELECT count(*)::int AS waiting FROM pg_locks
-          WHERE locktype = 'advisory' AND NOT granted`
-        if (waiting) break
-        await new Promise((resolve) => setTimeout(resolve, 25))
+          WHERE locktype = 'advisory' AND NOT granted
+            AND database = (
+              SELECT oid FROM pg_database WHERE datname = current_database()
+            )`
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 25))
       }
+      expect(waiting).toBeGreaterThan(0)
       // ...without holding the file's row, which the other side may need.
       const free = await other.$queryRaw<{ id: string }[]>`
         SELECT id FROM "File" WHERE id = 'photo-new' FOR UPDATE NOWAIT`
