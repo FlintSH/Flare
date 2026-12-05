@@ -84,14 +84,46 @@ async function ready(page) {
   ).toBeAttached()
 }
 
+// Order and grouping live in the Sort menu; each choice closes it.
+async function chooseInSortMenu(page, name) {
+  await page.getByRole('button', { name: /^Sort files/ }).click()
+  await page.getByRole('menuitemradio', { name, exact: true }).click()
+  await ready(page)
+}
+
+async function resetOrder(page) {
+  await chooseInSortMenu(page, 'Newest first')
+  await chooseInSortMenu(page, 'None')
+}
+
 async function dateSlider(page) {
   const slider = page.getByRole('slider', { name: 'Browse files by date' })
+  // A dialog that is still closing would hide the rail or count as open.
+  await expect(
+    page.locator('[role="dialog"][data-state="closed"], [data-aria-hidden]')
+  ).toHaveCount(0)
   if (!(await slider.isVisible())) {
-    // Opening the fixed dialog should not change the browsing anchor just
-    // because its toolbar trigger is above the viewport.
+    // On narrow screens Browse by date is in the Sort menu. A person scrolls
+    // back to that button first; the checks open the menu where they are, so
+    // keep focusing the off-screen button, then and when the menu closes,
+    // from scrolling the page and moving the browsing anchor.
     await page
-      .getByRole('button', { name: 'Browse by date' })
-      .evaluate((button) => button.click())
+      .getByRole('button', { name: /^Sort files/ })
+      .evaluate((button) => {
+        const focus = button.focus.bind(button)
+        button.focus = (options) => focus({ ...options, preventScroll: true })
+        button.focus()
+      })
+    await page.keyboard.press('Enter')
+    // The menu sits by its trigger, which may be above the viewport, so
+    // choose the item from the keyboard too.
+    const item = page.getByRole('menuitem', {
+      name: 'Browse by date…',
+      exact: true,
+    })
+    await expect(item).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(slider).toBeVisible()
   }
   return slider
 }
@@ -102,6 +134,9 @@ async function top(page) {
   await expect(page.locator('[data-file-index="0"]')).toBeAttached()
   await page.keyboard.press('Escape')
   await page.evaluate(() => window.scrollTo(0, 0))
+  // Let the jump settle before anything reopens the date dialog.
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0)
+  await ready(page)
 }
 
 // A card's hover veil fails the contrast check while it fades in, so an
@@ -167,7 +202,7 @@ async function verifyArchiveSelection(page) {
       exact: true,
     })
     await expect(dialog).toBeVisible()
-    await expect(dialog).toContainText('Save 2 selected files')
+    await expect(dialog).toContainText(/2 files, .+ in total\./)
     await dialog.getByText('Selected files (2)', { exact: true }).click()
     const members = dialog.getByRole('list', {
       name: 'Selected archive files',
@@ -484,7 +519,10 @@ async function main() {
     await page.goto(origin + '/dashboard')
     await ready(page)
     await expect(
-      page.getByText('12,000 files', { exact: true }).first()
+      page
+        .getByText('12,000 files', { exact: true })
+        .locator('visible=true')
+        .first()
     ).toBeVisible()
     await sample(page, 'desktop-newest')
     await screenshot(page, 'library-desktop')
@@ -569,10 +607,13 @@ async function main() {
 
     await top(page)
     await page
-      .getByRole('searchbox', { name: 'Search files by name' })
+      .getByRole('combobox', { name: 'Search your files' })
       .fill('Northern lights')
     await expect(
-      page.getByText('1,000 files', { exact: true }).first()
+      page
+        .getByText('1,000 files', { exact: true })
+        .locator('visible=true')
+        .first()
     ).toBeVisible()
     await ready(page)
     const names = await page
@@ -584,10 +625,13 @@ async function main() {
     ).toHaveAttribute('aria-label', /Northern lights/)
     await pause(page, 2200)
     await page
-      .getByRole('button', { name: 'Clear file search', exact: true })
+      .getByRole('button', { name: 'Clear search', exact: true })
       .click()
     await expect(
-      page.getByText('12,000 files', { exact: true }).first()
+      page
+        .getByText('12,000 files', { exact: true })
+        .locator('visible=true')
+        .first()
     ).toBeVisible()
     await ready(page)
     await expect(
@@ -858,31 +902,16 @@ async function main() {
 
     await verifyArchiveSelection(page)
 
-    await page.getByRole('button', { name: 'Upload date', exact: true }).click()
-    await page
-      .getByRole('combobox', { name: 'Group files by upload date' })
-      .click()
-    await page.getByRole('option', { name: 'By month', exact: true }).click()
-    await page.keyboard.press('Escape')
-    await ready(page)
+    await chooseInSortMenu(page, 'Month')
     await expect(
       page.getByRole('heading', { name: 'October 2026 4' })
     ).toBeVisible()
-    await page
-      .getByRole('combobox', { name: 'Sort files', exact: true })
-      .click()
-    await page
-      .getByRole('option', { name: 'Largest first', exact: true })
-      .click()
-    await ready(page)
+    await chooseInSortMenu(page, 'Largest first')
     await expect(
       page.getByRole('slider', { name: 'Browse files by date' })
     ).toHaveCount(0)
     await sample(page, 'largest-sort')
-    await page
-      .getByRole('button', { name: 'Reset filters', exact: true })
-      .click()
-    await ready(page)
+    await resetOrder(page)
     const folderDisclosure = page
       .getByRole('navigation', { name: 'File library', exact: true })
       .getByRole('button', { name: /^Folders \d+$/ })
@@ -915,7 +944,10 @@ async function main() {
       .getByRole('button', { name: 'Open folder Travel journal', exact: true })
       .click()
     await expect(
-      page.getByText('1,714 files', { exact: true }).first()
+      page
+        .getByText('1,714 files', { exact: true })
+        .locator('visible=true')
+        .first()
     ).toBeVisible()
     await ready(page)
     // Cards inside a folder do not repeat the folder being viewed.
@@ -928,11 +960,14 @@ async function main() {
     await sample(page, 'folder-travel-journal')
     await page.getByRole('button', { name: 'All files', exact: true }).click()
     await expect(
-      page.getByText('12,000 files', { exact: true }).first()
+      page
+        .getByText('12,000 files', { exact: true })
+        .locator('visible=true')
+        .first()
     ).toBeVisible()
     await ready(page)
     await page
-      .getByRole('searchbox', { name: 'Search files by name' })
+      .getByRole('combobox', { name: 'Search your files' })
       .fill('No matching timeline demo file')
     await expect(
       page.getByRole('heading', {
@@ -944,7 +979,7 @@ async function main() {
       page.getByRole('button', { name: 'Select files', exact: true })
     ).toBeDisabled()
     await page
-      .getByRole('button', { name: 'Clear file search', exact: true })
+      .getByRole('button', { name: 'Clear search', exact: true })
       .click()
     await ready(page)
     passed(
@@ -956,29 +991,14 @@ async function main() {
     await ready(page)
     await sample(page, 'legacy-page-250')
     await top(page)
-    await page
-      .getByRole('combobox', { name: 'Sort files', exact: true })
-      .click()
-    await page
-      .getByRole('option', { name: 'Oldest first', exact: true })
-      .click()
-    await ready(page)
+    await chooseInSortMenu(page, 'Oldest first')
     await expect(await dateSlider(page)).toHaveAttribute(
       'aria-valuetext',
       'July 2018'
     )
-    await page.getByRole('button', { name: 'Upload date', exact: true }).click()
-    await page
-      .getByRole('combobox', { name: 'Group files by upload date' })
-      .click()
-    await page.getByRole('option', { name: 'By week', exact: true }).click()
-    await page.keyboard.press('Escape')
-    await ready(page)
+    await chooseInSortMenu(page, 'Week')
     await expect(page.locator('[data-row] h2').first()).toContainText('Week of')
-    await page
-      .getByRole('button', { name: 'Reset filters', exact: true })
-      .click()
-    await ready(page)
+    await resetOrder(page)
     await page
       .getByRole('button', { name: 'Select files', exact: true })
       .click()
@@ -986,14 +1006,14 @@ async function main() {
       .getByRole('checkbox', { name: 'Select visible files', exact: true })
       .check()
     await page
-      .getByRole('searchbox', { name: 'Search files by name' })
+      .getByRole('combobox', { name: 'Search your files' })
       .fill('Northern lights')
     await expect(
       page.getByText('0 selected · up to 100', { exact: true })
     ).toBeVisible()
     await page.getByRole('button', { name: 'Done', exact: true }).click()
     await page
-      .getByRole('button', { name: 'Clear file search', exact: true })
+      .getByRole('button', { name: 'Clear search', exact: true })
       .click()
     await ready(page)
     passed(
@@ -1141,8 +1161,10 @@ async function main() {
       await demoRail.hover()
       await pause(page, 4000)
       await top(page)
-      await demoRail.evaluate((element) => element.blur())
-      await demoRail.hover()
+      // Going back to the top can close the phone's date dialog; open it again.
+      const topRail = await dateSlider(page)
+      await topRail.evaluate((element) => element.blur())
+      await topRail.hover()
       await pause(page, 3000)
       const mobileVideo = page.video()
       await mobileDemo.ctx.close()

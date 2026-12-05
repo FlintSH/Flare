@@ -18,15 +18,18 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { toast } from '@/hooks/use-toast'
 
 /** Copies upload links and says whether that worked. */
-export async function copyUploadLinks(text: string) {
+export async function copyUploadLinks(text: string, count = 1) {
+  const several = count > 1
   try {
     await navigator.clipboard.writeText(text)
-    toast({ title: 'Copied to clipboard' })
+    toast({ title: several ? 'Links copied' : 'Link copied' })
     return true
   } catch {
     toast({
-      title: 'Could not copy link',
-      description: 'Open the file to copy its address.',
+      title: several ? 'Couldn’t copy the links' : 'Couldn’t copy the link',
+      description: several
+        ? 'Open the files to copy their addresses.'
+        : 'Open the file to copy its address.',
       variant: 'destructive',
     })
     return false
@@ -86,7 +89,7 @@ export function notifyUploaded(
       <ToastAction
         altText="Copy all links"
         onClick={() => {
-          void copyUploadLinks(files.map(link).join('\n'))
+          void copyUploadLinks(files.map(link).join('\n'), files.length)
         }}
       >
         Copy all links

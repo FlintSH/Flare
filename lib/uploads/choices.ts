@@ -54,7 +54,7 @@ export const RELATIVE_EXPIRATIONS: readonly {
 ]
 
 const afterLabel = (after: RelativeExpiration) =>
-  RELATIVE_EXPIRATIONS.find((option) => option.value === after)!.label
+  RELATIVE_EXPIRATIONS.find((option) => option.value === after)?.label ?? after
 
 export function savedExpiry(
   expiration: Required<UploadProfileOptions>['expiration']

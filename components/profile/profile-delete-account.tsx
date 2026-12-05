@@ -42,9 +42,8 @@ export function ProfileDeleteAccount() {
       await signOut()
     } catch (cause) {
       failed(cause)
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
 
   return (
@@ -59,8 +58,8 @@ export function ProfileDeleteAccount() {
         <AlertDialogHeader>
           <AlertDialogTitle>Delete your account?</AlertDialogTitle>
           <AlertDialogDescription>
-            This permanently removes your account and its files and links. You
-            cannot undo this action. Export anything you want to keep first.
+            This permanently removes your account and its files and links.
+            Export anything you want to keep first.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error && (

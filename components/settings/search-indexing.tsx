@@ -288,13 +288,12 @@ export function SearchIndexing({
       })
     } catch (error) {
       toast({
-        title: 'Could not change indexing',
+        title: 'Couldn’t change indexing',
         description: error instanceof Error ? error.message : undefined,
         variant: 'destructive',
       })
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
 
   return (

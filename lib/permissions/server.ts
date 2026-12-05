@@ -144,6 +144,7 @@ export async function requireActorPermission(
   permission: Permission
 ): Promise<UserAccess> {
   const user = await tx.user.findUnique({ where: { id: userId } })
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- runs inside the transaction and takes the email config row lock in order
   const email = await getEmailConfigForUpdate(tx)
   if (!canAct(user, email))
     throw new PermissionError('Your account no longer has access')
@@ -247,11 +248,11 @@ export async function validateRoleAssignment(
         (role) => !isEveryoneRole(role)
       )
     : []
+  const currentIds = new Set(current.map((role) => role.id))
+  const chosenIds = new Set(roleIds)
   const changed = [
-    ...roles.filter(
-      (role) => !current.some((existing) => existing.id === role.id)
-    ),
-    ...current.filter((role) => !roleIds.includes(role.id)),
+    ...roles.filter((role) => !currentIds.has(role.id)),
+    ...current.filter((role) => !chosenIds.has(role.id)),
   ]
   for (const role of changed) {
     assertCanManageRole(actor, role)

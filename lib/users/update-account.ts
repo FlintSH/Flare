@@ -122,6 +122,7 @@ export async function updateAccount<Select extends Prisma.UserSelect>(
       select: { id: true, urlPath: true },
     })
     for (const file of files)
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- updates run inside the transaction, which runs one query at a time
       await tx.file.update({
         where: { id: file.id },
         data: { urlPath: withOwnerId(file.urlPath, account.urlId, urlId) },

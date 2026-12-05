@@ -38,7 +38,7 @@ export function UploadToken() {
       toast({ title: 'Upload token copied' })
     } catch {
       toast({
-        title: 'Could not copy token',
+        title: 'Couldn’t copy token',
         description: 'Show the token and copy it manually.',
         variant: 'destructive',
       })
@@ -50,9 +50,8 @@ export function UploadToken() {
       <div className="space-y-2">
         <Label htmlFor="upload-token">Account upload token</Label>
         <p className="text-sm text-muted-foreground">
-          Created automatically for your account and included in the downloads
-          above. You only need to copy it when configuring another uploader
-          manually.
+          The downloads above already include it. Copy it only to set up another
+          uploader by hand.
         </p>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="relative min-w-0 flex-1">
@@ -101,11 +100,7 @@ export function UploadToken() {
           </div>
         )}
       </div>
-      <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm text-muted-foreground">
-          Replacing this token disconnects tools using it. Download their
-          configurations again afterward. Named API tokens are unaffected.
-        </p>
+      <div className="border-t pt-4">
         <AlertDialog>
           <AlertDialogTrigger asChild>
             <Button
@@ -120,9 +115,9 @@ export function UploadToken() {
             <AlertDialogHeader>
               <AlertDialogTitle>Replace your upload token?</AlertDialogTitle>
               <AlertDialogDescription>
-                Tools using your current account upload token will stop
-                uploading. Download and import their configurations again, or
-                update the token manually, to reconnect them.
+                Tools using the current token stop uploading until you download
+                and import fresh configurations or paste in the new token. Named
+                API tokens keep working.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

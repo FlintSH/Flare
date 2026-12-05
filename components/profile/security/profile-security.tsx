@@ -41,20 +41,56 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
   const changeFailed = (error: unknown, mutationStarted: boolean) => {
     if (mutationStarted) void refreshSecurity()
     toast({
-      title: 'Error',
-      description:
-        error instanceof Error ? error.message : 'Failed to update password',
+      title: 'Couldn’t update password',
+      description: error instanceof Error ? error.message : 'Please try again.',
       variant: 'destructive',
     })
   }
   const signOut = useSignOut({ onError: (error) => changeFailed(error, true) })
 
+  /** Changes the password; `stage` records once the change has reached the server. */
+  async function changePassword(stage: { mutationStarted: boolean }) {
+    const proof = {
+      currentPassword: currentPasswordRef.current?.value,
+      securityCode: securityCodeRef.current?.value || undefined,
+    }
+    const requirement = await checkProfileProof(
+      refreshSecurity,
+      'password',
+      proof
+    )
+    if (requirement) {
+      setProofNotice(requirement)
+      return
+    }
+    stage.mutationStarted = true
+    await updateProfile(
+      { ...proof, newPassword: newPasswordRef.current?.value },
+      'Please try again.'
+    )
+
+    onUpdate()
+
+    toast({
+      title: 'Password updated',
+      description: security?.passkeyRequired
+        ? 'Sign in again with a passkey or a passkey recovery code.'
+        : 'Sign in again with your new password.',
+    })
+
+    if (currentPasswordRef.current) currentPasswordRef.current.value = ''
+    if (newPasswordRef.current) newPasswordRef.current.value = ''
+    if (confirmPasswordRef.current) confirmPasswordRef.current.value = ''
+    if (securityCodeRef.current) securityCodeRef.current.value = ''
+    setHasInput(false)
+    await signOut()
+  }
+
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault()
     if (newPasswordRef.current?.value !== confirmPasswordRef.current?.value) {
       toast({
-        title: 'Error',
-        description: 'New passwords do not match',
+        title: 'New passwords don’t match',
         variant: 'destructive',
       })
       return
@@ -62,47 +98,13 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
 
     setIsLoading(true)
     setProofNotice(null)
-    let mutationStarted = false
+    const stage = { mutationStarted: false }
     try {
-      const proof = {
-        currentPassword: currentPasswordRef.current?.value,
-        securityCode: securityCodeRef.current?.value || undefined,
-      }
-      const requirement = await checkProfileProof(
-        refreshSecurity,
-        'password',
-        proof
-      )
-      if (requirement) {
-        setProofNotice(requirement)
-        return
-      }
-      mutationStarted = true
-      await updateProfile(
-        { ...proof, newPassword: newPasswordRef.current?.value },
-        'Failed to update password'
-      )
-
-      onUpdate()
-
-      toast({
-        title: 'Success',
-        description: security?.passkeyRequired
-          ? 'Password updated. Sign in again with a passkey or a dedicated passkey recovery code.'
-          : 'Password updated. Sign in again with your new password.',
-      })
-
-      if (currentPasswordRef.current) currentPasswordRef.current.value = ''
-      if (newPasswordRef.current) newPasswordRef.current.value = ''
-      if (confirmPasswordRef.current) confirmPasswordRef.current.value = ''
-      if (securityCodeRef.current) securityCodeRef.current.value = ''
-      setHasInput(false)
-      await signOut()
+      await changePassword(stage)
     } catch (error) {
-      changeFailed(error, mutationStarted)
-    } finally {
-      setIsLoading(false)
+      changeFailed(error, stage.mutationStarted)
     }
+    setIsLoading(false)
   }
 
   return (
@@ -130,7 +132,6 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
               id="current-password"
               type="password"
               ref={currentPasswordRef}
-              placeholder="Enter your current password"
               autoComplete="current-password"
               required
               disabled={isLoading}
@@ -143,7 +144,6 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
               id="new-password"
               type="password"
               ref={newPasswordRef}
-              placeholder="Enter your new password"
               autoComplete="new-password"
               minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
               required
@@ -157,7 +157,6 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
               id="confirm-password"
               type="password"
               ref={confirmPasswordRef}
-              placeholder="Confirm your new password"
               autoComplete="new-password"
               minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
               required
@@ -196,14 +195,10 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
                   autoCapitalize="none"
                   spellCheck={false}
                   maxLength={RECOVERY_CODE_INPUT_LENGTH}
-                  placeholder="Enter an authenticator or recovery code"
                   required
                   disabled={isLoading}
                   data-sensitive="true"
                 />
-                <p className="text-xs text-muted-foreground">
-                  Two-factor authentication also protects password changes.
-                </p>
               </div>
             )}
         </div>

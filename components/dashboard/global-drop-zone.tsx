@@ -1,21 +1,21 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 
 import { UploadIcon } from 'lucide-react'
 
-import { folderDestination, libraryHref } from '@/lib/library/contract'
 import { allows } from '@/lib/permissions/actions'
-import type { PermissionSubject } from '@/lib/permissions/catalog'
 import { savedOutcome } from '@/lib/uploads/choices'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import { uploadTray } from '@/lib/uploads/tray'
-import { cn } from '@/lib/utils'
+import { cn, formatBytes } from '@/lib/utils'
 
 import { useFolders } from '@/hooks/use-folders'
 import { useFreshDefaults } from '@/hooks/use-fresh-defaults'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
+
+import { dropFolder } from './drop-folder'
 
 interface GlobalDropZoneProps {
   maxSize: number
@@ -23,24 +23,13 @@ interface GlobalDropZoneProps {
   saved: SavedUploadSettings | null
 }
 
-/**
- * The folder open in Files, which a drop uploads into when the role may save
- * new files into folders. The server refuses folder destinations otherwise.
- */
-export function dropFolder(
-  location: { pathname: string; search: string },
-  user: PermissionSubject | null | undefined
-) {
-  if (!allows(user, 'fileIntoFolder') || location.pathname !== libraryHref())
-    return null
-  return folderDestination(new URLSearchParams(location.search).get('folder'))
-}
-
 export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
   const { toast } = useToast()
   const { user } = usePermissions()
   const [isDragging, setIsDragging] = useState(false)
-  const [_dragCounter, setDragCounter] = useState(0)
+  // Enter and leave fire for every child element; the zone hides when the
+  // count is back to zero.
+  const dragCount = useRef(0)
   const [folderId, setFolderId] = useState<string | null>(null)
   const { read: readDefaults, reading } = useFreshDefaults()
 
@@ -58,7 +47,7 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
         if (hasFiles) {
           readDefaults()
           setFolderId(dropFolder(window.location, user))
-          setDragCounter((prev) => prev + 1)
+          dragCount.current += 1
           setIsDragging(true)
         }
       }
@@ -70,13 +59,10 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
     e.preventDefault()
     e.stopPropagation()
 
-    setDragCounter((prev) => {
-      const newCounter = prev - 1
-      if (newCounter === 0) {
-        setIsDragging(false)
-      }
-      return newCounter
-    })
+    dragCount.current -= 1
+    if (dragCount.current === 0) {
+      setIsDragging(false)
+    }
   }, [])
 
   const handleDragOver = useCallback((e: DragEvent) => {
@@ -89,7 +75,7 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
       e.preventDefault()
       e.stopPropagation()
 
-      setDragCounter(0)
+      dragCount.current = 0
       setIsDragging(false)
 
       if (window.location.pathname.includes('/upload')) {
@@ -106,8 +92,8 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
       })
       if (tooLarge.length > 0) {
         toast({
-          title: 'Files too large',
-          description: `${tooLarge.length} file(s) exceed the maximum size limit`,
+          title: `${tooLarge.length} ${tooLarge.length === 1 ? 'file' : 'files'} over ${formatBytes(maxSize)}`,
+          description: 'Those weren’t uploaded.',
           variant: 'destructive',
         })
       }

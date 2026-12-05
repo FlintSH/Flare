@@ -17,7 +17,6 @@ import { cn } from '@/lib/utils'
  * sign-in pages.
  */
 export function PublicState({
-  statusCode,
   icon,
   title,
   description,
@@ -25,7 +24,6 @@ export function PublicState({
   footer,
   backLink,
 }: {
-  statusCode?: string
   icon?: ReactNode
   title: string
   description: string
@@ -54,7 +52,6 @@ export function PublicState({
               <AuthCard
                 titleId="public-state-title"
                 icon={icon}
-                eyebrow={statusCode && `Error ${statusCode}`}
                 title={title}
                 description={description}
               >

@@ -91,6 +91,7 @@ export class LocalStorageProvider implements StorageProvider {
         ;(async () => {
           for (const part of orderedParts) {
             const partPath = join(partsDir, `part-${part.PartNumber}`)
+            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- parts must be appended to the file in order
             await new Promise<void>((resolve, reject) => {
               const readStream = createReadStream(partPath)
               readStream.on('error', reject)

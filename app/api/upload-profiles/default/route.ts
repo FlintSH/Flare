@@ -12,7 +12,7 @@ export const PUT = api(async (request) => {
   const { user } = await requireSession(request, 'uploadProfiles.manage')
   const { profileId } = await readJson(
     request,
-    z.object({ profileId: z.string().max(100).nullable() }).strict()
+    z.strictObject({ profileId: z.string().max(100).nullable() })
   )
   await setDefaultProfile(user.id, profileId)
   return Response.json({ data: { defaultProfileId: profileId } })

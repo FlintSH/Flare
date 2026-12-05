@@ -17,7 +17,7 @@ The viewer resets its filters and displayed events when you switch accounts or s
 2. Start with an investigation preset, or search for an actor name, action, filename, target ID, or request ID. Presets apply immediately; **All activity** is the starting view and still includes request events.
 3. Choose **Category**, **Action**, and **Outcome** as needed. **Time range** defaults to **All time**, with **Last 24 hours**, **Last 7 days**, **Last 30 days**, and **Custom range** options. Custom **From** and **To** use your browser’s local time; event details also show **Timestamp (UTC)**.
 4. Expand **Filter by actor, target, or request ID** when you know an exact identifier. Choose **Apply filters**, then **Previous** / **Next** for older matches. Each page shows up to 50 events. **Refresh** reloads the currently applied filters.
-5. Select an event row to expand **Recorded details**, available request context, and **Actor ID**, **Target ID**, and **Request ID**. Select one of those IDs to apply its exact filter immediately; the other applied filters remain in place.
+5. Select an event row to expand **Details**, available request context, and **Actor ID**, **Target ID**, and **Request ID**. Select one of those IDs to apply its exact filter immediately; the other applied filters remain in place.
 6. Choose **Clear filters** to return to all instance activity. Manual filter edits remain drafts until **Apply filters** or a preset is chosen; refreshing uses the applied choices. A message marks unapplied edits, and the activity panel lists the filters it is actually displaying.
 
 ### Start an investigation
@@ -36,7 +36,7 @@ Request events use a compact row: method and path, actor, and local time share o
 
 <Screenshot src="/screenshots/audit/audit-filtered.webp" alt="Audit log narrowed by filters to a smaller set of matching instance events" caption="Combine search, outcome, and time filters to focus an investigation." />
 
-File snapshots in **Recorded details** use the database file-size unit: `size` is in MiB (1,048,576 bytes), so a small text file can have a fractional value. Timestamps in expanded details are UTC; row times use your browser’s locale.
+File snapshots in **Details** use the database file-size unit: `size` is in MiB (1,048,576 bytes), so a small text file can have a fractional value. Timestamps in expanded details are UTC; row times use your browser’s locale.
 
 For [recorded database changes](#what-is-recorded), `after` snapshots use the values returned by that write, so a later concurrent edit is not substituted into the earlier actor’s event. `beforeObserved: true` marks a `before` snapshot gathered as pre-write context; it is not a guaranteed immediately preceding version when operations race. `changedFields` identifies submitted mutation fields, while differences between observed snapshots can also include concurrent changes. Deletion snapshots instead describe rows actually removed; some bulk operations expose only counts without per-record snapshots. Snapshots contain selected fields rather than a complete revision history, and missing fields should not be inferred from the object’s current state.
 

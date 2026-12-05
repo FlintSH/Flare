@@ -37,15 +37,15 @@ Recorded in a real Flare instance with a disposable account and demonstration fi
 
 #### Organize and upload
 
-<video class="demo-video" controls playsinline preload="none" aria-label="Organize and upload: 21-second silent Flare recording" :src="withBase('/demos/organizing-demo.mp4')">Your browser does not support this video. Follow the steps below.</video>
+<video class="demo-video" controls playsinline preload="none" aria-label="Organize and upload: 19-second silent Flare recording" :src="withBase('/demos/organizing-demo.mp4')">Your browser does not support this video. Follow the steps below.</video>
 
 <details class="demo-transcript">
 <summary>Transcript</summary>
 
 1. In **Files**, choose **New folder** and create a folder named Project launch. The new folder opens.
-2. Go back to **Folders**, open **Unfiled**, select two files, and move them into Project launch.
+2. Go back to **All files**, choose **Unfiled**, select two files, and **Move** them into Project launch.
 3. Open Project launch and create a Week 39 subfolder, which opens in turn.
-4. Use **Upload here**. The Upload page opens with the folder button already on **Week 39**. Choose a project checklist and **Upload 1 file**; its row turns into its link.
+4. Use **Upload here**. The Upload page opens with the folder button already on **Week 39**. Choose a project checklist; it uploads right away and appears under **1 file uploaded** with **Copy link**.
 5. Choose **Open Week 39** above the list to see the checklist in its folder.
 
 Moving a file preserves its individual share link. [Read the folders guide](./guide/folders).
@@ -54,7 +54,7 @@ Moving a file preserves its individual share link. [Read the folders guide](./gu
 
 #### Share a collection, then revoke access
 
-<video class="demo-video" controls playsinline preload="none" aria-label="Share and revoke: 12-second silent Flare recording" :src="withBase('/demos/sharing-demo.mp4')">Your browser does not support this video. Follow the steps below.</video>
+<video class="demo-video" controls playsinline preload="none" aria-label="Share and revoke: 13-second silent Flare recording" :src="withBase('/demos/sharing-demo.mp4')">Your browser does not support this video. Follow the steps below.</video>
 
 <details class="demo-transcript">
 <summary>Transcript</summary>
@@ -109,9 +109,10 @@ This recording uses real application requests and a disposable account seeded wi
 <details class="demo-transcript">
 <summary>Transcript</summary>
 
-1. Open the same demonstration library at a 390px viewport. Sorting and the labeled **Filters** control sit above the single-column cards; the folder directory starts collapsed. The date label fits beside the narrow rail.
-2. Scroll down through the newest uploads.
-3. Focus the rail and press End to reach July 2018, then Home to return to the newest uploads.
+1. Open the same demonstration library at a 390px viewport. The search field, filter, and sort buttons sit above the two-column cards; the folder directory starts collapsed.
+2. Open the sort menu and choose **Browse by date…**. The **Browse by date** panel shows the date above its slider, starting at October 2026.
+3. Scroll down through the newest uploads; the panel follows to September 2026.
+4. Focus the slider and press End to reach July 2018, then Home to return to October 2026.
 
 This is Chromium rendering the real application at mobile width, using the same local database as the desktop recording. It demonstrates the narrow layout and full-library date navigation; it is not a physical-phone or touch-gesture recording.
 
@@ -213,7 +214,7 @@ This recording uses an anonymous visitor and a real unprotected public archive. 
 <details class="demo-transcript">
 <summary>Transcript</summary>
 
-1. As the demonstration administrator **Alex Morgan**, open **Settings → Access → Invites**. Turn on **Let everyone create invites**, then choose **Save settings**. **Settings updated** confirms the change.
+1. As the demonstration administrator **Alex Morgan**, open **Settings → Access → Invites**. Turn on **Let everyone create invites**, then choose **Save settings**. **Settings saved** confirms the change.
 2. Open **Admin → Users** and choose the **Invites** tab. It shows **No invites yet**.
 3. Choose **Create invite** and enter the note **For Sam Rivera**. Keep **Uses** at **1 person** and choose **7 days** under **Expires after**.
 4. Select the **Admin** role. A warning explains that anyone using the link becomes a full administrator. Clear **Admin** and select **Moderator** instead.
@@ -259,7 +260,7 @@ The member has no role picker because they cannot assign roles. [Read about memb
 
 #### Create and assign a role
 
-<video class="demo-video" controls playsinline preload="none" aria-label="Create and assign a role: 19-second silent Flare recording" :src="withBase('/demos/roles-demo.mp4')">Your browser does not support this video. Follow the transcript below.</video>
+<video class="demo-video" controls playsinline preload="none" aria-label="Create and assign a role: 17-second silent Flare recording" :src="withBase('/demos/roles-demo.mp4')">Your browser does not support this video. Follow the transcript below.</video>
 
 <details class="demo-transcript">
 <summary>Transcript</summary>
@@ -365,7 +366,7 @@ The recording uses real browser sign-ins and server revocations against a dispos
 1. Open **Admin → Audit log** on the isolated demonstration instance with an administrator session.
 2. Review recorded activity produced by a real demonstration upload, visibility changes, download, denied access, actual OCR of a generated receipt image, a rejected OCR request on a text file, deletion, role assignment, and settings change.
 3. Enter **quarterly-report.txt** in **Search activity**, choose **Apply filters**, and expand a **File delete** event. The deleted filename and acting account remain recorded.
-4. Review **Recorded details** and request context. Choose **Clear filters**, set **Outcome** to **Denied**, and apply to inspect refused requests.
+4. Review **Details** and request context. Choose **Clear filters**, set **Outcome** to **Denied**, and apply to inspect refused requests.
 5. Add **missing-demo-filename** to search and apply. Flare shows **No activity matches these filters**. Clear the filters and return to recent instance activity.
 
 These screens display real events produced by demonstration operations. The setup uses API requests before opening the recorded audit page; the recording shows investigation of those events. The receipt image is generated test input, and the server performs real OCR; it is not a fabricated application screenshot. The audit log begins when the feature is installed, retains selected metadata, and does not capture every request outside Flare. It is not a tamper-evident ledger. [Read the audit guide](./admin/audit) for access, filtering, privacy, and retention; the guide also includes desktop and mobile screenshots. The recording stays at desktop width; mobile layout is covered by those separate captures and browser checks.
@@ -378,7 +379,7 @@ The audit guide also includes a [separate real-server archive investigation capt
 
 #### Connect an agent
 
-<video class="demo-video" controls playsinline preload="none" aria-label="Connect an agent by signing in: 36-second silent Flare recording" :poster="withBase('/screenshots/agents/connect-agent-poster.webp')" :src="withBase('/demos/connect-agent.webm')">Your browser does not support this video. Follow the transcript below.</video>
+<video class="demo-video" controls playsinline preload="none" aria-label="Connect an agent by signing in: 40-second silent Flare recording" :poster="withBase('/screenshots/agents/connect-agent-poster.webp')" :src="withBase('/demos/connect-agent.webm')">Your browser does not support this video. Follow the transcript below.</video>
 
 <details class="demo-transcript">
 <summary>Transcript</summary>
@@ -392,7 +393,7 @@ The audit guide also includes a [separate real-server archive investigation capt
 7. Choose **Edit permissions** on Codex. The dialog shows **Read only** selected and the note that a removed permission applies on the agent's next call and an added one once the client reloads its tools. Choose **Read and upload**, then **Save**. **Permissions saved.** appears, and Codex gains the **Upload files** chip.
 8. Choose **Disconnect** on Codex. **Agent disconnected.** appears and Codex is gone from the list; **Claude Code (flare)** stays.
 
-This recording is a real sign-in of Codex CLI 0.169.0 on a disposable instance: the registration, the consent, the tokens, the edit, and the disconnect all happened as shown. The terminal that ran Codex is not in the picture, and no token appears at any point, because signing in puts none on screen. [Follow the agents guide](./guide/agents).
+This recording is a real sign-in of Codex CLI 0.174.0 on a disposable instance: the registration, the consent, the tokens, the edit, and the disconnect all happened as shown. The terminal that ran Codex is not in the picture, and no token appears at any point, because signing in puts none on screen. [Follow the agents guide](./guide/agents).
 
 </details>
 

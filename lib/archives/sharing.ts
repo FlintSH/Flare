@@ -32,21 +32,17 @@ import {
 } from './unlock'
 
 const password = z.string().max(1024).optional()
-export const sharedArchiveSchema = z
-  .object({
-    password,
-    /** Return 202 with progress instead of waiting for a slow listing. */
-    progress: z.boolean().optional(),
-    /** Skip entries the browser already received while polling. */
-    after: z.number().int().min(0).optional(),
-  })
-  .strict()
-export const sharedArchiveEntrySchema = z
-  .object({
-    password,
-    path: z.string().min(1).max(ARCHIVE_BROWSE_LIMITS.pathLength),
-  })
-  .strict()
+export const sharedArchiveSchema = z.strictObject({
+  password,
+  /** Return 202 with progress instead of waiting for a slow listing. */
+  progress: z.boolean().optional(),
+  /** Skip entries the browser already received while polling. */
+  after: z.number().int().min(0).optional(),
+})
+export const sharedArchiveEntrySchema = z.strictObject({
+  password,
+  path: z.string().min(1).max(ARCHIVE_BROWSE_LIMITS.pathLength),
+})
 
 // Requests per client address per minute. Listings poll while a slow archive
 // is read; entry reads include image loads and media seeking.

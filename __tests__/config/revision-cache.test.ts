@@ -59,6 +59,7 @@ function saved(
   const value = structuredClone(DEFAULT_CONFIG)
   value.settings.general.setup.completed = true
   edit(value)
+  // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- the fake row holds plain JSON, as the database would
   db.row = { id, xmin, value: JSON.parse(JSON.stringify(value)) }
 }
 

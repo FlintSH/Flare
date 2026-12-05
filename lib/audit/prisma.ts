@@ -132,6 +132,7 @@ async function deleteWithSnapshots(
     return 0
   })
   // Identifiers come only from the supported model map, never from user input.
+  // react-doctor-disable-next-line react-doctor/raw-sql-injection-risk -- table and column names come from the fixed audited model map
   const table = Prisma.raw(`"${model}"`)
   const columns = keys.map((key) => Prisma.raw(`"${key}"`))
   const identities = (rows: Row[]) =>
@@ -211,11 +212,10 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
                 )
               ),
             ].filter((field) => !noisyFields.has(field))
+            const counters = new Set(definition.counters)
             if (
               operation.startsWith('update') &&
-              changedFields.every((field) =>
-                definition.counters?.includes(field)
-              )
+              changedFields.every((field) => counters.has(field))
             )
               return query(args)
             const snapshotClient =

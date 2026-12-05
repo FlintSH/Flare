@@ -14,32 +14,35 @@ export function useUploadToken(): UploadToken {
   const [showToken, setShowToken] = useState(false)
   const { toast } = useToast()
 
-  const handleLoadToken = useCallback(async () => {
-    const failed = 'Failed to fetch upload token'
-    setIsLoadingToken(true)
-    try {
-      const data = await apiRequest<{ uploadToken: string }>(TOKEN_PATH, {
-        fallback: failed,
+  // Loads the token; the flag is already up, from the start or from a reload.
+  const loadToken = useCallback(() => {
+    const failed = 'Please try again.'
+    return apiRequest<{ uploadToken: string }>(TOKEN_PATH, {
+      fallback: failed,
+    })
+      .then((data) => setUploadToken(data.uploadToken))
+      .catch((error: unknown) => {
+        console.error('Error fetching upload token:', error)
+        toast({
+          title: 'Couldn’t load upload token',
+          description: error instanceof RefusedRequest ? error.message : failed,
+          variant: 'destructive',
+        })
       })
-      setUploadToken(data.uploadToken)
-    } catch (error) {
-      console.error('Error fetching upload token:', error)
-      toast({
-        title: 'Error',
-        description: error instanceof RefusedRequest ? error.message : failed,
-        variant: 'destructive',
-      })
-    } finally {
-      setIsLoadingToken(false)
-    }
+      .finally(() => setIsLoadingToken(false))
   }, [toast])
 
   useEffect(() => {
-    void handleLoadToken()
-  }, [handleLoadToken])
+    void loadToken()
+  }, [loadToken])
+
+  const handleLoadToken = useCallback(async () => {
+    setIsLoadingToken(true)
+    await loadToken()
+  }, [loadToken])
 
   const handleRefreshToken = async () => {
-    const failed = 'Failed to refresh upload token'
+    const failed = 'Please try again.'
     setIsLoadingToken(true)
     try {
       const data = await apiRequest<{ uploadToken: string }>(TOKEN_PATH, {
@@ -48,20 +51,18 @@ export function useUploadToken(): UploadToken {
       })
       setUploadToken(data.uploadToken)
       toast({
-        title: 'Success',
-        description:
-          'Upload token replaced. Download fresh configurations to reconnect your tools.',
+        title: 'Upload token replaced',
+        description: 'Download fresh configurations to reconnect your tools.',
       })
     } catch (error) {
       console.error('Error refreshing upload token:', error)
       toast({
-        title: 'Error',
+        title: 'Couldn’t replace upload token',
         description: error instanceof RefusedRequest ? error.message : failed,
         variant: 'destructive',
       })
-    } finally {
-      setIsLoadingToken(false)
     }
+    setIsLoadingToken(false)
   }
 
   return {

@@ -72,8 +72,8 @@ describe('useSignOut', () => {
     vi.spyOn(console, 'error').mockImplementationOnce(() => {})
     await useSignOut()()
     expect(harness.toast).toHaveBeenCalledWith({
-      title: 'Error',
-      description: 'Failed to logout',
+      title: 'Couldn’t sign out',
+      description: 'Please try again.',
       variant: 'destructive',
     })
   })

@@ -117,6 +117,7 @@ beforeEach(() => {
   // Use the production provider's actual cache defaults, then retain that same
   // client across renders as the root layout does during client-side navigation.
   function CaptureClient() {
+    // eslint-disable-next-line react-hooks/globals -- a test probe captures the provider client from one static render
     client = useQueryClient()
     return null
   }
@@ -261,6 +262,7 @@ describe('adjacent sign-in security query ownership', () => {
     expect(render(SignInSecurity)).toBe('')
     let security: ReturnType<typeof useSecurityStatus> | undefined
     function DirectStatusConsumer() {
+      // eslint-disable-next-line react-hooks/globals -- a test probe records what the hook returned in one static render
       security = useSecurityStatus()
       return null
     }

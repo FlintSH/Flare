@@ -60,10 +60,10 @@ Deleting a tag also removes its matching rule. Disabling a rule without deleting
 
 In the tag editor, enable **Add automatically**, select a source, and enter a phrase. Each tag can have a rule that looks for a literal phrase in one source:
 
-| Source             | When it runs                                                 | Example                                                          |
-| ------------------ | ------------------------------------------------------------ | ---------------------------------------------------------------- |
-| **File name**      | When a new upload is saved, using its original display name. | Match `invoice` to tag `invoice-september.pdf`.                  |
-| **Extracted text** | After OCR extracts text from an image.                       | Match `Order number` to tag a screenshot containing that phrase. |
+| Source             | When it runs                                                                                                                 | Example                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| **File name**      | When a new upload is saved, using its original display name.                                                                 | Match `invoice` to tag `invoice-september.pdf`.                  |
+| **Extracted text** | After text is read from an image: automatically when the instance reads text in images, or when you choose **Extract text**. | Match `Order number` to tag a screenshot containing that phrase. |
 
 Matching ignores capitalization. Punctuation is literal: `invoice-2026` looks for that phrase, and `*.png` does not mean “all PNG files.” Rules do not use wildcards, regular expressions, or an external AI service.
 

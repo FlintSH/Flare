@@ -5,7 +5,7 @@ description: Protect password sign-in with an authenticator app, save recovery c
 
 # Two-factor authentication and passkeys
 
-Open **Profile → Account** and choose the **Sign-in security** shortcut to manage your account's sign-in methods. On a phone, choose **Account** from the **Section** selector first. Two-factor authentication (2FA) adds an authenticator code after your password. A passkey lets you sign in using your device's screen lock, biometric check, or security key instead of typing that password.
+Open **Profile → Account** and choose the **Sign-in security** shortcut to manage your account's sign-in methods. On a phone, choose **Account** from the section menu at the top first. Two-factor authentication (2FA) adds an authenticator code after your password. A passkey lets you sign in using your device's screen lock, biometric check, or security key instead of typing that password.
 
 These controls belong to your account and remain available without the `profile.update` role permission. They do not change your role, make private files public, or replace the instance's email-verification policy. New accounts start with two-factor authentication off and no registered passkeys. **Require passkey to sign in** is off for new and existing accounts until you explicitly enable it; registering a passkey alone does not turn it on.
 

@@ -131,14 +131,7 @@ export function TrayTile({
   /** Missing unless the file is public and the role can change that. */
   onMakePrivate?: () => void
 }) {
-  const { status, name, result } = file
-  const { user } = usePermissions()
-  const sheetId = allows(user, 'viewFiles') ? result?.id : undefined
-  const sending = status === 'sending'
-  const finishing = sending && file.uploaded >= file.size
-  const going = status === 'waiting' || status === 'held' || sending
-  const failed = status === 'failed'
-  const ext = extension(name)
+  const failed = file.status === 'failed'
 
   return (
     <li
@@ -148,200 +141,314 @@ export function TrayTile({
         copied && 'ring-2 ring-primary/50'
       )}
     >
-      <div className="relative aspect-[4/3] shrink-0 overflow-hidden bg-muted/60">
-        {file.preview ? (
-          <Image
-            src={file.preview}
-            alt=""
-            fill
-            unoptimized
-            sizes="(min-width: 1024px) 20vw, (min-width: 640px) 33vw, 50vw"
-            className={cn(
-              'object-cover transition-opacity motion-reduce:transition-none',
-              !result && (sending ? 'opacity-70' : 'opacity-40')
-            )}
-          />
-        ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-2">
-            <FileIcon
-              className="h-9 w-9 text-muted-foreground"
-              aria-hidden="true"
-            />
-            {ext && (
-              <span className="rounded-md border border-border bg-background/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                {ext}
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Top right: cancel while it goes, the file's menu once it's in. */}
-        <div className="absolute right-2 top-2 flex gap-2">
-          {going &&
-            (finishing ? (
-              <span className={overlayChip}>
-                <Loader2
-                  className="h-3.5 w-3.5 animate-spin"
-                  aria-hidden="true"
-                />
-              </span>
-            ) : (
-              <OverlayButton
-                icon={X}
-                aria-label={`Cancel ${name}`}
-                title="Cancel"
-                onClick={onCancel}
-              />
-            ))}
-          {failed && (
-            <OverlayButton
-              icon={X}
-              aria-label={`Remove ${name}`}
-              title="Remove from the list"
-              onClick={onRemove}
-            />
-          )}
-          {result && (
-            <FileMenu
-              file={file}
-              format={format}
-              onCopy={onCopy}
-              onDelete={onDelete}
-              onMakePrivate={onMakePrivate}
-            />
-          )}
-        </div>
-
-        {/* Bottom left: how far along, or what it went up as. */}
-        <div className="pointer-events-none absolute bottom-2 left-2 flex gap-1">
-          {sending && !finishing && (
-            <span className={overlayChip}>{file.progress}%</span>
-          )}
-          {status === 'held' && (
-            <span className={cn(overlayChip, 'text-muted-foreground')}>
-              Not uploaded yet
-            </span>
-          )}
-          {result && <Badges file={file} />}
-        </div>
-
-        {sending && (
-          <>
-            <span
-              aria-hidden="true"
-              className="absolute inset-x-0 bottom-0 h-1 bg-background/60"
-            />
-            <span
-              aria-hidden="true"
-              className="absolute bottom-0 left-0 h-1 bg-primary transition-[width] duration-300 ease-out motion-reduce:transition-none"
-              style={{ width: `${file.progress}%` }}
-            />
-            <span
-              role="progressbar"
-              aria-label={`Upload progress for ${name}`}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={file.progress}
-              className="sr-only"
-            />
-          </>
-        )}
-      </div>
-
+      <TilePicture
+        file={file}
+        format={format}
+        onCopy={onCopy}
+        onCancel={onCancel}
+        onRemove={onRemove}
+        onDelete={onDelete}
+        onMakePrivate={onMakePrivate}
+      />
       <div className="flex min-h-[3.75rem] flex-1 flex-col border-t border-border/40 px-2.5 py-2 sm:px-3">
-        {result ? (
-          <a
-            href={result.link}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={name}
-            onClick={(event) => {
-              if (
-                !sheetId ||
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey
-              )
-                return
-              event.preventDefault()
-              openFileSheet(sheetId)
-            }}
-            className="truncate rounded-sm text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {name}
-          </a>
-        ) : (
-          <p className="truncate text-sm font-medium" title={name}>
-            {name}
-          </p>
-        )}
-
-        {failed ? (
-          <div className="mt-1 flex flex-col items-start gap-1.5">
-            <p
-              className="flex min-w-0 max-w-full items-start gap-1 text-xs leading-snug text-destructive"
-              title={file.reason}
-            >
-              <AlertCircle
-                className="mt-px h-3.5 w-3.5 shrink-0"
-                aria-hidden="true"
-              />
-              <Reason text={file.reason ?? ''} />
-            </p>
-            {/* Not for a refusal of its type or size: sending it again
-                would only be refused again. */}
-            {!file.final && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 px-2"
-                onClick={onRetry}
-              >
-                <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Retry
-              </Button>
-            )}
-          </div>
-        ) : result ? (
-          <div className="mt-0.5 flex min-w-0 items-center gap-1">
-            <p
-              className="flex min-w-0 flex-1 text-xs text-muted-foreground"
-              title={result.link}
-            >
-              <EndFirst text={endingOf(result.link)} />
-            </p>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="-my-1 -mr-1 h-7 w-7 shrink-0"
-              aria-label={`Copy ${LINK_FORMAT_NAMES[format].toLowerCase()} for ${name}`}
-              title={copied ? 'Copied' : 'Copy'}
-              onClick={() => onCopy(format)}
-            >
-              {copied ? (
-                <Check className="h-4 w-4 text-success" aria-hidden="true" />
-              ) : (
-                <Copy className="h-4 w-4" aria-hidden="true" />
-              )}
-            </Button>
-          </div>
-        ) : (
-          <p className="mt-0.5 truncate text-xs tabular-nums text-muted-foreground">
-            {finishing
-              ? 'Finishing…'
-              : sending
-                ? // The speed is said once, in the line above the cards.
-                  formatTransfer(file.uploaded, file.size, null)
-                : status === 'waiting'
-                  ? `${formatBytes(file.size)} · waiting`
-                  : formatBytes(file.size)}
-          </p>
-        )}
+        <TileName file={file} />
+        <TileStatus
+          file={file}
+          format={format}
+          copied={copied}
+          onCopy={onCopy}
+          onRetry={onRetry}
+        />
       </div>
     </li>
+  )
+}
+
+/** Where a file is in being sent. */
+function progressOf({ status, uploaded, size }: TrayFile) {
+  const sending = status === 'sending'
+  return {
+    sending,
+    finishing: sending && uploaded >= size,
+    going: status === 'waiting' || status === 'held' || sending,
+    failed: status === 'failed',
+  }
+}
+
+/** The file's picture, with its controls and progress over it. */
+function TilePicture({
+  file,
+  format,
+  onCopy,
+  onCancel,
+  onRemove,
+  onDelete,
+  onMakePrivate,
+}: {
+  file: TrayFile
+  format: LinkFormat
+  onCopy: (format: LinkFormat) => void
+  onCancel: () => void
+  onRemove: () => void
+  onDelete?: () => void
+  onMakePrivate?: () => void
+}) {
+  const { status, name, result } = file
+  const { sending, finishing, going, failed } = progressOf(file)
+  const ext = extension(name)
+
+  return (
+    <div className="relative aspect-[4/3] shrink-0 overflow-hidden bg-muted/60">
+      {file.preview ? (
+        <Image
+          src={file.preview}
+          alt=""
+          fill
+          unoptimized
+          sizes="(min-width: 1024px) 20vw, (min-width: 640px) 33vw, 50vw"
+          className={cn(
+            'object-cover transition-opacity motion-reduce:transition-none',
+            !result && (sending ? 'opacity-70' : 'opacity-40')
+          )}
+        />
+      ) : (
+        <div className="flex h-full flex-col items-center justify-center gap-2">
+          <FileIcon
+            className="h-9 w-9 text-muted-foreground"
+            aria-hidden="true"
+          />
+          {ext && (
+            <span className="rounded-md border border-border bg-background/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+              {ext}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Top right: cancel while it goes, the file's menu once it's in. */}
+      <div className="absolute right-2 top-2 flex gap-2">
+        {going &&
+          (finishing ? (
+            <span className={overlayChip}>
+              <Loader2
+                className="h-3.5 w-3.5 animate-spin"
+                aria-hidden="true"
+              />
+            </span>
+          ) : (
+            <OverlayButton
+              icon={X}
+              aria-label={`Cancel ${name}`}
+              title="Cancel"
+              onClick={onCancel}
+            />
+          ))}
+        {failed && (
+          <OverlayButton
+            icon={X}
+            aria-label={`Remove ${name}`}
+            title="Remove from the list"
+            onClick={onRemove}
+          />
+        )}
+        {result && (
+          <FileMenu
+            file={file}
+            format={format}
+            onCopy={onCopy}
+            onDelete={onDelete}
+            onMakePrivate={onMakePrivate}
+          />
+        )}
+      </div>
+
+      {/* Bottom left: how far along, or what it went up as. */}
+      <div className="pointer-events-none absolute bottom-2 left-2 flex gap-1">
+        {sending && !finishing && (
+          <span className={overlayChip}>{file.progress}%</span>
+        )}
+        {status === 'held' && (
+          <span className={cn(overlayChip, 'text-muted-foreground')}>
+            Not uploaded yet
+          </span>
+        )}
+        {result && <Badges file={file} />}
+      </div>
+
+      {sending && (
+        <>
+          <span
+            aria-hidden="true"
+            className="absolute inset-x-0 bottom-0 h-1 bg-background/60"
+          />
+          <span
+            aria-hidden="true"
+            className="absolute bottom-0 left-0 h-1 bg-primary transition-[width] duration-300 ease-out motion-reduce:transition-none"
+            style={{ width: `${file.progress}%` }}
+          />
+          <progress
+            aria-label={`Upload progress for ${name}`}
+            value={file.progress}
+            max={100}
+            className="sr-only"
+          />
+        </>
+      )}
+    </div>
+  )
+}
+
+/** The file's name: once it's in, a link to it (its sheet, where allowed). */
+function TileName({ file }: { file: TrayFile }) {
+  const { name, result } = file
+  const { user } = usePermissions()
+  const sheetId = allows(user, 'viewFiles') ? result?.id : undefined
+  return result ? (
+    <a
+      href={result.link}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={name}
+      onClick={(event) => {
+        if (
+          !sheetId ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey
+        )
+          return
+        event.preventDefault()
+        openFileSheet(sheetId)
+      }}
+      className="truncate rounded-sm text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {name}
+    </a>
+  ) : (
+    <p className="truncate text-sm font-medium" title={name}>
+      {name}
+    </p>
+  )
+}
+
+/** What happened to the file: why it failed, its link, or how it's going. */
+function TileStatus({
+  file,
+  format,
+  copied,
+  onCopy,
+  onRetry,
+}: {
+  file: TrayFile
+  format: LinkFormat
+  copied: boolean
+  onCopy: (format: LinkFormat) => void
+  onRetry: () => void
+}) {
+  if (file.status === 'failed')
+    return <TileFailure file={file} onRetry={onRetry} />
+  if (file.result)
+    return (
+      <TileLink
+        name={file.name}
+        link={file.result.link}
+        format={format}
+        copied={copied}
+        onCopy={onCopy}
+      />
+    )
+  return (
+    <p className="mt-0.5 truncate text-xs tabular-nums text-muted-foreground">
+      {progressLine(file)}
+    </p>
+  )
+}
+
+/** How far along a file is, in words, before it's in. */
+function progressLine(file: TrayFile) {
+  const { sending, finishing } = progressOf(file)
+  if (finishing) return 'Finishing…'
+  // The speed is said once, in the line above the cards.
+  if (sending) return formatTransfer(file.uploaded, file.size, null)
+  if (file.status === 'waiting') return `${formatBytes(file.size)} · waiting`
+  return formatBytes(file.size)
+}
+
+function TileFailure({
+  file,
+  onRetry,
+}: {
+  file: TrayFile
+  onRetry: () => void
+}) {
+  return (
+    <div className="mt-1 flex flex-col items-start gap-1.5">
+      <p
+        className="flex min-w-0 max-w-full items-start gap-1 text-xs leading-snug text-destructive"
+        title={file.reason}
+      >
+        <AlertCircle
+          className="mt-px h-3.5 w-3.5 shrink-0"
+          aria-hidden="true"
+        />
+        <Reason text={file.reason ?? ''} />
+      </p>
+      {/* Not for a refusal of its type or size: sending it again
+          would only be refused again. */}
+      {!file.final && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-7 px-2"
+          onClick={onRetry}
+        >
+          <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+          Retry
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function TileLink({
+  name,
+  link,
+  format,
+  copied,
+  onCopy,
+}: {
+  name: string
+  link: string
+  format: LinkFormat
+  copied: boolean
+  onCopy: (format: LinkFormat) => void
+}) {
+  return (
+    <div className="mt-0.5 flex min-w-0 items-center gap-1">
+      <p
+        className="flex min-w-0 flex-1 text-xs text-muted-foreground"
+        title={link}
+      >
+        <EndFirst text={endingOf(link)} />
+      </p>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="-my-1 -mr-1 h-7 w-7 shrink-0"
+        aria-label={`Copy ${LINK_FORMAT_NAMES[format].toLowerCase()} for ${name}`}
+        title={copied ? 'Copied' : 'Copy'}
+        onClick={() => onCopy(format)}
+      >
+        {copied ? (
+          <Check className="h-4 w-4 text-success" aria-hidden="true" />
+        ) : (
+          <Copy className="h-4 w-4" aria-hidden="true" />
+        )}
+      </Button>
+    </div>
   )
 }
 

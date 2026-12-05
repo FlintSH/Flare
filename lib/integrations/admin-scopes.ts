@@ -62,6 +62,7 @@ export async function stripAdminScopes(
     select: { id: true },
     orderBy: { id: 'asc' },
   })
+  // react-doctor-disable-next-line react-doctor/async-await-in-loop -- revocations run inside the transaction, which runs one query at a time
   for (const { id } of ended) await revokeConnection(tx, { id }, 'expired')
   const within = await tx.agentConnection.findMany({
     where: { scopes: { hasSome: scopes }, NOT: pastGrant(now) },

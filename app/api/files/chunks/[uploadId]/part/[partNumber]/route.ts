@@ -40,6 +40,7 @@ export const GET = api(async (request, { params }: Context) => {
 })
 
 export const PUT = api(async (request, { params }: Context) => {
+  // react-doctor-disable-next-line react-doctor/async-defer-await -- an unauthenticated request must get 401 before any body check
   const user = await requireAccount(request)
   const { uploadId, partNumber } = await params
   const part = validPart(partNumber)

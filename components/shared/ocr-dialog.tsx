@@ -44,10 +44,7 @@ export function OcrDialog({
     if (!text) return
     try {
       await navigator.clipboard.writeText(text)
-      toast({
-        title: 'Copied to clipboard',
-        description: 'The extracted text has been copied to your clipboard',
-      })
+      toast({ title: 'Text copied' })
     } catch {
       toast({
         title: 'Couldn’t copy the text',
@@ -63,7 +60,7 @@ export function OcrDialog({
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent className="sm:max-w-[500px]" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{dialogTitle}</DialogTitle>
         </DialogHeader>
@@ -116,7 +113,7 @@ export function OcrDialog({
                     <span className="text-sm font-medium">Confidence:</span>
                     <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted dark:bg-border">
                       <div
-                        className="h-full bg-primary transition-all duration-500"
+                        className="h-full bg-primary transition-[width] duration-500"
                         style={{ width: `${confidence}%` }}
                       />
                     </div>

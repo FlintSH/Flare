@@ -8,7 +8,7 @@ import { routes } from '@/lib/http/route'
 import { everyoneCanInvite, setEveryoneCanInvite } from '@/lib/invites/service'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 
-const policySchema = z.object({ everyoneCanInvite: z.boolean() }).strict()
+const policySchema = z.strictObject({ everyoneCanInvite: z.boolean() })
 
 const api = routes('/api/settings/invites', {
   failure: { message: 'Internal server error' },

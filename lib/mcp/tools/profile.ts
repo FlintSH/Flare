@@ -309,6 +309,7 @@ async function applyInOrder(steps: readonly Step[]) {
   const saved: string[] = []
   for (const [index, step] of steps.entries()) {
     try {
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- steps apply in order so a failure reports exactly what was saved
       await step.apply()
     } catch (error) {
       // The services word their refusals for the person calling them, and

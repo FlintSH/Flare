@@ -16,6 +16,8 @@ const harness = vi.hoisted(() => ({
 }))
 vi.mock('react', () => ({
   useState: vi.fn(),
+  // Explicit renders call effects synchronously, so the latest callback is it.
+  useEffectEvent: (callback: unknown) => callback,
   useRef: (initial: unknown) => {
     const index = harness.cursor++
     if (!(index in harness.slots)) harness.slots[index] = { current: initial }

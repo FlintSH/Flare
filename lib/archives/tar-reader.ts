@@ -280,6 +280,7 @@ export class ChunkTarInput implements TarInput {
 
   private async fill(length: number) {
     while (this.buffered < length && !this.finished) {
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- reads the next chunk of a stream, which only comes in order
       const next = await this.chunksIn.next()
       if (next.done) this.finished = true
       else if (next.value.length) {

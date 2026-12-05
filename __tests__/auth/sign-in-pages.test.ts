@@ -100,7 +100,7 @@ describe('sign-in pages', () => {
   it('still render without those choices when the email settings cannot be read', async () => {
     mocks.capabilities.mockRejectedValue(new Error('FLARE_EMAIL_ENABLED'))
     const page = await login()
-    expect(page).toContain('Welcome back')
+    expect(page).toContain('>Sign in</h1>')
     expect(page).not.toContain(recoveryLink)
     const form = await register()
     expect(form).toContain('Create an account')
@@ -115,7 +115,7 @@ describe('sign-in pages', () => {
 
   it('still show their forms when the setup status cannot be read', async () => {
     mocks.findFirst.mockRejectedValue(new Error("Can't reach database"))
-    expect(await login()).toContain('Welcome back')
+    expect(await login()).toContain('>Sign in</h1>')
     expect(await register()).toContain('Create an account')
   })
 

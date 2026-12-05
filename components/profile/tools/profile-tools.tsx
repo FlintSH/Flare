@@ -55,19 +55,15 @@ export function ProfileTools({
         })}
       </div>
       <div className="space-y-2 text-sm text-muted-foreground">
-        <p>
-          These downloads follow your default upload profile. Keep them private:
-          they include access to upload to your account.
-        </p>
         <PermissionGate permission="tokens.manage">
           <p>
-            Need separate permissions or a revocable key for a custom app?{' '}
+            Writing your own app?{' '}
             <Link
               href="/dashboard/profile?section=integrations"
               onNavigate={onOpenIntegrations}
               className="font-medium text-primary underline underline-offset-4"
             >
-              Create an API token in Integrations
+              Create an API token
             </Link>
             .
           </p>
@@ -124,8 +120,8 @@ export function ProfileToolDownloads({
       <div>
         <h3 className="text-sm font-medium">Use this profile in your tools</h3>
         <p className="mt-1 text-pretty text-xs text-muted-foreground">
-          Download an uploader with this profile selected. Generated configs and
-          scripts contain your upload credential; keep them private.
+          Downloads with this profile selected. They contain your upload token;
+          keep them private.
         </p>
       </div>
       <div className="flex flex-wrap gap-2">

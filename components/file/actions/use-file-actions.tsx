@@ -77,10 +77,7 @@ export function useFileActions(
         fileUrls(file, { origin: window.location.origin }).page
       )
       if (signal.aborted) return
-      toast({
-        title: 'Link copied',
-        description: 'Your file is ready to share.',
-      })
+      toast({ title: 'Link copied' })
     } catch {
       if (signal.aborted) return
       toast({
@@ -104,10 +101,7 @@ export function useFileActions(
       if (signal.aborted) return
       setIsDeleteDialogOpen(false)
       onDelete?.(file.id)
-      toast({
-        title: 'File deleted',
-        description: 'The file has been permanently deleted.',
-      })
+      toast({ title: 'File deleted' })
     } catch (error) {
       if (signal.aborted) return
       toast({
@@ -115,9 +109,8 @@ export function useFileActions(
         description: failure(error),
         variant: 'destructive',
       })
-    } finally {
-      if (!signal.aborted) setDeleting(false)
     }
+    if (!signal.aborted) setDeleting(false)
   }
 
   const isImage = file.mimeType.startsWith('image/')
@@ -169,7 +162,6 @@ export function useFileActions(
             <DialogDescription className="break-words">
               <span className="font-medium text-foreground">{file.name}</span>{' '}
               will be permanently deleted and its shared link will stop working.
-              This cannot be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

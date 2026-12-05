@@ -222,8 +222,10 @@ export async function initializeChunkUpload(
     ...selection,
   })
   assertFits(uploadCapacity(await getConfig(), user, user.storageUsed), size)
-  const destination = await prepareUploadDestination(user, filename, options)
-  const storage = await getStorageProvider()
+  const [destination, storage] = await Promise.all([
+    prepareUploadDestination(user, filename, options),
+    getStorageProvider(),
+  ])
   const s3UploadId = await storage.initializeMultipartUpload(
     destination.filePath,
     mimeType
@@ -254,12 +256,10 @@ const completeSchema = requestFields({
   uploadId: z.string().optional(),
   parts: z
     .array(
-      z
-        .object({
-          ETag: z.string().min(1).max(512),
-          PartNumber: z.number().int().min(1).max(10000),
-        })
-        .strict()
+      z.strictObject({
+        ETag: z.string().min(1).max(512),
+        PartNumber: z.number().int().min(1).max(10000),
+      })
     )
     .min(1)
     .max(10000),

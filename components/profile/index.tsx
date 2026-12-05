@@ -56,47 +56,38 @@ import { ProfileTools } from './tools'
 const sections = [
   {
     id: 'account',
-    hint: 'Identity, password, and theme',
     title: 'Account',
-    description:
-      'Manage your identity, sign-in details, and workspace preference.',
+    description: 'Name, password, sessions, theme',
     icon: UserRound,
   },
   {
     id: 'uploads',
-    hint: 'Screenshot tools and defaults',
     title: 'Uploads',
-    description:
-      'Your upload defaults, reusable profiles, and screenshot tools.',
+    description: 'Screenshot tools, profiles, defaults',
     icon: Upload,
   },
   {
     id: 'embeds',
-    hint: 'How your links preview',
     title: 'Embeds',
-    description: 'Choose what apps show when you paste one of your links.',
+    description: 'Link previews in chat apps',
     icon: MessageSquareShare,
   },
   {
     id: 'integrations',
-    hint: 'API tokens and webhooks',
     title: 'Integrations',
-    description: 'Connect your apps with personal API tokens and webhooks.',
+    description: 'API tokens and webhooks',
     icon: Plug,
   },
   {
     id: 'invites',
-    hint: 'Invite people to join',
     title: 'Invites',
-    description:
-      'Create invite links so the people you choose can make an account here.',
+    description: 'Links that let people join',
     icon: UserPlus,
   },
   {
     id: 'data',
-    hint: 'Storage, exports, and account',
     title: 'Your data',
-    description: 'Review storage, export your files, or manage your account.',
+    description: 'Storage, export, delete account',
     icon: Database,
   },
 ] as const
@@ -172,14 +163,11 @@ export function ProfileClient({
 
   return (
     <PreferencesShell
-      eyebrow="Your space"
       title="Profile"
-      description="Everything that makes Flare work your way, in one place."
       sections={visibleSections}
       activeSection={displayedSection}
       onSectionChange={setSection}
       actions={<LogoutButton />}
-      asideNote="These settings belong to your account. Your preferences travel with you."
     >
       <PreferencesPanel active={displayedSection === 'account'}>
         <nav aria-label="Account shortcuts" className="flex flex-wrap gap-2">
@@ -201,7 +189,7 @@ export function ProfileClient({
             className="scroll-mt-28 outline-none"
           >
             <CardHeader>
-              <CardTitle>A little about you</CardTitle>
+              <CardTitle>Identity</CardTitle>
               <CardDescription>
                 The name and photo people see when you share.
               </CardDescription>
@@ -220,10 +208,7 @@ export function ProfileClient({
             className="scroll-mt-28 outline-none"
           >
             <CardHeader>
-              <CardTitle>Change your password</CardTitle>
-              <CardDescription>
-                Use a strong password that you do not use elsewhere.
-              </CardDescription>
+              <CardTitle>Password</CardTitle>
             </CardHeader>
             <CardContent>
               <ProfileSecurity onUpdate={handleRefresh} />
@@ -240,9 +225,8 @@ export function ProfileClient({
           </div>
         </PermissionGate>
         <div className="space-y-2 border-t pt-4 text-sm text-muted-foreground">
-          <p>Your access combines Everyone with your assigned roles.</p>
+          <p>Your roles. Ask an administrator to change them.</p>
           <RoleBadges roles={user.roles} />
-          <p>Contact an administrator to request access changes.</p>
         </div>
       </PreferencesPanel>
 
@@ -251,11 +235,10 @@ export function ProfileClient({
           {allows(sessionUser, 'uploaderTools') && (
             <Card id="upload-tools" className="scroll-mt-28">
               <CardHeader>
-                <CardTitle>Screenshot tools and scripts</CardTitle>
+                <CardTitle>Screenshot tools</CardTitle>
                 <CardDescription className="text-pretty">
-                  Choose your tool and download a ready-to-use configuration. It
-                  includes your upload token, so there is no API key to create
-                  or paste.
+                  Each download includes your upload token and uses your default
+                  upload profile. Keep it private.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -273,10 +256,10 @@ export function ProfileClient({
           <PermissionGate permission="profile.update">
             <Card id="upload-defaults" className="scroll-mt-28">
               <CardHeader>
-                <CardTitle>Account upload defaults</CardTitle>
+                <CardTitle>Upload defaults</CardTitle>
                 <CardDescription>
-                  Choose the starting point for your uploads. A selected profile
-                  or individual upload can override these choices.
+                  Every upload starts from these. A profile or a single upload
+                  can override them.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -316,10 +299,7 @@ export function ProfileClient({
         <div className="space-y-6">
           <Card id="storage" className="scroll-mt-28">
             <CardHeader>
-              <CardTitle>Room for your files</CardTitle>
-              <CardDescription>
-                Keep track of your files, links, and available storage.
-              </CardDescription>
+              <CardTitle>Storage</CardTitle>
             </CardHeader>
             <CardContent>
               <ProfileStorage
@@ -335,10 +315,9 @@ export function ProfileClient({
           {allows(sessionUser, 'exportAccount') && (
             <Card id="export" className="scroll-mt-28">
               <CardHeader>
-                <CardTitle>Take your files with you</CardTitle>
+                <CardTitle>Export</CardTitle>
                 <CardDescription>
-                  Download a copy of your uploaded files and account
-                  information.
+                  A ZIP of your uploaded files and account information.
                 </CardDescription>
               </CardHeader>
               <CardContent>

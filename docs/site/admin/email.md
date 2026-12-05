@@ -28,7 +28,7 @@ A value the form can't accept, or a draft that can't be enabled as it is, such a
 
 Certificate verification stays enabled. For a private relay with a custom certificate authority, supply the CA in advanced SMTP settings or through `FLARE_EMAIL_SMTP_CA_FILE`.
 
-Saved SMTP passwords are write-only in the settings view. Leaving the password input empty preserves the existing password; the explicit clear action removes it. Keep the active encryption key stable across deployments.
+Some providers, such as Gmail and Microsoft 365 with two-step sign-in, need an app password instead of the account password. Saved SMTP passwords are write-only in the settings view. Leaving the password input empty preserves the existing password; the explicit clear action removes it. Keep the active encryption key stable across deployments.
 
 Saved email settings, including the access policy, apply from the next request without a restart, on every replica. Values set through the environment change only when the app is recreated; see [environment-managed configuration](#environment-managed-configuration).
 
@@ -41,7 +41,7 @@ Saved email settings, including the access policy, apply from the next request w
 | **Required for new users** | Accounts created after activation must verify for protected features | Earlier accounts keep access                                 |
 | **Required for all users** | New accounts must verify immediately                                 | Unverified existing accounts get the configured grace period |
 
-The default is **Off**. The default existing-user grace period is **7 days**, configurable from 0–90 days. Activating all-user enforcement requires reviewing the affected-user count in the dashboard: it counts the accounts that are neither verified nor exempt, which lose access to protected features when the grace period ends. At least one administrator must already have trusted verification proof or an explicit exemption before that policy can be saved; otherwise saving is refused with a `409` and the previous policy stays in force.
+The default is **Off**. The default existing-user grace period is **7 days**, configurable from 0–90 days. Activating all-user enforcement requires reviewing the affected-user count in the dashboard: it counts the accounts that are neither verified nor exempt, which lose access to protected features when the grace period ends. The count belongs to the settings it was taken for: change any email setting and it clears, and a count that finishes after such a change is dropped, so the number you review always matches what you save. At least one administrator must already have trusted verification proof or an explicit exemption before that policy can be saved; otherwise saving is refused with a `409` and the previous policy stays in force.
 
 Turning enforcement off and back on establishes a new activation boundary. Moving into all-user mode starts a new existing-user grace window. Do not treat a policy toggle as a permanent record of which historical users were once required to verify.
 

@@ -23,13 +23,12 @@ import { isEmbedTemplate } from '@/lib/embeds/template'
 
 import { useToast } from '@/hooks/use-toast'
 
+import { EmbedCardFields, EmbedModePicker } from './embed-fields'
 import {
   EMBED_MODE_CHOICES,
   EMBED_MODE_OPTIONS,
-  EmbedCardFields,
   type EmbedModeOption,
-  EmbedModePicker,
-} from './embed-fields'
+} from './embed-mode-choices'
 import { EmbedPreview } from './embed-preview'
 
 const CARD_LINES = Object.keys(EMBED_LIMITS) as (keyof typeof EMBED_LIMITS)[]
@@ -84,7 +83,7 @@ export function PersonalEmbedSettings({
   const modeOptions: EmbedModeOption<PersonalEmbed['mode']>[] = [
     {
       value: 'inherit',
-      title: 'Use the instance’s',
+      title: 'Instance default',
       description: `Currently ${EMBED_MODE_CHOICES[sharing.embedMode].title.toLowerCase()}.`,
       glyph: <SlidersHorizontal className="h-5 w-5 text-muted-foreground" />,
     },
@@ -129,9 +128,8 @@ export function PersonalEmbedSettings({
           ? cause.message
           : 'Embed settings could not be saved.'
       )
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
 
   return (
@@ -154,12 +152,7 @@ export function PersonalEmbedSettings({
               onChange={(mode) => setDraft({ ...draft, mode })}
             />
             <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <Label htmlFor={designId}>Use my own card</Label>
-                <p className="text-pretty text-sm text-muted-foreground">
-                  Write your own lines instead of this instance’s.
-                </p>
-              </div>
+              <Label htmlFor={designId}>Use my own card</Label>
               <Switch
                 id={designId}
                 checked={draft.design === 'custom'}

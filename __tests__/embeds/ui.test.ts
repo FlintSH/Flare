@@ -37,11 +37,14 @@ function Fields({
   seen: (card: EmbedCardTemplates) => void
 }) {
   const [card, setCard] = useState(initial)
-  seen(card)
   return createElement(EmbedCardFields, {
     value: card,
     onChange: (key, value) =>
-      setCard((previous) => ({ ...previous, [key]: value })),
+      setCard((previous) => {
+        const next = { ...previous, [key]: value }
+        seen(next)
+        return next
+      }),
   })
 }
 
@@ -307,7 +310,7 @@ describe('personal embed settings', () => {
       name: 'Save embed',
     }) as HTMLButtonElement
     expect(save.disabled).toBe(true)
-    const inherit = screen.getByRole('button', { name: /Use the instance’s/ })
+    const inherit = screen.getByRole('button', { name: /Instance default/ })
     expect(inherit.getAttribute('aria-pressed')).toBe('true')
     expect(inherit.textContent).toContain('Currently direct media.')
     // The instance is direct: the image shows alone.

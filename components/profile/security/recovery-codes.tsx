@@ -61,8 +61,7 @@ export function RecoveryCodes({
           Store these codes somewhere private, such as your password manager.
           {passkey
             ? ' Each passkey recovery code grants full account access once with your email address alone, without a password. Keep them separate from your passkey device. These are different from authenticator recovery codes.'
-            : ' Each code replaces your authenticator once when signing in with your password.'}{' '}
-          You will not be able to view this list again.
+            : ' Each code replaces your authenticator once when signing in with your password.'}
         </p>
       </div>
       <ul

@@ -9,7 +9,10 @@ import { AlertCircle, ArrowLeft, Fingerprint, ShieldCheck } from 'lucide-react'
 import { signIn } from 'next-auth/react'
 
 import { AuthFooter, authLinkClassName } from '@/components/auth/auth-shell'
-import { signInWithPasskey } from '@/components/auth/passkey-sign-in'
+import {
+  signInWithPasskey,
+  usePasskeysSupported,
+} from '@/components/auth/passkey-sign-in'
 import { passkeyError } from '@/components/auth/security-api'
 import { Icons } from '@/components/shared/icons'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -34,6 +37,10 @@ import { cn } from '@/lib/utils'
 
 const disabledLink = 'disabled:cursor-not-allowed disabled:opacity-50'
 
+const FAILED = 'Couldn’t sign in. Try again.'
+
+type Loading = 'password' | 'passkey' | 'oidc' | null
+
 interface LoginFormProps {
   registrationsEnabled: boolean
   disabledMessage: string
@@ -41,6 +48,35 @@ interface LoginFormProps {
   oidcButtonText?: string
   /** Link to password recovery by email. */
   recoveryEnabled: boolean
+}
+
+type SignInResult = Awaited<ReturnType<typeof signIn>>
+
+/** What a password sign-in's answer asks the form to do next. */
+function credentialOutcome(
+  result: SignInResult,
+  twoFactorRequired: boolean
+): 'two-factor' | 'passkey' | 'signed-in' | { error: string } {
+  if (result?.error === SignInError.TwoFactorRequired) return 'two-factor'
+  if (result?.error === SignInError.PasskeyRequired) return 'passkey'
+  if (!result || result.error)
+    return {
+      error:
+        result?.error === SignInError.TooManyAttempts
+          ? TOO_MANY_SIGN_IN_ATTEMPTS
+          : twoFactorRequired
+            ? 'Unable to verify this code. Use a fresh authenticator code or an unused recovery code, or go back and check your password.'
+            : 'Invalid email or password',
+    }
+  return 'signed-in'
+}
+
+/** The error a passkey recovery sign-in's answer shows, or null when it worked. */
+function recoveryError(result: SignInResult) {
+  if (result?.ok && !result.error) return null
+  return result?.error === SignInError.TooManyAttempts
+    ? TOO_MANY_SIGN_IN_ATTEMPTS
+    : 'Unable to sign in. Check your email address and use an unused passkey recovery code from your latest set.'
 }
 
 export function LoginForm({
@@ -52,11 +88,19 @@ export function LoginForm({
 }: Readonly<LoginFormProps>) {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const [loading, setLoading] = useState<
-    'password' | 'passkey' | 'oidc' | null
-  >(null)
-  const [error, setError] = useState<string | null>(null)
-  const [passkeysSupported, setPasskeysSupported] = useState(false)
+  const [loading, setLoading] = useState<Loading>(null)
+  // An SSO sign-in that failed comes back with its reason in the address.
+  const [error, setError] = useState<string | null>(() => {
+    const errorCode = searchParams.get('error')
+    return errorCode ? getOidcErrorMessage(errorCode) : null
+  })
+  const [shownParams, setShownParams] = useState(searchParams)
+  if (shownParams !== searchParams) {
+    setShownParams(searchParams)
+    const errorCode = searchParams.get('error')
+    if (errorCode) setError(getOidcErrorMessage(errorCode))
+  }
+  const passkeysSupported = usePasskeysSupported()
   const [twoFactorRequired, setTwoFactorRequired] = useState(false)
   const [useRecoveryCode, setUseRecoveryCode] = useState(false)
   const [passkeyRecovery, setPasskeyRecovery] = useState(false)
@@ -66,23 +110,27 @@ export function LoginForm({
   )
   const busy = loading !== null
 
-  useEffect(() => {
-    setPasskeysSupported(window.isSecureContext && !!window.PublicKeyCredential)
-    return () => {
+  useEffect(
+    () => () => {
       pendingCredentials.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    const errorCode = searchParams.get('error')
-    if (errorCode) setError(getOidcErrorMessage(errorCode))
-  }, [searchParams])
+    },
+    []
+  )
 
   function finishSignIn() {
     pendingCredentials.current = null
     // Only allow these fixed callbacks on the current origin.
     router.push(getSetupResumePathAfterSignIn(searchParams) ?? '/dashboard')
     router.refresh()
+  }
+
+  /** Leaves the second factor, into passkey recovery or back to the start. */
+  function restart(recovery: boolean) {
+    pendingCredentials.current = null
+    setTwoFactorRequired(false)
+    setUseRecoveryCode(false)
+    setPasskeyRecovery(recovery)
+    setError(null)
   }
 
   async function onOidcSignIn() {
@@ -104,9 +152,57 @@ export function LoginForm({
       finishSignIn()
     } catch (cause) {
       setError(passkeyError(cause))
-    } finally {
-      setLoading(null)
     }
+    setLoading(null)
+  }
+
+  async function recoverWithCode(data: FormData) {
+    try {
+      const result = await signIn('passkey-recovery', {
+        email: data.get('email'),
+        code: data.get('code'),
+        redirect: false,
+        callbackUrl: '/dashboard',
+      })
+      const problem = recoveryError(result)
+      if (problem) setError(problem)
+      else finishSignIn()
+    } catch {
+      setError(FAILED)
+    }
+    setLoading(null)
+  }
+
+  async function signInWithPassword(
+    data: FormData,
+    credentials: { email: string; password: string }
+  ) {
+    try {
+      const result = await signIn('credentials', {
+        ...credentials,
+        ...(twoFactorRequired ? { code: data.get('code') } : {}),
+        redirect: false,
+        callbackUrl: '/dashboard',
+      })
+      const outcome = credentialOutcome(result, twoFactorRequired)
+      if (outcome === 'two-factor') {
+        pendingCredentials.current = credentials
+        setTwoFactorRequired(true)
+      } else if (outcome === 'passkey') {
+        pendingCredentials.current = null
+        setTwoFactorRequired(false)
+        setError(
+          'This account requires a passkey. Sign in with a registered passkey or use a dedicated passkey recovery code. Password and SSO sign-in are blocked.'
+        )
+      } else if (outcome === 'signed-in') {
+        finishSignIn()
+      } else {
+        setError(outcome.error)
+      }
+    } catch {
+      setError(FAILED)
+    }
+    setLoading(null)
   }
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -115,30 +211,7 @@ export function LoginForm({
     setLoading('password')
     setError(null)
     const data = new FormData(event.currentTarget)
-    if (passkeyRecovery) {
-      try {
-        const result = await signIn('passkey-recovery', {
-          email: data.get('email'),
-          code: data.get('code'),
-          redirect: false,
-          callbackUrl: '/dashboard',
-        })
-        if (!result?.ok || result.error) {
-          setError(
-            result?.error === SignInError.TooManyAttempts
-              ? TOO_MANY_SIGN_IN_ATTEMPTS
-              : 'Unable to sign in. Check your email address and use an unused passkey recovery code from your latest set.'
-          )
-          return
-        }
-        finishSignIn()
-      } catch {
-        setError('An error occurred. Please try again.')
-      } finally {
-        setLoading(null)
-      }
-      return
-    }
+    if (passkeyRecovery) return recoverWithCode(data)
     const credentials = twoFactorRequired
       ? pendingCredentials.current
       : {
@@ -150,191 +223,25 @@ export function LoginForm({
       setLoading(null)
       return
     }
-
-    try {
-      const result = await signIn('credentials', {
-        ...credentials,
-        ...(twoFactorRequired ? { code: data.get('code') } : {}),
-        redirect: false,
-        callbackUrl: '/dashboard',
-      })
-      if (result?.error === SignInError.TwoFactorRequired) {
-        pendingCredentials.current = credentials
-        setTwoFactorRequired(true)
-        return
-      }
-      if (result?.error === SignInError.PasskeyRequired) {
-        pendingCredentials.current = null
-        setTwoFactorRequired(false)
-        setError(
-          'This account requires a passkey. Sign in with a registered passkey or use a dedicated passkey recovery code. Password and SSO sign-in are blocked.'
-        )
-        return
-      }
-      if (!result || result.error) {
-        setError(
-          result?.error === SignInError.TooManyAttempts
-            ? TOO_MANY_SIGN_IN_ATTEMPTS
-            : twoFactorRequired
-              ? 'Unable to verify this code. Use a fresh authenticator code or an unused recovery code, or go back and check your password.'
-              : 'Invalid email or password'
-        )
-        return
-      }
-      finishSignIn()
-    } catch {
-      setError('An error occurred. Please try again.')
-    } finally {
-      setLoading(null)
-    }
+    return signInWithPassword(data, credentials)
   }
 
   return (
     <form onSubmit={onSubmit} aria-busy={busy}>
       <div className="space-y-4">
         {passkeyRecovery ? (
-          <>
-            <div className="space-y-2 rounded-xl border bg-muted/30 p-4">
-              <h2 className="font-medium">Recover passkey access</h2>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                Use a dedicated recovery code saved when you required passkeys.
-                Each code grants full account access once with your email
-                address alone. Authenticator recovery codes will not work here.
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="passkey-recovery-email">Email</Label>
-              <Input
-                id="passkey-recovery-email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                required
-                disabled={busy}
-                className="h-11"
-                autoFocus
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="passkey-recovery-code">
-                Passkey recovery code
-              </Label>
-              <Input
-                id="passkey-recovery-code"
-                name="code"
-                autoComplete="one-time-code"
-                autoCapitalize="none"
-                spellCheck={false}
-                maxLength={SECURITY_CODE_MAX_LENGTH}
-                required
-                disabled={busy}
-                data-sensitive="true"
-                className="h-11 font-mono"
-                placeholder="Enter an unused code"
-              />
-            </div>
-          </>
+          <PasskeyRecoveryFields busy={busy} />
         ) : twoFactorRequired ? (
-          <>
-            <div className="space-y-2 rounded-xl border bg-muted/30 p-4">
-              <ShieldCheck
-                className="h-5 w-5 text-primary"
-                aria-hidden="true"
-              />
-              <h2 className="font-medium">Verify your identity</h2>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                {useRecoveryCode
-                  ? 'Enter one of the recovery codes you saved when you enabled two-factor authentication. Each code works once.'
-                  : 'Open your authenticator app and enter the six-digit code for Flare.'}
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="login-code">
-                {useRecoveryCode ? 'Recovery code' : 'Authenticator code'}
-              </Label>
-              <Input
-                key={String(useRecoveryCode)}
-                id="login-code"
-                name="code"
-                inputMode={useRecoveryCode ? 'text' : 'numeric'}
-                placeholder={
-                  useRecoveryCode
-                    ? 'Enter your recovery code'
-                    : TOTP_PLACEHOLDER
-                }
-                autoComplete="one-time-code"
-                autoCapitalize="none"
-                spellCheck={false}
-                pattern={useRecoveryCode ? undefined : TOTP_CODE_PATTERN}
-                maxLength={
-                  useRecoveryCode ? RECOVERY_CODE_INPUT_LENGTH : TOTP_DIGITS
-                }
-                required
-                disabled={busy}
-                autoFocus
-                data-sensitive="true"
-                className="h-11 bg-background/50 font-mono tracking-wider"
-              />
-            </div>
-            <button
-              type="button"
-              className={cn(authLinkClassName, 'text-sm', disabledLink)}
-              disabled={busy}
-              onClick={() => {
-                setUseRecoveryCode(!useRecoveryCode)
-                setError(null)
-              }}
-            >
-              {useRecoveryCode
-                ? 'Use an authenticator code'
-                : 'Use a recovery code'}
-            </button>
-          </>
+          <TwoFactorFields
+            busy={busy}
+            useRecoveryCode={useRecoveryCode}
+            onToggle={() => {
+              setUseRecoveryCode(!useRecoveryCode)
+              setError(null)
+            }}
+          />
         ) : (
-          <>
-            <div className="space-y-2">
-              <Label className="text-sm font-medium" htmlFor="email">
-                Email address
-              </Label>
-              <Input
-                id="email"
-                name="email"
-                type="email"
-                placeholder="name@example.com"
-                required
-                disabled={busy}
-                className="h-11 bg-background/50 focus:bg-background transition-colors"
-                autoComplete="email"
-                autoFocus
-              />
-            </div>
-            <div className="space-y-2">
-              <Label className="text-sm font-medium" htmlFor="password">
-                Password
-              </Label>
-              <Input
-                id="password"
-                name="password"
-                type="password"
-                placeholder="Enter your password"
-                required
-                disabled={busy}
-                className="h-11 bg-background/50 focus:bg-background transition-colors"
-                autoComplete="current-password"
-                data-sensitive="true"
-              />
-              {recoveryEnabled && (
-                <p className="text-right text-sm">
-                  <Link
-                    href="/auth/forgot-password"
-                    className={authLinkClassName}
-                  >
-                    Forgot your password?
-                  </Link>
-                </p>
-              )}
-            </div>
-          </>
+          <PasswordFields busy={busy} recoveryEnabled={recoveryEnabled} />
         )}
         {error && (
           <Alert variant="destructive">
@@ -345,18 +252,11 @@ export function LoginForm({
       </div>
       <div className="pt-6">
         <Button type="submit" className="h-11 w-full" disabled={busy}>
-          {loading === 'password' ? (
-            <>
-              <Icons.spinner className="animate-spin" aria-hidden="true" />
-              Signing in…
-            </>
-          ) : passkeyRecovery ? (
-            'Sign in with recovery code'
-          ) : twoFactorRequired ? (
-            'Verify and sign in'
-          ) : (
-            'Sign in'
-          )}
+          <SubmitLabel
+            loading={loading === 'password'}
+            passkeyRecovery={passkeyRecovery}
+            twoFactorRequired={twoFactorRequired}
+          />
         </Button>
       </div>
       {(twoFactorRequired || passkeyRecovery) && (
@@ -365,13 +265,7 @@ export function LoginForm({
           variant="ghost"
           className="mt-3 h-11 w-full"
           disabled={busy}
-          onClick={() => {
-            pendingCredentials.current = null
-            setTwoFactorRequired(false)
-            setUseRecoveryCode(false)
-            setPasskeyRecovery(false)
-            setError(null)
-          }}
+          onClick={() => restart(false)}
         >
           <ArrowLeft aria-hidden="true" />
           Back to sign in
@@ -380,59 +274,15 @@ export function LoginForm({
       {!twoFactorRequired &&
         !passkeyRecovery &&
         (passkeysSupported || oidcEnabled) && (
-          <div className="space-y-3 pt-5">
-            {/* The rules sit on the card itself, so the label needs no fill. */}
-            <div className="flex items-center gap-3 pb-2 text-xs uppercase text-muted-foreground">
-              <span className="h-px flex-1 bg-border" aria-hidden="true" />
-              Or
-              <span className="h-px flex-1 bg-border" aria-hidden="true" />
-            </div>
-            {passkeysSupported && (
-              <Button
-                type="button"
-                variant="outline"
-                className="h-11 w-full"
-                disabled={busy}
-                onClick={onPasskeySignIn}
-              >
-                {loading === 'passkey' ? (
-                  <>
-                    <Icons.spinner
-                      className="animate-spin"
-                      aria-hidden="true"
-                    />
-                    Waiting for your passkey…
-                  </>
-                ) : (
-                  <>
-                    <Fingerprint aria-hidden="true" />
-                    Sign in with a passkey
-                  </>
-                )}
-              </Button>
-            )}
-            {oidcEnabled && (
-              <Button
-                type="button"
-                variant="outline"
-                className="h-11 w-full"
-                disabled={busy}
-                onClick={onOidcSignIn}
-              >
-                {loading === 'oidc' ? (
-                  <>
-                    <Icons.spinner
-                      className="animate-spin"
-                      aria-hidden="true"
-                    />
-                    Redirecting…
-                  </>
-                ) : (
-                  oidcButtonText
-                )}
-              </Button>
-            )}
-          </div>
+          <OtherSignIns
+            busy={busy}
+            loading={loading}
+            passkeysSupported={passkeysSupported}
+            oidcEnabled={oidcEnabled}
+            oidcButtonText={oidcButtonText}
+            onPasskeySignIn={onPasskeySignIn}
+            onOidcSignIn={onOidcSignIn}
+          />
         )}
       {!passkeyRecovery && (
         // The link keeps a full-size touch target.
@@ -445,13 +295,7 @@ export function LoginForm({
               'inline-flex min-h-10 items-center'
             )}
             disabled={busy}
-            onClick={() => {
-              pendingCredentials.current = null
-              setTwoFactorRequired(false)
-              setUseRecoveryCode(false)
-              setPasskeyRecovery(true)
-              setError(null)
-            }}
+            onClick={() => restart(true)}
           >
             Use a passkey recovery code
           </button>
@@ -471,5 +315,243 @@ export function LoginForm({
         )}
       </AuthFooter>
     </form>
+  )
+}
+
+function SubmitLabel({
+  loading,
+  passkeyRecovery,
+  twoFactorRequired,
+}: {
+  loading: boolean
+  passkeyRecovery: boolean
+  twoFactorRequired: boolean
+}) {
+  if (loading)
+    return (
+      <>
+        <Icons.spinner className="animate-spin" aria-hidden="true" />
+        Signing in…
+      </>
+    )
+  if (passkeyRecovery) return 'Sign in with recovery code'
+  if (twoFactorRequired) return 'Verify and sign in'
+  return 'Sign in'
+}
+
+function PasskeyRecoveryFields({ busy }: { busy: boolean }) {
+  return (
+    <>
+      <div className="space-y-2 rounded-xl border bg-muted/30 p-4">
+        <h2 className="font-medium">Recover passkey access</h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          Use a dedicated recovery code saved when you required passkeys. Each
+          code grants full account access once with your email address alone.
+          Authenticator recovery codes will not work here.
+        </p>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="passkey-recovery-email">Email</Label>
+        <Input
+          id="passkey-recovery-email"
+          name="email"
+          type="email"
+          autoComplete="email"
+          required
+          disabled={busy}
+          className="h-11"
+          autoFocus
+        />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="passkey-recovery-code">Passkey recovery code</Label>
+        <Input
+          id="passkey-recovery-code"
+          name="code"
+          autoComplete="one-time-code"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={SECURITY_CODE_MAX_LENGTH}
+          required
+          disabled={busy}
+          data-sensitive="true"
+          className="h-11 font-mono"
+        />
+      </div>
+    </>
+  )
+}
+
+function TwoFactorFields({
+  busy,
+  useRecoveryCode,
+  onToggle,
+}: {
+  busy: boolean
+  useRecoveryCode: boolean
+  onToggle: () => void
+}) {
+  return (
+    <>
+      <div className="space-y-2 rounded-xl border bg-muted/30 p-4">
+        <ShieldCheck className="h-5 w-5 text-primary" aria-hidden="true" />
+        <h2 className="font-medium">Verify your identity</h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          {useRecoveryCode
+            ? 'Enter one of the recovery codes you saved when you enabled two-factor authentication. Each code works once.'
+            : 'Enter the six-digit code from your authenticator app.'}
+        </p>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="login-code">
+          {useRecoveryCode ? 'Recovery code' : 'Authenticator code'}
+        </Label>
+        <Input
+          key={String(useRecoveryCode)}
+          id="login-code"
+          name="code"
+          inputMode={useRecoveryCode ? 'text' : 'numeric'}
+          placeholder={useRecoveryCode ? undefined : TOTP_PLACEHOLDER}
+          autoComplete="one-time-code"
+          autoCapitalize="none"
+          spellCheck={false}
+          pattern={useRecoveryCode ? undefined : TOTP_CODE_PATTERN}
+          maxLength={useRecoveryCode ? RECOVERY_CODE_INPUT_LENGTH : TOTP_DIGITS}
+          required
+          disabled={busy}
+          autoFocus
+          data-sensitive="true"
+          className="h-11 bg-background/50 font-mono tracking-wider"
+        />
+      </div>
+      <button
+        type="button"
+        className={cn(authLinkClassName, 'text-sm', disabledLink)}
+        disabled={busy}
+        onClick={onToggle}
+      >
+        {useRecoveryCode ? 'Use an authenticator code' : 'Use a recovery code'}
+      </button>
+    </>
+  )
+}
+
+function PasswordFields({
+  busy,
+  recoveryEnabled,
+}: {
+  busy: boolean
+  recoveryEnabled: boolean
+}) {
+  return (
+    <>
+      <div className="space-y-2">
+        <Label className="text-sm font-medium" htmlFor="email">
+          Email address
+        </Label>
+        <Input
+          id="email"
+          name="email"
+          type="email"
+          placeholder="name@example.com"
+          required
+          disabled={busy}
+          className="h-11 bg-background/50 focus:bg-background transition-colors"
+          autoComplete="email"
+          autoFocus
+        />
+      </div>
+      <div className="space-y-2">
+        <Label className="text-sm font-medium" htmlFor="password">
+          Password
+        </Label>
+        <Input
+          id="password"
+          name="password"
+          type="password"
+          required
+          disabled={busy}
+          className="h-11 bg-background/50 focus:bg-background transition-colors"
+          autoComplete="current-password"
+          data-sensitive="true"
+        />
+        {recoveryEnabled && (
+          <p className="text-right text-sm">
+            <Link href="/auth/forgot-password" className={authLinkClassName}>
+              Forgot your password?
+            </Link>
+          </p>
+        )}
+      </div>
+    </>
+  )
+}
+
+/** Passkey and SSO, under a rule that reads Or. */
+function OtherSignIns({
+  busy,
+  loading,
+  passkeysSupported,
+  oidcEnabled,
+  oidcButtonText,
+  onPasskeySignIn,
+  onOidcSignIn,
+}: {
+  busy: boolean
+  loading: Loading
+  passkeysSupported: boolean
+  oidcEnabled: boolean
+  oidcButtonText: string
+  onPasskeySignIn: () => void
+  onOidcSignIn: () => void
+}) {
+  return (
+    <div className="space-y-3 pt-5">
+      {/* The rules sit on the card itself, so the label needs no fill. */}
+      <div className="flex items-center gap-3 pb-2 text-xs uppercase text-muted-foreground">
+        <span className="h-px flex-1 bg-border" aria-hidden="true" />
+        Or
+        <span className="h-px flex-1 bg-border" aria-hidden="true" />
+      </div>
+      {passkeysSupported && (
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 w-full"
+          disabled={busy}
+          onClick={onPasskeySignIn}
+        >
+          {loading === 'passkey' ? (
+            <>
+              <Icons.spinner className="animate-spin" aria-hidden="true" />
+              Waiting for your passkey…
+            </>
+          ) : (
+            <>
+              <Fingerprint aria-hidden="true" />
+              Sign in with a passkey
+            </>
+          )}
+        </Button>
+      )}
+      {oidcEnabled && (
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 w-full"
+          disabled={busy}
+          onClick={onOidcSignIn}
+        >
+          {loading === 'oidc' ? (
+            <>
+              <Icons.spinner className="animate-spin" aria-hidden="true" />
+              Redirecting…
+            </>
+          ) : (
+            oidcButtonText
+          )}
+        </Button>
+      )}
+    </div>
   )
 }

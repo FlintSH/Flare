@@ -33,7 +33,6 @@ export function PdfViewer({ name, src }: { name: string; src?: string }) {
           icon={FileText}
           title="This browser opens PDFs in their own tab"
           titleAs="h2"
-          description="Open the document to read it, or download it to keep a copy."
           className="py-10"
         >
           {/* Outline, so Download stays the page's one filled button. */}
@@ -63,6 +62,7 @@ export function PdfViewer({ name, src }: { name: string; src?: string }) {
       )}
       {src && (
         // Chromium otherwise opens a thumbnail sidebar that shrinks the page.
+        // react-doctor-disable-next-line react-doctor/iframe-missing-sandbox -- browsers refuse to run their PDF viewer in a sandboxed frame; the frame only shows this file's own PDF
         <iframe
           src={`${src}#navpanes=0&view=FitH`}
           onLoad={() => setLoadedSrc(src)}

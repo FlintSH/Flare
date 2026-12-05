@@ -377,7 +377,7 @@ async function auditFlow(browser) {
     .filter({ has: page.locator('summary', { hasText: 'file delete' }) })
     .first()
   await deleted.locator('summary').click()
-  await expect(deleted).toContainText('Recorded details')
+  await expect(deleted).toContainText('Details')
   await deleted.scrollIntoViewIfNeeded()
   await shot(page, 'audit-details', deleted)
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click()

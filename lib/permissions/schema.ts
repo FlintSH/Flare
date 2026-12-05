@@ -8,25 +8,23 @@ const permissionSchema = z.custom<Permission>(
     typeof value === 'string' && ALL_PERMISSIONS.includes(value as Permission),
   'Unknown permission'
 )
-const roleFields = z
-  .object({
-    name: z.string().trim().min(1).max(ROLE_LIMITS.name),
-    description: z.string().trim().max(ROLE_LIMITS.description),
-    color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a six-digit hex color'),
-    position: z
-      .number()
-      .int()
-      .min(ROLE_LIMITS.position.min)
-      .max(ROLE_LIMITS.position.max),
-    permissions: z
-      .array(permissionSchema)
-      .max(ALL_PERMISSIONS.length)
-      .refine(
-        (value) => new Set(value).size === value.length,
-        'Permissions must be unique'
-      ),
-  })
-  .strict()
+const roleFields = z.strictObject({
+  name: z.string().trim().min(1).max(ROLE_LIMITS.name),
+  description: z.string().trim().max(ROLE_LIMITS.description),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a six-digit hex color'),
+  position: z
+    .number()
+    .int()
+    .min(ROLE_LIMITS.position.min)
+    .max(ROLE_LIMITS.position.max),
+  permissions: z
+    .array(permissionSchema)
+    .max(ALL_PERMISSIONS.length)
+    .refine(
+      (value) => new Set(value).size === value.length,
+      'Permissions must be unique'
+    ),
+})
 export const roleCreateSchema = roleFields.extend({
   description: roleFields.shape.description.default(ROLE_DEFAULTS.description),
   color: roleFields.shape.color.default(ROLE_DEFAULTS.color),

@@ -24,10 +24,7 @@ export default async function ResetPasswordPage({
   const { token } = await searchParams
   if (typeof token !== 'string' || !token)
     return (
-      <AuthShell
-        title="Choose a new password"
-        description="Reset links can be used once and expire after a short time."
-      >
+      <AuthShell title="Choose a new password">
         <Alert variant="destructive">
           <AlertCircle aria-hidden="true" />
           <AlertDescription>
@@ -47,10 +44,7 @@ export default async function ResetPasswordPage({
     )
 
   return (
-    <AuthShell
-      title="Choose a new password"
-      description="Your reset link can be used once. After resetting, sign in again with your new password."
-    >
+    <AuthShell title="Choose a new password">
       <ResetPasswordForm token={token} />
     </AuthShell>
   )

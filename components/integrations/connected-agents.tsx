@@ -34,7 +34,8 @@ import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { usePermissions } from '@/hooks/use-permissions'
 
-import { AgentScopes, offeredScopes, useAgentScopes } from './scope-picker'
+import { offeredScopes } from './scope-catalog'
+import { AgentScopes, useAgentScopes } from './scope-picker'
 import { adminConnectionEnd } from './shared'
 
 /** An agent that signed in through the browser, as the integrations query lists it. */
@@ -97,9 +98,8 @@ export function ConnectedAgents({
           const name = shownClientName(connection.clientName)
           const destination = returnDestination(connection.returnsTo)
           // Like a token's chips: only what the role can still use.
-          const held = available.filter(({ scope }) =>
-            connection.scopes.includes(scope)
-          )
+          const scopes = new Set(connection.scopes)
+          const held = available.filter(({ scope }) => scopes.has(scope))
           const ends = connectionEnds(connection)
           return (
             <li
@@ -122,12 +122,14 @@ export function ConnectedAgents({
                     : []),
                   {
                     key: 'connected',
+                    // react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- connections are fetched in the browser, so this never renders on the server
                     text: `Connected ${new Date(connection.createdAt).toLocaleDateString()}`,
                   },
                   {
                     key: 'use',
                     text: connection.lastUsedAt
-                      ? `Used ${new Date(connection.lastUsedAt).toLocaleDateString()}`
+                      ? // react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- connections are fetched in the browser, so this never renders on the server
+                        `Used ${new Date(connection.lastUsedAt).toLocaleDateString()}`
                       : 'Not used yet',
                   },
                   ...(ends
@@ -244,8 +246,9 @@ function EditPermissions({
   const picker = useAgentScopes(available, { held: connection.scopes })
   // An administration scope is granted only at sign-in, which starts its
   // 30 days, so one the connection lacks can be seen here but not added.
+  const held = new Set(connection.scopes)
   const locked = available.filter(
-    (scope) => isAdminScope(scope) && !connection.scopes.includes(scope)
+    (scope) => isAdminScope(scope) && !held.has(scope)
   )
   const [error, setError] = useState('')
 
@@ -266,9 +269,8 @@ function EditPermissions({
       onSaved()
     } catch (error) {
       setError(error instanceof Error ? error.message : SAVE_FAILED)
-    } finally {
-      onSavingChange(false)
     }
+    onSavingChange(false)
   }
 
   return (

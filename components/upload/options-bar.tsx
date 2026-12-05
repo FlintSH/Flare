@@ -5,7 +5,6 @@ import {
   Fragment,
   type ReactNode,
   forwardRef,
-  useEffect,
   useRef,
   useState,
 } from 'react'
@@ -29,10 +28,8 @@ import {
   FolderDialog,
   TagManager,
 } from '@/components/dashboard/library-dialogs'
-import {
-  FilePasswordHint,
-  filePasswordFieldProps,
-} from '@/components/file/file-password-hint'
+import { filePasswordFieldProps } from '@/components/file/file-password-field'
+import { FilePasswordHint } from '@/components/file/file-password-hint'
 import { ExpiryModal } from '@/components/shared/expiry-modal'
 import { Button } from '@/components/ui/button'
 import {
@@ -198,15 +195,15 @@ export function UploadOptionsBar({
   /** The main action, at the end of the row (its own row on phones). */
   children?: ReactNode
 }) {
-  const { choices, setChoices, effective, can, profiles, folders, tags } = state
+  const { choices, setChoices, effective, can, folders } = state
   // What each chip goes back to: the profile's settings, nothing picked.
   const saved = state.unpicked
-  const set = (change: Partial<typeof choices>) =>
+  const set = (change: Partial<Choices>) =>
     setChoices((current) => ({ ...current, ...change }))
   /** Unpicks these chips once their choice is saved, unless they changed. */
-  const clearIfStill = (submitted: Partial<typeof choices>) => () =>
+  const clearIfStill = (submitted: Partial<Choices>) => () =>
     setChoices((current) => {
-      const keys = Object.keys(submitted) as (keyof typeof choices)[]
+      const keys = Object.keys(submitted) as (keyof Choices)[]
       return keys.every((key) => current[key] === submitted[key])
         ? {
             ...current,
@@ -215,117 +212,13 @@ export function UploadOptionsBar({
         : current
     })
 
-  const profileList = profiles.data?.profiles ?? []
-  // The page says which lists exist, so chips don't appear as they load.
-  // Each chip the role can use is always there, so profiles, folders and
-  // tags can be found where they're used; empty, its menu makes the first.
-  const showProfiles = can.chooseProfile
-  const showFolders = can.chooseFolder
-  const showTags = can.tag
-  const sortedFolders = [...folders.folders].sort((a, b) =>
-    folderPath(folders.folders, a.id).localeCompare(
-      folderPath(folders.folders, b.id)
-    )
-  )
-
-  // The default applies when nothing is picked; without one, no profile does.
-  // The page's value stands in only until the list loads.
-  const defaultProfile = profiles.data
-    ? profiles.data.profiles.find(
-        ({ id }) => id === profiles.data?.defaultProfileId
-      )
-    : state.saved.profile
-  const profileId =
-    choices.profileId === undefined
-      ? (defaultProfile?.id ?? null)
-      : choices.profileId
-  const profileName = profileId
-    ? (profileList.find(({ id }) => id === profileId)?.name ??
-      defaultProfile?.name ??
-      'Profile')
-    : 'No profile'
-  const accountOnly = state.account
   const defaults = useSaveDefaults()
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [managingTags, setManagingTags] = useState(false)
-  const selectedProfile = profileId
-    ? profileList.find(({ id }) => id === profileId)
-    : undefined
-  const accountExpiry =
-    effective.expiry.kind === 'never'
-      ? ('DISABLED' as const)
-      : effective.expiry.kind === 'after'
-        ? effective.expiry.after
-        : null
-  // Whether saving this expiry as the account's would change plain uploads,
-  // the ones that pick nothing and so get the default profile over the
-  // account's settings, or the default profile decides it. Unknown while
-  // the profiles load.
-  const defaultOptions = profiles.data
-    ? (profiles.data.profiles.find(
-        ({ id }) => id === profiles.data?.defaultProfileId
-      )?.options ?? null)
-    : state.saved.profile
-      ? undefined
-      : null
-  const expirySource =
-    defaultOptions === undefined || !accountExpiry
-      ? null
-      : accountDecidesExpiry(accountExpiry, defaultOptions)
-        ? ({ kind: 'account' } as const)
-        : ({
-            kind: 'profile',
-            name: defaultProfile?.name ?? null,
-          } as const)
-  // Saving is offered, or said to be the default profile's call, only for a
-  // pick the role could save that differs from the account's default.
-  const savable =
-    can.saveDefaults &&
-    !!accountExpiry &&
-    (accountExpiry !== accountOnly.expiration ||
-      (accountExpiry !== 'DISABLED' &&
-        effective.expiryAction !== accountOnly.expiryAction))
-  const expiryFooter = !savable ? null : expirySource?.kind === 'profile' ? (
-    <>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem asChild>
-        <Link href="/dashboard/profile?section=uploads#upload-profiles">
-          <span className="min-w-0 text-xs text-muted-foreground">
-            {expirySource.name
-              ? `Your default profile, ${expirySource.name}, decides expiry`
-              : 'Your default profile decides expiry'}
-          </span>
-        </Link>
-      </DropdownMenuItem>
-    </>
-  ) : expirySource?.kind === 'account' && accountExpiry ? (
-    <>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem
-        onSelect={() =>
-          void defaults.saveExpiry(
-            {
-              expiration: accountExpiry,
-              action: effective.expiryAction,
-              label: expiryLabel(effective.expiry, effective.expiryAction),
-            },
-            {
-              expiration: accountOnly.expiration,
-              action: accountOnly.expiryAction,
-            },
-            // Cleared only if it's still the choice that was saved.
-            clearIfStill({
-              expiry: choices.expiry,
-              expiryAction: choices.expiryAction,
-            })
-          )
-        }
-      >
-        Save as account default
-      </DropdownMenuItem>
-    </>
-  ) : null
 
+  // The page says which lists exist, so chips don't appear as they load.
+  // Each chip the role can use is always there, so profiles, folders and
+  // tags can be found where they're used; empty, its menu makes the first.
   return (
     <div className="space-y-2">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -335,90 +228,14 @@ export function UploadOptionsBar({
           aria-label="Upload options"
           className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:gap-2"
         >
-          {showProfiles && (
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild disabled={disabled}>
-                <Chip
-                  icon={SlidersHorizontal}
-                  name="Upload profile"
-                  value={profiles.error ? 'Profiles unavailable' : profileName}
-                  empty={!profiles.error && !profileId}
-                  label="Profile"
-                />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="start"
-                className="w-80 max-w-[calc(100vw-2rem)]"
-              >
-                <DropdownMenuLabel>Upload profile</DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  value={profileId ?? 'none'}
-                  onValueChange={(value) =>
-                    set({
-                      profileId:
-                        value === (defaultProfile?.id ?? 'none')
-                          ? undefined
-                          : value === 'none'
-                            ? null
-                            : value,
-                    })
-                  }
-                >
-                  {profileList.map((profile) => (
-                    <ProfileOption
-                      key={profile.id}
-                      value={profile.id}
-                      name={
-                        profile.id === defaultProfile?.id
-                          ? `${profile.name} (default)`
-                          : profile.name
-                      }
-                      summary={profileSummary(
-                        { ...accountOnly, ...profile.options },
-                        can.share
-                      )}
-                    />
-                  ))}
-                  <ProfileOption
-                    value="none"
-                    name="No profile"
-                    summary={profileSummary(accountOnly, can.share)}
-                  />
-                </DropdownMenuRadioGroup>
-                <DropdownMenuSeparator />
-                {/* (A profile deleted elsewhere is no choice to save.) */}
-                {(selectedProfile?.id ?? null) !==
-                  (defaultProfile?.id ?? null) &&
-                  (!profileId || Boolean(selectedProfile)) &&
-                  profiles.data && (
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        void defaults.makeDefault(
-                          selectedProfile
-                            ? {
-                                id: selectedProfile.id,
-                                name: selectedProfile.name,
-                              }
-                            : null,
-                          profiles.data?.defaultProfileId ?? null,
-                          clearIfStill({ profileId: choices.profileId })
-                        )
-                      }
-                    >
-                      {selectedProfile
-                        ? `Make ${selectedProfile.name} the default`
-                        : 'Use no profile by default'}
-                    </DropdownMenuItem>
-                  )}
-                <DropdownMenuItem asChild>
-                  <Link href="/dashboard/profile?section=uploads#upload-profiles">
-                    {profileList.length || state.saved.has.profiles
-                      ? 'Manage profiles'
-                      : 'New profile…'}
-                  </Link>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+          {can.chooseProfile && (
+            <ProfileChip
+              state={state}
+              disabled={disabled}
+              set={set}
+              clearIfStill={clearIfStill}
+              makeDefault={defaults.makeDefault}
+            />
           )}
 
           {can.share ? (
@@ -456,129 +273,33 @@ export function UploadOptionsBar({
             canAct={can.act}
             onChange={(expiry, expiryAction) => set({ expiry, expiryAction })}
             onReset={() => set({ expiry: undefined, expiryAction: undefined })}
-            footer={expiryFooter}
+            footer={
+              <ExpiryFooter
+                state={state}
+                saveExpiry={defaults.saveExpiry}
+                clearIfStill={clearIfStill}
+              />
+            }
           />
 
-          {showFolders && (
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild disabled={disabled}>
-                <Chip
-                  icon={Folder}
-                  name="Folder"
-                  value={
-                    folders.missing
-                      ? 'Folder unavailable'
-                      : choices.folderId
-                        ? (folders.selected?.name ??
-                          (state.initialFolder?.id === choices.folderId
-                            ? state.initialFolder.name
-                            : 'Loading folder…'))
-                        : 'Unfiled'
-                  }
-                  picked={!!choices.folderId && !folders.missing}
-                  invalid={folders.missing}
-                  empty={!choices.folderId && !folders.missing}
-                />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="start"
-                className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto"
-              >
-                <DropdownMenuRadioGroup
-                  value={choices.folderId ?? ''}
-                  onValueChange={(value) => set({ folderId: value || null })}
-                >
-                  <DropdownMenuRadioItem value="">
-                    Unfiled
-                  </DropdownMenuRadioItem>
-                  {sortedFolders.map((folder) => (
-                    <DropdownMenuRadioItem key={folder.id} value={folder.id}>
-                      <span className="min-w-0 truncate">
-                        {folderPath(folders.folders, folder.id)}
-                      </span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onSelect={() =>
-                    FolderDialog.show(() => setCreatingFolder(true))
-                  }
-                >
-                  <FolderPlus />
-                  New folder…
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+          {can.chooseFolder && (
+            <FolderChip
+              state={state}
+              disabled={disabled}
+              set={set}
+              onNewFolder={() =>
+                FolderDialog.show(() => setCreatingFolder(true))
+              }
+            />
           )}
 
-          {showTags && (
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild disabled={disabled}>
-                <Chip
-                  icon={Tag}
-                  name="Tags"
-                  value={
-                    effective.tagIds.length === 0
-                      ? 'No tags'
-                      : effective.tagIds.length === 1
-                        ? (tags.tags.find(
-                            ({ id }) => id === effective.tagIds[0]
-                          )?.name ?? '1 tag')
-                        : `${effective.tagIds.length} tags`
-                  }
-                  picked={effective.picked.tags}
-                  empty={effective.tagIds.length === 0}
-                />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="start"
-                className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-64 overflow-y-auto"
-              >
-                {tags.tags.map((tag) => {
-                  const checked = effective.tagIds.includes(tag.id)
-                  return (
-                    <DropdownMenuCheckboxItem
-                      key={tag.id}
-                      checked={checked}
-                      // Stay open, so several tags can be chosen at once.
-                      onSelect={(event) => event.preventDefault()}
-                      onCheckedChange={() =>
-                        set({
-                          tagIds: checked
-                            ? effective.tagIds.filter((id) => id !== tag.id)
-                            : [...effective.tagIds, tag.id],
-                        })
-                      }
-                    >
-                      <span className="min-w-0 truncate">{tag.name}</span>
-                    </DropdownMenuCheckboxItem>
-                  )
-                })}
-                {tags.tags.length > 0 && <DropdownMenuSeparator />}
-                <DropdownMenuItem
-                  onSelect={() => TagManager.show(() => setManagingTags(true))}
-                >
-                  {tags.tags.length ? 'Manage tags…' : 'New tag…'}
-                </DropdownMenuItem>
-                {effective.picked.tags && (
-                  <ResetItem
-                    saved={
-                      saved.tagIds.length
-                        ? saved.tagIds
-                            .map(
-                              (id) =>
-                                tags.tags.find((tag) => tag.id === id)?.name
-                            )
-                            .filter(Boolean)
-                            .join(', ')
-                        : 'No tags'
-                    }
-                    onSelect={() => set({ tagIds: undefined })}
-                  />
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+          {can.tag && (
+            <TagsChip
+              state={state}
+              disabled={disabled}
+              set={set}
+              onManageTags={() => TagManager.show(() => setManagingTags(true))}
+            />
           )}
         </div>
         {children && (
@@ -620,6 +341,405 @@ export function UploadOptionsBar({
         />
       )}
     </div>
+  )
+}
+
+type Choices = UploadOptionsState['choices']
+type SaveDefaults = ReturnType<typeof useSaveDefaults>
+
+/**
+ * The default profile, which applies when nothing is picked; without one, no
+ * profile does. The page's value stands in only until the list loads.
+ */
+function defaultProfileOf({ profiles, saved }: UploadOptionsState) {
+  const data = profiles.data
+  return data
+    ? data.profiles.find(({ id }) => id === data.defaultProfileId)
+    : saved.profile
+}
+
+/** The profile in effect, and whether making it the default is offered. */
+function profileChoice(state: UploadOptionsState) {
+  const { choices, profiles } = state
+  const profileList = profiles.data?.profiles ?? []
+  const defaultProfile = defaultProfileOf(state)
+  const profileId =
+    choices.profileId === undefined
+      ? (defaultProfile?.id ?? null)
+      : choices.profileId
+  const selectedProfile = profileId
+    ? profileList.find(({ id }) => id === profileId)
+    : undefined
+  // (A profile deleted elsewhere is no choice to save.)
+  const canMakeDefault =
+    (selectedProfile?.id ?? null) !== (defaultProfile?.id ?? null) &&
+    (!profileId || Boolean(selectedProfile)) &&
+    !!profiles.data
+  return { defaultProfile, profileId, selectedProfile, canMakeDefault }
+}
+
+function profileName(
+  profileId: string | null,
+  selected: { name: string } | undefined,
+  fallback: { name: string } | null | undefined
+) {
+  if (!profileId) return 'No profile'
+  return selected?.name ?? fallback?.name ?? 'Profile'
+}
+
+/** The choice a menu value makes: the default is no choice at all. */
+function pickedProfile(value: string, defaultId: string | undefined) {
+  if (value === (defaultId ?? 'none')) return undefined
+  return value === 'none' ? null : value
+}
+
+function ProfileChip({
+  state,
+  disabled,
+  set,
+  clearIfStill,
+  makeDefault,
+}: {
+  state: UploadOptionsState
+  disabled?: boolean
+  set: (change: Partial<Choices>) => void
+  clearIfStill: (submitted: Partial<Choices>) => () => void
+  makeDefault: SaveDefaults['makeDefault']
+}) {
+  const { choices, can, profiles } = state
+  const accountOnly = state.account
+  const profileList = profiles.data?.profiles ?? []
+  const { defaultProfile, profileId, selectedProfile, canMakeDefault } =
+    profileChoice(state)
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild disabled={disabled}>
+        <Chip
+          icon={SlidersHorizontal}
+          name="Upload profile"
+          value={
+            profiles.error
+              ? 'Profiles unavailable'
+              : profileName(profileId, selectedProfile, defaultProfile)
+          }
+          empty={!profiles.error && !profileId}
+          label="Profile"
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        className="w-80 max-w-[calc(100vw-2rem)]"
+      >
+        <DropdownMenuLabel>Upload profile</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={profileId ?? 'none'}
+          onValueChange={(value) =>
+            set({ profileId: pickedProfile(value, defaultProfile?.id) })
+          }
+        >
+          {profileList.map((profile) => (
+            <ProfileOption
+              key={profile.id}
+              value={profile.id}
+              name={
+                profile.id === defaultProfile?.id
+                  ? `${profile.name} (default)`
+                  : profile.name
+              }
+              summary={profileSummary(
+                { ...accountOnly, ...profile.options },
+                can.share
+              )}
+            />
+          ))}
+          <ProfileOption
+            value="none"
+            name="No profile"
+            summary={profileSummary(accountOnly, can.share)}
+          />
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        {canMakeDefault && (
+          <DropdownMenuItem
+            onSelect={() =>
+              void makeDefault(
+                selectedProfile
+                  ? {
+                      id: selectedProfile.id,
+                      name: selectedProfile.name,
+                    }
+                  : null,
+                profiles.data?.defaultProfileId ?? null,
+                clearIfStill({ profileId: choices.profileId })
+              )
+            }
+          >
+            {selectedProfile
+              ? `Make ${selectedProfile.name} the default`
+              : 'Use no profile by default'}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem asChild>
+          <Link href="/dashboard/profile?section=uploads#upload-profiles">
+            {profileList.length || state.saved.has.profiles
+              ? 'Manage profiles'
+              : 'New profile…'}
+          </Link>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/**
+ * Whether saving this expiry as the account's would change plain uploads, the
+ * ones that pick nothing and so get the default profile over the account's
+ * settings, or the default profile decides it. Unknown while the profiles
+ * load.
+ */
+function expirySourceOf(
+  state: UploadOptionsState,
+  accountExpiry: RelativeExpiration | 'DISABLED' | null
+) {
+  const { profiles, saved } = state
+  const data = profiles.data
+  const defaultOptions = data
+    ? (data.profiles.find(({ id }) => id === data.defaultProfileId)?.options ??
+      null)
+    : saved.profile
+      ? undefined
+      : null
+  if (defaultOptions === undefined || !accountExpiry) return null
+  return accountDecidesExpiry(accountExpiry, defaultOptions)
+    ? ({ kind: 'account' } as const)
+    : ({
+        kind: 'profile',
+        name: defaultProfileOf(state)?.name ?? null,
+      } as const)
+}
+
+/**
+ * Ends the expiry menu: saving the choice as the account's default, or the
+ * default profile that decides it instead.
+ */
+function ExpiryFooter({
+  state,
+  saveExpiry,
+  clearIfStill,
+}: {
+  state: UploadOptionsState
+  saveExpiry: SaveDefaults['saveExpiry']
+  clearIfStill: (submitted: Partial<Choices>) => () => void
+}) {
+  const { choices, effective, can } = state
+  const accountOnly = state.account
+  const accountExpiry =
+    effective.expiry.kind === 'never'
+      ? ('DISABLED' as const)
+      : effective.expiry.kind === 'after'
+        ? effective.expiry.after
+        : null
+  // Saving is offered, or said to be the default profile's call, only for a
+  // pick the role could save that differs from the account's default.
+  const savable =
+    can.saveDefaults &&
+    !!accountExpiry &&
+    (accountExpiry !== accountOnly.expiration ||
+      (accountExpiry !== 'DISABLED' &&
+        effective.expiryAction !== accountOnly.expiryAction))
+  if (!savable || !accountExpiry) return null
+  const expirySource = expirySourceOf(state, accountExpiry)
+  if (expirySource?.kind === 'profile')
+    return (
+      <>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link href="/dashboard/profile?section=uploads#upload-profiles">
+            <span className="min-w-0 text-xs text-muted-foreground">
+              {expirySource.name
+                ? `Your default profile, ${expirySource.name}, decides expiry`
+                : 'Your default profile decides expiry'}
+            </span>
+          </Link>
+        </DropdownMenuItem>
+      </>
+    )
+  if (expirySource?.kind !== 'account') return null
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        onSelect={() =>
+          void saveExpiry(
+            {
+              expiration: accountExpiry,
+              action: effective.expiryAction,
+              label: expiryLabel(effective.expiry, effective.expiryAction),
+            },
+            {
+              expiration: accountOnly.expiration,
+              action: accountOnly.expiryAction,
+            },
+            // Cleared only if it's still the choice that was saved.
+            clearIfStill({
+              expiry: choices.expiry,
+              expiryAction: choices.expiryAction,
+            })
+          )
+        }
+      >
+        Save as account default
+      </DropdownMenuItem>
+    </>
+  )
+}
+
+function FolderChip({
+  state,
+  disabled,
+  set,
+  onNewFolder,
+}: {
+  state: UploadOptionsState
+  disabled?: boolean
+  set: (change: Partial<Choices>) => void
+  onNewFolder: () => void
+}) {
+  const { choices, folders } = state
+  const sortedFolders = [...folders.folders].sort((a, b) =>
+    folderPath(folders.folders, a.id).localeCompare(
+      folderPath(folders.folders, b.id)
+    )
+  )
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild disabled={disabled}>
+        <Chip
+          icon={Folder}
+          name="Folder"
+          value={folderChipValue(state)}
+          picked={!!choices.folderId && !folders.missing}
+          invalid={folders.missing}
+          empty={!choices.folderId && !folders.missing}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto"
+      >
+        <DropdownMenuRadioGroup
+          value={choices.folderId ?? ''}
+          onValueChange={(value) => set({ folderId: value || null })}
+        >
+          <DropdownMenuRadioItem value="">Unfiled</DropdownMenuRadioItem>
+          {sortedFolders.map((folder) => (
+            <DropdownMenuRadioItem key={folder.id} value={folder.id}>
+              <span className="min-w-0 truncate">
+                {folderPath(folders.folders, folder.id)}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onNewFolder}>
+          <FolderPlus />
+          New folder…
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** The folder chip's value: the chosen folder's name, or why there's none. */
+function folderChipValue({
+  choices,
+  folders,
+  initialFolder,
+}: UploadOptionsState) {
+  if (folders.missing) return 'Folder unavailable'
+  if (!choices.folderId) return 'Unfiled'
+  if (folders.selected) return folders.selected.name
+  return initialFolder?.id === choices.folderId
+    ? initialFolder.name
+    : 'Loading folder…'
+}
+
+function TagsChip({
+  state,
+  disabled,
+  set,
+  onManageTags,
+}: {
+  state: UploadOptionsState
+  disabled?: boolean
+  set: (change: Partial<Choices>) => void
+  onManageTags: () => void
+}) {
+  const { effective, tags } = state
+  const saved = state.unpicked
+  const chosen = new Set(effective.tagIds)
+  const count = effective.tagIds.length
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild disabled={disabled}>
+        <Chip
+          icon={Tag}
+          name="Tags"
+          value={
+            count === 0
+              ? 'No tags'
+              : count === 1
+                ? (tags.tags.find(({ id }) => id === effective.tagIds[0])
+                    ?.name ?? '1 tag')
+                : `${count} tags`
+          }
+          picked={effective.picked.tags}
+          empty={count === 0}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-64 overflow-y-auto"
+      >
+        {tags.tags.map((tag) => {
+          const checked = chosen.has(tag.id)
+          return (
+            <DropdownMenuCheckboxItem
+              key={tag.id}
+              checked={checked}
+              // Stay open, so several tags can be chosen at once.
+              onSelect={(event) => event.preventDefault()}
+              onCheckedChange={() =>
+                set({
+                  tagIds: checked
+                    ? effective.tagIds.filter((id) => id !== tag.id)
+                    : [...effective.tagIds, tag.id],
+                })
+              }
+            >
+              <span className="min-w-0 truncate">{tag.name}</span>
+            </DropdownMenuCheckboxItem>
+          )
+        })}
+        {tags.tags.length > 0 && <DropdownMenuSeparator />}
+        <DropdownMenuItem onSelect={onManageTags}>
+          {tags.tags.length ? 'Manage tags…' : 'New tag…'}
+        </DropdownMenuItem>
+        {effective.picked.tags && (
+          <ResetItem
+            saved={
+              saved.tagIds.length
+                ? saved.tagIds
+                    .map((id) => tags.tags.find((tag) => tag.id === id)?.name)
+                    .filter(Boolean)
+                    .join(', ')
+                : 'No tags'
+            }
+            onSelect={() => set({ tagIds: undefined })}
+          />
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -676,31 +796,21 @@ function AccessChip({
   onPassword: (password: string) => void
   openRequest: number
 }) {
-  const hintId = `${passwordId}-hint`
-  const [open, setOpen] = useState(false)
-  const [focusPassword, setFocusPassword] = useState(false)
+  // Open from its chip, or at the password when the page asks.
+  const [open, setOpen] = useState<false | 'chip' | 'password'>(false)
   // The page can open this at the password, for a paste that holds a secret.
-  useEffect(() => {
-    if (!openRequest) return
-    setFocusPassword(true)
-    setOpen(true)
-  }, [openRequest])
+  const [seenRequest, setSeenRequest] = useState(0)
+  if (openRequest !== seenRequest) {
+    setSeenRequest(openRequest)
+    if (openRequest) setOpen('password')
+  }
   const protectedLink = visibility === 'PUBLIC' && !!password
-  const value =
-    visibility === 'PRIVATE'
-      ? 'Private'
-      : problem && password
-        ? 'Check password'
-        : protectedLink
-          ? 'Public · password'
-          : 'Public'
   return (
     <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (!next) setFocusPassword(false)
-      }}
+      open={!!open}
+      onOpenChange={(next) =>
+        setOpen((current) => (next ? current || 'chip' : false))
+      }
     >
       <PopoverTrigger asChild disabled={disabled}>
         <Chip
@@ -708,9 +818,9 @@ function AccessChip({
             visibility === 'PRIVATE' ? Lock : protectedLink ? KeyRound : Globe
           }
           name="Visibility"
-          value={value}
+          value={accessValue(visibility, password, problem)}
           picked={picked || protectedLink}
-          invalid={visibility === 'PUBLIC' && !!password && !!problem}
+          invalid={protectedLink && !!problem}
         />
       </PopoverTrigger>
       <PopoverContent
@@ -718,61 +828,23 @@ function AccessChip({
         className="w-80 max-w-[calc(100vw-2rem)] space-y-4"
         onOpenAutoFocus={(event) => {
           const field = document.getElementById(passwordId)
-          if (!focusPassword || !field) return
+          if (open !== 'password' || !field) return
           event.preventDefault()
           field.focus()
         }}
       >
-        <RadioGroup
-          aria-label="Visibility"
-          value={visibility}
-          onValueChange={(next) => onVisibility(next as Visibility)}
-          className="gap-1"
-        >
-          {(
-            [
-              ['PUBLIC', 'Public', 'Anyone with the link'],
-              ['PRIVATE', 'Private', 'Only you'],
-            ] as const
-          ).map(([option, label, detail]) => (
-            <Label
-              key={option}
-              htmlFor={`${passwordId}-${option}`}
-              className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 font-normal hover:bg-accent"
-            >
-              <RadioGroupItem id={`${passwordId}-${option}`} value={option} />
-              <span>
-                <span className="block text-sm font-medium">{label}</span>
-                <span className="block text-xs text-muted-foreground">
-                  {detail}
-                </span>
-              </span>
-            </Label>
-          ))}
-        </RadioGroup>
+        <VisibilityOptions
+          passwordId={passwordId}
+          visibility={visibility}
+          onVisibility={onVisibility}
+        />
         {visibility === 'PUBLIC' && (
-          <div className="space-y-2 border-t border-border/60 pt-4">
-            <Label htmlFor={passwordId}>
-              Password{' '}
-              <span className="font-normal text-muted-foreground">
-                (optional)
-              </span>
-            </Label>
-            <Input
-              id={passwordId}
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              onChange={(event) => onPassword(event.target.value)}
-              {...filePasswordFieldProps(hintId, password)}
-            />
-            <FilePasswordHint id={hintId} password={password} />
-            {!problem && (
-              <p className="text-xs text-muted-foreground">
-                People opening the link must enter it.
-              </p>
-            )}
-          </div>
+          <PasswordField
+            passwordId={passwordId}
+            password={password}
+            problem={problem}
+            onPassword={onPassword}
+          />
         )}
         {picked && (
           <button
@@ -785,6 +857,94 @@ function AccessChip({
         )}
       </PopoverContent>
     </Popover>
+  )
+}
+
+/** What the access chip says is in effect. */
+function accessValue(
+  visibility: Visibility,
+  password: string,
+  problem: string | null
+) {
+  if (visibility === 'PRIVATE') return 'Private'
+  if (problem && password) return 'Check password'
+  return password ? 'Public · password' : 'Public'
+}
+
+function VisibilityOptions({
+  passwordId,
+  visibility,
+  onVisibility,
+}: {
+  passwordId: string
+  visibility: Visibility
+  onVisibility: (visibility: Visibility | undefined) => void
+}) {
+  return (
+    <RadioGroup
+      aria-label="Visibility"
+      value={visibility}
+      onValueChange={(next) => onVisibility(next as Visibility)}
+      className="gap-1"
+    >
+      {(
+        [
+          ['PUBLIC', 'Public', 'Anyone with the link'],
+          ['PRIVATE', 'Private', 'Only you'],
+        ] as const
+      ).map(([option, label, detail]) => (
+        <Label
+          key={option}
+          htmlFor={`${passwordId}-${option}`}
+          className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 font-normal hover:bg-accent"
+        >
+          <RadioGroupItem id={`${passwordId}-${option}`} value={option} />
+          <span>
+            <span className="block text-sm font-medium">{label}</span>
+            <span className="block text-xs text-muted-foreground">
+              {detail}
+            </span>
+          </span>
+        </Label>
+      ))}
+    </RadioGroup>
+  )
+}
+
+/** The password a public link asks for, if any. */
+function PasswordField({
+  passwordId,
+  password,
+  problem,
+  onPassword,
+}: {
+  passwordId: string
+  password: string
+  problem: string | null
+  onPassword: (password: string) => void
+}) {
+  const hintId = `${passwordId}-hint`
+  return (
+    <div className="space-y-2 border-t border-border/60 pt-4">
+      <Label htmlFor={passwordId}>
+        Password{' '}
+        <span className="font-normal text-muted-foreground">(optional)</span>
+      </Label>
+      <Input
+        id={passwordId}
+        type="password"
+        autoComplete="new-password"
+        value={password}
+        onChange={(event) => onPassword(event.target.value)}
+        {...filePasswordFieldProps(hintId, password)}
+      />
+      <FilePasswordHint id={hintId} password={password} />
+      {!problem && (
+        <p className="text-xs text-muted-foreground">
+          People opening the link must enter it.
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -914,8 +1074,6 @@ function ExpiryChip({
         }}
         initialDate={expiry.kind === 'at' ? expiry.at : null}
         initialAction={action as ExpiryActionEnum}
-        title="Choose when it expires"
-        description="Pick a date and time, and what happens then."
       />
     </>
   )

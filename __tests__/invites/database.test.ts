@@ -72,6 +72,7 @@ suite.sequential('invites against disposable PostgreSQL', () => {
     await prisma.config.create({
       data: {
         key: 'flare_config',
+        // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
         value: JSON.parse(
           JSON.stringify({
             ...DEFAULT_CONFIG,

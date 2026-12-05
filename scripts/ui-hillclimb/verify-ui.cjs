@@ -196,7 +196,7 @@ async function main() {
     pass('All six account shortcuts move keyboard focus consistently')
 
     await goto('/dashboard/settings')
-    const ocr = page.getByRole('switch', { name: 'Background OCR processing' })
+    const ocr = page.getByRole('switch', { name: 'Read text in images' })
     const original = await ocr.getAttribute('aria-checked')
     await ocr.click()
     await pick('[aria-label="Settings section"]', 'Storage')
@@ -345,7 +345,7 @@ async function main() {
         'Actual coarse pointer'
       )
       const toggle = phone.getByRole('switch', {
-        name: 'Background OCR processing',
+        name: 'Read text in images',
       })
       await expect(toggle).toBeVisible()
       const track = await toggle.boundingBox()

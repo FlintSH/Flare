@@ -64,35 +64,17 @@ export function ArchiveDestination({
             selected={value === null}
             onSelect={() => onChange(null)}
           />
-          {allowFolders &&
-            (loading ? (
-              <p role="status" className="p-3 text-sm text-muted-foreground">
-                Loading folders…
-              </p>
-            ) : error ? (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={disabled}
-                onClick={() => void reload()}
-              >
-                Retry loading folders
-              </Button>
-            ) : (
-              matching.map((folder) => (
-                <FolderOption
-                  key={folder.id}
-                  icon={<Folder aria-hidden="true" />}
-                  label={folder.path}
-                  selected={value === folder.id}
-                  onSelect={() => onChange(folder.id)}
-                />
-              ))
-            ))}
-          {allowFolders && search && !loading && !error && !matching.length && (
-            <p className="p-3 text-sm text-muted-foreground">
-              No matching folders.
-            </p>
+          {allowFolders && (
+            <DestinationFolders
+              loading={loading}
+              error={!!error}
+              onRetry={() => void reload()}
+              disabled={disabled}
+              matching={matching}
+              searching={!!search}
+              value={value}
+              onChange={onChange}
+            />
           )}
         </div>
       </div>
@@ -102,14 +84,78 @@ export function ArchiveDestination({
           manage folders.
         </p>
       )}
-      {value &&
-        !loading &&
-        !error &&
-        !folders.some((folder) => folder.id === value) && (
-          <p role="alert" className="text-sm text-destructive">
-            This folder is no longer available. Choose another destination.
-          </p>
-        )}
+      {value && !loading && !error && (
+        <MissingFolderAlert
+          missing={!folders.some((folder) => folder.id === value)}
+        />
+      )}
     </fieldset>
+  )
+}
+
+function DestinationFolders({
+  loading,
+  error,
+  onRetry,
+  disabled,
+  matching,
+  searching,
+  value,
+  onChange,
+}: {
+  loading: boolean
+  error: boolean
+  onRetry: () => void
+  disabled: boolean
+  matching: { id: string; path: string }[]
+  searching: boolean
+  value: string | null
+  onChange: (id: string | null) => void
+}) {
+  if (loading) {
+    return (
+      <p role="status" className="p-3 text-sm text-muted-foreground">
+        Loading folders…
+      </p>
+    )
+  }
+  if (error) {
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        disabled={disabled}
+        onClick={onRetry}
+      >
+        Retry loading folders
+      </Button>
+    )
+  }
+  return (
+    <>
+      {matching.map((folder) => (
+        <FolderOption
+          key={folder.id}
+          icon={<Folder aria-hidden="true" />}
+          label={folder.path}
+          selected={value === folder.id}
+          onSelect={() => onChange(folder.id)}
+        />
+      ))}
+      {searching && !matching.length && (
+        <p className="p-3 text-sm text-muted-foreground">
+          No matching folders.
+        </p>
+      )}
+    </>
+  )
+}
+
+function MissingFolderAlert({ missing }: { missing: boolean }) {
+  if (!missing) return null
+  return (
+    <p role="alert" className="text-sm text-destructive">
+      This folder is no longer available. Choose another destination.
+    </p>
   )
 }

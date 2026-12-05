@@ -32,7 +32,7 @@ export type ArchiveActor = {
 }
 
 export const createArchiveSchema = z
-  .object({
+  .strictObject({
     fileIds: z
       .array(folderIdSchema)
       .min(1)
@@ -60,7 +60,6 @@ export const createArchiveSchema = z
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
   })
-  .strict()
   .refine(
     (input) =>
       (!input.profileRevision && !input.profileEffectiveRevision) ||
@@ -68,7 +67,7 @@ export const createArchiveSchema = z
     'Choose a profile when supplying its revision.'
   )
 export const extractArchiveSchema = z
-  .object({
+  .strictObject({
     folderId: folderIdSchema.nullable(),
     name: folderNameSchema,
     profileId: z.string().min(1).max(100).nullable().optional(),
@@ -78,7 +77,6 @@ export const extractArchiveSchema = z
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
   })
-  .strict()
   .refine(
     (input) =>
       (!input.profileRevision && !input.profileEffectiveRevision) ||

@@ -4,7 +4,7 @@ import { useState } from 'react'
 
 import { Monitor, Moon, SlidersHorizontal, Sun } from 'lucide-react'
 
-import { PERSONAL_APPEARANCE } from '@/components/customization/appearance-provider'
+import { PERSONAL_APPEARANCE } from '@/components/customization/personal-appearance'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -44,16 +44,15 @@ export function PersonalAppearanceSettings({
       })
       setSavedPreference(preference)
       void refreshAppearance()
-      toast({ title: 'Your workspace appearance is saved' })
+      toast({ title: 'Appearance saved' })
     } catch (cause) {
       setError(
         cause instanceof Error
           ? cause.message
           : 'Preferences could not be saved.'
       )
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
 
   return (
@@ -68,10 +67,9 @@ export function PersonalAppearanceSettings({
       )}
       <Card>
         <CardHeader>
-          <CardTitle>Your workspace, your preference</CardTitle>
+          <CardTitle>Appearance</CardTitle>
           <CardDescription>
-            Choose how Flare looks when you sign in. This follows your account
-            across devices.
+            Follows your account across devices.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -82,25 +80,21 @@ export function PersonalAppearanceSettings({
                   value: 'inherit',
                   title: 'From instance',
                   icon: SlidersHorizontal,
-                  description: 'Use the operator’s choice',
                 },
                 {
                   value: 'system',
                   title: 'System',
                   icon: Monitor,
-                  description: 'Follow your device',
                 },
                 {
                   value: 'light',
                   title: 'Light',
                   icon: Sun,
-                  description: 'A brighter workspace',
                 },
                 {
                   value: 'dark',
                   title: 'Dark',
                   icon: Moon,
-                  description: 'Keep things comfortable',
                 },
               ] as const
             ).map((item) => (
@@ -110,8 +104,6 @@ export function PersonalAppearanceSettings({
                 aria-pressed={preference.themeMode === item.value}
                 onClick={() => setPreference({ themeMode: item.value })}
                 className={cn(
-                  // Buttons centre their content; keep icons and titles on
-                  // one line when a description wraps.
                   'flex flex-col justify-start text-left rounded-xl border p-5 transition-colors hover:bg-muted/40',
                   preference.themeMode === item.value &&
                     'border-primary bg-primary/5'
@@ -119,9 +111,6 @@ export function PersonalAppearanceSettings({
               >
                 <item.icon className="h-5 w-5 mb-5 text-muted-foreground" />
                 <span className="font-medium text-sm block">{item.title}</span>
-                <span className="mt-1 block text-balance text-xs text-muted-foreground">
-                  {item.description}
-                </span>
               </button>
             ))}
           </div>

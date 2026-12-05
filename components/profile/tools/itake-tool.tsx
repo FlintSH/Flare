@@ -29,9 +29,8 @@ export function ITakeTool({
         'Open the downloaded .itup file and confirm Import in iTake.',
     },
     failed: {
-      title: 'Download failed',
-      description:
-        'Could not download the iTake configuration. Please try again.',
+      title: 'Couldn’t download the iTake configuration',
+      description: 'Please try again.',
     },
   })
 
@@ -49,10 +48,7 @@ export function ITakeTool({
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Set up iTake on macOS</DialogTitle>
-          <DialogDescription>
-            Screenshots and screen recordings, uploaded straight to Flare.
-            Requires macOS 15 or newer.
-          </DialogDescription>
+          <DialogDescription>Requires macOS 15 or newer.</DialogDescription>
         </DialogHeader>
         <ol className="list-decimal space-y-4 pl-5 text-sm">
           <li>
@@ -110,7 +106,7 @@ export function ITakeTool({
   return (
     <ToolRow
       title="iTake"
-      description="Screenshots and screen recording on macOS 15 or newer. Import a ready-to-use config to upload and copy links automatically."
+      description="macOS 15 or newer. Imports a config that uploads and copies the link."
       action={dialog}
     />
   )

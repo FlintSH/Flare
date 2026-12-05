@@ -21,7 +21,7 @@ Flare gives administrators control over who can join, how files are stored, what
 
 Settings lives at `/dashboard/settings`; Users at `/dashboard/users`; Roles at `/dashboard/roles`; Audit log at `/dashboard/audit`. Settings links can open a section directly, for example `/dashboard/settings?section=storage`. Older `section=about` links lead to General's instance information; `section=advanced` leads to Appearance's custom styles.
 
-On phones and narrow windows, use the labeled **Section** menu to see every Settings section. On desktop the section rail stays beside the form as you scroll. Switching sections keeps unfinished edits; sections with changes are marked **Unsaved changes** in the menu. This does not save or publish them.
+On phones and narrow windows, use the section menu at the top to see every Settings section. On desktop the section rail stays beside the form as you scroll. Switching sections keeps unfinished edits; sections with changes are marked **Unsaved changes** in the menu. This does not save or publish them.
 
 Choose **Documentation** in the **Settings** header to open the handbook in a new tab. The link stays available in every settings section, including on phones, so you can read a guide while keeping unsaved changes in the original tab.
 
@@ -43,9 +43,9 @@ Reading instance settings needs `settings.read`; changing General needs `setting
 
 The **Search** card holds two switches that decide what people can search for besides file names, and the progress of indexing existing files.
 
-#### Background image OCR
+#### Read text in images {#background-image-ocr}
 
-OCR extracts text from uploaded images so it can be searched and used by OCR-based tag rules. It is enabled by default. Disable **Background OCR processing** if you do not need it or want to reduce processing work on a small server.
+OCR extracts text from uploaded images so it can be searched and used by OCR-based tag rules. It is enabled by default. Turn off **Read text in images** if you do not need it or want to reduce processing work on a small server.
 
 OCR processing outcomes can be investigated in [Audit log](./audit); the audit details do not include extracted text. Changing this switch does not erase existing OCR text. Upload options can opt individual uploads out of OCR, and extracting text is asynchronous. A successful upload does not mean text recognition is already finished or that the image contains recognizable text.
 
@@ -103,7 +103,7 @@ The card keeps checking while you have it open, so indexing that another adminis
 
 **Pause** takes the waiting files off the queue. The file being read finishes, counting as done if it worked; nothing after it starts. Files already done stay done, so choosing **Index existing files** later continues with the rest.
 
-Turning **Background OCR processing** or **Visual search** off drops that switch's waiting work within about 15 seconds, including files waiting to be tried again. Indexing that is running does no more of it after the file it is on, and stops waiting on a dropped reading of text within 2 minutes. Files left with nothing to do leave the queue without counting as indexed and keep any failure listed; once everything still switched on works for a file, an earlier failure of the switched-off kind is no longer listed. Uploads already in line to be read when OCR goes off are still read; images uploaded while it is off aren't. Images still waiting for their text when visual search comes back on have their picture looked at too. After turning a switch on, choose **Index existing files**. While indexing is running, the button shows once it finishes; to add the new kind sooner, choose **Pause** and then **Index existing files**.
+Turning **Read text in images** or **Visual search** off drops that switch's waiting work within about 15 seconds, including files waiting to be tried again. Indexing that is running does no more of it after the file it is on, and stops waiting on a dropped reading of text within 2 minutes. Files left with nothing to do leave the queue without counting as indexed and keep any failure listed; once everything still switched on works for a file, an earlier failure of the switched-off kind is no longer listed. Uploads already in line to be read when OCR goes off are still read; images uploaded while it is off aren't. Images still waiting for their text when visual search comes back on have their picture looked at too. After turning a switch on, choose **Index existing files**. While indexing is running, the button shows once it finishes; to add the new kind sooner, choose **Pause** and then **Index existing files**.
 
 The queue is kept in the database, so a restart or a new version continues where it stopped: a file that was being read when the process stopped is picked up again within 15 minutes. Several Flare processes sharing a database split the work without reading a file twice. The exception is a file still being read when **Pause** or a switch takes it off the queue: if it is queued again before that reading finishes, another process can read it too, which gives the same text. While a model is downloading, or after its download failed, files waiting for it stay queued, without counting as failures, until the model is there; the other kind of search keeps going. Reading text takes longer than visual search, about 1 to 2 seconds an image, so with both switches on, a large library takes longer: around 20 to 50 images a minute on one core. A re-read that fails keeps the image's earlier text.
 
@@ -122,7 +122,7 @@ Starting and pausing indexing needs `settings.general` and is recorded in the [A
 
 The dashboard shows credits as a compact footer line; public pages retain their footer panel. **Show credits footer** controls the instance's Flare credit footer. Share pages can inherit that choice or explicitly show/hide their footer through the appearance studio; shared folders, file password pages, and the not-found page follow the share pages. The studio's footer text is a separate design field.
 
-### Instance information
+### Version
 
 View the installed version and release channel. Official rolling images include a commit identity and check for newer rolling releases. A custom image needs the corresponding build metadata to show it accurately. Update notices are informational; deploy a new image through your hosting system to upgrade.
 

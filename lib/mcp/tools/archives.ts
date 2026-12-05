@@ -191,6 +191,7 @@ const extractArchiveTool = defineTool({
         'This file is not an archive Flare can extract. It extracts zip, tar, tar.gz, tgz and gz files.'
       )
     const parent = await namedFolder(userId, args.parent_folder)
+    // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the folder is resolved first so its refusal comes before any profile error
     const profileId = await resultProfile(principal, args.profile)
     const input = serviceInput(
       extractArchiveSchema,
@@ -261,6 +262,7 @@ const createArchiveTool = defineTool({
           .join(', ')}. Use search_files to find the files to pack.`
       )
     const folder = await namedFolder(userId, args.folder)
+    // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the folder is resolved first so its refusal comes before any profile error
     const profileId = await resultProfile(principal, args.profile)
     const input = serviceInput(
       createArchiveSchema,

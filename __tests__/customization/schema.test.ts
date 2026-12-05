@@ -41,6 +41,7 @@ describe('appearance migration and portable packs', () => {
     design.theme.enabled = true
     design.theme.dark.primary = '#a78bfa'
     const pack = appearancePackSchema.parse(
+      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- a pack is imported from its downloaded JSON text
       JSON.parse(JSON.stringify(exportAppearancePack(design)))
     )
     const imported = transitionAppearance(DEFAULT_CUSTOMIZATION, {

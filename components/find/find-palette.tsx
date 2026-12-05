@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 
 import { Loader2, Search } from 'lucide-react'
 
@@ -11,7 +11,8 @@ import type { InstanceFeatures } from '@/lib/navigation/places'
 
 import { usePermissions } from '@/hooks/use-permissions'
 
-import { FindList, optionId, useChoice } from './find-list'
+import { optionId, useChoice } from './find-choice'
+import { FindList } from './find-list'
 import { ownKeys, peekLastFind, takeLastFind, useFind } from './use-find'
 
 /**
@@ -71,7 +72,7 @@ export function FindPalette({
   const [query, setQuery] = useState(opened.query)
   // Enter pressed while the words were still being searched: it runs the
   // first row of their answer, not of the one before.
-  const [enterWaiting, setEnterWaiting] = useState(false)
+  const enterWaiting = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const selectedOnFocus = useRef(false)
   const listId = useId()
@@ -92,21 +93,20 @@ export function FindPalette({
       ? find.choosable.find((row) => row.value === opened.row)
       : undefined
   const active = resumedRow ?? choice.active
-  const run = useRef(active)
-  run.current = active
+  const runActive = useEffectEvent(() => void active?.run())
   useEffect(() => {
-    if (!enterWaiting || find.searching) return
-    setEnterWaiting(false)
+    if (!enterWaiting.current || find.searching) return
+    enterWaiting.current = false
     // Only an answer runs it: a failed search leaves the Enter unanswered
     // rather than guessing, and words cleared meanwhile cancel it.
-    if (find.answered) void run.current?.run()
-  }, [enterWaiting, find.searching, find.answered])
+    if (find.answered) runActive()
+  }, [find.searching, find.answered])
 
   const type = (next: string) => {
     setQuery(next)
     // New words: an Enter waiting on the old ones, and a row picked among
     // them, no longer apply.
-    setEnterWaiting(false)
+    enterWaiting.current = false
     choice.reset()
   }
 
@@ -123,6 +123,11 @@ export function FindPalette({
         data-flare-fullscreen=""
         // Esc is its own: it clears the words first, then closes.
         onEscapeKeyDown={(event) => event.preventDefault()}
+        // The field takes focus as it opens, not the dialog's first control.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          input.current?.focus()
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           if (returning.current && opener?.isConnected)
@@ -137,7 +142,7 @@ export function FindPalette({
             if (event.nativeEvent.isComposing) return
             if (event.key === 'Escape') {
               event.preventDefault()
-              setEnterWaiting(false)
+              enterWaiting.current = false
               // Esc undoes what was typed first, then closes.
               if (query !== opened.query && query) type(opened.query)
               else close()
@@ -146,7 +151,7 @@ export function FindPalette({
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
               event.preventDefault()
               // A row chosen now is what Enter means, not the answer awaited.
-              setEnterWaiting(false)
+              enterWaiting.current = false
               // From the row it reopened on, not from the top.
               if (resumedRow) {
                 const at = find.choosable.indexOf(resumedRow)
@@ -165,8 +170,10 @@ export function FindPalette({
               return
             }
             if (find.busy) return
-            if (!find.reason && !choice.picked && find.searching)
-              return setEnterWaiting(true)
+            if (!find.reason && !choice.picked && find.searching) {
+              enterWaiting.current = true
+              return
+            }
             void active?.run()
           }}
         >
@@ -187,7 +194,6 @@ export function FindPalette({
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
-              autoFocus
               // The dialog focuses the field after it opens; the first
               // focus selects what it opened with, so typing starts a new
               // search and → refines it.
@@ -243,7 +249,7 @@ export function FindPalette({
             id={listId}
             active={active?.value}
             onPick={(value) => {
-              setEnterWaiting(false)
+              enterWaiting.current = false
               choice.pick(value)
             }}
             className="min-h-0 flex-1 sm:max-h-[min(28rem,60vh)]"

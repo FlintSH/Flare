@@ -18,8 +18,10 @@ export default async function SetupPage({
   const documentationUrl = getDocumentationUrl(getBuildInfo(), 'setup')
   if (!(await isSetupComplete()))
     return <SetupWizard documentationUrl={documentationUrl} />
-  const { step } = await searchParams
-  const session = await getRequestSession()
+  const [{ step }, session] = await Promise.all([
+    searchParams,
+    getRequestSession(),
+  ])
   if (!session?.user?.id) redirect(getSetupSignInPath(step))
   if (!hasPermission(session.user, 'administrator')) redirect('/dashboard')
   const email = await getEmailConfig()

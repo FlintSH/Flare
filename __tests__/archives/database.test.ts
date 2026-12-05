@@ -254,8 +254,10 @@ suite('archive publication against disposable PostgreSQL', () => {
       where: { key: 'flare_config' },
       create: {
         key: 'flare_config',
+        // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
         value: JSON.parse(JSON.stringify(config)),
       },
+      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
       update: { value: JSON.parse(JSON.stringify(config)) },
     })
   }

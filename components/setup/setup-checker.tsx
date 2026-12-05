@@ -26,6 +26,7 @@ export function SetupChecker({ completed }: { completed?: boolean }) {
     // A completed instance is never redirected: /setup owns the authenticated
     // continuation after account creation, and leaving it would skip the
     // remaining steps.
+    // react-doctor-disable-next-line react-doctor/nextjs-no-client-side-redirect -- the root layout has no pathname and the status can change client-side, so this is the one place that can send to setup
     if (setupIncomplete && !isSetupPath(pathname)) router.push(SETUP_PATH)
   }, [setupIncomplete, pathname, router])
 

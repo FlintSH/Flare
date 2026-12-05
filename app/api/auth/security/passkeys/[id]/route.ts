@@ -24,6 +24,7 @@ export const DELETE = api(async (request, { params }: Context) => {
 
 export const PATCH = api(async (request, { params }: Context) => {
   const { session } = await securitySession(request)
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the session check must pass before the body is read
   const data = await readJson(
     request,
     proofSchema.extend({ name: passkeyName }),

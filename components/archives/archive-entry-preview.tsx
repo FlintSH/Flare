@@ -140,6 +140,42 @@ function MediaPreview({
   )
 }
 
+/**
+ * Cancels the previous read, so only the latest one updates the preview.
+ * Each read also ends with the preview (`mounted`).
+ */
+function replaceController(
+  ref: { current: AbortController | null },
+  mounted: AbortSignal | undefined
+) {
+  ref.current?.abort()
+  const current = new AbortController()
+  mounted?.addEventListener('abort', () => current.abort(), { once: true })
+  ref.current = current
+  return current
+}
+
+async function fetchTextChunk(
+  src: string,
+  offset: number,
+  signal: AbortSignal
+) {
+  const response = await fetch(src, {
+    cache: 'no-store',
+    signal,
+    headers: {
+      Range: `bytes=${offset}-${offset + TEXT_PREVIEW_BYTES - 1}`,
+    },
+  })
+  if (!response.ok)
+    throw await refusal(
+      response,
+      'This entry could not be loaded. Please try again.'
+    )
+  const { bytes } = await readPreviewBytes(response, TEXT_PREVIEW_BYTES)
+  return bytes
+}
+
 function TextPreview({ src, size }: { src: string; size: number }) {
   const [text, setText] = useState('')
   const [loaded, setLoaded] = useState(0)
@@ -147,40 +183,23 @@ function TextPreview({ src, size }: { src: string; size: number }) {
     'loading' | 'more' | 'ready' | 'binary' | 'failed'
   >('loading')
   const [error, setError] = useState<{ message: string; retry: boolean }>()
-  const decoder = useRef(new TextDecoder())
+  const decoder = useRef<TextDecoder | null>(null)
   const controller = useRef<AbortController | null>(null)
+  const mounted = useRef<AbortController | null>(null)
+  // An empty entry has nothing to fetch.
+  const shown = size ? state : 'ready'
 
-  const load = useCallback(
-    async (offset: number) => {
-      controller.current?.abort()
-      const current = new AbortController()
-      controller.current = current
-      setState(offset ? 'more' : 'loading')
-      setError(undefined)
-      if (!size) {
-        setState('ready')
-        return
-      }
+  const read = useCallback(
+    async (offset: number, current: AbortController) => {
       try {
-        const response = await fetch(src, {
-          cache: 'no-store',
-          signal: current.signal,
-          headers: {
-            Range: `bytes=${offset}-${offset + TEXT_PREVIEW_BYTES - 1}`,
-          },
-        })
-        if (!response.ok)
-          throw await refusal(
-            response,
-            'This entry could not be loaded. Please try again.'
-          )
-        const { bytes } = await readPreviewBytes(response, TEXT_PREVIEW_BYTES)
+        const bytes = await fetchTextChunk(src, offset, current.signal)
         if (current.signal.aborted) return
         if (!offset && bytes.subarray(0, 8000).includes(0)) {
           setState('binary')
           return
         }
         const end = offset + bytes.length
+        if (!decoder.current) decoder.current = new TextDecoder()
         const chunk = decoder.current.decode(bytes, { stream: end < size })
         setText((previous) => (offset ? previous + chunk : chunk))
         setLoaded(end)
@@ -198,14 +217,25 @@ function TextPreview({ src, size }: { src: string; size: number }) {
     [src, size]
   )
 
-  useEffect(() => {
-    decoder.current = new TextDecoder()
-    void load(0)
-    return () => controller.current?.abort()
-  }, [load])
+  const load = (offset: number) => {
+    const current = replaceController(controller, mounted.current?.signal)
+    setState(offset ? 'more' : 'loading')
+    setError(undefined)
+    void read(offset, current)
+  }
 
-  if (state === 'loading') return <Waiting label="Loading preview…" />
-  if (state === 'binary')
+  // The parent keys this by entry, so the first chunk loads once per mount.
+  useEffect(() => {
+    if (!size) return
+    const alive = new AbortController()
+    mounted.current = alive
+    decoder.current = new TextDecoder()
+    void read(0, replaceController(controller, alive.signal))
+    return () => alive.abort()
+  }, [read, size])
+
+  if (shown === 'loading') return <Waiting label="Loading preview…" />
+  if (shown === 'binary')
     return (
       <Unavailable>
         This file looks like binary data, so it isn’t shown as text. Download
@@ -214,7 +244,7 @@ function TextPreview({ src, size }: { src: string; size: number }) {
     )
   return (
     <div className="space-y-3">
-      {(loaded > 0 || state !== 'failed') && (
+      {(loaded > 0 || shown !== 'failed') && (
         <pre
           className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 font-mono text-xs leading-relaxed"
           aria-label="Entry text"
@@ -222,7 +252,7 @@ function TextPreview({ src, size }: { src: string; size: number }) {
           {text || (loaded ? '' : '(Empty file)')}
         </pre>
       )}
-      {state === 'failed' ? (
+      {shown === 'failed' ? (
         <div className="space-y-3">
           <p role="alert" className="break-words text-sm text-destructive">
             {error?.message}
@@ -242,10 +272,10 @@ function TextPreview({ src, size }: { src: string; size: number }) {
             <Button
               size="sm"
               variant="outline"
-              disabled={state === 'more'}
+              disabled={shown === 'more'}
               onClick={() => load(loaded)}
             >
-              {state === 'more' && (
+              {shown === 'more' && (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               )}
               Load more
@@ -313,7 +343,7 @@ export function ArchiveEntryPreview({
         ) : kind === 'video' || kind === 'audio' ? (
           <MediaPreview src={inline} name={name} kind={kind} />
         ) : kind === 'text' ? (
-          <TextPreview src={download} size={entry.size} />
+          <TextPreview key={download} src={download} size={entry.size} />
         ) : (
           <Unavailable>
             Preview isn’t available for this file type. Download the entry to

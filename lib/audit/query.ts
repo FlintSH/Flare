@@ -7,7 +7,7 @@ import { AUDIT_OUTCOMES } from './types'
 
 const filter = z.string().trim().max(200).optional()
 export const auditQuerySchema = z
-  .object({
+  .strictObject({
     q: filter,
     category: filter,
     action: filter,
@@ -20,7 +20,6 @@ export const auditQuerySchema = z
     page: z.coerce.number().int().min(1).max(100000).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(50),
   })
-  .strict()
   .refine(
     (value) =>
       !value.from || !value.to || new Date(value.from) <= new Date(value.to),

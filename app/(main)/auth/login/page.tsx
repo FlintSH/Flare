@@ -1,3 +1,5 @@
+import { Suspense } from 'react'
+
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 
@@ -51,12 +53,12 @@ export default async function LoginPage({
           ? params.error
             ? 'Sign-in failed'
             : 'Redirecting to sign-in'
-          : 'Welcome back'
+          : 'Sign in'
       }
       description={
         oidcAutoRedirect
-          ? 'Use your organization’s sign-in to access your space.'
-          : 'Sign in to your account.'
+          ? 'Continue with your organization’s sign-in.'
+          : undefined
       }
     >
       {agentWaiting && (
@@ -73,15 +75,17 @@ export default async function LoginPage({
           errorCode={params.error}
         />
       ) : (
-        <LoginForm
-          registrationsEnabled={registrationsEnabled}
-          disabledMessage={
-            config.settings.general.registrations.disabledMessage
-          }
-          oidcEnabled={oidcConfigured}
-          oidcButtonText={oidc.buttonText}
-          recoveryEnabled={recoveryEnabled}
-        />
+        <Suspense>
+          <LoginForm
+            registrationsEnabled={registrationsEnabled}
+            disabledMessage={
+              config.settings.general.registrations.disabledMessage
+            }
+            oidcEnabled={oidcConfigured}
+            oidcButtonText={oidc.buttonText}
+            recoveryEnabled={recoveryEnabled}
+          />
+        </Suspense>
       )}
     </AuthShell>
   )

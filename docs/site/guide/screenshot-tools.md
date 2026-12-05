@@ -7,7 +7,7 @@ description: Set up ShareX, iTake, Flameshot, Spectacle, or a Bash uploader with
 
 The screenshot tools in Profile require both `tokens.manage` and `files.upload`. Managing or downloading credentials uses `tokens.manage`; performing an upload also requires `files.upload`. Your account’s [roles](/admin/roles) apply even to previously downloaded configurations. Removing upload permission stops their authenticated uploads without changing the credential. The **Use this profile in your tools** buttons on a saved [upload profile](./upload-profiles) follow the same rule.
 
-Capture, upload, and copy a link without opening your browser. **Profile → Uploads → Screenshot tools and scripts** provides ready-to-use downloads for common capture tools and a general Bash uploader.
+Capture, upload, and copy a link without opening your browser. **Profile → Uploads → Screenshot tools** provides ready-to-use downloads for common capture tools and a general Bash uploader.
 
 You do not need to create or manually paste an API key for these downloads. Flare includes your account upload token automatically.
 
@@ -35,7 +35,7 @@ Keep these configurations and scripts private. Do not commit them to a public re
 ## ShareX on Windows
 
 1. Install and open ShareX.
-2. In Flare, open **Profile → Uploads → Screenshot tools and scripts** and download the ShareX configuration.
+2. In Flare, open **Profile → Uploads → Screenshot tools** and download the ShareX configuration.
 3. Open the downloaded `.sxcu` file to import it into ShareX.
 4. Select the imported custom uploader for the relevant file or image destination in ShareX.
 5. Capture or upload a small test file, then open the returned link.
@@ -117,7 +117,7 @@ The account upload token is created for you and included in generated downloads.
 
 Replacing it disconnects every tool using that account token. Download and import fresh configurations afterward. Existing named API tokens are unaffected.
 
-If Flare can't load or replace the token, the error shows the server's reason when it gives one. For example, **Too many requests** means requests from your address replaced the token, or created or revoked invites, more than 60 times within a minute; wait a minute and try again. Otherwise the error reads **Failed to fetch upload token** or **Failed to refresh upload token**, which earlier versions showed for every failure.
+If Flare can't load or replace the token, **Couldn’t load upload token** or **Couldn’t replace upload token** shows the server's reason when it gives one. For example, **Too many requests** means requests from your address replaced the token, or created or revoked invites, more than 60 times within a minute; wait a minute and try again. Otherwise it says **Please try again.** Earlier versions said **Failed to fetch upload token** or **Failed to refresh upload token**.
 
 Use [named API tokens](../api/authentication) when a custom connection needs its own permissions, expiration, profile binding, or revocation. Downloading a standard screenshot-tool configuration does not create a separate named token for that tool.
 

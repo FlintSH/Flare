@@ -18,8 +18,7 @@ import { PreviewPlaceholder } from './preview-placeholder'
  * lines and scroll sideways, so columns stay aligned. */
 const WRAPPED_LANGUAGES = new Set<Language>(['markdown'])
 
-const failedContent = (status?: number) =>
-  status ? `Failed to fetch content: ${status}` : 'Failed to fetch content'
+const failedContent = () => 'This text couldn’t be loaded.'
 
 /** A typical line of text or code, in bytes, for guessing a file's length. */
 const BYTES_PER_LINE = 32

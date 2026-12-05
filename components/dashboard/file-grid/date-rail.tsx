@@ -11,6 +11,8 @@ import {
 
 import { cn } from '@/lib/utils'
 
+import { useHydrated } from '@/hooks/use-hydrated'
+
 interface DateRailProps {
   /**
    * Hands the library what opens the date dialog, for the Sort menu's
@@ -37,6 +39,8 @@ export function DateRail({
   scrolling,
   onSeek,
 }: DateRailProps) {
+  // The rail is portaled into the page body, which the server doesn't have.
+  const hydrated = useHydrated()
   const [browsing, setBrowsing] = useState(false)
   const openedAt = useRef(row)
   const current = useRef(row)
@@ -71,7 +75,7 @@ export function DateRail({
     )
     onSeek(Math.round(ratio * (rowCount - 1)))
   }
-  if (typeof document === 'undefined') return null
+  if (!hydrated) return null
   return (
     <>
       <Dialog modal={false} open={browsing} onOpenChange={setBrowsing}>

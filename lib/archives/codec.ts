@@ -399,6 +399,7 @@ export async function createArchive(
   try {
     for (let index = 0; index < entries.length; index++) {
       const item = entries[index]
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each source is checked right before it joins the ordered archive stream
       if ((await stat(item.localPath)).size !== item.size)
         throw new ArchiveError(
           'A source file changed while the archive was being created.',

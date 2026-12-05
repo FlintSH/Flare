@@ -67,6 +67,7 @@ export async function cleanUpSignIn(now = new Date()) {
   const unusedSince = new Date(
     now.getTime() - UNUSED_CLIENT_HOURS * 60 * 60_000
   )
+  // react-doctor-disable-next-line react-doctor/async-parallel -- sweeps run one after another to keep cleanup to one statement at a time
   const codes = await inBatches(
     () => prisma.$executeRaw`
       WITH gone AS MATERIALIZED (
@@ -80,6 +81,7 @@ export async function cleanUpSignIn(now = new Date()) {
   )
   // A registration approved while this runs has its row held, or is seen as
   // approved once the row is taken: either way it stays.
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- sweeps run one after another to keep cleanup to one statement at a time
   const stale = await inBatches(
     () => prisma.$executeRaw`
       WITH gone AS MATERIALIZED (
@@ -109,6 +111,7 @@ export async function cleanUpSignIn(now = new Date()) {
       WHERE "OAuthClient"."id" = gone."id" AND "OAuthClient"."usedAt" IS NULL
     `
   )
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- sweeps run one after another to keep cleanup to one statement at a time
   const pairs = await inBatches(
     () => prisma.$executeRaw`
       WITH gone AS MATERIALIZED (

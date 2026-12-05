@@ -26,6 +26,34 @@ import { cn } from '@/lib/utils'
 const previewToggleClassName =
   'h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground [&_svg]:size-3.5'
 
+type Theme = AppearanceDocument['theme']
+type Sharing = AppearanceDocument['sharing']
+
+function previewVariables(theme: Theme, mode: 'light' | 'dark') {
+  return {
+    ...paletteVariables(theme[mode]),
+    '--radius': `${theme.radius}rem`,
+    fontFamily:
+      theme.font === 'mono'
+        ? 'ui-monospace, monospace'
+        : theme.font === 'system'
+          ? 'system-ui, sans-serif'
+          : 'var(--font-inter)',
+  } as CSSProperties
+}
+
+function backgroundStyle(background: Theme['background']): CSSProperties {
+  return {
+    backgroundImage:
+      background === 'glow'
+        ? 'radial-gradient(ellipse at top left, hsl(var(--primary) / .13), transparent 75%)'
+        : background === 'grid'
+          ? 'linear-gradient(hsl(var(--border) / .4) 1px, transparent 1px),linear-gradient(90deg,hsl(var(--border) / .4) 1px,transparent 1px)'
+          : undefined,
+    backgroundSize: background === 'grid' ? '24px 24px' : undefined,
+  }
+}
+
 export function AppearancePreview({
   document,
   creditsFooter,
@@ -44,64 +72,21 @@ export function AppearancePreview({
 }) {
   const { brand, theme, sharing } = document
   const [codePreview, setCodePreview] = useState(false)
-  const sampleName = codePreview ? 'hello-world.ts' : 'a-little-inspiration.png'
-  const sampleType = codePreview ? 'TypeScript' : 'PNG image'
-  const sampleSize = codePreview ? '240 B' : '1.8 MB'
+
   const logo =
     mode === 'light'
       ? brand.logoLight || brand.logoDark
       : brand.logoDark || brand.logoLight
-  const variables = {
-    ...paletteVariables(theme[mode]),
-    '--radius': `${theme.radius}rem`,
-    fontFamily:
-      theme.font === 'mono'
-        ? 'ui-monospace, monospace'
-        : theme.font === 'system'
-          ? 'system-ui, sans-serif'
-          : 'var(--font-inter)',
-  } as CSSProperties
+  const variables = previewVariables(theme, mode)
 
   return (
     <section className="space-y-4" aria-label="Appearance preview">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="font-medium text-sm">Your share page</h2>
-          <p className="text-xs text-muted-foreground mt-1">
-            A preview of your draft
-          </p>
+          <h2 className="font-medium text-sm">Preview of your draft</h2>
         </div>
         {/* The app's segmented style: no track, the selected mode filled. */}
-        <div className="flex gap-1">
-          <Button
-            type="button"
-            size="icon"
-            variant={mode === 'light' ? 'secondary' : 'ghost'}
-            className={cn(
-              'h-7 w-7',
-              mode !== 'light' && 'text-muted-foreground'
-            )}
-            aria-label="Preview light theme"
-            aria-pressed={mode === 'light'}
-            onClick={() => onModeChange('light')}
-          >
-            <Sun className="h-4 w-4" />
-          </Button>
-          <Button
-            type="button"
-            size="icon"
-            variant={mode === 'dark' ? 'secondary' : 'ghost'}
-            className={cn(
-              'h-7 w-7',
-              mode !== 'dark' && 'text-muted-foreground'
-            )}
-            aria-label="Preview dark theme"
-            aria-pressed={mode === 'dark'}
-            onClick={() => onModeChange('dark')}
-          >
-            <Moon className="h-4 w-4" />
-          </Button>
-        </div>
+        <ModeToggle mode={mode} onModeChange={onModeChange} />
       </div>
       <div
         className="rounded-2xl border shadow-xl shadow-black/10 overflow-hidden"
@@ -118,16 +103,7 @@ export function AppearancePreview({
         </div>
         <div
           className="relative min-h-[400px] bg-background text-foreground overflow-hidden"
-          style={{
-            backgroundImage:
-              theme.background === 'glow'
-                ? 'radial-gradient(ellipse at top left, hsl(var(--primary) / .13), transparent 75%)'
-                : theme.background === 'grid'
-                  ? 'linear-gradient(hsl(var(--border) / .4) 1px, transparent 1px),linear-gradient(90deg,hsl(var(--border) / .4) 1px,transparent 1px)'
-                  : undefined,
-            backgroundSize:
-              theme.background === 'grid' ? '24px 24px' : undefined,
-          }}
+          style={backgroundStyle(theme.background)}
         >
           <div className="flex items-center justify-between p-5 gap-3">
             <span className="flex items-center gap-2 min-w-0">
@@ -151,120 +127,13 @@ export function AppearancePreview({
           </div>
           <div className="p-5 pt-2">
             {protectedPreview ? (
-              <div
-                className="border bg-card p-8 text-center space-y-4 mt-6"
-                style={{ borderRadius: `${theme.radius}rem` }}
-              >
-                <Lock className="h-7 w-7 mx-auto text-muted-foreground" />
-                <p className="text-sm font-medium">Password protected file</p>
-                <p className="text-xs text-muted-foreground">
-                  Enter a password to access this file.
-                </p>
-                <div className="rounded-md border text-xs text-left p-3 text-muted-foreground">
-                  Enter password
-                </div>
-                <div className="bg-primary text-primary-foreground rounded-md py-2 text-xs">
-                  Access file
-                </div>
-              </div>
+              <ProtectedSample radius={theme.radius} />
             ) : (
-              // As on the live share page: the file's icon, name and facts
-              // with the actions beside them, then the preview. Download is
-              // the filled primary action; the others are outline icons.
-              <div
-                className={
-                  sharing.defaultStyle === 'minimal'
-                    ? ''
-                    : 'border bg-card/75 shadow-lg overflow-hidden'
-                }
-                style={{ borderRadius: `${theme.radius}rem` }}
-              >
-                <div
-                  className={cn(
-                    'space-y-2',
-                    sharing.defaultStyle === 'minimal' ? 'pb-3' : 'border-b p-3'
-                  )}
-                >
-                  {sharing.defaultStyle === 'delivery' && (
-                    <div className="flex items-center justify-between gap-2 text-[9px] text-muted-foreground">
-                      <span className="uppercase tracking-widest">
-                        A file for you
-                      </span>
-                      {sharing.showUploader && <span>Uploaded by you</span>}
-                    </div>
-                  )}
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border bg-muted/30">
-                      {codePreview ? (
-                        <FileCode className="h-4 w-4" />
-                      ) : (
-                        <FileImage className="h-4 w-4" />
-                      )}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-semibold">
-                        {sharing.showFilename ? sampleName : sampleType}
-                      </span>
-                      {(sharing.showFilename ||
-                        sharing.showSize ||
-                        sharing.showExpiry) && (
-                        <span className="block truncate text-[10px] text-muted-foreground">
-                          {[
-                            sharing.showFilename && sampleType,
-                            sharing.showSize && sampleSize,
-                            // The sample stands for a file with a scheduled
-                            // expiration, so the switch has something to show.
-                            sharing.showExpiry && 'Expires in 3 days',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                      )}
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      <span className="flex items-center gap-1.5 rounded-md border border-primary bg-primary px-2.5 py-1.5 text-[10px] text-primary-foreground">
-                        <Download className="h-3 w-3" />
-                        Download
-                      </span>
-                      <span className="flex h-[26px] w-[26px] items-center justify-center rounded-md border">
-                        <Link2 className="h-3 w-3" />
-                      </span>
-                    </span>
-                  </div>
-                </div>
-                <div
-                  className={
-                    sharing.defaultStyle === 'minimal'
-                      ? 'overflow-hidden border'
-                      : ''
-                  }
-                  style={
-                    sharing.defaultStyle === 'minimal'
-                      ? { borderRadius: `${theme.radius}rem` }
-                      : undefined
-                  }
-                >
-                  {codePreview ? (
-                    <pre className="h-40 overflow-auto p-4 text-[11px] leading-6 text-foreground sm:h-48">
-                      <code>
-                        {
-                          '// A little room for your ideas\n\nconst space = {\n  name: "My Flare",\n  madeFor: "you",\n}\n\nexport default space'
-                        }
-                      </code>
-                    </pre>
-                  ) : (
-                    // The picture sits on a stage, as on the live page.
-                    <div
-                      className={cn(
-                        'bg-muted/60',
-                        sharing.imageFit === 'contain' && 'px-8'
-                      )}
-                    >
-                      <SamplePicture className="h-40 rounded-none sm:h-48" />
-                    </div>
-                  )}
-                </div>
-              </div>
+              <SampleFile
+                sharing={sharing}
+                radius={theme.radius}
+                codePreview={codePreview}
+              />
             )}
           </div>
           {showsShareFooter(document, creditsFooter) && (
@@ -306,12 +175,193 @@ export function AppearancePreview({
         <Alert variant="info" role="status">
           <InfoIcon aria-hidden="true" />
           <AlertDescription>
-            The preview shows your studio palette. Turn on “Use studio theme” to
-            publish its colors and surfaces. Existing custom CSS remains active
-            on your live instance.
+            The preview uses the studio palette. Turn on Use studio theme to
+            publish it. Custom CSS stays active on your live instance.
           </AlertDescription>
         </Alert>
       )}
     </section>
+  )
+}
+
+function ModeToggle({
+  mode,
+  onModeChange,
+}: {
+  mode: 'light' | 'dark'
+  onModeChange: (mode: 'light' | 'dark') => void
+}) {
+  return (
+    <div className="flex gap-1">
+      <Button
+        type="button"
+        size="icon"
+        variant={mode === 'light' ? 'secondary' : 'ghost'}
+        className={cn('h-7 w-7', mode !== 'light' && 'text-muted-foreground')}
+        aria-label="Preview light theme"
+        aria-pressed={mode === 'light'}
+        onClick={() => onModeChange('light')}
+      >
+        <Sun className="h-4 w-4" />
+      </Button>
+      <Button
+        type="button"
+        size="icon"
+        variant={mode === 'dark' ? 'secondary' : 'ghost'}
+        className={cn('h-7 w-7', mode !== 'dark' && 'text-muted-foreground')}
+        aria-label="Preview dark theme"
+        aria-pressed={mode === 'dark'}
+        onClick={() => onModeChange('dark')}
+      >
+        <Moon className="h-4 w-4" />
+      </Button>
+    </div>
+  )
+}
+
+function ProtectedSample({ radius }: { radius: number }) {
+  return (
+    <div
+      className="border bg-card p-8 text-center space-y-4 mt-6"
+      style={{ borderRadius: `${radius}rem` }}
+    >
+      <Lock className="h-7 w-7 mx-auto text-muted-foreground" />
+      <p className="text-sm font-medium">Password protected file</p>
+      <p className="text-xs text-muted-foreground">
+        Enter a password to access this file.
+      </p>
+      <div className="rounded-md border text-xs text-left p-3 text-muted-foreground">
+        Enter password
+      </div>
+      <div className="bg-primary text-primary-foreground rounded-md py-2 text-xs">
+        Access file
+      </div>
+    </div>
+  )
+}
+
+function SampleFile({
+  sharing,
+  radius,
+  codePreview,
+}: {
+  sharing: Sharing
+  radius: number
+  codePreview: boolean
+}) {
+  // As on the live share page: the file's icon, name and facts
+  // with the actions beside them, then the preview. Download is
+  // the filled primary action; the others are outline icons.
+  return (
+    <div
+      className={
+        sharing.defaultStyle === 'minimal'
+          ? ''
+          : 'border bg-card/75 shadow-lg overflow-hidden'
+      }
+      style={{ borderRadius: `${radius}rem` }}
+    >
+      <div
+        className={cn(
+          'space-y-2',
+          sharing.defaultStyle === 'minimal' ? 'pb-3' : 'border-b p-3'
+        )}
+      >
+        {sharing.defaultStyle === 'delivery' && (
+          <div className="flex items-center justify-between gap-2 text-[9px] text-muted-foreground">
+            <span className="uppercase tracking-widest">A file for you</span>
+            {sharing.showUploader && <span>Uploaded by you</span>}
+          </div>
+        )}
+        <SampleFileRow sharing={sharing} codePreview={codePreview} />
+      </div>
+      <div
+        className={
+          sharing.defaultStyle === 'minimal' ? 'overflow-hidden border' : ''
+        }
+        style={
+          sharing.defaultStyle === 'minimal'
+            ? { borderRadius: `${radius}rem` }
+            : undefined
+        }
+      >
+        <SampleBody imageFit={sharing.imageFit} codePreview={codePreview} />
+      </div>
+    </div>
+  )
+}
+
+function SampleFileRow({
+  sharing,
+  codePreview,
+}: {
+  sharing: Sharing
+  codePreview: boolean
+}) {
+  const sampleName = codePreview ? 'hello-world.ts' : 'a-little-inspiration.png'
+  const sampleType = codePreview ? 'TypeScript' : 'PNG image'
+  const sampleSize = codePreview ? '240 B' : '1.8 MB'
+  return (
+    <div className="flex items-center gap-2.5">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border bg-muted/30">
+        {codePreview ? (
+          <FileCode className="h-4 w-4" />
+        ) : (
+          <FileImage className="h-4 w-4" />
+        )}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-xs font-semibold">
+          {sharing.showFilename ? sampleName : sampleType}
+        </span>
+        {(sharing.showFilename || sharing.showSize || sharing.showExpiry) && (
+          <span className="block truncate text-[10px] text-muted-foreground">
+            {[
+              sharing.showFilename && sampleType,
+              sharing.showSize && sampleSize,
+              // The sample stands for a file with a scheduled
+              // expiration, so the switch has something to show.
+              sharing.showExpiry && 'Expires in 3 days',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        )}
+      </span>
+      <span className="flex shrink-0 items-center gap-1.5">
+        <span className="flex items-center gap-1.5 rounded-md border border-primary bg-primary px-2.5 py-1.5 text-[10px] text-primary-foreground">
+          <Download className="h-3 w-3" />
+          Download
+        </span>
+        <span className="flex h-[26px] w-[26px] items-center justify-center rounded-md border">
+          <Link2 className="h-3 w-3" />
+        </span>
+      </span>
+    </div>
+  )
+}
+
+function SampleBody({
+  imageFit,
+  codePreview,
+}: {
+  imageFit: Sharing['imageFit']
+  codePreview: boolean
+}) {
+  if (codePreview)
+    return (
+      <pre className="h-40 overflow-auto p-4 text-[11px] leading-6 text-foreground sm:h-48">
+        <code>
+          {
+            '// A little room for your ideas\n\nconst space = {\n  name: "My Flare",\n  madeFor: "you",\n}\n\nexport default space'
+          }
+        </code>
+      </pre>
+    )
+  // The picture sits on a stage, as on the live page.
+  return (
+    <div className={cn('bg-muted/60', imageFit === 'contain' && 'px-8')}>
+      <SamplePicture className="h-40 rounded-none sm:h-48" />
+    </div>
   )
 }

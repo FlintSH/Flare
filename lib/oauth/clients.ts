@@ -314,6 +314,7 @@ async function limitRegistration(request: Request, redirectUri: string) {
     },
   ]
   for (const { key, limit } of limits) {
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- stops at the first exhausted limit without charging the next one
     const { allowed, resetsIn } = await consumeLimit(
       'AuthRateLimit',
       key,

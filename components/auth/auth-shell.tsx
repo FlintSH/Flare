@@ -38,7 +38,7 @@ export function AuthCard({
   icon?: ReactNode
   eyebrow?: ReactNode
   title: ReactNode
-  description: ReactNode
+  description?: ReactNode
   children: ReactNode
 }) {
   return (
@@ -61,9 +61,11 @@ export function AuthCard({
         <h1 id={titleId} className="text-2xl font-semibold tracking-tight">
           {title}
         </h1>
-        <p className="text-balance text-sm leading-relaxed text-muted-foreground">
-          {description}
-        </p>
+        {description && (
+          <p className="text-balance text-sm leading-relaxed text-muted-foreground">
+            {description}
+          </p>
+        )}
       </div>
       {children}
     </section>
@@ -76,7 +78,7 @@ export function AuthShell({
   children,
 }: {
   title: string
-  description: string
+  description?: string
   children: ReactNode
 }) {
   return (

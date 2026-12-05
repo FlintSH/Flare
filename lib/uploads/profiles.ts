@@ -336,6 +336,7 @@ export async function removeTagFromProfiles(
       continue
     if (!Array.isArray(options.tagIds) || !options.tagIds.includes(tagId))
       continue
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- updates run inside the transaction, which runs one query at a time
     await tx.uploadProfile.update({
       where: { id },
       data: {

@@ -2,10 +2,8 @@
 
 import { useState } from 'react'
 
-import Image from 'next/image'
-
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -17,21 +15,14 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-} from '@/components/ui/form'
-import { Switch } from '@/components/ui/switch'
+import { Form, FormField } from '@/components/ui/form'
 
 import {
   type UploaderOptions,
   uploaderClients,
 } from '@/lib/uploads/uploader-clients'
 
+import { OptionLogo, SwitchOption } from './switch-option'
 import { DependencyNotice, ToolRow, type UploaderToolProps } from './tool-parts'
 import { useUploaderDownload } from './use-uploader-download'
 
@@ -47,6 +38,10 @@ export function FlameshotTool({
     resolver: zodResolver(flameshot.options),
     defaultValues: flameshot.defaults,
   })
+  const values = {
+    ...flameshot.defaults,
+    ...useWatch({ control: form.control }),
+  }
   const { download, isLoading } = useUploaderDownload('flameshot', {
     ready: {
       title: 'Flameshot script ready',
@@ -54,8 +49,8 @@ export function FlameshotTool({
         'Run the downloaded script with Bash to capture and upload. Setup instructions are included in the script.',
     },
     failed: {
-      title: 'Error',
-      description: 'Failed to download Flameshot configuration',
+      title: 'Couldn’t download the Flameshot script',
+      description: 'Please try again.',
     },
   })
 
@@ -74,8 +69,7 @@ export function FlameshotTool({
         <DialogHeader>
           <DialogTitle>Flameshot upload script</DialogTitle>
           <DialogDescription>
-            Choose your Linux options. Your upload token is already included in
-            the script.
+            The script includes your upload token. Keep it private.
           </DialogDescription>
         </DialogHeader>
 
@@ -86,49 +80,22 @@ export function FlameshotTool({
             })}
             className="space-y-6"
           >
-            <DependencyNotice commands={flameshot.dependencies(form.watch())} />
+            <DependencyNotice commands={flameshot.dependencies(values)} />
 
             <div className="space-y-4">
-              <div>
-                <h4 className="text-sm font-medium mb-1">
-                  Environment settings
-                </h4>
-                <p className="text-sm text-muted-foreground">
-                  Customize the script for your system configuration
-                </p>
-              </div>
+              <h4 className="text-sm font-medium">Environment settings</h4>
 
               <div className="rounded-lg border bg-card divide-y">
                 <FormField
                   control={form.control}
                   name="useWayland"
                   render={({ field }) => (
-                    <FormItem className="flex items-center justify-between p-3">
-                      <div className="flex gap-3 items-center">
-                        <div className="relative w-5 h-5 flex-shrink-0">
-                          <Image
-                            src="/wayland.svg"
-                            alt="Wayland"
-                            fill
-                            className="object-contain"
-                          />
-                        </div>
-                        <div className="space-y-0.5">
-                          <FormLabel className="text-sm">
-                            Wayland clipboard support
-                          </FormLabel>
-                          <FormDescription className="text-xs">
-                            Enable if you&apos;re using Wayland
-                          </FormDescription>
-                        </div>
-                      </div>
-                      <FormControl>
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                    </FormItem>
+                    <SwitchOption
+                      icon={<OptionLogo src="/wayland.svg" alt="Wayland" />}
+                      label="Wayland clipboard support"
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
                   )}
                 />
 
@@ -136,32 +103,12 @@ export function FlameshotTool({
                   control={form.control}
                   name="useCompositor"
                   render={({ field }) => (
-                    <FormItem className="flex items-center justify-between p-3">
-                      <div className="flex gap-3 items-center">
-                        <div className="relative w-5 h-5 flex-shrink-0">
-                          <Image
-                            src="/hyprland.svg"
-                            alt="Hyprland"
-                            fill
-                            className="object-contain"
-                          />
-                        </div>
-                        <div className="space-y-0.5">
-                          <FormLabel className="text-sm">
-                            Hyprland compatibility
-                          </FormLabel>
-                          <FormDescription className="text-xs">
-                            Enable if you&apos;re using Hyprland
-                          </FormDescription>
-                        </div>
-                      </div>
-                      <FormControl>
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                    </FormItem>
+                    <SwitchOption
+                      icon={<OptionLogo src="/hyprland.svg" alt="Hyprland" />}
+                      label="Hyprland compatibility"
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
                   )}
                 />
               </div>
@@ -191,7 +138,7 @@ export function FlameshotTool({
   return (
     <ToolRow
       title="Flameshot"
-      description="Capture and upload on Linux only. Choose your environment options, then run the downloaded script with Bash."
+      description="Linux. Run the downloaded script with Bash."
       action={dialog}
     />
   )

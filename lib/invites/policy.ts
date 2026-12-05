@@ -81,14 +81,12 @@ export const INVITE_USE_OPTIONS: readonly (number | null)[] = [
   null,
 ]
 
-export const inviteCreateSchema = z
-  .object({
-    note: z.string().trim().max(INVITE_NOTE_MAX).default(''),
-    maxUses: z.number().int().min(1).max(1000).nullable().default(1),
-    expiresInHours: z.number().int().min(1).max(8760).nullable().default(168),
-    roleIds: z.array(z.string().min(1).max(128)).max(100).default([]),
-  })
-  .strict()
+export const inviteCreateSchema = z.strictObject({
+  note: z.string().trim().max(INVITE_NOTE_MAX).default(''),
+  maxUses: z.number().int().min(1).max(1000).nullable().default(1),
+  expiresInHours: z.number().int().min(1).max(8760).nullable().default(168),
+  roleIds: z.array(z.string().min(1).max(128)).max(100).default([]),
+})
 export type InviteCreateInput = z.infer<typeof inviteCreateSchema>
 
 /** Revoked and used-up links end permanently; paused links resume if access returns. */

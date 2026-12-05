@@ -28,18 +28,16 @@ export const embedColorSchema = z.union([
 ])
 
 /** An account's own choice, kept in its preferences. */
-export const personalEmbedSchema = z
-  .object({
-    mode: z.enum(['inherit', ...EMBED_MODES]).default('inherit'),
-    /** `custom` replaces the instance's card with the lines below. */
-    design: z.enum(['inherit', 'custom']).default('inherit'),
-    siteName: embedTemplateSchema(EMBED_LIMITS.siteName).default(''),
-    author: embedTemplateSchema(EMBED_LIMITS.author).default(''),
-    title: embedTemplateSchema(EMBED_LIMITS.title).default(''),
-    description: embedTemplateSchema(EMBED_LIMITS.description).default(''),
-    color: embedColorSchema.default(''),
-  })
-  .strict()
+export const personalEmbedSchema = z.strictObject({
+  mode: z.enum(['inherit', ...EMBED_MODES]).default('inherit'),
+  /** `custom` replaces the instance's card with the lines below. */
+  design: z.enum(['inherit', 'custom']).default('inherit'),
+  siteName: embedTemplateSchema(EMBED_LIMITS.siteName).default(''),
+  author: embedTemplateSchema(EMBED_LIMITS.author).default(''),
+  title: embedTemplateSchema(EMBED_LIMITS.title).default(''),
+  description: embedTemplateSchema(EMBED_LIMITS.description).default(''),
+  color: embedColorSchema.default(''),
+})
 export type PersonalEmbed = z.infer<typeof personalEmbedSchema>
 
 export const DEFAULT_PERSONAL_EMBED: PersonalEmbed = personalEmbedSchema.parse(

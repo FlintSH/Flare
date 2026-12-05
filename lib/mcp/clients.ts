@@ -703,8 +703,8 @@ export type OfferedPreset = {
 export function offeredPresets(available: readonly string[]): OfferedPreset[] {
   const presets: OfferedPreset[] = []
   for (const preset of AGENT_PRESETS) {
-    const held: readonly string[] = preset.scopes
-    const scopes = available.filter((scope) => held.includes(scope))
+    const held = new Set<string>(preset.scopes)
+    const scopes = available.filter((scope) => held.has(scope))
     if (scopes.length && scopes.length !== presets.at(-1)?.scopes.length)
       presets.push({ ...preset, scopes })
   }
@@ -741,18 +741,22 @@ export function agentScopeChoices(
     held,
   }: { ceiling?: readonly string[]; held?: readonly string[] } = {}
 ): ScopeChoices {
+  const allowed = new Set(ceiling)
   const offered = ceiling.length
-    ? available.filter((scope) => ceiling.includes(scope))
+    ? available.filter((scope) => allowed.has(scope))
     : [...available]
+  const offeredSet = new Set(offered)
   const presets = offeredPresets(available).filter(({ scopes }) =>
-    scopes.every((scope) => offered.includes(scope))
+    scopes.every((scope) => offeredSet.has(scope))
   )
   if (held) {
-    const scopes = offered.filter((scope) => held.includes(scope))
+    const heldSet = new Set(held)
+    const scopes = offered.filter((scope) => heldSet.has(scope))
+    const chosen = new Set(scopes)
     const match = presets.find(
       (preset) =>
         preset.scopes.length === scopes.length &&
-        preset.scopes.every((scope) => scopes.includes(scope))
+        preset.scopes.every((scope) => chosen.has(scope))
     )
     return { offered, presets, choice: match?.id ?? 'custom', scopes }
   }

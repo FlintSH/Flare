@@ -139,6 +139,7 @@ async function eachFile<Extra extends object = object>(
       continue
     }
     try {
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- every change locks the same account, so they run one after another
       const extra = await change(file)
       results.push({ id, name: file.name, ok: true, ...extra } as Row)
     } catch (error) {
@@ -237,6 +238,7 @@ const tagFiles = defineTool({
   async run(args, { principal }) {
     const userId = principal.user.id
     const add = await distinctTags(userId, args.add)
+    // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- tags to add are resolved first so their refusal comes before those to remove
     const remove = await distinctTags(userId, args.remove)
     if (!add.length && !remove.length)
       throw new ToolError(
@@ -267,6 +269,7 @@ const tagFiles = defineTool({
             action,
           })
           try {
+            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- tag changes lock the same account and stop at the first failure
             await tagChange(() => changeFileTags(userId, input))
           } catch (error) {
             if (!(error instanceof HttpError)) throw error

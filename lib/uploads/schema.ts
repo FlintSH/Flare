@@ -56,13 +56,11 @@ export type UploadProfileInput = z.infer<typeof uploadProfileInputSchema>
 /** The largest recipe file the importer reads, and the largest create request. */
 export const RECIPE_MAX_BYTES = 64 * 1024
 
-export const uploadRecipeSchema = z
-  .object({
-    format: z.literal('flare-upload-profile'),
-    version: z.literal(1),
-    profile: uploadProfileInputSchema,
-  })
-  .strict()
+export const uploadRecipeSchema = z.strictObject({
+  format: z.literal('flare-upload-profile'),
+  version: z.literal(1),
+  profile: uploadProfileInputSchema,
+})
 export type UploadRecipe = z.infer<typeof uploadRecipeSchema>
 
 export function uploadRecipe({
