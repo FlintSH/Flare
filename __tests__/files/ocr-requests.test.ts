@@ -225,12 +225,20 @@ describe('on-demand OCR requests', () => {
     const { get } = await modules()
     mocks.files.set('early', image('early'))
     mocks.modelUsable.mockReturnValue(false)
-    expect(await (await get('early', '198.51.100.1')).json()).toMatchObject({
-      success: false,
-    })
+    // Asking while the model isn't there costs nothing toward the limit.
+    for (let ask = 0; ask < 21; ask++) {
+      const waiting = await get('early', '198.51.100.1')
+      expect(waiting.status).toBe(503)
+      expect(await waiting.json()).toMatchObject({
+        success: false,
+        error: 'Flare is getting ready to read images. Try again in a minute.',
+      })
+      await Promise.resolve()
+    }
     expect(mocks.recognize).not.toHaveBeenCalled()
     mocks.modelUsable.mockReturnValue(true)
-    await get('early', '198.51.100.2')
+    const read = await get('early', '198.51.100.1')
+    expect(read.status).toBe(200)
     expect(mocks.recognize).toHaveBeenCalledOnce()
   })
 

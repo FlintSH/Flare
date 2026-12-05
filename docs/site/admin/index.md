@@ -92,7 +92,7 @@ While files wait, the card shows the work as it happens:
 
 - **Indexing existing files**, with how many files are left, how many Flare finishes a minute (a file to be tried again doesn't count), about how long the rest will take, and a small chart of the last four minutes.
 - **The file being read now** in each Flare process, with its account, and the step it is on: **Looking at the picture** for visual search, then **Finding text** and **Found N lines**. A file that takes more than a few seconds shows how long it has taken. A process that stops mid-file, in a restart or an update, drops off within 30 seconds.
-- **The last few files finished**, with how many lines of text each had, how many stills of a video were indexed, or why it failed.
+- **The last few files finished**, with how many lines of text each had, how many stills of a video were indexed, or whether it failed.
 - **By account**: the accounts the waiting files belong to, most waiting first, with how many of each account's files are waiting and how many failed. It shows ten accounts and counts the rest.
 
 <Screenshot src="/screenshots/search-indexing/indexing-live.webp" alt="The Search card while indexing: Indexing existing files with 46 left, 36 a minute, about 1 minute, a small throughput chart and a Pause button; ui-28.webp from Sam Okafor being read, Found 8 lines; the Text in images bar at 6 of 55 with 49 that can be read again more accurately; five files under Just finished with their line counts; and By account listing Mira Chen with 32 waiting and Sam Okafor with 17" caption="Indexing existing files in Settings → General. Each file shows its name and account, never its contents." />

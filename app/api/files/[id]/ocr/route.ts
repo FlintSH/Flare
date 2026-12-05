@@ -40,9 +40,13 @@ async function recognize(
   )
   switch (outcome.status) {
     case 'done':
-      return outcome.result.success
-        ? NextResponse.json(outcome.result)
-        : NextResponse.json({ success: false, error: RECOGNITION_FAILED })
+      if (outcome.result.success) return NextResponse.json(outcome.result)
+      if (outcome.result.waiting)
+        return retryLater(503, 60, {
+          error:
+            'Flare is getting ready to read images. Try again in a minute.',
+        })
+      return NextResponse.json({ success: false, error: RECOGNITION_FAILED })
     case 'pending':
       return retryLater(202, 30, {
         status: 'processing',

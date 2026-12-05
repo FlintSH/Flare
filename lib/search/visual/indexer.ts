@@ -389,14 +389,15 @@ async function indexClaimed(
     let textDone = false
     let textFailed = false
     const fail = (error: unknown) => {
-      failed = { error: message(error), retry: true }
+      const failure = { error: message(error), retry: true }
       logger.warn('Search indexing failed for a file', {
         fileId: file.id,
         attempt: (file.attempts ?? 0) + 1,
-        error: failed.error,
+        error: failure.error,
         ...(error instanceof Error &&
           error.cause !== undefined && { cause: message(error.cause) }),
       })
+      return failure
     }
     if (visual && !can.visualReady) laterMs = LEASE_MS
     else if (visual)
@@ -405,10 +406,10 @@ async function indexClaimed(
         const unreadable = await indexVisually(file)
         if (unreadable) failed = { error: unreadable, retry: false }
       } catch (error) {
-        fail(error)
+        failed = fail(error)
       }
     // An image that can't be decoded for one won't be for the other.
-    if (text && failed && !(failed as { retry: boolean }).retry) textDone = true
+    if (text && failed && !failed.retry) textDone = true
     else if (text && !can.ocrReady) laterMs = LEASE_MS
     else if (text)
       try {
@@ -432,16 +433,15 @@ async function indexClaimed(
         }
       } catch (error) {
         textFailed = true
-        fail(error)
+        failed = fail(error)
       }
-    const failure = failed as { error: string; retry: boolean } | null
     // Work still waiting keeps the file queued, whatever else happened: the
     // failed part is tried again with it, without using up a try.
     const outcome: Outcome =
       laterMs !== null
         ? { ok: 'later', afterMs: laterMs }
-        : failure
-          ? { ok: false, ...failure }
+        : failed
+          ? { ok: false, ...failed }
           : { ok: true }
     try {
       await release(file, held, outcome, {

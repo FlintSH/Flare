@@ -55,6 +55,8 @@ export async function processImageOCRTask({
         ocrText: text,
         ocrConfidence: confidence,
         ocrModel: OCR_MODEL.id,
+        // A request to read it again is answered, however it was read.
+        ocrQueued: false,
         isOcrProcessed: true,
         ocrTagsPendingAt: new Date(),
       },

@@ -190,7 +190,11 @@ class OCRQueue {
           await charge?.refund()
           return { work: queued }
         }
-        return { work: this.enqueue(task, true) }
+        const work = this.enqueue(task, true)
+        // Nothing was read while the model isn't there: the request is free.
+        if (charge)
+          void work.then((result) => result.waiting && charge.refund())
+        return { work }
       } finally {
         this.reservedRequests--
         this.admissions.delete(task.fileId)

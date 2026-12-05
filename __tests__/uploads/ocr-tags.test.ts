@@ -154,6 +154,7 @@ describe('tags after OCR', () => {
           ocrConfidence: 95,
           // Which model read it, so text from an older one can be read again.
           ocrModel: 'pp-ocrv6-small',
+          ocrQueued: false,
           isOcrProcessed: true,
           ocrTagsPendingAt: now,
         },
