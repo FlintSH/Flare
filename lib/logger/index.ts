@@ -183,4 +183,5 @@ export const loggers = {
   config: createLogger('config'),
   startup: createLogger('startup'),
   middleware: createLogger('middleware'),
+  visualSearch: createLogger('visual-search'),
 }

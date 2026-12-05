@@ -3,9 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   ocr: vi.fn(async () => undefined),
   poster: vi.fn(async () => null),
+  searchIndex: vi.fn(async () => undefined),
 }))
 vi.mock('@/lib/ocr', () => ({ ocrQueue: { add: mocks.ocr } }))
 vi.mock('@/lib/files/video-poster', () => ({ videoPoster: mocks.poster }))
+vi.mock('@/lib/search/visual/indexer', () => ({
+  queueUpload: mocks.searchIndex,
+}))
 
 const { enqueueUploadProcessing } = await import('@/lib/uploads/finalize')
 
@@ -21,6 +25,7 @@ describe('work started once an upload is published', () => {
     enqueueUploadProcessing(clip)
     expect(mocks.poster).toHaveBeenCalledExactlyOnceWith(clip)
     expect(mocks.ocr).not.toHaveBeenCalled()
+    expect(mocks.searchIndex).toHaveBeenCalledExactlyOnceWith(clip)
   })
 
   it('reads text from an image and makes no frame', () => {
@@ -31,9 +36,10 @@ describe('work started once an upload is published', () => {
     })
     expect(mocks.ocr).toHaveBeenCalledOnce()
     expect(mocks.poster).not.toHaveBeenCalled()
+    expect(mocks.searchIndex).toHaveBeenCalledOnce()
   })
 
-  it('makes no frame of TypeScript saved as an MPEG stream', () => {
+  it('makes no frame or search index of TypeScript saved as an MPEG stream', () => {
     enqueueUploadProcessing({
       id: 'code',
       name: 'index.ts',
@@ -41,5 +47,6 @@ describe('work started once an upload is published', () => {
       mimeType: 'video/mp2t',
     })
     expect(mocks.poster).not.toHaveBeenCalled()
+    expect(mocks.searchIndex).not.toHaveBeenCalled()
   })
 })

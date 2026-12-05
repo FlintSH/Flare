@@ -83,6 +83,7 @@ const REASON_LABELS = {
   logos: 'Never: logos and favicon',
   browser: "Not applicable: Flare's own pages",
   mcp: 'The MCP server itself',
+  maintenance: 'Never: maintenance',
 } as const
 
 const code = (value: string) => '`' + value + '`'

@@ -609,6 +609,7 @@ const DESIGN: Record<
       storage: { scopes: [], permissions: ['settings.storage'] },
       credits: { scopes: [], permissions: ['settings.general'] },
       ocr: { scopes: [], permissions: ['settings.general'] },
+      visual_search: { scopes: [], permissions: ['settings.general'] },
       theme: { scopes: [], permissions: ['appearance.manage'] },
       everyone_can_invite: {
         scopes: [],
@@ -687,6 +688,8 @@ const ADMIN_ROUTE_PERMISSIONS: Record<string, readonly Permission[]> = {
   manageEmailSettings: ['settings.email'],
   manageAppearance: ['appearance.manage'],
   readAuditLog: ['audit.read'],
+  readSearchIndex: ['settings.read'],
+  manageSearchIndex: ['settings.general'],
 }
 
 /**
@@ -974,6 +977,9 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         storage: { patch: { general: { storage: { provider: 'local' } } } },
         credits: { patch: { general: { credits: { showFooter: false } } } },
         ocr: { patch: { general: { ocr: { enabled: false } } } },
+        visual_search: {
+          patch: { general: { visualSearch: { enabled: true } } },
+        },
         theme: {
           patch: { appearance: { theme: 'dark', customColors: {} } },
         },

@@ -202,6 +202,15 @@ export const settingsInput = z.strictObject({
       enabled: z.boolean().describe('Read text from uploaded images'),
     })
     .optional(),
+  visual_search: z
+    .strictObject({
+      enabled: z
+        .boolean()
+        .describe(
+          'Find images and videos by what they show. Turning it on downloads a 156 MB model to the server once'
+        ),
+    })
+    .optional(),
   theme: z
     .strictObject({
       classic_theme: z.enum(LEGACY_THEMES).optional(),
@@ -234,6 +243,7 @@ const EFFECTS = [
   'storage',
   'credits',
   'ocr',
+  'visual_search',
   'theme',
 ] as const satisfies readonly (keyof SettingsInput)[]
 
@@ -263,6 +273,7 @@ export const ALLOWED_PATHS = [
   'general.storage.maxUploadSize.unit',
   'general.credits.showFooter',
   'general.ocr.enabled',
+  'general.visualSearch.enabled',
   'appearance.theme',
   'appearance.customColors',
 ] as const
@@ -299,6 +310,7 @@ function prune<T>(value: T): T | undefined {
 /** The settings patch the arguments ask for, built field by field. */
 export function settingsPatchFor(args: SettingsInput): SettingsPatch {
   const { registrations: r, storage: s, credits, ocr, theme } = args
+  const visual = args.visual_search
   const patch: SettingsPatch =
     prune({
       general: {
@@ -329,6 +341,7 @@ export function settingsPatchFor(args: SettingsInput): SettingsPatch {
         },
         credits: credits && { showFooter: credits.show_footer },
         ocr: ocr && { enabled: ocr.enabled },
+        visualSearch: visual && { enabled: visual.enabled },
       },
       appearance: theme && {
         theme: theme.classic_theme,
@@ -422,7 +435,7 @@ const everyoneHoldsKeyRefusal = (what: string) =>
 
 const updateInstanceSettingsTool = defineTool({
   name: 'update_instance_settings',
-  description: `Change some instance settings. Only these: registration and invite limits (\`registrations\`), whether everyone may invite (\`everyone_can_invite\`, sent in a call of its own), storage, quotas and the upload size limit (\`storage\`), the footer credit (\`credits\`), reading text from images (\`ocr\`) and the classic theme (\`theme\`). Each needs its own role permission. A call applies everything it names or nothing. Fields left out stay as they are. Sign-in, custom code, the MCP switches and setup cannot be changed through MCP; email has update_email_settings and the appearance studio update_instance_appearance. Changing the storage provider or S3 destination does not move files already stored: they cannot be opened until storage points back to where they are, so check with the administrator first; the answer says what changed. Saved S3 keys are never sent to a new destination: changing the provider to S3, or the bucket, region, endpoint or path style, needs both keys in the same call. Answers the changed sections as get_instance_settings shows them.`,
+  description: `Change some instance settings. Only these: registration and invite limits (\`registrations\`), whether everyone may invite (\`everyone_can_invite\`, sent in a call of its own), storage, quotas and the upload size limit (\`storage\`), the footer credit (\`credits\`), reading text from images (\`ocr\`), finding images and videos by what they show (\`visual_search\`; turning it on downloads a 156 MB model once, and files uploaded before are indexed only once an administrator starts that in Settings) and the classic theme (\`theme\`). Each needs its own role permission. A call applies everything it names or nothing. Fields left out stay as they are. Sign-in, custom code, the MCP switches and setup cannot be changed through MCP; email has update_email_settings and the appearance studio update_instance_appearance. Changing the storage provider or S3 destination does not move files already stored: they cannot be opened until storage points back to where they are, so check with the administrator first; the answer says what changed. Saved S3 keys are never sent to a new destination: changing the provider to S3, or the bucket, region, endpoint or path style, needs both keys in the same call. Answers the changed sections as get_instance_settings shows them.`,
   input: settingsInput,
   output: z.object({
     changed: z.array(z.string()).describe('The sections this call changed'),

@@ -166,6 +166,7 @@ describe('the coverage contract', () => {
       'browser',
       'preflight',
       'mcp',
+      'maintenance',
     ])
     for (const sentence of Object.values(UNEXPOSED_REASONS)) {
       expect(sentence).toMatch(/^[A-Z]/)
@@ -309,6 +310,8 @@ describe('invites, administration and moderation', () => {
     ['POST /api/customization/assets', 'logos'],
     ['POST /api/settings/favicon', 'logos'],
     ['DELETE /api/settings/favicon', 'logos'],
+    ['POST /api/settings/search-index', 'maintenance'],
+    ['DELETE /api/settings/search-index', 'maintenance'],
   ])('%s stays without a tool: %s', (operation, reason) => {
     expect(table.get(operation)).toEqual({ reason })
   })

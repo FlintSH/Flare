@@ -544,6 +544,10 @@ export const TOOL_CATALOG = {
       storage: { scopes: [], permissions: [setting('general.storage')] },
       credits: { scopes: [], permissions: [setting('general.credits')] },
       ocr: { scopes: [], permissions: [setting('general.ocr')] },
+      visual_search: {
+        scopes: [],
+        permissions: [setting('general.visualSearch')],
+      },
       // The classic theme and its colors.
       theme: { scopes: [], permissions: [setting('appearance.theme')] },
       // Its route, and the account's own permission to invite.

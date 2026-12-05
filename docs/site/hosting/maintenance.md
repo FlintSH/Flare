@@ -101,6 +101,19 @@ The official image runs database and configuration migrations on startup. It doe
 
 Test sign-in, upload, download, and any integrations you depend on after the update. Avoid unattended movement to `rolling` on an instance whose downtime or data loss would be costly.
 
+### Visual search
+
+Builds after 3.1.0 can find images and videos by what they show. **It is off after the upgrade**, and search works exactly as before until someone with `settings.general` turns on [visual search](/admin/#visual-search) in **Settings → General**.
+
+- **Database.** The official image applies one migration, `20261204000000_visual_search`: it adds empty `FileVisualIndex` and `SearchIndexFailure` tables and a nullable `searchIndexPendingAt` column with an index on `File`. No rows change, and nothing is queued. Source deployments run `npx prisma migrate deploy` before starting the updated app.
+- **Saved settings.** `general.visualSearch.enabled` starts as `false` without a configuration migration.
+- **Image size.** The image gains the ONNX runtime for its own platform, about 47 MB on amd64 and 25 MB on arm64. The model is not in the image: it downloads (156 MB) only when visual search is turned on, into `uploads/.models`, so it survives later updates on the uploads volume. Offline servers set [`FLARE_VISUAL_SEARCH_MODEL_DIR`](./configuration#core-environment-variables).
+- **Existing files.** Nothing is indexed until an administrator chooses [**Index existing files**](/admin/#index-existing-files). The same button reads text in images uploaded while OCR was off, which earlier versions never did.
+- **Background work.** Each process gains a [search indexing worker](#background-workers) that checks every 15 seconds for queued files and does nothing while none are queued.
+- **Backups.** The vectors are in the database, about 0.5 KB an image. `uploads/.models` can be left out of backups; Flare downloads it again.
+
+Rollback: an older image ignores the new table, column and setting. Drop `FileVisualIndex`, `SearchIndexFailure` and `File.searchIndexPendingAt` afterwards if you want them gone, and delete `uploads/.models`.
+
 ### MCP server
 
 Builds after 3.1.0 include an [MCP server](/admin/agents) that lets AI agents work with an account's files, archives, upload profiles, and settings. **It is off after the upgrade**, and nothing changes until someone with `settings.security` turns it on in **Settings → Access**: its routes answer `404`, Profile shows nothing about agents, and existing API tokens, upload tokens, and sessions work exactly as before. Turning it on later gives none of them access to it either; an agent connects only after a person signs it in through the browser or creates a token for it.
@@ -517,35 +530,36 @@ docker compose exec -T db psql -U flare -d flare -c \
 
 Background work runs inside the application. Each process starts these workers when it starts, so no separate worker service is needed, but a stopped process runs none of them:
 
-| Worker                                                                                                         | Runs                              | Log component      |
-| -------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------ |
-| [Rate-limit and login-history cleanup](#authentication-rate-limit-cleanup)                                     | Every 60 seconds                  | `security-cleanup` |
-| [Audit retention](../admin/audit#retention-and-operational-limits), only with `FLARE_AUDIT_RETENTION_DAYS` set | 1 minute after start, then hourly | `audit-retention`  |
-| [Account storage cleanup](#account-storage-cleanup)                                                            | Every 5 seconds                   | `storage-cleanup`  |
-| [File expiry](#file-expiry-jobs)                                                                               | Every 5 seconds                   | `file-expiry`      |
-| [Email delivery](../admin/email#limits-and-delivery-history)                                                   | Every 5 seconds                   | `email`            |
-| [Webhook delivery](../api/webhooks#retries-and-delivery-states)                                                | Every 5 seconds                   | `integrations`     |
-| [Automatic-tag retries after OCR](../guide/tags#keep-manual-control)                                           | Every 15 seconds                  | `ocr`              |
-| [Transfer URL](../api/mcp#transfer-urls) and [agent sign-in](#agent-sign-in) cleanup for the MCP server        | Every 15 minutes                  | `mcp-transfers`    |
-| Memory check, production only                                                                                  | Every 60 seconds                  | `startup`          |
+| Worker                                                                                                         | Runs                                                                           | Log component      |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------ |
+| [Rate-limit and login-history cleanup](#authentication-rate-limit-cleanup)                                     | Every 60 seconds                                                               | `security-cleanup` |
+| [Audit retention](../admin/audit#retention-and-operational-limits), only with `FLARE_AUDIT_RETENTION_DAYS` set | 1 minute after start, then hourly                                              | `audit-retention`  |
+| [Account storage cleanup](#account-storage-cleanup)                                                            | Every 5 seconds                                                                | `storage-cleanup`  |
+| [File expiry](#file-expiry-jobs)                                                                               | Every 5 seconds                                                                | `file-expiry`      |
+| [Email delivery](../admin/email#limits-and-delivery-history)                                                   | Every 5 seconds                                                                | `email`            |
+| [Webhook delivery](../api/webhooks#retries-and-delivery-states)                                                | Every 5 seconds                                                                | `integrations`     |
+| [Automatic-tag retries after OCR](../guide/tags#keep-manual-control)                                           | Every 15 seconds                                                               | `ocr`              |
+| [Search indexing](../admin/#index-existing-files): visual search, and OCR for existing files                   | 5 seconds after start, then every 15 seconds; without a pause while files wait | `visual-search`    |
+| [Transfer URL](../api/mcp#transfer-urls) and [agent sign-in](#agent-sign-in) cleanup for the MCP server        | Every 15 minutes                                                               | `mcp-transfers`    |
+| Memory check, production only                                                                                  | Every 60 seconds                                                               | `startup`          |
 
-Apart from audit retention, a worker's first run comes one interval after the process starts. A process never overlaps a worker's runs: a run that comes due while the previous one is still working is skipped. A failed run logs one warning, such as `Email worker could not process mail; it will retry on the next poll.`, without the underlying error, which can contain credentials, query parameters or message contents. The next run tries again. While a process's heap is above 1 GiB, the memory check logs `High memory usage detected` with heap and external memory in MB.
+Apart from audit retention and search indexing, a worker's first run comes one interval after the process starts. A process never overlaps a worker's runs: a run that comes due while the previous one is still working is skipped. A failed run logs one warning, such as `Email worker could not process mail; it will retry on the next poll.`, without the underlying error, which can contain credentials, query parameters or message contents. The next run tries again. While a process's heap is above 1 GiB, the memory check logs `High memory usage detected` with heap and external memory in MB.
 
 Each worker starts on its own, so one that fails to start can't keep the others from starting. The `startup` component logs `Startup tasks failed` with the task's name and continues. In earlier versions, the first failure skipped every task after it. A database error while file expiry started, for example, kept webhooks and OCR-tag retries from running in that process until it restarted, and email delivery until an administrator saved email settings or retried a message.
 
 ## Monitoring and routine checks
 
-| Signal                                | Why it matters                                                                            |
-| ------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `/api/health` responds                | Web process liveness only; the endpoint does not query PostgreSQL, storage, or SMTP       |
-| Disk free space and inodes            | Local uploads, temporary files, database, and logs can fill disk independently            |
-| Memory and CPU                        | Large uploads and OCR increase resource use                                               |
-| Database reachability and connections | Authentication, settings, file records, and durable jobs rely on PostgreSQL               |
-| Pending account-cleanup jobs          | Storage failures can outlive the deleted account; inspect retries and the recorded target |
-| Failed file-expiry jobs               | A failed expiration leaves the file public or stored until its owner schedules it again   |
-| Failed email/webhook deliveries       | A running web service can still fail external delivery                                    |
-| A periodic upload/download check      | Tests the database-and-storage path together                                              |
-| Backup age and restore result         | Confirms recovery is practical                                                            |
+| Signal                                | Why it matters                                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `/api/health` responds                | Web process liveness only; the endpoint does not query PostgreSQL, storage, or SMTP            |
+| Disk free space and inodes            | Local uploads, temporary files, database, and logs can fill disk independently                 |
+| Memory and CPU                        | Large uploads, OCR and [visual search](../admin/#visual-search) indexing increase resource use |
+| Database reachability and connections | Authentication, settings, file records, and durable jobs rely on PostgreSQL                    |
+| Pending account-cleanup jobs          | Storage failures can outlive the deleted account; inspect retries and the recorded target      |
+| Failed file-expiry jobs               | A failed expiration leaves the file public or stored until its owner schedules it again        |
+| Failed email/webhook deliveries       | A running web service can still fail external delivery                                         |
+| A periodic upload/download check      | Tests the database-and-storage path together                                                   |
+| Backup age and restore result         | Confirms recovery is practical                                                                 |
 
 Use `docker compose logs --tail=100 flare` for app diagnostics and `docker compose logs --tail=100 db` for database startup issues. Set `LOG_LEVEL=debug` temporarily when investigating a reproducible problem, then restore your usual level. Review logs before sharing them externally.
 

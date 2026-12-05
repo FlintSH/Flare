@@ -51,11 +51,11 @@ While the list is open, <kbd>Esc</kbd> puts it away and keeps your words. Presse
 
 Pages and settings are matched in your browser. Your own files, links and folders are searched on the server once you've typed two characters, after a short pause, five of each at most:
 
-| Kind    | Matches                                                                                                                                   |
-| ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Files   | The name; from three characters, also the text found in images ([OCR](./library#read-text-in-images-with-ocr)), listed after name matches |
-| Links   | The ending and the destination. Needs `links.read`.                                                                                       |
-| Folders | The name. Needs `files.read`, as files do.                                                                                                |
+| Kind    | Matches                                                                                                                                                                                                                                                           |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Files   | The name; from three characters, also the text found in images ([OCR](./library#read-text-in-images-with-ocr)), listed after name matches, then, with [visual search](../admin/#visual-search) on, images and videos that look like what you typed, closest first |
+| Links   | The ending and the destination. Needs `links.read`.                                                                                                                                                                                                               |
+| Folders | The name. Needs `files.read`, as files do.                                                                                                                                                                                                                        |
 
 Search never reads the contents of pastes. Some things you type are not sent at all, and on **Files** they don't become the library's search either:
 
