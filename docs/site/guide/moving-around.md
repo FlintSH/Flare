@@ -146,4 +146,5 @@ Flare has no single-key shortcuts outside fields, so typing never triggers one b
 
 - **Nothing happens when I paste.** A field, menu or dialog has focus, or you're on Upload, Paste or Links, which handle pastes themselves. Click an empty part of the page and paste again. Your role may also not allow what you pasted.
 - **Search shows "Couldn't search."** The search request failed; pages and settings still appear. Choose **Try again**. A very fast typist can reach the limit of 120 searches a minute; wait a moment.
+- **A sheet says "Couldn't open it".** The sheet's code didn't reach your browser, usually because the connection dropped. Choose **Try again**, or close the sheet and open the file or link again; either starts a fresh attempt.
 - **A sheet says "This file isn't here".** It was deleted, or the address names another account's file.

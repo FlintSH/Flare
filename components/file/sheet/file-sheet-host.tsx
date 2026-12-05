@@ -93,16 +93,25 @@ export function FileSheetHost() {
   // The sheet's code comes on first use; if it can't, the sheet says so
   // and can try again, rather than leaving its address with nothing shown.
   // The failure belongs to the sheet and attempt it was for: another sheet,
-  // or Try again, starts without it.
+  // or Try again, starts without it, and a load that succeeds clears it.
   const [attempt, setAttempt] = useState(0)
   const loading = `${id ?? ''}|${linkId ?? ''}|${attempt}`
   const [failedFor, setFailedFor] = useState<string | null>(null)
+  // Closing the sheet, however it closes, forgets its failure, so opening it
+  // again starts clean.
+  const shown = `${id ?? ''}|${linkId ?? ''}`
+  const [shownBefore, setShownBefore] = useState(shown)
+  if (shownBefore !== shown) {
+    setShownBefore(shown)
+    setFailedFor(null)
+  }
   const codeFailed = failedFor === loading
   useEffect(() => {
     if (!id && !linkId) return
     let live = true
     ;(id ? FileSheet : LinkSheet)
       .ready()
+      .then(() => live && setFailedFor(null))
       .catch(() => live && setFailedFor(loading))
     return () => {
       live = false
