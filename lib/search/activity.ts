@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client'
+import { createHmac, randomBytes } from 'node:crypto'
 import { hostname } from 'node:os'
 
 import { prisma } from '@/lib/database/prisma'
@@ -23,6 +24,22 @@ function quietly(error: unknown) {
   loggers.visualSearch.debug('Could not record indexing activity', {
     error: error instanceof Error ? error.message : String(error),
   })
+}
+
+/**
+ * Records how many lines reading found in a file, when this process's row
+ * is still about that file. Late news from a file the worker has moved on
+ * from, or a row Pause cleared, is dropped.
+ */
+export async function showProgress(fileId: string, lines: number) {
+  try {
+    await prisma.searchIndexActivity.updateMany({
+      where: { worker: WORKER, fileId },
+      data: { stage: 'reading', lines },
+    })
+  } catch (error) {
+    quietly(error)
+  }
 }
 
 /**
@@ -82,6 +99,12 @@ const PACE_MS = 3 * 60_000
 /** Finished files are listed for this long. */
 const RECENT_MS = 10 * 60_000
 
+const KEY = randomBytes(32)
+/** A key for a file that lets a list keep its rows apart but names no file. */
+function opaque(id: string) {
+  return createHmac('sha256', KEY).update(id).digest('base64url').slice(0, 16)
+}
+
 /** What the viewer may see of other accounts' files, as `SearchIndexViewer`. */
 export interface LiveViewer {
   accounts: boolean
@@ -89,6 +112,10 @@ export interface LiveViewer {
 }
 
 export interface LiveFile {
+  /**
+   * The file's ID for viewers who may see other accounts' files; otherwise
+   * a key that stays the same while this process runs but names no file.
+   */
   id: string
   /** Null unless the viewer may see other accounts' files. */
   name: string | null
@@ -111,6 +138,7 @@ export interface LiveResult extends LiveFile {
   frames: number | null
   /** Lines of text, when the current OCR model read it. Never the text. */
   lines: number | null
+  /** Why it failed, for viewers who may see other accounts' files. */
   error: string | null
 }
 
@@ -230,7 +258,7 @@ export async function searchIndexLive(
     mimeType: string
     userId: string
   }): LiveFile => ({
-    id: file.id,
+    id: viewer.files ? file.id : opaque(file.id),
     name: viewer.files ? file.name : null,
     kind: kind(file.mimeType),
     account: viewer.accounts
@@ -277,7 +305,7 @@ export async function searchIndexLive(
             : 'retrying',
         frames: file.frames,
         lines: current ? Number(file.lines) : null,
-        error: file.error,
+        error: viewer.files ? file.error : null,
       }
     }),
   }

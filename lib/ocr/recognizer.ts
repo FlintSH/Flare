@@ -1,5 +1,6 @@
 import {
   MAX_INDEXED_IMAGE_PIXELS,
+  Unreadable,
   readStoredImage,
 } from '@/lib/files/stored-image'
 import { loadSharp } from '@/lib/files/thumbnail'
@@ -42,14 +43,18 @@ export interface RecognizedText {
 
 /**
  * The size the detector sees: the image's own size, cut down so its long
- * side is at most `DETECTION_SIDE` and up so its short side is at least 64,
- * then rounded to multiples of 32, which the network needs.
+ * side is at most `DETECTION_SIDE` and up, as far as that allows, so its
+ * short side is at least 64, then rounded to multiples of 32, at least 32,
+ * which the network needs.
  */
 export function detectionSize(width: number, height: number) {
-  let scale = 1
-  if (Math.max(width, height) > DETECTION_SIDE)
-    scale = DETECTION_SIDE / Math.max(width, height)
-  if (Math.min(width, height) * scale < 64) scale = 64 / Math.min(width, height)
+  const long = Math.max(width, height)
+  const short = Math.min(width, height)
+  let scale = Math.min(1, DETECTION_SIDE / long)
+  // Thin images are enlarged so the detector sees some height, but never
+  // past the long-side cap: a 4096 by 1 strip would otherwise become
+  // 262144 by 64.
+  if (short * scale < 64) scale = Math.min(64 / short, DETECTION_SIDE / long)
   const round = (value: number) =>
     Math.max(32, Math.round((value * scale) / 32) * 32)
   return { width: round(width), height: round(height) }
@@ -75,7 +80,7 @@ async function decode(source: Buffer) {
     .raw()
     .toBuffer({ resolveWithObject: true })
     .catch(() => {
-      throw new Error('The image could not be decoded')
+      throw new Unreadable('The image could not be decoded')
     })
   const size = detectionSize(info.width, info.height)
   const detection = await sharp(data, {

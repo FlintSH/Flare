@@ -99,6 +99,8 @@ While files wait, the card shows the work as it happens:
 
 The card shows file names and accounts only, never what a file contains: no text that was read, and no previews. To look at an account's files, open it in [Users](./users). File names need `content.read` and accounts need `users.read`; without them the card says **An image** or **A video**. With motion reduced in the system settings, the counts change without animating.
 
+The card keeps checking while you have it open, so indexing that another administrator starts shows up without reloading. An image still being read after two minutes stays counted as left and finishes in the background.
+
 **Pause** takes the waiting files off the queue. The file being read finishes, and nothing after it starts. Files already done stay done, so choosing **Index existing files** later continues with the rest.
 
 The queue is kept in the database, so a restart or a new version continues where it stopped: a file that was being read when the process stopped is picked up again within 15 minutes. Several Flare processes sharing a database split the work without reading a file twice. While a model is downloading, or after its download failed, files waiting for it stay queued, without counting as failures, until the model is there; the other kind of search keeps going. Reading text takes longer than visual search, about 1 to 2 seconds an image, so with both switches on, a large library takes longer: around 20 to 50 images a minute on one core. A re-read that fails keeps the image's earlier text.

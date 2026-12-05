@@ -1,5 +1,6 @@
 import { recordAudit } from '@/lib/audit'
 import { prisma } from '@/lib/database/prisma'
+import { Unreadable } from '@/lib/files/stored-image'
 import { loggers } from '@/lib/logger'
 import { applyPendingOcrTags } from '@/lib/tags/ocr'
 
@@ -85,6 +86,7 @@ export async function processImageOCRTask({
     return {
       success: false,
       error: error instanceof Error ? error.message : 'OCR processing failed',
+      unreadable: error instanceof Unreadable,
     }
   }
 }
@@ -94,4 +96,6 @@ export interface OCRResult {
   text?: string
   confidence?: number
   error?: string
+  /** The bytes can't be read as an image, so reading again won't help. */
+  unreadable?: boolean
 }

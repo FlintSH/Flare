@@ -207,9 +207,11 @@ export function SearchIndexing({
     queryFn: () =>
       apiRequest<SearchIndexLive>('/api/settings/search-index/live'),
     enabled,
-    // Every second while files wait, so the view follows the work.
+    // Every second while files wait, so the view follows the work; slowly
+    // otherwise, so indexing another administrator starts shows up here and
+    // finished files leave the list.
     refetchInterval: (query) =>
-      (query.state.data?.queued ?? 0) > 0 ? 1000 : false,
+      (query.state.data?.queued ?? 0) > 0 ? 1000 : 15_000,
   })
   const running = (live?.queued ?? 0) > 0
 
@@ -222,10 +224,10 @@ export function SearchIndexing({
       const current = query.state.data
       if (!current) return false
       const downloading = [current.visualSearch, current.ocr].some(
-        (kind) => kind.enabled && kind.model.status !== 'ready'
+        (kind) => kind.enabled && kind.model.status === 'downloading'
       )
       if (downloading) return 2000
-      return current.queued > 0 || running ? 5000 : false
+      return current.queued > 0 || running ? 5000 : 30_000
     },
   })
 

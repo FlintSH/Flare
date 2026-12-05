@@ -193,6 +193,8 @@ With `files.read` and `files.upload`, **Create archive** packages up to 100 sele
 
 Open the image's sheet and choose **Extract text** on the picture's corner. Flare processes the image on the server and opens the extracted text; use the dialog's copy action to reuse it. Until Flare answers, the button shows **Extracting text…**; on a share page, **Extract text** reads **Reading image…**. The dialog then opens with the text or one of the messages below. Earlier versions opened the share page's dialog straight away with a spinner. If your browser blocks the clipboard, **Copy text** shows **Couldn’t copy the text**; select the text in the dialog and copy it instead. OCR can make screenshots searchable and can trigger [automatic tag rules](./tags#automatic-tags).
 
+The first reading on a server waits while Flare downloads its 31 MB text model, so it can take a little longer. Files whose contents aren't a JPEG, PNG, WebP, AVIF, GIF or TIFF image, whatever their name, can't be read.
+
 If the administrator enables automatic OCR, images can be processed after upload without a manual request. Upload completion does not mean OCR has completed. Manual extraction remains useful when automatic processing is disabled.
 
 Flare reads one image at a time, and requests and automatic processing share that turn. Asking about an image that is already being read waits for the same result instead of starting again, and doesn't count toward your reading limit. Saved text opens immediately. The same applies when visitors choose **Extract text** on a share page. If the dialog shows one of these messages, the text isn't lost:

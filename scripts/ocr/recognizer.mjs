@@ -18,6 +18,7 @@ import {
   cropLine,
   decodeLine,
   detectionInput,
+  lineShape,
   parseCharacters,
   recognitionBatch,
   scaleBoxes,
@@ -81,16 +82,18 @@ async function read(id, image, detection) {
   )
   process.send({ id, progress: { lines: boxes.length } })
 
-  // Lines of similar width are read together, so little is padding.
+  // Lines of similar width are read together, so little is padding. Each
+  // batch's lines are cut out only when it is read, so a page of small print
+  // never holds every line in memory at once.
   const lines = boxes
-    .map((box) => ({
-      quad: box.quad,
-      ...cropLine(pixels, image.width, image.height, box.quad),
-    }))
+    .map((box) => ({ quad: box.quad, width: lineShape(box.quad).width }))
     .sort((a, b) => a.width - b.width)
   const pieces = []
   for (let start = 0; start < lines.length; start += BATCH) {
-    const group = lines.slice(start, start + BATCH)
+    const group = lines.slice(start, start + BATCH).map((line) => ({
+      quad: line.quad,
+      ...cropLine(pixels, image.width, image.height, line.quad),
+    }))
     const batch = recognitionBatch(group)
     const answer = await recognizer.run({
       [recognizer.inputNames[0]]: new ort.Tensor(

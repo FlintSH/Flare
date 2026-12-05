@@ -252,11 +252,11 @@ function distance(a, b) {
 }
 
 /**
- * A box cut from the image and straightened to the recognizer's height, as
- * BGR planes normalised to -1…1, with its width. Tall boxes are turned a
- * quarter counter-clockwise first: they hold text running down.
+ * How a box is read: its corners, turned a quarter counter-clockwise when
+ * the box is tall, as it then holds text running down, and the width it
+ * has once straightened to the recognizer's height.
  */
-export function cropLine(rgb, width, height, quad) {
+export function lineShape(quad) {
   let [tl, tr, br, bl] = quad
   let across = Math.max(distance(tl, tr), distance(bl, br))
   let down = Math.max(distance(tl, bl), distance(tr, br))
@@ -264,14 +264,25 @@ export function cropLine(rgb, width, height, quad) {
     ;[tl, tr, br, bl] = [tr, br, bl, tl]
     ;[across, down] = [down, across]
   }
-  const target = RECOGNITION.height
-  const lineWidth = Math.max(
+  const width = Math.max(
     1,
     Math.min(
       RECOGNITION.maxWidth,
-      Math.ceil((target * across) / Math.max(down, 1))
+      Math.ceil((RECOGNITION.height * across) / Math.max(down, 1))
     )
   )
+  return { corners: [tl, tr, br, bl], width }
+}
+
+/**
+ * A box cut from the image and straightened to the recognizer's height, as
+ * BGR planes normalised to -1…1, with its width, as `lineShape` gives it.
+ */
+export function cropLine(rgb, width, height, quad) {
+  const shape = lineShape(quad)
+  const [tl, tr, br, bl] = shape.corners
+  const target = RECOGNITION.height
+  const lineWidth = shape.width
   const plane = target * lineWidth
   const data = new Float32Array(3 * plane)
   for (let row = 0; row < target; row++) {

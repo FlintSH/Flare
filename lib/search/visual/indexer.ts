@@ -12,7 +12,7 @@ import {
   ocrModelState,
 } from '@/lib/ocr/model'
 import { startIntervalWorker } from '@/lib/runtime/interval-worker'
-import { showActivity } from '@/lib/search/activity'
+import { showActivity, showProgress } from '@/lib/search/activity'
 
 import { embedFrames } from './embedder'
 import { StorageUnavailable, framesFor, visuallyIndexable } from './frames'
@@ -36,6 +36,8 @@ const BATCH = 16
 const LEASE_MS = 15 * 60 * 1000
 /** How long reading one image's text may hold up indexing. */
 const OCR_WAIT_MS = 2 * 60 * 1000
+/** When reading outlasts that wait, the file is looked at again this soon. */
+const SOON_MS = 30_000
 /**
  * Failed runs before the worker stops trying a file. Each waits longer
  * (15, 30, 45 and 60 minutes), so an outage of a few hours is ridden out;
@@ -52,6 +54,10 @@ type Claimed = {
   userId: string
   /** The model that read its text, if any did. */
   ocrModel: string | null
+  /** Indexing existing files asked for its text to be read again. */
+  ocrQueued: boolean
+  /** No model has read text from it. */
+  unread: boolean
   /** Whether it has vectors from the current visual search model. */
   indexed: boolean
   uploadedAt: Date
@@ -88,7 +94,8 @@ async function claim(limit: number, lease: Date): Promise<Claimed[]> {
       LIMIT ${limit}
       FOR UPDATE SKIP LOCKED
     )
-    RETURNING id, path, "mimeType", "userId", "ocrModel", "uploadedAt",
+    RETURNING id, path, "mimeType", "userId", "ocrModel", "ocrQueued",
+      "uploadedAt", "ocrConfidence" IS NULL AS unread,
       EXISTS (
         SELECT 1 FROM "FileVisualIndex" v
         WHERE v."fileId" = "File".id AND v.model = ${VISUAL_MODEL.id}
@@ -151,37 +158,32 @@ async function indexVisually(file: Claimed): Promise<string | null> {
 
 /**
  * Reads an image's text through the OCR queue, which joins recognition
- * already running for the file, as after an upload. Throws when the queue
- * turns the request away, so the file waits for another run. Recognition
- * that ran and failed isn't retried here: the image may never be readable,
- * and indexing existing files queues it again. Text an older model read
- * stays until the new reading replaces it.
+ * already running for the file, as after an upload. Answers 'later' when
+ * reading is still going after the wait: it finishes in the background, and
+ * the file's next run finds the text read. Throws when the queue turns the
+ * request away or reading failed for a reason that may pass, such as
+ * storage being away, so the file is tried again; answers why when the
+ * image can't be read at all. Text an older model read stays either way.
  */
-async function readText(file: Claimed, startedAt: Date) {
+async function readText(
+  file: Claimed
+): Promise<'done' | 'later' | { unreadable: string }> {
   const outcome = await ocrQueue.request(
     {
       filePath: file.path,
       fileId: file.id,
-      onLines: (lines) =>
-        void showActivity({
-          fileId: file.id,
-          stage: 'reading',
-          lines,
-          startedAt,
-        }),
+      onLines: (lines) => void showProgress(file.id, lines),
     },
     { waitMs: OCR_WAIT_MS }
   )
-  // Pending work finishes in the background and records its own result.
-  if (outcome.status === 'done' || outcome.status === 'pending') {
-    if (outcome.status === 'done' && !outcome.result.success)
-      logger.debug('OCR could not read an image', {
-        fileId: file.id,
-        error: outcome.result.error,
-      })
-    return
-  }
-  throw new Error(`OCR did not start (${outcome.status})`)
+  if (outcome.status === 'pending') return 'later'
+  if (outcome.status !== 'done')
+    throw new Error(`OCR did not start (${outcome.status})`)
+  const { result } = outcome
+  if (result.success) return 'done'
+  const error = result.error ?? 'OCR could not read the image'
+  if (result.unreadable) return { unreadable: error }
+  throw new Error(error)
 }
 
 /**
@@ -202,7 +204,7 @@ async function renew(ids: string[], held: Date, lease: Date) {
 type Outcome =
   | { ok: true }
   /** Visual search waits for its model; the file waits too, without failing. */
-  | { ok: 'later' }
+  | { ok: 'later'; afterMs?: number }
   | { ok: false; error: string; retry: boolean }
 
 /**
@@ -215,7 +217,7 @@ async function release(file: Claimed, held: Date, outcome: Outcome) {
   const retry = outcome.ok === false && outcome.retry && attempts < MAX_ATTEMPTS
   const next =
     outcome.ok === 'later'
-      ? new Date(Date.now() + LEASE_MS)
+      ? new Date(Date.now() + (outcome.afterMs ?? LEASE_MS))
       : retry
         ? new Date(Date.now() + LEASE_MS * attempts)
         : null
@@ -226,6 +228,8 @@ async function release(file: Claimed, held: Date, outcome: Outcome) {
         searchIndexPendingAt: next,
         // A file waiting for a model isn't finished with.
         ...(outcome.ok !== 'later' && { searchIndexedAt: new Date() }),
+        // Done asking for its text once it is read or given up on.
+        ...(outcome.ok !== 'later' && !retry && { ocrQueued: false }),
       },
     })
     if (!count || outcome.ok === 'later') return
@@ -319,8 +323,13 @@ async function indexClaimed(
     if (!owned.has(file.id)) continue
     const visual =
       can.visual && visuallyIndexable(file.mimeType) && !file.indexed
+    // Text some model read is read again only when indexing existing files
+    // asked for it, not for every file that happens to be queued.
     const text =
-      can.ocr && textReadable(file.mimeType) && file.ocrModel !== OCR_MODEL.id
+      can.ocr &&
+      textReadable(file.mimeType) &&
+      file.ocrModel !== OCR_MODEL.id &&
+      (file.unread || file.ocrQueued)
     const startedAt = new Date()
     let outcome: Outcome = { ok: true }
     try {
@@ -329,11 +338,14 @@ async function indexClaimed(
         await showActivity({ fileId: file.id, stage: 'looking', startedAt })
         unreadable = await indexVisually(file)
       }
+      let reading: Awaited<ReturnType<typeof readText>> = 'done'
       if (text && can.ocrReady) {
         await showActivity({ fileId: file.id, stage: 'finding', startedAt })
-        await readText(file, startedAt)
+        reading = await readText(file)
+        if (typeof reading === 'object') unreadable ??= reading.unreadable
       }
       if (unreadable) outcome = { ok: false, error: unreadable, retry: false }
+      else if (reading === 'later') outcome = { ok: 'later', afterMs: SOON_MS }
       else if ((visual && !can.visualReady) || (text && !can.ocrReady))
         outcome = { ok: 'later' }
     } catch (error) {
@@ -403,24 +415,32 @@ export async function queueExistingFiles(): Promise<number> {
   const parts: Prisma.Sql[] = []
   if (config.settings.general.visualSearch.enabled)
     parts.push(Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`)
-  if (config.settings.general.ocr.enabled) parts.push(TEXT_NOT_CURRENT)
+  const text = config.settings.general.ocr.enabled
+  if (text) parts.push(TEXT_NOT_CURRENT)
   if (!parts.length) return 0
   // Files the worker gave up on get a full round of tries again; their
   // reason stays until one works. One transaction, so no run claims a file
   // before its tries are reset.
-  const [queued] = await prisma.$transaction([
-    prisma.$executeRaw(Prisma.sql`
-      UPDATE "File" f SET "searchIndexPendingAt" = ${utc(new Date())}
-      WHERE f."searchIndexPendingAt" IS NULL
-        AND (${Prisma.join(parts, ' OR ')})
-    `),
-    prisma.$executeRaw(Prisma.sql`
-      UPDATE "SearchIndexFailure" s SET attempts = 0, "gaveUpAt" = NULL
-      FROM "File" f
-      WHERE f.id = s."fileId" AND s."gaveUpAt" IS NOT NULL
-        AND f."searchIndexPendingAt" IS NOT NULL
-    `),
-  ])
+  const queue = prisma.$executeRaw(Prisma.sql`
+    UPDATE "File" f SET "searchIndexPendingAt" = ${utc(new Date())}
+    WHERE f."searchIndexPendingAt" IS NULL
+      AND (${Prisma.join(parts, ' OR ')})
+  `)
+  // Asks for text to be read again, also for files already waiting.
+  const reread = prisma.$executeRaw(Prisma.sql`
+    UPDATE "File" f SET "ocrQueued" = true
+    WHERE ${TEXT_NOT_CURRENT} AND NOT f."ocrQueued"
+  `)
+  const retry = prisma.$executeRaw(Prisma.sql`
+    UPDATE "SearchIndexFailure" s SET attempts = 0, "gaveUpAt" = NULL
+    FROM "File" f
+    WHERE f.id = s."fileId" AND s."gaveUpAt" IS NOT NULL
+      AND f."searchIndexPendingAt" IS NOT NULL
+  `)
+  const steps: Prisma.PrismaPromise<number>[] = text
+    ? [queue, reread, retry]
+    : [queue, retry]
+  const [queued] = await prisma.$transaction(steps)
   return queued
 }
 
@@ -429,7 +449,7 @@ export async function clearQueue(): Promise<number> {
   return prisma.file
     .updateMany({
       where: { searchIndexPendingAt: { not: null } },
-      data: { searchIndexPendingAt: null },
+      data: { searchIndexPendingAt: null, ocrQueued: false },
     })
     .then(({ count }) => count)
 }

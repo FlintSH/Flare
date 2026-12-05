@@ -31,7 +31,13 @@ export class StorageUnavailable extends Error {
   }
 }
 
-class TooLarge extends Error {
+/**
+ * The bytes can't be read as an image: the same bytes give the same answer,
+ * so trying again won't help.
+ */
+export class Unreadable extends Error {}
+
+class TooLarge extends Unreadable {
   constructor(reader: string) {
     super(`Larger than 64 MB, which ${reader} does not read`)
   }
@@ -69,7 +75,7 @@ export async function readStoredImage(
   }
   const type = await fileTypeFromBuffer(source)
   if (!type || !DECODABLE.has(type.mime))
-    throw new Error(
+    throw new Unreadable(
       type
         ? `Its contents are ${type.mime}, which ${reader} does not read`
         : `Its contents are not an image ${reader} reads (JPEG, PNG, WebP, AVIF, GIF or TIFF)`
