@@ -81,6 +81,16 @@ Inspect those log entries, confirm that the original storage object exists and i
 
 An unknown file URL or a private file requested by an unauthorized visitor returns `404`; a public file with a missing or incorrect password returns `401`. Check [sharing and privacy](/guide/sharing#view-counts) before treating an access denial as a storage failure.
 
+## Downloads show no size or progress
+
+Flare sends `Content-Length` with raw files, downloads, resized thumbnails, and archive entries, for whole files, `HEAD` requests, and ranges. Check what a client receives:
+
+```sh
+curl -sI https://flare.example.com/USER/FILE/raw
+```
+
+If the header is present when you ask Flare directly and missing through your proxy or CDN, that layer is rewriting the response, usually by compressing it; a response compressed on the fly has no fixed length. Flare itself restores the header at startup, because Next.js 16.4.5 and later drop it from route responses; see [dependency maintenance](/contributing#dependency-maintenance).
+
 ## Image thumbnails fail
 
 Open the failing preview's own address, `/api/files/{id}/thumbnail?w=384`, in the same signed-in browser. A successful response is `200` with image bytes: `image/webp` for a copy Flare resized, or the original under its own type for an SVG, a GIF or another animation, an image over 32 MiB, or one Flare can't decode. `200` with an empty body is still a failure. A library card or **View content** preview whose thumbnail fails shows the file's icon, and so does a [shared folder](/guide/folders#share-a-folder) tile.
