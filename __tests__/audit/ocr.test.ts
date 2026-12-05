@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   update: vi.fn(),
   updateMany: vi.fn(),
+  executeRaw: vi.fn(),
   getStorageProvider: vi.fn(),
   getFileStream: vi.fn(),
   recognize: vi.fn(),
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
+    $executeRaw: mocks.executeRaw,
     file: {
       findUnique: mocks.findUnique,
       update: mocks.update,
@@ -94,14 +96,13 @@ describe('OCR audit lifecycle', () => {
     })
     expect(mocks.update).not.toHaveBeenCalled()
     // Queued for the indexing worker, which reads it once the model is there.
-    expect(mocks.updateMany.mock.calls).toEqual([
-      [{ where: { id: 'file-1' }, data: { ocrQueued: true } }],
-      [
-        {
-          where: { id: 'file-1', searchIndexPendingAt: null },
-          data: { searchIndexPendingAt: expect.any(Date) },
-        },
-      ],
+    expect(mocks.executeRaw).toHaveBeenCalledTimes(1)
+    expect(mocks.executeRaw.mock.calls[0].join(' ')).toContain(
+      '"ocrQueued" = true'
+    )
+    expect(mocks.executeRaw.mock.calls[0].slice(1)).toEqual([
+      expect.any(Date),
+      'file-1',
     ])
     expect(recorded).toEqual([])
   })
@@ -112,7 +113,7 @@ describe('OCR audit lifecycle', () => {
     expect(
       await processImageOCRTask({ fileId: 'file-1', filePath: 'a.png' })
     ).toMatchObject({ success: false, waiting: true })
-    expect(mocks.updateMany).not.toHaveBeenCalled()
+    expect(mocks.executeRaw).not.toHaveBeenCalled()
   })
 
   it('leaves the image unread and queued when the model download fails', async () => {
@@ -121,14 +122,13 @@ describe('OCR audit lifecycle', () => {
       await processImageOCRTask({ fileId: 'file-1', filePath: 'a.png' })
     ).toMatchObject({ success: false, waiting: true })
     expect(mocks.update).not.toHaveBeenCalled()
-    expect(mocks.updateMany.mock.calls).toEqual([
-      [{ where: { id: 'file-1' }, data: { ocrQueued: true } }],
-      [
-        {
-          where: { id: 'file-1', searchIndexPendingAt: null },
-          data: { searchIndexPendingAt: expect.any(Date) },
-        },
-      ],
+    expect(mocks.executeRaw).toHaveBeenCalledTimes(1)
+    expect(mocks.executeRaw.mock.calls[0].join(' ')).toContain(
+      '"ocrQueued" = true'
+    )
+    expect(mocks.executeRaw.mock.calls[0].slice(1)).toEqual([
+      expect.any(Date),
+      'file-1',
     ])
     expect(recorded).toEqual([])
   })

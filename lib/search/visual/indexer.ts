@@ -317,7 +317,7 @@ async function release(
         data: { searchIndexedAt: new Date() },
       })
       if (!off) return
-      if (outcome.ok === true && !text.lapsed)
+      if (outcome.ok === true)
         await tx.searchIndexFailure.deleteMany({
           where: { fileId: file.id, updatedAt: { lt: startedAt } },
         })
@@ -370,8 +370,9 @@ async function release(
       return
     }
     if (outcome.ok) {
-      // A lapsed request did nothing to show its failure passed.
-      if (file.attempts !== null && !text.lapsed)
+      // Everything that is on worked, so nothing tries the failed part
+      // again: with OCR off, a failure reading text goes too.
+      if (file.attempts !== null)
         await tx.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
       return
     }
@@ -444,10 +445,17 @@ export async function indexPendingFiles(): Promise<number> {
 async function indexClaimed(
   files: Claimed[],
   claimed: Date,
-  can: Awaited<ReturnType<typeof runnable>>
+  ran: Awaited<ReturnType<typeof runnable>>
 ) {
   let held = claimed
+  let can = ran
   for (const [index, file] of files.entries()) {
+    // OCR turned off since the run began: what was asked lapses now, and no
+    // more text is read.
+    if (can.ocr && !(await getConfig()).settings.general.ocr.enabled) {
+      can = { ...can, ocr: false, ocrReady: false }
+      await lapseTextRequests(can.visual)
+    }
     const lease = leaseUntil()
     const owned = await renew(
       files.slice(index).map(({ id }) => id),
@@ -648,20 +656,19 @@ export async function queueExistingFiles(): Promise<number> {
 }
 
 /**
- * OCR is off: requests to read text lapse, and files waiting only for that
- * leave the queue without counting as indexed. Files a run holds lapse when
- * it lets them go; files with a picture to look at lapse in their own run.
+ * OCR is off: every request to read text lapses, and files waiting only for
+ * that leave the queue, as with Pause, without counting as indexed. Files
+ * with a picture still to look at stay queued for it.
  */
 async function lapseTextRequests(visual: boolean) {
   const picture = visual
     ? Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`
     : Prisma.sql`false`
   await prisma.$executeRaw(Prisma.sql`
-    UPDATE "File" f SET "ocrQueued" = false, "searchIndexPendingAt" = NULL
+    UPDATE "File" f SET "ocrQueued" = false,
+      "searchIndexPendingAt" = CASE WHEN ${picture}
+        THEN f."searchIndexPendingAt" END
     WHERE f."ocrQueued"
-      AND (f."searchIndexPendingAt" IS NULL
-        OR f."searchIndexPendingAt" <= ${utc(new Date())})
-      AND NOT ${picture}
   `)
 }
 

@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
+    // Queues a file for the indexing worker while the model is missing.
+    $executeRaw: async () => 1,
     file: {
       findUnique: async ({ where }: { where: { id: string } }) => {
         const file = mocks.files.get(where.id)
