@@ -109,6 +109,7 @@ export function createUploadQueue(send = uploadFile) {
         show(0, null)
         track(queued?.[index], 0, measure(0))
         uploaded.push(
+          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- files upload one at a time, in the order chosen
           await send(file, options, (bytes) => {
             const speed = measure(bytes)
             track(queued?.[index], bytes, speed)
@@ -156,7 +157,8 @@ export function createUploadQueue(send = uploadFile) {
               key: ++keys,
               file,
               preview: file.type.startsWith('image/')
-                ? URL.createObjectURL(file)
+                ? // react-doctor-disable-next-line react-doctor/no-create-object-url-without-revoke -- revoke() releases previews when files leave the queue
+                  URL.createObjectURL(file)
                 : undefined,
               uploaded: 0,
               progress: 0,

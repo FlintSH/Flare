@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import type { BuildInfo, UpdateInfo } from '@/types/dto/updates'
 import { ArrowUpRight, RefreshCw } from 'lucide-react'
@@ -9,36 +9,48 @@ import { Button } from '@/components/ui/button'
 
 import { apiRequest } from '@/lib/client/request'
 
+type UpdateCheck = { ok: true; data: UpdateInfo } | { ok: false }
+
+async function requestUpdateInfo(signal?: AbortSignal): Promise<UpdateCheck> {
+  try {
+    const data = await apiRequest<UpdateInfo>('/api/updates/check', {
+      signal,
+      whole: true,
+    })
+    return { ok: true, data }
+  } catch {
+    return { ok: false }
+  }
+}
+
 export function InstanceVersion({ buildInfo }: { buildInfo: BuildInfo }) {
   const isRolling = buildInfo.channel === 'rolling'
   const [isChecking, setIsChecking] = useState(isRolling)
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const checkForUpdates = useCallback(async (signal?: AbortSignal) => {
+  const applyCheck = (result: UpdateCheck) => {
+    setUpdateInfo(result.ok ? result.data : null)
+    setError(result.ok ? null : 'Update check failed. Try again.')
+    setIsChecking(false)
+  }
+
+  const checkForUpdates = () => {
     setIsChecking(true)
     setError(null)
-    try {
-      const data = await apiRequest<UpdateInfo>('/api/updates/check', {
-        signal,
-        whole: true,
-      })
-      if (!signal?.aborted) setUpdateInfo(data)
-    } catch {
-      if (signal?.aborted) return
-      setUpdateInfo(null)
-      setError('Update check failed. Try again.')
-    } finally {
-      if (!signal?.aborted) setIsChecking(false)
-    }
-  }, [])
+    void requestUpdateInfo().then(applyCheck)
+  }
 
+  // Rolling builds check once on mount; the initial state already shows the
+  // check as running.
   useEffect(() => {
     if (!isRolling) return
     const controller = new AbortController()
-    void checkForUpdates(controller.signal)
+    void requestUpdateInfo(controller.signal).then((result) => {
+      if (!controller.signal.aborted) applyCheck(result)
+    })
     return () => controller.abort()
-  }, [isRolling, checkForUpdates])
+  }, [isRolling])
 
   return (
     <div className="space-y-2">
@@ -81,7 +93,7 @@ export function InstanceVersion({ buildInfo }: { buildInfo: BuildInfo }) {
           variant="ghost"
           size="sm"
           className="-mr-2 -mt-[3px] h-7 shrink-0 gap-1.5 px-2 text-xs text-muted-foreground"
-          onClick={() => void checkForUpdates()}
+          onClick={checkForUpdates}
           disabled={isChecking}
           aria-label="Check for updates"
           title="Check for updates"
@@ -99,45 +111,62 @@ export function InstanceVersion({ buildInfo }: { buildInfo: BuildInfo }) {
         role="status"
         className="text-xs leading-relaxed text-muted-foreground"
       >
-        {isChecking ? (
-          'Checking for updates…'
-        ) : error ? (
-          error
-        ) : updateInfo?.hasUpdate && updateInfo.releaseUrl ? (
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <UpdateStatus
+          isChecking={isChecking}
+          error={error}
+          updateInfo={updateInfo}
+          isRolling={isRolling}
+        />
+      </div>
+    </div>
+  )
+}
+
+function UpdateStatus({
+  isChecking,
+  error,
+  updateInfo,
+  isRolling,
+}: {
+  isChecking: boolean
+  error: string | null
+  updateInfo: UpdateInfo | null
+  isRolling: boolean
+}) {
+  if (isChecking) return 'Checking for updates…'
+  if (error) return error
+  if (!updateInfo?.hasUpdate || !updateInfo.releaseUrl)
+    return updateInfo?.message
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+      <a
+        href={updateInfo.releaseUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1 font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:decoration-foreground"
+      >
+        {isRolling
+          ? 'Update available'
+          : `Update available: ${updateInfo.latestVersion}`}
+        <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+      </a>
+      {isRolling &&
+        updateInfo.latestCommitSha &&
+        updateInfo.latestCommitUrl && (
+          <span className="inline-flex items-baseline gap-2">
+            <span aria-hidden="true">·</span>
             <a
-              href={updateInfo.releaseUrl}
+              href={updateInfo.latestCommitUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:decoration-foreground"
+              title={`Update to commit ${updateInfo.latestCommitSha}`}
+              aria-label={`View available update commit ${updateInfo.latestCommitSha}`}
+              className="font-mono underline decoration-border underline-offset-4 transition-colors hover:text-foreground"
             >
-              {isRolling
-                ? 'Update available'
-                : `Update available: ${updateInfo.latestVersion}`}
-              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              {updateInfo.latestCommitSha.slice(0, 7)}
             </a>
-            {isRolling &&
-              updateInfo.latestCommitSha &&
-              updateInfo.latestCommitUrl && (
-                <span className="inline-flex items-baseline gap-2">
-                  <span aria-hidden="true">·</span>
-                  <a
-                    href={updateInfo.latestCommitUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={`Update to commit ${updateInfo.latestCommitSha}`}
-                    aria-label={`View available update commit ${updateInfo.latestCommitSha}`}
-                    className="font-mono underline decoration-border underline-offset-4 transition-colors hover:text-foreground"
-                  >
-                    {updateInfo.latestCommitSha.slice(0, 7)}
-                  </a>
-                </span>
-              )}
-          </div>
-        ) : (
-          updateInfo?.message
+          </span>
         )}
-      </div>
     </div>
   )
 }

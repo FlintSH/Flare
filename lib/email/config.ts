@@ -202,10 +202,11 @@ export async function prepareEmailConfig(
   const managed = resolveEmailConfig(previous, process.env, {
     decryptPassword: false,
   }).managedFields
+  const managedPaths = new Set(managed)
   // Ignore stale UI values for operator-managed fields; retain their saved fallback.
   for (const { path, value } of emailOverrides(previous))
-    if (managed.includes(path)) assignPath(candidate, path, value)
-  if (!managed.includes('smtp.password')) {
+    if (managedPaths.has(path)) assignPath(candidate, path, value)
+  if (!managedPaths.has('smtp.password')) {
     if (clearPassword) candidate.smtp.password = ''
     else if (!candidate.smtp.password)
       candidate.smtp.password = previous.smtp.password

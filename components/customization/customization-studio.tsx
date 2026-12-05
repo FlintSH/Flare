@@ -1,6 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ComponentProps,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import { useRouter } from 'next/navigation'
 
@@ -22,10 +29,10 @@ import {
 } from 'lucide-react'
 
 import {
-  EMBED_MODE_OPTIONS,
   EmbedCardFields,
   EmbedModePicker,
 } from '@/components/embeds/embed-fields'
+import { EMBED_MODE_OPTIONS } from '@/components/embeds/embed-mode-choices'
 import { EmbedPreview } from '@/components/embeds/embed-preview'
 import { colorSwatchClassName } from '@/components/shared/form-styles'
 import { SaveBar } from '@/components/shared/save-bar'
@@ -201,6 +208,27 @@ function sidewaysFadeRef(element: HTMLElement | null) {
   }
 }
 
+/** Whether the document differs from the saved draft or published appearance. */
+function isDirty(
+  document: AppearanceDocument | null,
+  state: CustomizationState | null
+) {
+  if (!document || !state) return false
+  return (
+    JSON.stringify(document) !== JSON.stringify(state.draft || state.published)
+  )
+}
+
+/** A pack file's contents, or null when it isn't a supported pack. */
+async function readPack(file: File) {
+  if (file.size > 1_000_000) return null
+  try {
+    return appearancePackSchema.parse(JSON.parse(await file.text()))
+  } catch {
+    return null
+  }
+}
+
 function SettingRow({
   label,
   description,
@@ -272,13 +300,10 @@ export function CustomizationStudio({
     return sidewaysFadeRef(element)
   }, [])
   const [logoBusy, setLogoBusy] = useState<string | null>(null)
-  const dirty =
-    document && state
-      ? JSON.stringify(document) !==
-        JSON.stringify(state.draft || state.published)
-      : false
+  const dirty = isDirty(document, state)
 
   useEffect(() => {
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent, react-doctor/no-pass-live-state-to-parent, react-doctor/no-prop-callback-in-effect -- dirty derives from the draft, which async handlers update functionally; the settings page only reads it for its unsaved-changes marker
     onDirtyChange?.(!!dirty)
   }, [dirty, onDirtyChange])
 
@@ -352,10 +377,9 @@ export function CustomizationStudio({
         router.refresh()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Something went wrong.')
-    } finally {
-      setBusy(false)
-      if (reset) onThemeResetPending?.(false)
     }
+    setBusy(false)
+    if (reset) onThemeResetPending?.(false)
   }
 
   async function uploadLogo(
@@ -363,11 +387,14 @@ export function CustomizationStudio({
     variant: 'logoLight' | 'logoDark'
   ) {
     if (!file) return
+    const problem = logoProblem(file)
+    if (problem) {
+      setError(problem.message)
+      return
+    }
     setLogoBusy(variant)
     setError('')
     try {
-      const problem = logoProblem(file)
-      if (problem) throw new Error(problem.message)
       const form = new FormData()
       form.append('file', file)
       const { url } = await apiRequest<{ url: string }>(
@@ -379,24 +406,19 @@ export function CustomizationStudio({
       setError(
         cause instanceof Error ? cause.message : 'Logo could not be uploaded.'
       )
-    } finally {
-      setLogoBusy(null)
     }
+    setLogoBusy(null)
   }
 
   async function importPack(file: File | undefined) {
     if (!file || !state) return
     setError('')
-    try {
-      if (file.size > 1_000_000)
-        throw new Error('Appearance packs must be smaller than 1 MB.')
-      const pack = appearancePackSchema.parse(JSON.parse(await file.text()))
-      await act({ action: 'import', revision: state.revision, pack })
-    } catch {
+    const pack = await readPack(file)
+    if (pack) await act({ action: 'import', revision: state.revision, pack })
+    else
       setError(
         'This is not a supported Flare appearance pack (version 1). Your live appearance is unchanged.'
       )
-    }
     if (importRef.current) importRef.current.value = ''
   }
 
@@ -417,957 +439,88 @@ export function CustomizationStudio({
 
   return (
     <div className="space-y-8 pb-8">
-      {recovery && (
-        <Alert variant="info" role="status">
-          <InfoIcon aria-hidden="true" />
-          <AlertTitle>Appearance recovery mode</AlertTitle>
-          <AlertDescription className="space-y-2">
-            <p className="text-muted-foreground">
-              This page uses Flare’s original appearance with custom CSS and
-              head HTML disabled. Your saved settings are unchanged. Restore a
-              previous appearance below
-              {customStyles ? (
-                <>
-                  , or{' '}
-                  <RecoveryLink
-                    href="/dashboard/settings?section=appearance&recovery=1#advanced-styles"
-                    className="underline underline-offset-4"
-                  >
-                    repair custom CSS and HTML below
-                  </RecoveryLink>
-                </>
-              ) : null}
-              .
-            </p>
-            <RecoveryLink
-              href="/dashboard/settings?section=appearance"
-              className="inline-block underline underline-offset-4"
-            >
-              Return to the live appearance
-            </RecoveryLink>
-          </AlertDescription>
-        </Alert>
-      )}
-      {error && (
-        <Alert variant="destructive">
-          <AlertCircle aria-hidden="true" />
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <span className="break-words">{error}</span>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => window.location.reload()}
-            >
-              Reload saved state
-            </Button>
-          </AlertDescription>
-        </Alert>
-      )}
+      {recovery && <RecoveryNotice customStyles={customStyles} />}
+      {error && <StudioError error={error} />}
       {document && state && (
         <div className="space-y-6">
           <div className="space-y-6">
             {/* The app's one segmented style, like the Users tabs. Narrow
                 screens keep one row that scrolls sideways, like the
                 settings sections; the padding leaves room for focus rings. */}
-            <nav
-              ref={sectionNavRef}
-              aria-label="Appearance sections"
-              className="-m-1 flex gap-1 overflow-x-auto p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            >
-              {sections.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSection(item.id)}
-                  aria-current={section === item.id ? 'page' : undefined}
-                  title={item.description}
-                  className={cn(
-                    'inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-                    section === item.id
-                      ? 'bg-secondary text-foreground'
-                      : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
-                  )}
-                >
-                  <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  {item.name}
-                </button>
-              ))}
-            </nav>
+            <SectionTabs
+              navRef={sectionNavRef}
+              section={section}
+              onSelect={setSection}
+            />
             <div className="grid xl:grid-cols-[minmax(0,1.1fr)_minmax(280px,.9fr)] gap-6 min-w-0">
               <Card className="min-w-0" data-flare-surface>
                 {section === 'identity' && (
-                  <>
-                    <CardHeader>
-                      <CardTitle>Give your instance an identity</CardTitle>
-                      <CardDescription>
-                        The details people see when they open one of your links.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-6">
-                      <div className="space-y-2">
-                        <Label htmlFor="brand-name">Instance name</Label>
-                        <Input
-                          id="brand-name"
-                          value={document.brand.name}
-                          maxLength={60}
-                          onChange={(event) =>
-                            change('brand', { name: event.target.value })
-                          }
-                          placeholder="Flare"
-                        />
-                        <p className="text-xs text-muted-foreground">
-                          Shown in navigation, sign-in and page titles.
-                        </p>
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="brand-tagline">Tagline</Label>
-                        <Input
-                          id="brand-tagline"
-                          value={document.brand.tagline}
-                          maxLength={180}
-                          onChange={(event) =>
-                            change('brand', { tagline: event.target.value })
-                          }
-                          placeholder="A home for things worth sharing"
-                        />
-                      </div>
-                      <div>
-                        <Label>Your logo</Label>
-                        <p className="text-xs text-muted-foreground mt-1 mb-3">
-                          PNG, JPEG or WebP, up to 256 KB. Included in your
-                          appearance pack.
-                        </p>
-                        <div className="grid grid-cols-2 gap-3">
-                          {(['logoLight', 'logoDark'] as const).map(
-                            (variant) => (
-                              <div
-                                key={variant}
-                                className="border rounded-xl p-4 space-y-3"
-                              >
-                                {/* Each logo on its mode's page colour from this
-                                    palette, with an edge so the tile shows on any
-                                    card. The empty icon takes that mode's muted
-                                    text colour, so it reads on its own tile. */}
-                                <div
-                                  className="flex h-20 items-center justify-center rounded-lg border border-border"
-                                  style={{
-                                    backgroundColor:
-                                      document.theme[
-                                        variant === 'logoLight'
-                                          ? 'light'
-                                          : 'dark'
-                                      ].background,
-                                    color:
-                                      document.theme[
-                                        variant === 'logoLight'
-                                          ? 'light'
-                                          : 'dark'
-                                      ].mutedForeground,
-                                  }}
-                                >
-                                  {document.brand[variant] ? (
-                                    <img
-                                      src={document.brand[variant]}
-                                      alt={`${variant === 'logoLight' ? 'Light' : 'Dark'} logo`}
-                                      className="h-12 max-w-full object-contain"
-                                    />
-                                  ) : (
-                                    <ImagePlus
-                                      className="h-6 w-6"
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                </div>
-                                <label className="flex cursor-pointer items-center gap-1.5 rounded-md text-xs font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background">
-                                  {logoBusy === variant ? (
-                                    <Loader2 className="h-3 w-3 animate-spin" />
-                                  ) : (
-                                    <Upload className="h-3 w-3" />
-                                  )}
-                                  {variant === 'logoLight'
-                                    ? 'Light logo'
-                                    : 'Dark logo'}
-                                  <input
-                                    type="file"
-                                    accept={LOGO_ACCEPT}
-                                    className="sr-only"
-                                    disabled={!!logoBusy || busy}
-                                    onChange={(event) => {
-                                      void uploadLogo(
-                                        event.target.files?.[0],
-                                        variant
-                                      )
-                                      event.target.value = ''
-                                    }}
-                                  />
-                                </label>
-                                {document.brand[variant] && (
-                                  <button
-                                    className="text-xs text-muted-foreground underline"
-                                    onClick={() =>
-                                      change('brand', { [variant]: '' })
-                                    }
-                                  >
-                                    Remove
-                                  </button>
-                                )}
-                              </div>
-                            )
-                          )}
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="brand-footer">Footer text</Label>
-                        <Input
-                          id="brand-footer"
-                          value={document.brand.footerText}
-                          maxLength={200}
-                          onChange={(event) =>
-                            change('brand', {
-                              footerText: event.target.value,
-                            })
-                          }
-                        />
-                      </div>
-                      <p className="text-pretty text-xs text-muted-foreground">
-                        Your favicon is below.
-                        {customStyles && (
-                          <>
-                            {' '}
-                            Custom CSS and head HTML are under{' '}
-                            <a
-                              href="#advanced-styles"
-                              onClick={() => {
-                                const styles =
-                                  window.document.getElementById(
-                                    'advanced-styles'
-                                  )
-                                if (styles instanceof HTMLDetailsElement)
-                                  styles.open = true
-                              }}
-                              className="whitespace-nowrap underline underline-offset-4"
-                            >
-                              Custom CSS and HTML
-                            </a>
-                            .
-                          </>
-                        )}
-                      </p>
-                    </CardContent>
-                  </>
+                  <IdentitySection
+                    customStyles={customStyles}
+                    document={document}
+                    change={change}
+                    busy={busy}
+                    logoBusy={logoBusy}
+                    uploadLogo={uploadLogo}
+                  />
                 )}
                 {section === 'theme' && (
-                  <>
-                    <CardHeader>
-                      <CardTitle>Set the atmosphere</CardTitle>
-                      <CardDescription>
-                        A matched light and dark palette, with room for your own
-                        details.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-6">
-                      <SettingRow
-                        label="Use studio theme"
-                        description="Apply these palettes and surfaces. Your current colors stay active until you turn this on."
-                      >
-                        <Switch
-                          aria-label="Use studio theme"
-                          checked={document.theme.enabled}
-                          onCheckedChange={(enabled) =>
-                            change('theme', { enabled })
-                          }
-                        />
-                      </SettingRow>
-                      <div className="grid grid-cols-2 gap-3">
-                        {palettePresets.map((preset) => (
-                          <button
-                            key={preset.name}
-                            type="button"
-                            className="rounded-xl border p-3 text-left hover:border-primary transition-colors"
-                            onClick={() =>
-                              change('theme', {
-                                enabled: true,
-                                ...presetPalettes(preset),
-                              })
-                            }
-                          >
-                            <div className="flex overflow-hidden h-9 rounded-md mb-2">
-                              {preset.swatches.map((color) => (
-                                <span
-                                  key={color}
-                                  className="flex-1"
-                                  style={{ background: color }}
-                                />
-                              ))}
-                            </div>
-                            <span className="text-xs font-medium">
-                              {preset.name}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                      <div className="grid sm:grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                          <Label htmlFor="default-theme-mode">
-                            Default mode
-                          </Label>
-                          <Select
-                            value={document.theme.defaultMode}
-                            onValueChange={(
-                              value: AppearanceDocument['theme']['defaultMode']
-                            ) => change('theme', { defaultMode: value })}
-                          >
-                            <SelectTrigger id="default-theme-mode">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="system">
-                                Follow device
-                              </SelectItem>
-                              <SelectItem value="light">Light</SelectItem>
-                              <SelectItem value="dark">Dark</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="theme-font">Typeface</Label>
-                          <Select
-                            value={document.theme.font}
-                            onValueChange={(
-                              value: AppearanceDocument['theme']['font']
-                            ) => change('theme', { font: value })}
-                          >
-                            <SelectTrigger id="theme-font">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="inter">Inter</SelectItem>
-                              <SelectItem value="system">System</SelectItem>
-                              <SelectItem value="mono">Monospace</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="theme-background">Background</Label>
-                        <Select
-                          value={document.theme.background}
-                          onValueChange={(
-                            value: AppearanceDocument['theme']['background']
-                          ) => change('theme', { background: value })}
-                        >
-                          <SelectTrigger id="theme-background">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="glow">Soft glow</SelectItem>
-                            <SelectItem value="plain">Plain</SelectItem>
-                            <SelectItem value="grid">Quiet grid</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="space-y-3">
-                        <div className="flex justify-between">
-                          <Label htmlFor="theme-radius">Corner radius</Label>
-                          <span className="text-xs text-muted-foreground">
-                            {document.theme.radius} rem
-                          </span>
-                        </div>
-                        <input
-                          id="theme-radius"
-                          type="range"
-                          min="0"
-                          max="1.5"
-                          step="0.125"
-                          value={document.theme.radius}
-                          onChange={(event) =>
-                            change('theme', {
-                              radius: Number(event.target.value),
-                            })
-                          }
-                          className="w-full accent-primary"
-                        />
-                        <p className="text-xs text-muted-foreground">
-                          Applies to share frames and studio surfaces.
-                        </p>
-                      </div>
-                      <div className="border-t pt-5 space-y-4">
-                        <div className="flex justify-between items-center">
-                          <Label>Fine-tune colors</Label>
-                          <div className="flex gap-1">
-                            <Button
-                              size="sm"
-                              variant={mode === 'light' ? 'secondary' : 'ghost'}
-                              className={cn(
-                                mode !== 'light' && 'text-muted-foreground'
-                              )}
-                              aria-pressed={mode === 'light'}
-                              onClick={() => setMode('light')}
-                            >
-                              Light
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant={mode === 'dark' ? 'secondary' : 'ghost'}
-                              className={cn(
-                                mode !== 'dark' && 'text-muted-foreground'
-                              )}
-                              aria-pressed={mode === 'dark'}
-                              onClick={() => setMode('dark')}
-                            >
-                              Dark
-                            </Button>
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-2 gap-3">
-                          {(
-                            [
-                              'background',
-                              'foreground',
-                              'primary',
-                              'primaryForeground',
-                              'card',
-                              'border',
-                            ] as (keyof Palette)[]
-                          ).map((key) => (
-                            <div key={key} className="space-y-1.5">
-                              <label
-                                htmlFor={`color-${key}`}
-                                className="text-xs capitalize"
-                              >
-                                {key.replace(
-                                  /[A-Z]/g,
-                                  (letter) => ` ${letter.toLowerCase()}`
-                                )}
-                              </label>
-                              <div className="flex items-center border rounded-lg p-1.5 gap-2">
-                                <input
-                                  id={`color-${key}`}
-                                  type="color"
-                                  value={document.theme[mode][key]}
-                                  onChange={(event) =>
-                                    change('theme', {
-                                      [mode]: {
-                                        ...document.theme[mode],
-                                        [key]: event.target.value,
-                                      },
-                                    })
-                                  }
-                                  className={cn(
-                                    'h-7 w-8 shrink-0 cursor-pointer border-0 bg-transparent p-0',
-                                    colorSwatchClassName
-                                  )}
-                                />
-                                <span className="text-[11px] font-mono text-muted-foreground">
-                                  {document.theme[mode][key]}
-                                </span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                        <details className="text-xs">
-                          <summary className="cursor-pointer text-muted-foreground">
-                            All color tokens
-                          </summary>
-                          <div className="grid grid-cols-2 gap-3 mt-4">
-                            {Object.keys(document.theme[mode])
-                              .filter(
-                                (key) =>
-                                  ![
-                                    'background',
-                                    'foreground',
-                                    'primary',
-                                    'primaryForeground',
-                                    'card',
-                                    'border',
-                                  ].includes(key)
-                              )
-                              .map((key) => (
-                                <label
-                                  key={key}
-                                  className="flex items-center justify-between gap-2 capitalize"
-                                >
-                                  {key.replace(
-                                    /[A-Z]/g,
-                                    (letter) => ` ${letter.toLowerCase()}`
-                                  )}
-                                  <input
-                                    aria-label={`${mode} ${key}`}
-                                    type="color"
-                                    value={
-                                      document.theme[mode][key as keyof Palette]
-                                    }
-                                    onChange={(event) =>
-                                      change('theme', {
-                                        [mode]: {
-                                          ...document.theme[mode],
-                                          [key]: event.target.value,
-                                        },
-                                      })
-                                    }
-                                    className={cn(
-                                      'h-7 w-8 shrink-0 cursor-pointer border-0 bg-transparent p-0',
-                                      colorSwatchClassName
-                                    )}
-                                  />
-                                </label>
-                              ))}
-                          </div>
-                        </details>
-                      </div>
-                      <div className="flex flex-col gap-3 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="space-y-1">
-                          <p className="text-sm font-medium">
-                            Start over with Flare&apos;s theme
-                          </p>
-                          <p className="text-pretty text-sm text-muted-foreground">
-                            Reset the palettes, typeface, background, corners,
-                            and classic colors for everyone.
-                          </p>
-                        </div>
-                        <AlertDialog
-                          open={resetOpen}
-                          onOpenChange={setResetOpen}
-                        >
-                          <AlertDialogTrigger asChild>
-                            <Button
-                              variant="outline"
-                              className="shrink-0"
-                              disabled={busy || themeResetBlocked}
-                            >
-                              <RotateCcw aria-hidden="true" />
-                              Reset to Flare defaults
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>
-                                Reset the theme to Flare&apos;s defaults?
-                              </AlertDialogTitle>
-                              <AlertDialogDescription asChild>
-                                <div className="space-y-2">
-                                  <p>
-                                    This publishes right away. Everyone sees
-                                    Flare&apos;s default palettes, typeface,
-                                    background, and corners, and the classic
-                                    colors return to their defaults.
-                                  </p>
-                                  <p>
-                                    Your identity, logos, sharing choices,
-                                    favicon, and custom CSS stay as they are.
-                                    Choose Restore previous afterwards to bring
-                                    back the current studio theme; customized
-                                    classic colors can&apos;t be restored.
-                                  </p>
-                                </div>
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel disabled={busy}>
-                                Cancel
-                              </AlertDialogCancel>
-                              <AlertDialogAction
-                                disabled={busy || themeResetBlocked}
-                                onClick={(event) => {
-                                  event.preventDefault()
-                                  void act({
-                                    action: 'reset-theme',
-                                    revision: state.revision,
-                                  }).then(() => setResetOpen(false))
-                                }}
-                              >
-                                {busy && (
-                                  <Loader2
-                                    className="animate-spin"
-                                    aria-hidden="true"
-                                  />
-                                )}
-                                Reset theme
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
-                      </div>
-                    </CardContent>
-                  </>
+                  <ThemeSection
+                    state={state}
+                    document={document}
+                    change={change}
+                    mode={mode}
+                    setMode={setMode}
+                    busy={busy}
+                    resetOpen={resetOpen}
+                    setResetOpen={setResetOpen}
+                    act={act}
+                    themeResetBlocked={themeResetBlocked}
+                  />
                 )}
                 {section === 'sharing' && (
-                  <>
-                    <CardHeader>
-                      <CardTitle>Make every link feel intentional</CardTitle>
-                      <CardDescription>
-                        Choose the default page for new and existing shares.
-                        Upload profiles can select a different layout.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-5">
-                      <div className="space-y-3">
-                        {styleOptions.map((style) => (
-                          <button
-                            key={style.value}
-                            type="button"
-                            aria-pressed={
-                              document.sharing.defaultStyle === style.value
-                            }
-                            className={cn(
-                              'w-full flex gap-4 items-center text-left rounded-xl border p-4 transition-colors',
-                              document.sharing.defaultStyle === style.value
-                                ? 'border-primary bg-primary/5'
-                                : 'hover:border-primary/50'
-                            )}
-                            onClick={() =>
-                              change('sharing', { defaultStyle: style.value })
-                            }
-                          >
-                            <div className="flex h-12 w-12 items-center justify-center rounded-lg border bg-muted/30">
-                              <div
-                                className={cn(
-                                  'w-7 h-6 bg-primary/20',
-                                  style.value === 'minimal'
-                                    ? 'rounded-sm'
-                                    : 'border-4 border-primary/30 rounded-md',
-                                  style.value === 'delivery' && 'border-t-[9px]'
-                                )}
-                              />
-                            </div>
-                            <span className="flex-1">
-                              <span className="font-medium text-sm block">
-                                {style.title}
-                              </span>
-                              <span className="text-xs text-muted-foreground mt-1 block">
-                                {style.description}
-                              </span>
-                            </span>
-                            {document.sharing.defaultStyle === style.value && (
-                              <Check className="h-4 w-4" />
-                            )}
-                          </button>
-                        ))}
-                      </div>
-                      <div>
-                        <SettingRow
-                          label="Show uploader"
-                          description="Include the uploader’s name and avatar on the page, and attribution in embeds."
-                        >
-                          <Switch
-                            aria-label="Show uploader"
-                            checked={document.sharing.showUploader}
-                            onCheckedChange={(showUploader) =>
-                              change('sharing', { showUploader })
-                            }
-                          />
-                        </SettingRow>
-                        <SettingRow
-                          label="Show filename"
-                          description="Display the name in the page heading and embeds."
-                        >
-                          <Switch
-                            aria-label="Show filename"
-                            checked={document.sharing.showFilename}
-                            onCheckedChange={(showFilename) =>
-                              change('sharing', { showFilename })
-                            }
-                          />
-                        </SettingRow>
-                        <SettingRow
-                          label="Show file size"
-                          description="Include the size on the share page and in its title."
-                        >
-                          <Switch
-                            aria-label="Show file size"
-                            checked={document.sharing.showSize}
-                            onCheckedChange={(showSize) =>
-                              change('sharing', { showSize })
-                            }
-                          />
-                        </SettingRow>
-                        <SettingRow
-                          label="Show expiration"
-                          description="Tell visitors how long a file with a scheduled expiration has left."
-                        >
-                          <Switch
-                            aria-label="Show expiration"
-                            checked={document.sharing.showExpiry}
-                            onCheckedChange={(showExpiry) =>
-                              change('sharing', { showExpiry })
-                            }
-                          />
-                        </SettingRow>
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="sharing-footer">
-                          Share-page footer
-                        </Label>
-                        <Select
-                          value={
-                            document.sharing.showFooter === null
-                              ? 'inherit'
-                              : String(document.sharing.showFooter)
-                          }
-                          onValueChange={(value) =>
-                            change('sharing', {
-                              showFooter:
-                                value === 'inherit' ? null : value === 'true',
-                            })
-                          }
-                        >
-                          <SelectTrigger id="sharing-footer">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="inherit">
-                              From instance settings
-                            </SelectItem>
-                            <SelectItem value="true">Show footer</SelectItem>
-                            <SelectItem value="false">Hide footer</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="sharing-image-fit">Image fit</Label>
-                        <Select
-                          value={document.sharing.imageFit}
-                          onValueChange={(imageFit: 'contain' | 'cover') =>
-                            change('sharing', { imageFit })
-                          }
-                        >
-                          <SelectTrigger id="sharing-image-fit">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="contain">
-                              Show the whole image
-                            </SelectItem>
-                            <SelectItem value="cover">
-                              Fill the frame (may crop)
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <p className="text-xs text-muted-foreground leading-relaxed">
-                        These controls change presentation. Existing URLs and
-                        downloaded files can still contain their original names.
-                        File access stays governed by visibility and passwords.
-                      </p>
-                    </CardContent>
-                  </>
+                  <SharingSection document={document} change={change} />
                 )}
                 {section === 'embeds' && (
-                  <>
-                    <CardHeader>
-                      <CardTitle>Decide how links unfold</CardTitle>
-                      <CardDescription>
-                        What chat apps and social networks show when someone
-                        pastes a link to a file.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-5">
-                      <EmbedModePicker
-                        label="Embed mode"
-                        options={EMBED_MODE_OPTIONS}
-                        value={document.sharing.embedMode}
-                        onChange={(embedMode) =>
-                          change('sharing', { embedMode })
-                        }
-                      />
-                      <EmbedCardFields
-                        value={instanceEmbedCard(document.sharing)}
-                        onChange={(key, value) =>
-                          change('sharing', {
-                            [EMBED_CARD_FIELDS[key]]: value,
-                          })
-                        }
-                      />
-                      <div className="border-t">
-                        <SettingRow
-                          label="Let people design their own"
-                          description="Accounts can choose their own mode and card in Profile. Turn this off to use this embed for every link."
-                        >
-                          <Switch
-                            aria-label="Let people design their own"
-                            checked={document.sharing.personalEmbeds}
-                            onCheckedChange={(personalEmbeds) =>
-                              change('sharing', { personalEmbeds })
-                            }
-                          />
-                        </SettingRow>
-                      </div>
-                    </CardContent>
-                  </>
+                  <EmbedsSection document={document} change={change} />
                 )}
                 {section === 'packs' && (
-                  <>
-                    <CardHeader>
-                      <CardTitle>A design worth passing along</CardTitle>
-                      <CardDescription>
-                        Bring an appearance into Flare, or give someone a
-                        starting point of their own.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-5">
-                      <div className="space-y-4 rounded-xl border-2 border-dashed border-control bg-muted/20 p-7 text-center">
-                        <Upload className="h-8 w-8 mx-auto text-muted-foreground" />
-                        <div>
-                          <p className="font-medium text-sm">
-                            Import an appearance pack
-                          </p>
-                          <p className="text-xs text-muted-foreground mt-2">
-                            Flare appearance JSON, version 1, up to 1 MB.
-                          </p>
-                        </div>
-                        <Button
-                          variant="outline"
-                          disabled={busy || !!dirty}
-                          onClick={() => importRef.current?.click()}
-                        >
-                          Choose pack
-                        </Button>
-                        <input
-                          ref={importRef}
-                          type="file"
-                          accept="application/json,.json"
-                          className="sr-only"
-                          tabIndex={-1}
-                          aria-label="Import appearance pack"
-                          onChange={(event) =>
-                            void importPack(event.target.files?.[0])
-                          }
-                        />
-                        {dirty && (
-                          <p className="text-xs text-muted-foreground">
-                            Save or discard your current changes before
-                            importing.
-                          </p>
-                        )}
-                      </div>
-                      {/* An inset like the others in settings: title and
-                          description as one group, then the action. */}
-                      <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
-                        <div className="space-y-1">
-                          <p className="text-sm font-medium">
-                            Take this appearance with you
-                          </p>
-                          <p className="text-pretty text-sm text-muted-foreground">
-                            Export the design you are previewing: identity,
-                            embedded logos, both palettes, surfaces, share-page
-                            choices and embeds.
-                          </p>
-                        </div>
-                        <Button variant="outline" onClick={exportPack}>
-                          <Download aria-hidden="true" />
-                          Export appearance
-                        </Button>
-                      </div>
-                      <p className="text-xs text-muted-foreground leading-relaxed">
-                        Imports open as a saved draft. Review the design before
-                        publishing. Packs include no accounts, credentials,
-                        files, or executable code.
-                      </p>
-                    </CardContent>
-                  </>
+                  <PacksSection
+                    busy={busy}
+                    dirty={dirty}
+                    importRef={importRef}
+                    importPack={importPack}
+                    exportPack={exportPack}
+                  />
                 )}
               </Card>
               <div className="min-w-0 xl:sticky xl:top-28 self-start">
-                {section === 'embeds' ? (
-                  <EmbedPreview
-                    mode={document.sharing.embedMode}
-                    card={instanceEmbedCard(document.sharing)}
-                    appearance={document}
-                  />
-                ) : (
-                  <AppearancePreview
-                    document={document}
-                    creditsFooter={creditsFooter}
-                    mode={mode}
-                    onModeChange={setMode}
-                    protectedPreview={protectedPreview}
-                    onProtectedChange={setProtectedPreview}
-                  />
-                )}
+                <StudioPreview
+                  embeds={section === 'embeds'}
+                  document={document}
+                  creditsFooter={creditsFooter}
+                  mode={mode}
+                  onModeChange={setMode}
+                  protectedPreview={protectedPreview}
+                  onProtectedChange={setProtectedPreview}
+                />
               </div>
             </div>
           </div>
-          <SaveBar
-            tone={dirty ? 'unsaved' : state.draft ? 'draft' : 'saved'}
-            title={
-              dirty
-                ? 'Unsaved changes'
-                : state.draft
-                  ? 'Draft saved · ready to preview'
-                  : 'Published appearance'
+          <StudioSaveBar
+            state={state}
+            document={document}
+            dirty={dirty}
+            hydrated={hydrated}
+            busy={busy}
+            logoBusy={logoBusy}
+            act={act}
+            onDiscard={() =>
+              dirty && !state.draft
+                ? setDocument(state.published)
+                : void act({ action: 'discard', revision: state.revision })
             }
-            description={
-              dirty || state.draft
-                ? 'Your live instance stays the same until you publish.'
-                : `Revision ${state.revision}${
-                    !state.publishedAt
-                      ? ' · Original Flare appearance'
-                      : hydrated
-                        ? ` · Published ${new Date(state.publishedAt).toLocaleDateString()}`
-                        : ' · Published'
-                  }`
-            }
-          >
-            {state.previous && (
-              <Button
-                variant="ghost"
-                disabled={busy}
-                onClick={() =>
-                  void act({ action: 'restore', revision: state.revision })
-                }
-              >
-                <RotateCcw aria-hidden="true" />
-                Restore previous
-              </Button>
-            )}
-            {(dirty || state.draft) && (
-              <Button
-                variant="ghost"
-                disabled={busy}
-                onClick={() =>
-                  dirty && !state.draft
-                    ? setDocument(state.published)
-                    : void act({
-                        action: 'discard',
-                        revision: state.revision,
-                      })
-                }
-              >
-                Discard
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              disabled={busy || !dirty || !!logoBusy}
-              onClick={() =>
-                void act({
-                  action: 'save',
-                  revision: state.revision,
-                  document,
-                })
-              }
-            >
-              <Save aria-hidden="true" />
-              Save draft
-            </Button>
-            <Button
-              disabled={busy || (!dirty && !state.draft) || !!logoBusy}
-              onClick={() =>
-                void act({
-                  action: 'publish',
-                  revision: state.revision,
-                  document,
-                })
-              }
-            >
-              {busy ? (
-                <Loader2 className="animate-spin" aria-hidden="true" />
-              ) : (
-                <Sparkles aria-hidden="true" />
-              )}
-              Publish appearance
-            </Button>
-          </SaveBar>
+          />
         </div>
       )}
       {!recovery && (
@@ -1383,5 +536,1028 @@ export function CustomizationStudio({
         </p>
       )}
     </div>
+  )
+}
+
+type ChangeDocument = <K extends keyof AppearanceDocument>(
+  key: K,
+  values: Partial<AppearanceDocument[K]>
+) => void
+type Act = (command: AppearanceCommand) => Promise<void>
+type SectionId = (typeof sections)[number]['id']
+
+/** The published date is in the reader's time zone, so it waits for hydration. */
+function publishedLabel(state: CustomizationState, hydrated: boolean) {
+  if (!state.publishedAt) return ' · Original Flare appearance'
+  if (!hydrated) return ' · Published'
+  // react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- runs only after hydration (useHydrated), so the server never formats it
+  return ` · Published ${new Date(state.publishedAt).toLocaleDateString()}`
+}
+
+function saveBarStatus(
+  state: CustomizationState,
+  dirty: boolean,
+  hydrated: boolean
+) {
+  if (dirty)
+    return {
+      tone: 'unsaved',
+      title: 'Unsaved changes',
+      description: 'Your live instance stays the same until you publish.',
+    } as const
+  if (state.draft)
+    return {
+      tone: 'draft',
+      title: 'Draft saved · ready to preview',
+      description: 'Your live instance stays the same until you publish.',
+    } as const
+  return {
+    tone: 'saved',
+    title: 'Published appearance',
+    description: `Revision ${state.revision}${publishedLabel(state, hydrated)}`,
+  } as const
+}
+
+function StudioPreview({
+  embeds,
+  document,
+  ...preview
+}: { embeds: boolean } & ComponentProps<typeof AppearancePreview>) {
+  if (embeds)
+    return (
+      <EmbedPreview
+        mode={document.sharing.embedMode}
+        card={instanceEmbedCard(document.sharing)}
+        appearance={document}
+      />
+    )
+  return <AppearancePreview document={document} {...preview} />
+}
+
+function RecoveryNotice({ customStyles }: { customStyles: boolean }) {
+  return (
+    <Alert variant="info" role="status">
+      <InfoIcon aria-hidden="true" />
+      <AlertTitle>Appearance recovery mode</AlertTitle>
+      <AlertDescription className="space-y-2">
+        <p className="text-muted-foreground">
+          This page uses Flare’s original appearance with custom CSS and head
+          HTML disabled. Your saved settings are unchanged. Restore a previous
+          appearance below
+          {customStyles ? (
+            <>
+              , or{' '}
+              <RecoveryLink
+                href="/dashboard/settings?section=appearance&recovery=1#advanced-styles"
+                className="underline underline-offset-4"
+              >
+                repair custom CSS and HTML below
+              </RecoveryLink>
+            </>
+          ) : null}
+          .
+        </p>
+        <RecoveryLink
+          href="/dashboard/settings?section=appearance"
+          className="inline-block underline underline-offset-4"
+        >
+          Return to the live appearance
+        </RecoveryLink>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+function StudioError({ error }: { error: string }) {
+  return (
+    <Alert variant="destructive">
+      <AlertCircle aria-hidden="true" />
+      <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+        <span className="break-words">{error}</span>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => window.location.reload()}
+        >
+          Reload saved state
+        </Button>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+function SectionTabs({
+  navRef,
+  section,
+  onSelect,
+}: {
+  navRef: (element: HTMLElement | null) => (() => void) | undefined
+  section: SectionId
+  onSelect: (section: SectionId) => void
+}) {
+  return (
+    <nav
+      ref={navRef}
+      aria-label="Appearance sections"
+      className="-m-1 flex gap-1 overflow-x-auto p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    >
+      {sections.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          onClick={() => onSelect(item.id)}
+          aria-current={section === item.id ? 'page' : undefined}
+          title={item.description}
+          className={cn(
+            'inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+            section === item.id
+              ? 'bg-secondary text-foreground'
+              : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+          )}
+        >
+          <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+          {item.name}
+        </button>
+      ))}
+    </nav>
+  )
+}
+
+function IdentitySection({
+  customStyles,
+  document,
+  change,
+  busy,
+  logoBusy,
+  uploadLogo,
+}: {
+  customStyles: boolean
+  document: AppearanceDocument
+  change: ChangeDocument
+  busy: boolean
+  logoBusy: string | null
+  uploadLogo: (
+    file: File | undefined,
+    variant: 'logoLight' | 'logoDark'
+  ) => Promise<void>
+}) {
+  return (
+    <>
+      <CardHeader>
+        <CardTitle>Give your instance an identity</CardTitle>
+        <CardDescription>
+          The details people see when they open one of your links.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <div className="space-y-2">
+          <Label htmlFor="brand-name">Instance name</Label>
+          <Input
+            id="brand-name"
+            value={document.brand.name}
+            maxLength={60}
+            onChange={(event) => change('brand', { name: event.target.value })}
+            placeholder="Flare"
+          />
+          <p className="text-xs text-muted-foreground">
+            Shown in navigation, sign-in and page titles.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="brand-tagline">Tagline</Label>
+          <Input
+            id="brand-tagline"
+            value={document.brand.tagline}
+            maxLength={180}
+            onChange={(event) =>
+              change('brand', { tagline: event.target.value })
+            }
+            placeholder="A home for things worth sharing"
+          />
+        </div>
+        <div>
+          <Label>Your logo</Label>
+          <p className="text-xs text-muted-foreground mt-1 mb-3">
+            PNG, JPEG or WebP, up to 256 KB. Included in your appearance pack.
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            {(['logoLight', 'logoDark'] as const).map((variant) => (
+              <div key={variant} className="border rounded-xl p-4 space-y-3">
+                {/* Each logo on its mode's page colour from this
+                      palette, with an edge so the tile shows on any
+                      card. The empty icon takes that mode's muted
+                      text colour, so it reads on its own tile. */}
+                <div
+                  className="flex h-20 items-center justify-center rounded-lg border border-border"
+                  style={{
+                    backgroundColor:
+                      document.theme[variant === 'logoLight' ? 'light' : 'dark']
+                        .background,
+                    color:
+                      document.theme[variant === 'logoLight' ? 'light' : 'dark']
+                        .mutedForeground,
+                  }}
+                >
+                  {document.brand[variant] ? (
+                    <img
+                      src={document.brand[variant]}
+                      alt={`${variant === 'logoLight' ? 'Light' : 'Dark'} logo`}
+                      className="h-12 max-w-full object-contain"
+                    />
+                  ) : (
+                    <ImagePlus className="h-6 w-6" aria-hidden="true" />
+                  )}
+                </div>
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-md text-xs font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background">
+                  {logoBusy === variant ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Upload className="h-3 w-3" />
+                  )}
+                  {variant === 'logoLight' ? 'Light logo' : 'Dark logo'}
+                  <input
+                    type="file"
+                    accept={LOGO_ACCEPT}
+                    className="sr-only"
+                    disabled={!!logoBusy || busy}
+                    onChange={(event) => {
+                      void uploadLogo(event.target.files?.[0], variant)
+                      event.target.value = ''
+                    }}
+                  />
+                </label>
+                {document.brand[variant] && (
+                  <button
+                    className="text-xs text-muted-foreground underline"
+                    onClick={() => change('brand', { [variant]: '' })}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="brand-footer">Footer text</Label>
+          <Input
+            id="brand-footer"
+            value={document.brand.footerText}
+            maxLength={200}
+            onChange={(event) =>
+              change('brand', {
+                footerText: event.target.value,
+              })
+            }
+          />
+        </div>
+        <p className="text-pretty text-xs text-muted-foreground">
+          Your favicon is below.
+          {customStyles && (
+            <>
+              {' '}
+              Custom CSS and head HTML are under{' '}
+              <a
+                href="#advanced-styles"
+                onClick={() => {
+                  const styles =
+                    window.document.getElementById('advanced-styles')
+                  if (styles instanceof HTMLDetailsElement) styles.open = true
+                }}
+                className="whitespace-nowrap underline underline-offset-4"
+              >
+                Custom CSS and HTML
+              </a>
+              .
+            </>
+          )}
+        </p>
+      </CardContent>
+    </>
+  )
+}
+
+function ThemeSection({
+  state,
+  document,
+  change,
+  mode,
+  setMode,
+  busy,
+  resetOpen,
+  setResetOpen,
+  act,
+  themeResetBlocked,
+}: {
+  state: CustomizationState
+  document: AppearanceDocument
+  change: ChangeDocument
+  mode: 'light' | 'dark'
+  setMode: (mode: 'light' | 'dark') => void
+  busy: boolean
+  resetOpen: boolean
+  setResetOpen: (open: boolean) => void
+  act: Act
+  themeResetBlocked: boolean
+}) {
+  return (
+    <>
+      <CardHeader>
+        <CardTitle>Set the atmosphere</CardTitle>
+        <CardDescription>
+          A matched light and dark palette, with room for your own details.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <SettingRow
+          label="Use studio theme"
+          description="Apply these palettes and surfaces. Your current colors stay active until you turn this on."
+        >
+          <Switch
+            aria-label="Use studio theme"
+            checked={document.theme.enabled}
+            onCheckedChange={(enabled) => change('theme', { enabled })}
+          />
+        </SettingRow>
+        <div className="grid grid-cols-2 gap-3">
+          {palettePresets.map((preset) => (
+            <button
+              key={preset.name}
+              type="button"
+              className="rounded-xl border p-3 text-left hover:border-primary transition-colors"
+              onClick={() =>
+                change('theme', {
+                  enabled: true,
+                  ...presetPalettes(preset),
+                })
+              }
+            >
+              <div className="flex overflow-hidden h-9 rounded-md mb-2">
+                {preset.swatches.map((color) => (
+                  <span
+                    key={color}
+                    className="flex-1"
+                    style={{ background: color }}
+                  />
+                ))}
+              </div>
+              <span className="text-xs font-medium">{preset.name}</span>
+            </button>
+          ))}
+        </div>
+        <div className="grid sm:grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <Label htmlFor="default-theme-mode">Default mode</Label>
+            <Select
+              value={document.theme.defaultMode}
+              onValueChange={(
+                value: AppearanceDocument['theme']['defaultMode']
+              ) => change('theme', { defaultMode: value })}
+            >
+              <SelectTrigger id="default-theme-mode">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="system">Follow device</SelectItem>
+                <SelectItem value="light">Light</SelectItem>
+                <SelectItem value="dark">Dark</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="theme-font">Typeface</Label>
+            <Select
+              value={document.theme.font}
+              onValueChange={(value: AppearanceDocument['theme']['font']) =>
+                change('theme', { font: value })
+              }
+            >
+              <SelectTrigger id="theme-font">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="inter">Inter</SelectItem>
+                <SelectItem value="system">System</SelectItem>
+                <SelectItem value="mono">Monospace</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="theme-background">Background</Label>
+          <Select
+            value={document.theme.background}
+            onValueChange={(value: AppearanceDocument['theme']['background']) =>
+              change('theme', { background: value })
+            }
+          >
+            <SelectTrigger id="theme-background">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="glow">Soft glow</SelectItem>
+              <SelectItem value="plain">Plain</SelectItem>
+              <SelectItem value="grid">Quiet grid</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-3">
+          <div className="flex justify-between">
+            <Label htmlFor="theme-radius">Corner radius</Label>
+            <span className="text-xs text-muted-foreground">
+              {document.theme.radius} rem
+            </span>
+          </div>
+          <input
+            id="theme-radius"
+            type="range"
+            min="0"
+            max="1.5"
+            step="0.125"
+            value={document.theme.radius}
+            onChange={(event) =>
+              change('theme', {
+                radius: Number(event.target.value),
+              })
+            }
+            className="w-full accent-primary"
+          />
+          <p className="text-xs text-muted-foreground">
+            Applies to share frames and studio surfaces.
+          </p>
+        </div>
+        <FineTuneColors
+          document={document}
+          change={change}
+          mode={mode}
+          setMode={setMode}
+        />
+        <ThemeReset
+          state={state}
+          busy={busy}
+          resetOpen={resetOpen}
+          setResetOpen={setResetOpen}
+          act={act}
+          themeResetBlocked={themeResetBlocked}
+        />
+      </CardContent>
+    </>
+  )
+}
+
+function FineTuneColors({
+  document,
+  change,
+  mode,
+  setMode,
+}: {
+  document: AppearanceDocument
+  change: ChangeDocument
+  mode: 'light' | 'dark'
+  setMode: (mode: 'light' | 'dark') => void
+}) {
+  return (
+    <div className="border-t pt-5 space-y-4">
+      <div className="flex justify-between items-center">
+        <Label>Fine-tune colors</Label>
+        <div className="flex gap-1">
+          <Button
+            size="sm"
+            variant={mode === 'light' ? 'secondary' : 'ghost'}
+            className={cn(mode !== 'light' && 'text-muted-foreground')}
+            aria-pressed={mode === 'light'}
+            onClick={() => setMode('light')}
+          >
+            Light
+          </Button>
+          <Button
+            size="sm"
+            variant={mode === 'dark' ? 'secondary' : 'ghost'}
+            className={cn(mode !== 'dark' && 'text-muted-foreground')}
+            aria-pressed={mode === 'dark'}
+            onClick={() => setMode('dark')}
+          >
+            Dark
+          </Button>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        {(
+          [
+            'background',
+            'foreground',
+            'primary',
+            'primaryForeground',
+            'card',
+            'border',
+          ] as (keyof Palette)[]
+        ).map((key) => (
+          <div key={key} className="space-y-1.5">
+            <label htmlFor={`color-${key}`} className="text-xs capitalize">
+              {key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}
+            </label>
+            <div className="flex items-center border rounded-lg p-1.5 gap-2">
+              <input
+                id={`color-${key}`}
+                type="color"
+                value={document.theme[mode][key]}
+                onChange={(event) =>
+                  change('theme', {
+                    [mode]: {
+                      ...document.theme[mode],
+                      [key]: event.target.value,
+                    },
+                  })
+                }
+                className={cn(
+                  'h-7 w-8 shrink-0 cursor-pointer border-0 bg-transparent p-0',
+                  colorSwatchClassName
+                )}
+              />
+              <span className="text-[11px] font-mono text-muted-foreground">
+                {document.theme[mode][key]}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <details className="text-xs">
+        <summary className="cursor-pointer text-muted-foreground">
+          All color tokens
+        </summary>
+        <div className="grid grid-cols-2 gap-3 mt-4">
+          {Object.keys(document.theme[mode])
+            .filter(
+              (key) =>
+                ![
+                  'background',
+                  'foreground',
+                  'primary',
+                  'primaryForeground',
+                  'card',
+                  'border',
+                ].includes(key)
+            )
+            .map((key) => (
+              <label
+                key={key}
+                className="flex items-center justify-between gap-2 capitalize"
+              >
+                {key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}
+                <input
+                  aria-label={`${mode} ${key}`}
+                  type="color"
+                  value={document.theme[mode][key as keyof Palette]}
+                  onChange={(event) =>
+                    change('theme', {
+                      [mode]: {
+                        ...document.theme[mode],
+                        [key]: event.target.value,
+                      },
+                    })
+                  }
+                  className={cn(
+                    'h-7 w-8 shrink-0 cursor-pointer border-0 bg-transparent p-0',
+                    colorSwatchClassName
+                  )}
+                />
+              </label>
+            ))}
+        </div>
+      </details>
+    </div>
+  )
+}
+
+function ThemeReset({
+  state,
+  busy,
+  resetOpen,
+  setResetOpen,
+  act,
+  themeResetBlocked,
+}: {
+  state: CustomizationState
+  busy: boolean
+  resetOpen: boolean
+  setResetOpen: (open: boolean) => void
+  act: Act
+  themeResetBlocked: boolean
+}) {
+  return (
+    <div className="flex flex-col gap-3 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="space-y-1">
+        <p className="text-sm font-medium">
+          Start over with Flare&apos;s theme
+        </p>
+        <p className="text-pretty text-sm text-muted-foreground">
+          Reset the palettes, typeface, background, corners, and classic colors
+          for everyone.
+        </p>
+      </div>
+      <AlertDialog open={resetOpen} onOpenChange={setResetOpen}>
+        <AlertDialogTrigger asChild>
+          <Button
+            variant="outline"
+            className="shrink-0"
+            disabled={busy || themeResetBlocked}
+          >
+            <RotateCcw aria-hidden="true" />
+            Reset to Flare defaults
+          </Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Reset the theme to Flare&apos;s defaults?
+            </AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  This publishes right away. Everyone sees Flare&apos;s default
+                  palettes, typeface, background, and corners, and the classic
+                  colors return to their defaults.
+                </p>
+                <p>
+                  Your identity, logos, sharing choices, favicon, and custom CSS
+                  stay as they are. Choose Restore previous afterwards to bring
+                  back the current studio theme; customized classic colors
+                  can&apos;t be restored.
+                </p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy || themeResetBlocked}
+              onClick={(event) => {
+                event.preventDefault()
+                void act({
+                  action: 'reset-theme',
+                  revision: state.revision,
+                }).then(() => setResetOpen(false))
+              }}
+            >
+              {busy && <Loader2 className="animate-spin" aria-hidden="true" />}
+              Reset theme
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
+
+function SharingSection({
+  document,
+  change,
+}: {
+  document: AppearanceDocument
+  change: ChangeDocument
+}) {
+  return (
+    <>
+      <CardHeader>
+        <CardTitle>Make every link feel intentional</CardTitle>
+        <CardDescription>
+          Choose the default page for new and existing shares. Upload profiles
+          can select a different layout.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <div className="space-y-3">
+          {styleOptions.map((style) => (
+            <button
+              key={style.value}
+              type="button"
+              aria-pressed={document.sharing.defaultStyle === style.value}
+              className={cn(
+                'w-full flex gap-4 items-center text-left rounded-xl border p-4 transition-colors',
+                document.sharing.defaultStyle === style.value
+                  ? 'border-primary bg-primary/5'
+                  : 'hover:border-primary/50'
+              )}
+              onClick={() => change('sharing', { defaultStyle: style.value })}
+            >
+              <div className="flex h-12 w-12 items-center justify-center rounded-lg border bg-muted/30">
+                <div
+                  className={cn(
+                    'w-7 h-6 bg-primary/20',
+                    style.value === 'minimal'
+                      ? 'rounded-sm'
+                      : 'border-4 border-primary/30 rounded-md',
+                    style.value === 'delivery' && 'border-t-[9px]'
+                  )}
+                />
+              </div>
+              <span className="flex-1">
+                <span className="font-medium text-sm block">{style.title}</span>
+                <span className="text-xs text-muted-foreground mt-1 block">
+                  {style.description}
+                </span>
+              </span>
+              {document.sharing.defaultStyle === style.value && (
+                <Check className="h-4 w-4" />
+              )}
+            </button>
+          ))}
+        </div>
+        <div>
+          <SettingRow
+            label="Show uploader"
+            description="Include the uploader’s name and avatar on the page, and attribution in embeds."
+          >
+            <Switch
+              aria-label="Show uploader"
+              checked={document.sharing.showUploader}
+              onCheckedChange={(showUploader) =>
+                change('sharing', { showUploader })
+              }
+            />
+          </SettingRow>
+          <SettingRow
+            label="Show filename"
+            description="Display the name in the page heading and embeds."
+          >
+            <Switch
+              aria-label="Show filename"
+              checked={document.sharing.showFilename}
+              onCheckedChange={(showFilename) =>
+                change('sharing', { showFilename })
+              }
+            />
+          </SettingRow>
+          <SettingRow
+            label="Show file size"
+            description="Include the size on the share page and in its title."
+          >
+            <Switch
+              aria-label="Show file size"
+              checked={document.sharing.showSize}
+              onCheckedChange={(showSize) => change('sharing', { showSize })}
+            />
+          </SettingRow>
+          <SettingRow
+            label="Show expiration"
+            description="Tell visitors how long a file with a scheduled expiration has left."
+          >
+            <Switch
+              aria-label="Show expiration"
+              checked={document.sharing.showExpiry}
+              onCheckedChange={(showExpiry) =>
+                change('sharing', { showExpiry })
+              }
+            />
+          </SettingRow>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="sharing-footer">Share-page footer</Label>
+          <Select
+            value={
+              document.sharing.showFooter === null
+                ? 'inherit'
+                : String(document.sharing.showFooter)
+            }
+            onValueChange={(value) =>
+              change('sharing', {
+                showFooter: value === 'inherit' ? null : value === 'true',
+              })
+            }
+          >
+            <SelectTrigger id="sharing-footer">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="inherit">From instance settings</SelectItem>
+              <SelectItem value="true">Show footer</SelectItem>
+              <SelectItem value="false">Hide footer</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="sharing-image-fit">Image fit</Label>
+          <Select
+            value={document.sharing.imageFit}
+            onValueChange={(imageFit: 'contain' | 'cover') =>
+              change('sharing', { imageFit })
+            }
+          >
+            <SelectTrigger id="sharing-image-fit">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="contain">Show the whole image</SelectItem>
+              <SelectItem value="cover">Fill the frame (may crop)</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <p className="text-xs text-muted-foreground leading-relaxed">
+          These controls change presentation. Existing URLs and downloaded files
+          can still contain their original names. File access stays governed by
+          visibility and passwords.
+        </p>
+      </CardContent>
+    </>
+  )
+}
+
+function EmbedsSection({
+  document,
+  change,
+}: {
+  document: AppearanceDocument
+  change: ChangeDocument
+}) {
+  return (
+    <>
+      <CardHeader>
+        <CardTitle>Decide how links unfold</CardTitle>
+        <CardDescription>
+          What chat apps and social networks show when someone pastes a link to
+          a file.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <EmbedModePicker
+          label="Embed mode"
+          options={EMBED_MODE_OPTIONS}
+          value={document.sharing.embedMode}
+          onChange={(embedMode) => change('sharing', { embedMode })}
+        />
+        <EmbedCardFields
+          value={instanceEmbedCard(document.sharing)}
+          onChange={(key, value) =>
+            change('sharing', {
+              [EMBED_CARD_FIELDS[key]]: value,
+            })
+          }
+        />
+        <div className="border-t">
+          <SettingRow
+            label="Let people design their own"
+            description="Accounts can choose their own mode and card in Profile. Turn this off to use this embed for every link."
+          >
+            <Switch
+              aria-label="Let people design their own"
+              checked={document.sharing.personalEmbeds}
+              onCheckedChange={(personalEmbeds) =>
+                change('sharing', { personalEmbeds })
+              }
+            />
+          </SettingRow>
+        </div>
+      </CardContent>
+    </>
+  )
+}
+
+function PacksSection({
+  busy,
+  dirty,
+  importRef,
+  importPack,
+  exportPack,
+}: {
+  busy: boolean
+  dirty: boolean
+  importRef: RefObject<HTMLInputElement | null>
+  importPack: (file: File | undefined) => Promise<void>
+  exportPack: () => void
+}) {
+  return (
+    <>
+      <CardHeader>
+        <CardTitle>A design worth passing along</CardTitle>
+        <CardDescription>
+          Bring an appearance into Flare, or give someone a starting point of
+          their own.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <div className="space-y-4 rounded-xl border-2 border-dashed border-control bg-muted/20 p-7 text-center">
+          <Upload className="h-8 w-8 mx-auto text-muted-foreground" />
+          <div>
+            <p className="font-medium text-sm">Import an appearance pack</p>
+            <p className="text-xs text-muted-foreground mt-2">
+              Flare appearance JSON, version 1, up to 1 MB.
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            disabled={busy || !!dirty}
+            onClick={() => importRef.current?.click()}
+          >
+            Choose pack
+          </Button>
+          <input
+            ref={importRef}
+            type="file"
+            accept="application/json,.json"
+            className="sr-only"
+            tabIndex={-1}
+            aria-label="Import appearance pack"
+            onChange={(event) => void importPack(event.target.files?.[0])}
+          />
+          {dirty && (
+            <p className="text-xs text-muted-foreground">
+              Save or discard your current changes before importing.
+            </p>
+          )}
+        </div>
+        {/* An inset like the others in settings: title and
+            description as one group, then the action. */}
+        <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
+          <div className="space-y-1">
+            <p className="text-sm font-medium">Take this appearance with you</p>
+            <p className="text-pretty text-sm text-muted-foreground">
+              Export the design you are previewing: identity, embedded logos,
+              both palettes, surfaces, share-page choices and embeds.
+            </p>
+          </div>
+          <Button variant="outline" onClick={exportPack}>
+            <Download aria-hidden="true" />
+            Export appearance
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground leading-relaxed">
+          Imports open as a saved draft. Review the design before publishing.
+          Packs include no accounts, credentials, files, or executable code.
+        </p>
+      </CardContent>
+    </>
+  )
+}
+
+function StudioSaveBar({
+  state,
+  document,
+  dirty,
+  hydrated,
+  busy,
+  logoBusy,
+  act,
+  onDiscard,
+}: {
+  state: CustomizationState
+  document: AppearanceDocument
+  dirty: boolean
+  hydrated: boolean
+  busy: boolean
+  logoBusy: string | null
+  act: Act
+  onDiscard: () => void
+}) {
+  return (
+    <SaveBar {...saveBarStatus(state, dirty, hydrated)}>
+      {state.previous && (
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onClick={() =>
+            void act({ action: 'restore', revision: state.revision })
+          }
+        >
+          <RotateCcw aria-hidden="true" />
+          Restore previous
+        </Button>
+      )}
+      {(dirty || state.draft) && (
+        <Button variant="ghost" disabled={busy} onClick={onDiscard}>
+          Discard
+        </Button>
+      )}
+      <Button
+        variant="outline"
+        disabled={busy || !dirty || !!logoBusy}
+        onClick={() =>
+          void act({
+            action: 'save',
+            revision: state.revision,
+            document,
+          })
+        }
+      >
+        <Save aria-hidden="true" />
+        Save draft
+      </Button>
+      <Button
+        disabled={busy || (!dirty && !state.draft) || !!logoBusy}
+        onClick={() =>
+          void act({
+            action: 'publish',
+            revision: state.revision,
+            document,
+          })
+        }
+      >
+        {busy ? (
+          <Loader2 className="animate-spin" aria-hidden="true" />
+        ) : (
+          <Sparkles aria-hidden="true" />
+        )}
+        Publish appearance
+      </Button>
+    </SaveBar>
   )
 }

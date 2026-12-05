@@ -27,8 +27,19 @@ import {
 import { type FileUrls, fileUrls } from '@/lib/files/urls'
 import { cn } from '@/lib/utils'
 
+import { useHydrated } from '@/hooks/use-hydrated'
 import { useOcr } from '@/hooks/use-ocr'
 import { useToast } from '@/hooks/use-toast'
+
+/**
+ * The file's content as text, decoded as the preview decodes it so a UTF-16
+ * file copies as text.
+ */
+async function fileText(url: string) {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error('Could not load file content')
+  return decodeText(new Uint8Array(await response.arrayBuffer()))
+}
 
 interface FileActionsProps {
   file: Pick<FileViewerFile, 'id' | 'name' | 'urlPath'>
@@ -50,21 +61,17 @@ export function FileActions({
   layout = 'toolbar',
 }: FileActionsProps) {
   const { toast } = useToast()
-  const [urls, setUrls] = useState<FileUrls>()
+  // Made once hydrated, so the actions stay disabled until they can run.
+  const urls: FileUrls | undefined = useHydrated()
+    ? fileUrls(
+        { id: file.id, urlPath: file.urlPath },
+        { password: verifiedPassword }
+      )
+    : undefined
   const ocr = useOcr(urls?.ocr)
 
   const [copied, setCopied] = useState<'link' | 'text'>()
   const [isCopyingText, setIsCopyingText] = useState(false)
-
-  // Set once hydrated, so the actions stay disabled until they can run.
-  useEffect(() => {
-    setUrls(
-      fileUrls(
-        { id: file.id, urlPath: file.urlPath },
-        { password: verifiedPassword }
-      )
-    )
-  }, [file.id, file.urlPath, verifiedPassword])
 
   useEffect(() => {
     if (!copied) return
@@ -83,7 +90,7 @@ export function FileActions({
   }
 
   const openRaw = () => {
-    if (urls) window.open(urls.raw, '_blank')
+    if (urls) window.open(urls.raw, '_blank', 'noopener')
   }
 
   const toolbar = layout === 'toolbar'
@@ -116,12 +123,7 @@ export function FileActions({
     if (!urls) return
     setIsCopyingText(true)
     try {
-      const response = await fetch(urls.content)
-      if (!response.ok) throw new Error('Could not load file content')
-      // Decoded as the preview decodes it, so a UTF-16 file copies as text.
-      await navigator.clipboard.writeText(
-        decodeText(new Uint8Array(await response.arrayBuffer()))
-      )
+      await navigator.clipboard.writeText(await fileText(urls.content))
       setCopied('text')
       confirm('Text copied', 'File content is ready to paste.')
     } catch {
@@ -130,61 +132,8 @@ export function FileActions({
         description: 'Please try again.',
         variant: 'destructive',
       })
-    } finally {
-      setIsCopyingText(false)
     }
-  }
-
-  // In the toolbar the secondary actions are icons until there is room for
-  // their names. Until then the name is the button's accessible name and a
-  // tooltip that hover and keyboard focus both open. On the small card they
-  // keep their names at every width.
-  const secondary = (
-    label: string,
-    Icon: LucideIcon,
-    onClick: () => void,
-    options: {
-      disabled?: boolean
-      /** Announce the name when it changes, as after copying. */
-      live?: boolean
-      spinning?: boolean
-      done?: boolean
-      /** More of the name for screen readers only. */
-      hint?: string
-    } = {}
-  ) => {
-    const button = (
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={onClick}
-        disabled={!urls || options.disabled}
-        aria-live={options.live ? 'polite' : undefined}
-        className={cn(
-          'h-9 sm:h-8',
-          toolbar ? 'w-9 shrink-0 px-0 sm:w-8 lg:w-auto lg:px-3' : 'w-full'
-        )}
-      >
-        <Icon
-          className={cn(
-            'h-4 w-4',
-            options.spinning && 'animate-spin',
-            options.done && 'text-success'
-          )}
-          aria-hidden="true"
-        />
-        <span className={cn(toolbar && 'sr-only lg:not-sr-only')}>{label}</span>
-        {options.hint && <span className="sr-only">{options.hint}</span>}
-      </Button>
-    )
-    if (!toolbar) return button
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild>{button}</TooltipTrigger>
-        {/* Not where the name is already on the button. */}
-        <TooltipContent className="lg:hidden">{label}</TooltipContent>
-      </Tooltip>
-    )
+    setIsCopyingText(false)
   }
 
   return (
@@ -209,41 +158,114 @@ export function FileActions({
           Download
         </Button>
         <div className={cn(toolbar ? 'contents' : 'grid grid-cols-2 gap-2')}>
-          {secondary(
-            copied === 'link' ? 'Link copied' : 'Copy link',
-            copied === 'link' ? Check : Link,
-            () => void handleCopyLink(),
-            { live: true, done: copied === 'link' }
+          <SecondaryAction
+            label={copied === 'link' ? 'Link copied' : 'Copy link'}
+            icon={copied === 'link' ? Check : Link}
+            onClick={() => void handleCopyLink()}
+            toolbar={toolbar}
+            disabled={!urls}
+            live
+            done={copied === 'link'}
+          />
+          {isTextBased && (
+            <SecondaryAction
+              {...copyTextLook(isCopyingText, copied === 'text')}
+              onClick={() => void handleCopyText()}
+              toolbar={toolbar}
+              disabled={!urls || isCopyingText}
+              live
+              spinning={isCopyingText}
+              done={copied === 'text'}
+            />
           )}
-          {isTextBased &&
-            secondary(
-              isCopyingText
-                ? 'Copying…'
-                : copied === 'text'
-                  ? 'Text copied'
-                  : 'Copy text',
-              isCopyingText ? Loader2 : copied === 'text' ? Check : Copy,
-              () => void handleCopyText(),
-              {
-                disabled: isCopyingText,
-                live: true,
-                spinning: isCopyingText,
-                done: copied === 'text',
-              }
-            )}
-          {showOcr &&
-            secondary(
-              ocr.loading ? 'Reading image…' : 'Extract text',
-              ocr.loading ? Loader2 : ScanText,
-              () => void ocr.extract(),
-              { disabled: ocr.loading, spinning: ocr.loading }
-            )}
-          {secondary('Open original', ExternalLink, openRaw, {
-            hint: ' in a new tab',
-          })}
+          {showOcr && (
+            <SecondaryAction
+              label={ocr.loading ? 'Reading image…' : 'Extract text'}
+              icon={ocr.loading ? Loader2 : ScanText}
+              onClick={() => void ocr.extract()}
+              toolbar={toolbar}
+              disabled={!urls || ocr.loading}
+              spinning={ocr.loading}
+            />
+          )}
+          <SecondaryAction
+            label="Open original"
+            icon={ExternalLink}
+            onClick={openRaw}
+            toolbar={toolbar}
+            disabled={!urls}
+            hint=" in a new tab"
+          />
         </div>
         <OcrDialog {...ocr.dialog} />
       </div>
     </TooltipProvider>
+  )
+}
+
+function copyTextLook(copying: boolean, copied: boolean) {
+  if (copying) return { label: 'Copying…', icon: Loader2 }
+  if (copied) return { label: 'Text copied', icon: Check }
+  return { label: 'Copy text', icon: Copy }
+}
+
+// In the toolbar the secondary actions are icons until there is room for
+// their names. Until then the name is the button's accessible name and a
+// tooltip that hover and keyboard focus both open. On the small card they
+// keep their names at every width.
+function SecondaryAction({
+  label,
+  icon: Icon,
+  onClick,
+  toolbar,
+  disabled,
+  live,
+  spinning,
+  done,
+  hint,
+}: {
+  label: string
+  icon: LucideIcon
+  onClick: () => void
+  toolbar: boolean
+  disabled?: boolean
+  /** Announce the name when it changes, as after copying. */
+  live?: boolean
+  spinning?: boolean
+  done?: boolean
+  /** More of the name for screen readers only. */
+  hint?: string
+}) {
+  const button = (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={onClick}
+      disabled={disabled}
+      aria-live={live ? 'polite' : undefined}
+      className={cn(
+        'h-9 sm:h-8',
+        toolbar ? 'w-9 shrink-0 px-0 sm:w-8 lg:w-auto lg:px-3' : 'w-full'
+      )}
+    >
+      <Icon
+        className={cn(
+          'h-4 w-4',
+          spinning && 'animate-spin',
+          done && 'text-success'
+        )}
+        aria-hidden="true"
+      />
+      <span className={cn(toolbar && 'sr-only lg:not-sr-only')}>{label}</span>
+      {hint && <span className="sr-only">{hint}</span>}
+    </Button>
+  )
+  if (!toolbar) return button
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      {/* Not where the name is already on the button. */}
+      <TooltipContent className="lg:hidden">{label}</TooltipContent>
+    </Tooltip>
   )
 }

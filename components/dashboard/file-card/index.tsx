@@ -75,7 +75,6 @@ export function FileCard({
   selected,
   onSelect,
 }: FileCardProps) {
-  const [previewFailed, setPreviewFailed] = useState(false)
   // A file opens its sheet in the app; a modified click still opens its
   // share page in a new tab, as a link does.
   const openSheet = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -96,11 +95,6 @@ export function FileCard({
     onBrowseArchive,
     onEditTags,
   })
-  const isVideo = fileKind(file).kind === 'video'
-  const visibilityLabel = file.visibility === 'PUBLIC' ? 'Public' : 'Private'
-  const VisibilityIcon = file.visibility === 'PUBLIC' ? Globe : Lock
-  const tags = file.tags ?? []
-  const visibleTags = tags.slice(0, folder ? 1 : 2)
   return (
     <Card
       onPointerEnter={preloadDialogs}
@@ -126,35 +120,7 @@ export function FileCard({
           onClick={openSheet}
           className="relative block aspect-[4/3] overflow-hidden bg-muted/50 after:pointer-events-none after:absolute after:inset-0 after:z-10 after:hidden after:ring-2 after:ring-inset after:ring-ring focus-visible:outline-none focus-visible:after:block"
         >
-          {hasThumbnail(file) && !previewFailed ? (
-            <>
-              <Image
-                loader={thumbnailLoader}
-                src={urls.thumbnail}
-                alt={file.name}
-                fill
-                className="object-cover"
-                sizes="(min-width: 1280px) 25vw, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
-                loading="lazy"
-                onError={() => setPreviewFailed(true)}
-              />
-              {/* Steps aside for the hover and focus controls, as the
-                  icon of a file without a picture does. */}
-              {isVideo && <VideoBadge />}
-            </>
-          ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-3">
-              <FileTypeIcon
-                file={file}
-                className="h-12 w-12 text-muted-foreground"
-              />
-              <span className="rounded-md border border-border bg-background/60 px-2 py-1 text-xs font-medium text-muted-foreground max-sm:hidden">
-                {file.name.includes('.')
-                  ? file.name.split('.').pop()?.toUpperCase().slice(0, 12)
-                  : fileTypeLabel(file.mimeType)}
-              </span>
-            </div>
-          )}
+          <CardPreview file={file} thumbnail={urls.thumbnail} />
         </Link>
         {onSelect && (
           <label className="absolute left-2 top-2 z-10 flex cursor-pointer items-center rounded-lg border border-border/50 bg-background/95 p-2 shadow-sm">
@@ -187,37 +153,9 @@ export function FileCard({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <div className="pointer-events-none absolute bottom-2 inset-x-2 flex items-end justify-between gap-2 text-xs">
-          <span className="inline-flex items-center gap-1 rounded-md border border-border/40 bg-background/90 px-2 py-1 backdrop-blur-sm">
-            {file.hasPassword ? (
-              <KeyRound className="h-3 w-3" />
-            ) : (
-              <VisibilityIcon className="h-3 w-3" />
-            )}
-            {file.hasPassword ? 'Protected' : visibilityLabel}
-          </span>
-          <span
-            className="hidden items-center gap-1 rounded-md border border-border/40 bg-background/90 px-2 py-1 backdrop-blur-sm sm:inline-flex"
-            title={format(new Date(file.uploadedAt), 'PPP p')}
-          >
-            <Clock className="h-3 w-3" />
-            {getRelativeTime(new Date(file.uploadedAt))}
-          </span>
-        </div>
+        <CardStatus file={file} />
         {file.expiresAt && !onSelect && permitted('expiration') && (
-          <button
-            type="button"
-            onClick={() => openFileSheet(file.id)}
-            title={`Expiration scheduled for ${format(new Date(file.expiresAt), 'PPP p')}`}
-            className="absolute left-2 top-2 inline-flex h-8 max-w-[calc(100%-3.5rem)] items-center gap-1 rounded-md border border-border/50 bg-background/90 px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <Timer className="h-3 w-3 shrink-0 text-primary" />
-            <span className="truncate">
-              {formatDistanceToNow(new Date(file.expiresAt), {
-                addSuffix: true,
-              })}
-            </span>
-          </button>
+          <ExpiryButton fileId={file.id} expiresAt={file.expiresAt} />
         )}
       </div>
       <div className="border-t border-border/40 p-2.5 sm:p-3">
@@ -237,75 +175,201 @@ export function FileCard({
           </span>
         </div>
         <div className="mt-1 flex h-5 items-center gap-3 text-xs text-muted-foreground">
-          <div className="flex min-w-0 items-center gap-1.5">
-            {folder && (
-              <button
-                type="button"
-                onClick={() => onFolderSelect?.(folder.id)}
-                disabled={!onFolderSelect}
-                title={folder.name}
-                aria-label={`Open folder ${folder.name}`}
-                className={labelClassName}
-              >
-                <Folder className="h-2.5 w-2.5 shrink-0" />
-                <span className="max-w-20 truncate">{folder.name}</span>
-              </button>
-            )}
-            {visibleTags.map((tag) => (
-              <button
-                key={tag.id}
-                type="button"
-                onClick={() => onTagSelect?.(tag.id)}
-                disabled={!onTagSelect}
-                title={tag.name}
-                aria-label={`Show files tagged ${tag.name}`}
-                className={labelClassName}
-              >
-                <Tag className="h-2.5 w-2.5 shrink-0" />
-                <span className="max-w-20 truncate">{tag.name}</span>
-              </button>
-            ))}
-            {tags.length > visibleTags.length &&
-              (editTags ? (
-                <button
-                  type="button"
-                  onClick={editTags.run}
-                  aria-label={`View all ${tags.length} tags`}
-                  className="shrink-0 rounded px-1 text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  +{tags.length - visibleTags.length}
-                </button>
-              ) : (
-                <span
-                  title={`${tags.length} tags`}
-                  className="shrink-0 px-1 text-[11px] text-muted-foreground"
-                >
-                  +{tags.length - visibleTags.length}
-                </span>
-              ))}
-          </div>
-          <div className="ml-auto hidden shrink-0 items-center gap-3 sm:flex">
-            <span
-              className="inline-flex items-center gap-1"
-              aria-label={`${file.views} views`}
-              title={`${file.views.toLocaleString()} views`}
-            >
-              <Eye className="h-3 w-3" />
-              {compactCount.format(file.views)}
-            </span>
-            <span
-              className="inline-flex items-center gap-1"
-              aria-label={`${file.downloads} downloads`}
-              title={`${file.downloads.toLocaleString()} downloads`}
-            >
-              <Download className="h-3 w-3" />
-              {compactCount.format(file.downloads)}
-            </span>
-          </div>
+          <CardLabels
+            tags={file.tags ?? []}
+            folder={folder}
+            onFolderSelect={onFolderSelect}
+            onTagSelect={onTagSelect}
+            onEditTags={editTags?.run}
+          />
+          <CardCounts views={file.views} downloads={file.downloads} />
         </div>
       </div>
 
       {fileDialogs}
     </Card>
+  )
+}
+
+function CardPreview({
+  file,
+  thumbnail,
+}: {
+  file: FileType
+  thumbnail: string
+}) {
+  const [previewFailed, setPreviewFailed] = useState(false)
+  if (hasThumbnail(file) && !previewFailed)
+    return (
+      <>
+        <Image
+          loader={thumbnailLoader}
+          src={thumbnail}
+          alt={file.name}
+          fill
+          className="object-cover"
+          sizes="(min-width: 1280px) 25vw, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
+          loading="lazy"
+          onError={() => setPreviewFailed(true)}
+        />
+        {/* Steps aside for the hover and focus controls, as the
+            icon of a file without a picture does. */}
+        {fileKind(file).kind === 'video' && <VideoBadge />}
+      </>
+    )
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3">
+      <FileTypeIcon file={file} className="h-12 w-12 text-muted-foreground" />
+      <span className="rounded-md border border-border bg-background/60 px-2 py-1 text-xs font-medium text-muted-foreground max-sm:hidden">
+        {file.name.includes('.')
+          ? file.name.split('.').pop()?.toUpperCase().slice(0, 12)
+          : fileTypeLabel(file.mimeType)}
+      </span>
+    </div>
+  )
+}
+
+/** Who can open the file, and when it was uploaded, over its picture. */
+function CardStatus({ file }: { file: FileType }) {
+  const visibilityLabel = file.visibility === 'PUBLIC' ? 'Public' : 'Private'
+  const VisibilityIcon = file.visibility === 'PUBLIC' ? Globe : Lock
+  return (
+    <div className="pointer-events-none absolute bottom-2 inset-x-2 flex items-end justify-between gap-2 text-xs">
+      <span className="inline-flex items-center gap-1 rounded-md border border-border/40 bg-background/90 px-2 py-1 backdrop-blur-sm">
+        {file.hasPassword ? (
+          <KeyRound className="h-3 w-3" />
+        ) : (
+          <VisibilityIcon className="h-3 w-3" />
+        )}
+        {file.hasPassword ? 'Protected' : visibilityLabel}
+      </span>
+      <span
+        className="hidden items-center gap-1 rounded-md border border-border/40 bg-background/90 px-2 py-1 backdrop-blur-sm sm:inline-flex"
+        title={format(new Date(file.uploadedAt), 'PPP p')}
+      >
+        <Clock className="h-3 w-3" />
+        {getRelativeTime(new Date(file.uploadedAt))}
+      </span>
+    </div>
+  )
+}
+
+function ExpiryButton({
+  fileId,
+  expiresAt,
+}: {
+  fileId: string
+  expiresAt: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => openFileSheet(fileId)}
+      title={`Expiration scheduled for ${format(new Date(expiresAt), 'PPP p')}`}
+      className="absolute left-2 top-2 inline-flex h-8 max-w-[calc(100%-3.5rem)] items-center gap-1 rounded-md border border-border/50 bg-background/90 px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <Timer className="h-3 w-3 shrink-0 text-primary" />
+      <span className="truncate">
+        {formatDistanceToNow(new Date(expiresAt), {
+          addSuffix: true,
+        })}
+      </span>
+    </button>
+  )
+}
+
+/** The file's folder and first tags, each a shortcut to the files it holds. */
+function CardLabels({
+  tags,
+  folder,
+  onFolderSelect,
+  onTagSelect,
+  onEditTags,
+}: {
+  tags: NonNullable<FileType['tags']>
+  folder?: FolderView
+  onFolderSelect?: (id: string) => void
+  onTagSelect?: (id: string) => void
+  onEditTags?: () => void
+}) {
+  const visibleTags = tags.slice(0, folder ? 1 : 2)
+  const hidden = tags.length - visibleTags.length
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      {folder && (
+        <button
+          type="button"
+          onClick={() => onFolderSelect?.(folder.id)}
+          disabled={!onFolderSelect}
+          title={folder.name}
+          aria-label={`Open folder ${folder.name}`}
+          className={labelClassName}
+        >
+          <Folder className="h-2.5 w-2.5 shrink-0" />
+          <span className="max-w-20 truncate">{folder.name}</span>
+        </button>
+      )}
+      {visibleTags.map((tag) => (
+        <button
+          key={tag.id}
+          type="button"
+          onClick={() => onTagSelect?.(tag.id)}
+          disabled={!onTagSelect}
+          title={tag.name}
+          aria-label={`Show files tagged ${tag.name}`}
+          className={labelClassName}
+        >
+          <Tag className="h-2.5 w-2.5 shrink-0" />
+          <span className="max-w-20 truncate">{tag.name}</span>
+        </button>
+      ))}
+      {hidden > 0 &&
+        (onEditTags ? (
+          <button
+            type="button"
+            onClick={onEditTags}
+            aria-label={`View all ${tags.length} tags`}
+            className="shrink-0 rounded px-1 text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            +{hidden}
+          </button>
+        ) : (
+          <span
+            title={`${tags.length} tags`}
+            className="shrink-0 px-1 text-[11px] text-muted-foreground"
+          >
+            +{hidden}
+          </span>
+        ))}
+    </div>
+  )
+}
+
+function CardCounts({
+  views,
+  downloads,
+}: {
+  views: number
+  downloads: number
+}) {
+  return (
+    <div className="ml-auto hidden shrink-0 items-center gap-3 sm:flex">
+      <span
+        className="inline-flex items-center gap-1"
+        aria-label={`${views} views`}
+        title={`${views.toLocaleString()} views`}
+      >
+        <Eye className="h-3 w-3" />
+        {compactCount.format(views)}
+      </span>
+      <span
+        className="inline-flex items-center gap-1"
+        aria-label={`${downloads} downloads`}
+        title={`${downloads.toLocaleString()} downloads`}
+      >
+        <Download className="h-3 w-3" />
+        {compactCount.format(downloads)}
+      </span>
+    </div>
   )
 }

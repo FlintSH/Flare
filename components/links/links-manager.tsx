@@ -84,6 +84,18 @@ const problem = (failure: unknown, fallback: string) =>
       ? failure.message
       : fallback
 
+async function fetchLinks(signal?: AbortSignal) {
+  const data = await apiRequest<{ urls?: ShortLink[] }>('/api/urls', {
+    signal,
+  })
+  return data.urls ?? []
+}
+
+const loadProblem = (failure: unknown) =>
+  failure instanceof RefusedRequest || !(failure instanceof Error)
+    ? 'Could not load your links. Try again.'
+    : failure.message
+
 /**
  * The Links page: shorten a link, optionally under an ending of your own,
  * and find, copy, redirect or delete the ones you have.
@@ -109,30 +121,28 @@ export function LinksManager() {
 
   const load = useCallback(
     /** `quiet`: a re-read after a change, which keeps the list on failure. */
-    async (signal?: AbortSignal, quiet = false) => {
+    (signal?: AbortSignal, quiet = false) => {
       const version = ++requestVersion.current
-      try {
-        const data = await apiRequest<{ urls?: ShortLink[] }>('/api/urls', {
-          signal,
-        })
-        if (signal?.aborted || version !== requestVersion.current) return
-        setLinks(data.urls ?? [])
-        setLoadError('')
-        loaded.current = true
-      } catch (failure) {
-        if (signal?.aborted || version !== requestVersion.current) return
-        // The list on screen, the new row included, stays right; only a
-        // list that never loaded needs the error and Try again.
-        if (quiet && loaded.current) return
-        setLoadError(
-          failure instanceof RefusedRequest || !(failure instanceof Error)
-            ? 'Could not load your links. Try again.'
-            : failure.message
+      const stale = () => signal?.aborted || version !== requestVersion.current
+      return fetchLinks(signal)
+        .then(
+          (urls) => {
+            if (stale()) return
+            setLinks(urls)
+            setLoadError('')
+            loaded.current = true
+          },
+          (failure) => {
+            if (stale()) return
+            // The list on screen, the new row included, stays right; only a
+            // list that never loaded needs the error and Try again.
+            if (quiet && loaded.current) return
+            setLoadError(loadProblem(failure))
+          }
         )
-      } finally {
-        if (!signal?.aborted && version === requestVersion.current)
-          setLoading(false)
-      }
+        .finally(() => {
+          if (!stale()) setLoading(false)
+        })
     },
     [setLinks]
   )
@@ -352,62 +362,12 @@ function LinkComposer({
   onCreated: (link: ShortLink, copying: Promise<boolean>) => void
   onCopyExisting: (link: ShortLink) => void
 }) {
-  const [url, setUrl] = useState('')
+  const [url, setUrl, field] = useLinkIntake()
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [removed, setRemoved] = useState<{
-    names: string[]
-    from: string
-  } | null>(null)
+  const [removed, setRemoved] = useState<Removed | null>(null)
   const host = origin.replace(/^https?:\/\//, '')
-  const suggestionId = useId()
-  const field = useRef<HTMLInputElement>(null)
-  // People arrive with a link to paste, or one handed over by Paste; a
-  // phone's keyboard waits for a tap. Taken once the page is on screen, as a
-  // render can be thrown away and run again.
-  useEffect(() => {
-    const take = () => {
-      const handed = takeHandoff('link')
-      if (handed) setUrl(handed.url)
-      return Boolean(handed)
-    }
-    take()
-    if (window.matchMedia('(pointer: fine)').matches) field.current?.focus()
-    // Handed over while this page is open: it fills the field the same way.
-    return onHandoff(() => {
-      if (take()) field.current?.focus()
-    })
-  }, [])
-  // A link pasted anywhere on this page, with no field focused, goes into
-  // the field, instead of the dashboard's paste-anywhere card.
-  useEffect(() => {
-    const release = claimPaste()
-    const paste = (event: ClipboardEvent) => {
-      // A link's sheet or another dialog has the page.
-      if (
-        event.defaultPrevented ||
-        isEditable(event.target) ||
-        document.querySelector(
-          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
-        )
-      )
-        return
-      const pasted = event.clipboardData?.getData('text/plain').trim()
-      // Only a web address: other text isn't a link to shorten.
-      const address = pasted && asLink(pasted)
-      if (!address || !field.current || field.current.disabled) return
-      event.preventDefault()
-      setUrl(address)
-      field.current.focus()
-    }
-    document.addEventListener('paste', paste)
-    return () => {
-      release()
-      document.removeEventListener('paste', paste)
-    }
-  }, [])
-
   const address = withScheme(url)
   const tracking = useMemo(() => trackingParameters(address), [address])
   // The same rule as Find and the paste card: said before it's made public.
@@ -477,75 +437,6 @@ function LinkComposer({
     )
   }
 
-  const notes = [
-    carries && (
-      <span key="carries" className="font-medium text-warning">
-        It carries {carries}. Anyone with the short link could use it.
-      </span>
-    ),
-    tracking && (
-      <span
-        key="tracking"
-        className="inline-flex flex-wrap items-center gap-x-1.5"
-      >
-        <span>
-          {tracking.names.length === 1
-            ? `It carries a tracking parameter, ${tracking.names[0]}.`
-            : `It carries ${tracking.names.length} tracking parameters.`}
-        </span>
-        <button
-          type="button"
-          className="font-medium text-foreground underline underline-offset-4"
-          onClick={() => {
-            setRemoved({ names: tracking.names, from: address })
-            setUrl(tracking.cleaned)
-          }}
-        >
-          Remove {tracking.names.length === 1 ? 'it' : 'them'}
-        </button>
-      </span>
-    ),
-    removed && !tracking && (
-      <span
-        key="removed"
-        className="inline-flex flex-wrap items-center gap-x-1.5"
-      >
-        <span>Removed {removed.names.join(', ')}.</span>
-        <button
-          type="button"
-          className="font-medium text-foreground underline underline-offset-4"
-          onClick={() => {
-            setUrl(removed.from)
-            setRemoved(null)
-          }}
-        >
-          Undo
-        </button>
-      </span>
-    ),
-    existing && (
-      <span
-        key="existing"
-        className="inline-flex flex-wrap items-center gap-x-1.5"
-      >
-        <span>
-          You already have{' '}
-          <span className="font-mono text-foreground">
-            /u/{existing.shortCode}
-          </span>{' '}
-          for this ({clicks(existing.clicks)}).
-        </span>
-        <button
-          type="button"
-          className="font-medium text-foreground underline underline-offset-4"
-          onClick={() => onCopyExisting(existing)}
-        >
-          Copy it
-        </button>
-      </span>
-    ),
-  ].filter(Boolean)
-
   return (
     <form
       onSubmit={submit}
@@ -576,65 +467,13 @@ function LinkComposer({
       />
       <div className="mt-2 flex flex-col gap-2 border-t border-border/60 pt-3 sm:flex-row sm:items-center">
         {/* The link being made: the instance, then the ending. */}
-        <div className="flex h-10 min-w-0 flex-1 items-center rounded-md bg-muted/30 font-mono text-sm focus-within:ring-1 focus-within:ring-ring">
-          <span
-            className="flex min-w-0 max-w-[60%] shrink-0 pl-3 text-muted-foreground"
-            title={`${host}/u/`}
-          >
-            <span className="hidden truncate sm:inline">{host}</span>
-            <span className="shrink-0">/u/</span>
-          </span>
-          <input
-            aria-label="Ending (optional)"
-            aria-describedby={suggestion ? suggestionId : undefined}
-            placeholder={suggestion ?? 'random'}
-            value={code}
-            onChange={(event) => setCode(event.target.value)}
-            onKeyDown={(event) => {
-              // Tab takes the suggestion, as in a code editor; the next Tab
-              // moves on.
-              if (
-                event.key === 'Tab' &&
-                !event.shiftKey &&
-                suggestion &&
-                !code
-              ) {
-                event.preventDefault()
-                setCode(suggestion)
-              }
-            }}
-            disabled={busy}
-            maxLength={SHORT_CODE_MAX_LENGTH}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoComplete="off"
-            className={cn(
-              'h-full min-w-0 flex-1 bg-transparent pr-2 outline-none',
-              suggestion
-                ? 'placeholder:text-muted-foreground/45'
-                : 'placeholder:text-muted-foreground/70'
-            )}
-          />
-          {suggestion && (
-            <button
-              type="button"
-              onClick={() => setCode(suggestion)}
-              aria-label={`Use ${suggestion}`}
-              title={`Use ${suggestion}`}
-              className="mr-1.5 shrink-0 rounded border border-border/80 px-1.5 py-0.5 font-sans text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <span className="[@media(pointer:coarse)]:hidden">Tab</span>
-              <span className="hidden [@media(pointer:coarse)]:inline">
-                Use
-              </span>
-            </button>
-          )}
-          <span id={suggestionId} className="sr-only">
-            {suggestion
-              ? `Suggested ending: ${suggestion}. Press Tab to use it; left empty, the ending is random.`
-              : ''}
-          </span>
-        </div>
+        <EndingField
+          host={host}
+          code={code}
+          onCodeChange={setCode}
+          suggestion={suggestion}
+          busy={busy}
+        />
         <Button
           type="submit"
           disabled={busy || !url.trim()}
@@ -651,19 +490,251 @@ function LinkComposer({
           )}
         </Button>
       </div>
-      {(notes.length > 0 || error) && (
-        <div className="mt-2.5 space-y-1 px-1 text-sm text-muted-foreground">
-          {notes.map((note, index) => (
-            <p key={index}>{note}</p>
-          ))}
-          {error && (
-            <p id="link-error" role="alert" className="text-destructive">
-              {error}
-            </p>
-          )}
-        </div>
-      )}
+      <ComposerNotes
+        carries={carries}
+        tracking={tracking}
+        removed={removed}
+        existing={existing}
+        error={error}
+        onRemoveTracking={(found) => {
+          setRemoved({ names: found.names, from: address })
+          setUrl(found.cleaned)
+        }}
+        onUndo={(undone) => {
+          setUrl(undone.from)
+          setRemoved(null)
+        }}
+        onCopyExisting={onCopyExisting}
+      />
     </form>
+  )
+}
+
+/**
+ * Fills the field with a link handed over by Paste, or pasted anywhere on
+ * this page with no field focused.
+ */
+function useLinkIntake() {
+  const [url, setUrl] = useState('')
+  const field = useRef<HTMLInputElement>(null)
+  // People arrive with a link to paste, or one handed over by Paste; a
+  // phone's keyboard waits for a tap. Taken once the page is on screen, as a
+  // render can be thrown away and run again.
+  useEffect(() => {
+    const take = () => {
+      const handed = takeHandoff('link')
+      if (handed) setUrl(handed.url)
+      return Boolean(handed)
+    }
+    take()
+    if (window.matchMedia('(pointer: fine)').matches) field.current?.focus()
+    // Handed over while this page is open: it fills the field the same way.
+    return onHandoff(() => {
+      if (take()) field.current?.focus()
+    })
+  }, [])
+  // A link pasted anywhere on this page, with no field focused, goes into
+  // the field, instead of the dashboard's paste-anywhere card.
+  useEffect(() => {
+    const release = claimPaste()
+    const paste = (event: ClipboardEvent) => {
+      // A link's sheet or another dialog has the page.
+      if (
+        event.defaultPrevented ||
+        isEditable(event.target) ||
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
+        )
+      )
+        return
+      const pasted = event.clipboardData?.getData('text/plain').trim()
+      // Only a web address: other text isn't a link to shorten.
+      const address = pasted && asLink(pasted)
+      if (!address || !field.current || field.current.disabled) return
+      event.preventDefault()
+      setUrl(address)
+      field.current.focus()
+    }
+    document.addEventListener('paste', paste)
+    return () => {
+      release()
+      document.removeEventListener('paste', paste)
+    }
+  }, [])
+  return [url, setUrl, field] as const
+}
+
+type Tracking = NonNullable<ReturnType<typeof trackingParameters>>
+type Removed = { names: string[]; from: string }
+
+function ComposerNotes({
+  carries,
+  tracking,
+  removed,
+  existing,
+  error,
+  onRemoveTracking,
+  onUndo,
+  onCopyExisting,
+}: {
+  carries: string | null
+  tracking: Tracking | null
+  removed: Removed | null
+  existing: ShortLink | undefined
+  error: string
+  onRemoveTracking: (tracking: Tracking) => void
+  onUndo: (removed: Removed) => void
+  onCopyExisting: (link: ShortLink) => void
+}) {
+  const notes = [
+    carries && {
+      key: 'carries',
+      note: (
+        <span className="font-medium text-warning">
+          It carries {carries}. Anyone with the short link could use it.
+        </span>
+      ),
+    },
+    tracking && {
+      key: 'tracking',
+      note: (
+        <span className="inline-flex flex-wrap items-center gap-x-1.5">
+          <span>
+            {tracking.names.length === 1
+              ? `It carries a tracking parameter, ${tracking.names[0]}.`
+              : `It carries ${tracking.names.length} tracking parameters.`}
+          </span>
+          <button
+            type="button"
+            className="font-medium text-foreground underline underline-offset-4"
+            onClick={() => onRemoveTracking(tracking)}
+          >
+            Remove {tracking.names.length === 1 ? 'it' : 'them'}
+          </button>
+        </span>
+      ),
+    },
+    removed &&
+      !tracking && {
+        key: 'removed',
+        note: (
+          <span className="inline-flex flex-wrap items-center gap-x-1.5">
+            <span>Removed {removed.names.join(', ')}.</span>
+            <button
+              type="button"
+              className="font-medium text-foreground underline underline-offset-4"
+              onClick={() => onUndo(removed)}
+            >
+              Undo
+            </button>
+          </span>
+        ),
+      },
+    existing && {
+      key: 'existing',
+      note: (
+        <span className="inline-flex flex-wrap items-center gap-x-1.5">
+          <span>
+            You already have{' '}
+            <span className="font-mono text-foreground">
+              /u/{existing.shortCode}
+            </span>{' '}
+            for this ({clicks(existing.clicks)}).
+          </span>
+          <button
+            type="button"
+            className="font-medium text-foreground underline underline-offset-4"
+            onClick={() => onCopyExisting(existing)}
+          >
+            Copy it
+          </button>
+        </span>
+      ),
+    },
+  ].filter((item) => !!item)
+
+  if (!notes.length && !error) return null
+  return (
+    <div className="mt-2.5 space-y-1 px-1 text-sm text-muted-foreground">
+      {notes.map(({ key, note }) => (
+        <p key={key}>{note}</p>
+      ))}
+      {error && (
+        <p id="link-error" role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function EndingField({
+  host,
+  code,
+  onCodeChange,
+  suggestion,
+  busy,
+}: {
+  host: string
+  code: string
+  onCodeChange: (code: string) => void
+  suggestion: string | null
+  busy: boolean
+}) {
+  const suggestionId = useId()
+  return (
+    <div className="flex h-10 min-w-0 flex-1 items-center rounded-md bg-muted/30 font-mono text-sm focus-within:ring-1 focus-within:ring-ring">
+      <span
+        className="flex min-w-0 max-w-[60%] shrink-0 pl-3 text-muted-foreground"
+        title={`${host}/u/`}
+      >
+        <span className="hidden truncate sm:inline">{host}</span>
+        <span className="shrink-0">/u/</span>
+      </span>
+      <input
+        aria-label="Ending (optional)"
+        aria-describedby={suggestion ? suggestionId : undefined}
+        placeholder={suggestion ?? 'random'}
+        value={code}
+        onChange={(event) => onCodeChange(event.target.value)}
+        onKeyDown={(event) => {
+          // Tab takes the suggestion, as in a code editor; the next Tab
+          // moves on.
+          if (event.key === 'Tab' && !event.shiftKey && suggestion && !code) {
+            event.preventDefault()
+            onCodeChange(suggestion)
+          }
+        }}
+        disabled={busy}
+        maxLength={SHORT_CODE_MAX_LENGTH}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoComplete="off"
+        className={cn(
+          'h-full min-w-0 flex-1 bg-transparent pr-2 outline-none',
+          suggestion
+            ? 'placeholder:text-muted-foreground/45'
+            : 'placeholder:text-muted-foreground/70'
+        )}
+      />
+      {suggestion && (
+        <button
+          type="button"
+          onClick={() => onCodeChange(suggestion)}
+          aria-label={`Use ${suggestion}`}
+          title={`Use ${suggestion}`}
+          className="mr-1.5 shrink-0 rounded border border-border/80 px-1.5 py-0.5 font-sans text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="[@media(pointer:coarse)]:hidden">Tab</span>
+          <span className="hidden [@media(pointer:coarse)]:inline">Use</span>
+        </button>
+      )}
+      <span id={suggestionId} className="sr-only">
+        {suggestion
+          ? `Suggested ending: ${suggestion}. Press Tab to use it; left empty, the ending is random.`
+          : ''}
+      </span>
+    </div>
   )
 }
 
@@ -833,9 +904,8 @@ function DeleteLinkDialog({
             : 'Your link still works. Try again.',
         variant: 'destructive',
       })
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
 
   return (

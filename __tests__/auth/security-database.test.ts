@@ -713,6 +713,7 @@ suite('account security against disposable PostgreSQL', () => {
       clientSecret: 'public-test-secret',
     }
     await prisma.config.create({
+      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
       data: { key: 'flare_config', value: JSON.parse(JSON.stringify(config)) },
     })
     await expect(
@@ -721,6 +722,7 @@ suite('account security against disposable PostgreSQL', () => {
     config.settings.general.oidc.issuer = 'https://idp.example'
     await prisma.config.update({
       where: { key: 'flare_config' },
+      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
       data: { value: JSON.parse(JSON.stringify(config)) },
     })
     await required.setPasskeyRequired(session(2, 'passkey-recovery'), false)
@@ -742,6 +744,7 @@ suite('account security against disposable PostgreSQL', () => {
     config.settings.general.oidc.enabled = false
     await prisma.config.update({
       where: { key: 'flare_config' },
+      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
       data: { value: JSON.parse(JSON.stringify(config)) },
     })
     await expect(

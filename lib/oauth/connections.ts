@@ -35,8 +35,9 @@ export function effectiveScopes(
   granted: readonly string[],
   pair: { narrowed: boolean; scopes: readonly string[] }
 ): string[] {
+  const ceiling = new Set(pair.scopes)
   return signInScopes(granted).filter(
-    (scope) => !pair.narrowed || pair.scopes.includes(scope)
+    (scope) => !pair.narrowed || ceiling.has(scope)
   )
 }
 
@@ -265,10 +266,11 @@ export async function connectionHolds(
     where: { id },
     select: { revokedAt: true, scopes: true, createdAt: true },
   })
+  const held = new Set(connection?.scopes)
   return Boolean(
     connection &&
     !connection.revokedAt &&
     !connectionExpired(connection) &&
-    scopes.every((scope) => connection.scopes.includes(scope))
+    scopes.every((scope) => held.has(scope))
   )
 }

@@ -1,11 +1,12 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { type RefObject, useRef, useState } from 'react'
 
 import { ProfileAccountProps } from '@/types/components/profile'
 import { signIn, useSession } from 'next-auth/react'
 
 import {
+  type SecurityStatus,
   hasRecentSecurityProof,
   recentSecurityProofName,
 } from '@/components/auth/security-api'
@@ -31,17 +32,27 @@ import { useToast } from '@/hooks/use-toast'
 import { PasskeyConfirmation } from '../security/passkey-confirmation'
 import { checkProfileProof } from '../security/profile-proof'
 
+/** Uploads a new avatar; the session and profile still need reading again. */
+async function uploadAvatar(file: File) {
+  const formData = new FormData()
+  formData.append('file', file)
+  await apiRequest('/api/profile/avatar', {
+    body: formData,
+    fallback: 'Failed to upload avatar',
+  })
+}
+
 export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
   const { update: updateSession } = useSession()
   const [isLoading, setIsLoading] = useState(false)
   const { toast } = useToast()
   const { status: emailStatus, refresh: refreshEmail } = useAccountEmailStatus()
   const { data: security, refetch: refreshSecurity } = useSecurityStatus()
-  const recentProof = security && hasRecentSecurityProof(security)
+  const recentProof = !!security && hasRecentSecurityProof(security)
   const [emailChanged, setEmailChanged] = useState(false)
   // Save changes waits for an edit, like every save on these tabs. The
   // saved name is the baseline until the refreshed profile arrives.
-  const [savedName, setSavedName] = useState(user.name || '')
+  const savedName = useRef(user.name || '')
   const [nameChanged, setNameChanged] = useState(false)
   const [proofNotice, setProofNotice] = useState<string | null>(null)
 
@@ -69,14 +80,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
     }
     setIsLoading(true)
     try {
-      const file = e.target.files[0]
-      const formData = new FormData()
-      formData.append('file', file)
-
-      await apiRequest('/api/profile/avatar', {
-        body: formData,
-        fallback: 'Failed to upload avatar',
-      })
+      await uploadAvatar(e.target.files[0])
 
       await updateSession()
 
@@ -94,11 +98,10 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
           error instanceof Error ? error.message : 'Failed to update avatar',
         variant: 'destructive',
       })
-    } finally {
-      setIsLoading(false)
-      if (fileInputRef.current) {
-        fileInputRef.current.value = ''
-      }
+    }
+    setIsLoading(false)
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
     }
   }
 
@@ -113,99 +116,82 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
   }
   const signOut = useSignOut({ onError: (error) => saveFailed(error, true) })
 
+  /** Saves the form; `stage` records once the change has reached the server. */
+  async function saveProfile(stage: { mutationStarted: boolean }) {
+    const changesEmail = !emailStatus?.enabled && emailChanged
+    const proof = {
+      currentPassword: emailPasswordRef.current?.value || undefined,
+      securityCode: emailSecurityCodeRef.current?.value || undefined,
+    }
+    if (changesEmail) {
+      const requirement = await checkProfileProof(
+        refreshSecurity,
+        'email',
+        proof
+      )
+      if (requirement) {
+        setProofNotice(requirement)
+        return
+      }
+    }
+    stage.mutationStarted = true
+    const saved = await updateProfile(
+      {
+        name: nameRef.current?.value,
+        ...(emailStatus?.enabled ? {} : { email: emailRef.current?.value }),
+        ...(changesEmail ? proof : {}),
+      },
+      'Failed to update profile'
+    )
+
+    if (changesEmail) {
+      toast({
+        title: 'Email updated',
+        description: 'Sign in again with your new email address.',
+      })
+      await signOut()
+      return
+    }
+
+    await updateSession()
+
+    onUpdate()
+
+    savedName.current = saved.name ?? ''
+    setNameChanged(false)
+    setEmailChanged(false)
+    if (emailPasswordRef.current) emailPasswordRef.current.value = ''
+    if (emailSecurityCodeRef.current) emailSecurityCodeRef.current.value = ''
+
+    toast({
+      title: 'Success',
+      description: 'Profile updated successfully',
+    })
+  }
+
   const handleProfileUpdate = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsLoading(true)
     setProofNotice(null)
-    let mutationStarted = false
+    const stage = { mutationStarted: false }
     try {
-      const changesEmail = !emailStatus?.enabled && emailChanged
-      const proof = {
-        currentPassword: emailPasswordRef.current?.value || undefined,
-        securityCode: emailSecurityCodeRef.current?.value || undefined,
-      }
-      if (changesEmail) {
-        const requirement = await checkProfileProof(
-          refreshSecurity,
-          'email',
-          proof
-        )
-        if (requirement) {
-          setProofNotice(requirement)
-          return
-        }
-      }
-      mutationStarted = true
-      const saved = await updateProfile(
-        {
-          name: nameRef.current?.value,
-          ...(emailStatus?.enabled ? {} : { email: emailRef.current?.value }),
-          ...(changesEmail ? proof : {}),
-        },
-        'Failed to update profile'
-      )
-
-      if (changesEmail) {
-        toast({
-          title: 'Email updated',
-          description: 'Sign in again with your new email address.',
-        })
-        await signOut()
-        return
-      }
-
-      await updateSession()
-
-      onUpdate()
-
-      setSavedName(saved.name ?? '')
-      setNameChanged(false)
-      setEmailChanged(false)
-      if (emailPasswordRef.current) emailPasswordRef.current.value = ''
-      if (emailSecurityCodeRef.current) emailSecurityCodeRef.current.value = ''
-
-      toast({
-        title: 'Success',
-        description: 'Profile updated successfully',
-      })
+      await saveProfile(stage)
     } catch (error) {
-      saveFailed(error, mutationStarted)
-    } finally {
-      setIsLoading(false)
+      saveFailed(error, stage.mutationStarted)
     }
+    setIsLoading(false)
   }
 
   return (
     <>
       <div className="flex flex-col sm:flex-row gap-6">
-        <div className="flex flex-col items-center">
-          <Avatar className="h-24 w-24">
-            <AvatarImage
-              src={user.image || undefined}
-              alt={user.name || 'User avatar'}
-              className="object-cover"
-            />
-            <AvatarFallback>
-              {user.name?.[0]?.toUpperCase() || 'U'}
-            </AvatarFallback>
-          </Avatar>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={triggerAvatarUpload}
-            disabled={isLoading}
-            className="mt-4 w-full"
-          >
-            {isLoading ? 'Uploading…' : 'Change avatar'}
-          </Button>
-          <Input
-            ref={fileInputRef}
-            type="file"
-            accept={AVATAR_ACCEPT}
-            className="hidden"
-            onChange={handleAvatarUpload}
-          />
-        </div>
+        <AvatarPicker
+          user={user}
+          isLoading={isLoading}
+          fileInputRef={fileInputRef}
+          onPick={triggerAvatarUpload}
+          onChange={handleAvatarUpload}
+        />
 
         <div className="min-w-0 flex-1">
           <form
@@ -233,7 +219,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
                   required
                   disabled={isLoading}
                   onChange={(event) =>
-                    setNameChanged(event.target.value !== savedName)
+                    setNameChanged(event.target.value !== savedName.current)
                   }
                 />
               </div>
@@ -256,95 +242,20 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
                   />
                 </div>
               )}
-              {!emailStatus?.enabled &&
-                emailChanged &&
-                !recentProof &&
-                !security?.passkeyRequired &&
-                security?.hasPassword && (
-                  <>
-                    <div className="space-y-2">
-                      <Label htmlFor="email-current-password">
-                        Current password
-                      </Label>
-                      <Input
-                        id="email-current-password"
-                        ref={emailPasswordRef}
-                        type="password"
-                        placeholder="Enter your current password"
-                        autoComplete="current-password"
-                        required
-                        disabled={isLoading}
-                        data-sensitive="true"
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        Confirm your password to change your sign-in email
-                        address.
-                      </p>
-                    </div>
-                    {security.twoFactorEnabled && (
-                      <div className="space-y-2">
-                        <Label htmlFor="email-security-code">
-                          Authenticator or recovery code
-                        </Label>
-                        <Input
-                          id="email-security-code"
-                          ref={emailSecurityCodeRef}
-                          autoComplete="one-time-code"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          maxLength={RECOVERY_CODE_INPUT_LENGTH}
-                          placeholder="Enter an authenticator or recovery code"
-                          required
-                          disabled={isLoading}
-                          data-sensitive="true"
-                        />
-                      </div>
-                    )}
-                  </>
-                )}
-              {!emailStatus?.enabled &&
-                emailChanged &&
-                security &&
-                !security.passkeyRequired &&
-                !security.hasPassword &&
-                !recentProof &&
-                !security.canUseRecentSso && (
-                  <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
-                    <p className="text-sm text-muted-foreground">
-                      Confirm your identity with a fresh SSO sign-in, then
-                      return here to change your email.
-                    </p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={isLoading}
-                      onClick={() =>
-                        signIn('oidc', { callbackUrl: '/dashboard/profile' })
-                      }
-                    >
-                      Confirm with SSO
-                    </Button>
-                  </div>
-                )}
-              {!emailStatus?.enabled &&
-                emailChanged &&
-                security?.passkeyRequired &&
-                !recentProof && (
-                  <PasskeyConfirmation
-                    busy={isLoading}
-                    onBusyChange={setIsLoading}
-                    onConfirmed={async () => {
-                      const result = await refreshSecurity()
-                      if (result.error) throw result.error
-                      setProofNotice(null)
-                    }}
-                  />
-                )}
-              {!emailStatus?.enabled && emailChanged && recentProof && (
-                <p className="text-sm text-muted-foreground">
-                  Your recent {recentSecurityProofName(security)} sign-in
-                  confirms your identity for this email change.
-                </p>
+              {!emailStatus?.enabled && emailChanged && (
+                <EmailChangeProof
+                  security={security}
+                  recentProof={recentProof}
+                  isLoading={isLoading}
+                  emailPasswordRef={emailPasswordRef}
+                  emailSecurityCodeRef={emailSecurityCodeRef}
+                  onBusyChange={setIsLoading}
+                  onPasskeyConfirmed={async () => {
+                    const result = await refreshSecurity()
+                    if (result.error) throw result.error
+                    setProofNotice(null)
+                  }}
+                />
               )}
             </div>
 
@@ -369,6 +280,147 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
             refresh={refreshEmail}
           />
         </div>
+      )}
+    </>
+  )
+}
+
+function AvatarPicker({
+  user,
+  isLoading,
+  fileInputRef,
+  onPick,
+  onChange,
+}: {
+  user: ProfileAccountProps['user']
+  isLoading: boolean
+  fileInputRef: RefObject<HTMLInputElement | null>
+  onPick: () => void
+  onChange: (event: React.ChangeEvent<HTMLInputElement>) => void
+}) {
+  return (
+    <div className="flex flex-col items-center">
+      <Avatar className="h-24 w-24">
+        <AvatarImage
+          src={user.image || undefined}
+          alt={user.name || 'User avatar'}
+          className="object-cover"
+        />
+        <AvatarFallback>{user.name?.[0]?.toUpperCase() || 'U'}</AvatarFallback>
+      </Avatar>
+      <Button
+        type="button"
+        variant="outline"
+        onClick={onPick}
+        disabled={isLoading}
+        className="mt-4 w-full"
+      >
+        {isLoading ? 'Uploading…' : 'Change avatar'}
+      </Button>
+      <Input
+        ref={fileInputRef}
+        type="file"
+        accept={AVATAR_ACCEPT}
+        className="hidden"
+        onChange={onChange}
+      />
+    </div>
+  )
+}
+
+/** What changing the sign-in email asks for first, as the account's security allows. */
+function EmailChangeProof({
+  security,
+  recentProof,
+  isLoading,
+  emailPasswordRef,
+  emailSecurityCodeRef,
+  onBusyChange,
+  onPasskeyConfirmed,
+}: {
+  security?: SecurityStatus
+  recentProof: boolean
+  isLoading: boolean
+  emailPasswordRef: RefObject<HTMLInputElement | null>
+  emailSecurityCodeRef: RefObject<HTMLInputElement | null>
+  onBusyChange: (busy: boolean) => void
+  onPasskeyConfirmed: () => Promise<void>
+}) {
+  return (
+    <>
+      {!recentProof && !security?.passkeyRequired && security?.hasPassword && (
+        <>
+          <div className="space-y-2">
+            <Label htmlFor="email-current-password">Current password</Label>
+            <Input
+              id="email-current-password"
+              ref={emailPasswordRef}
+              type="password"
+              placeholder="Enter your current password"
+              autoComplete="current-password"
+              required
+              disabled={isLoading}
+              data-sensitive="true"
+            />
+            <p className="text-xs text-muted-foreground">
+              Confirm your password to change your sign-in email address.
+            </p>
+          </div>
+          {security.twoFactorEnabled && (
+            <div className="space-y-2">
+              <Label htmlFor="email-security-code">
+                Authenticator or recovery code
+              </Label>
+              <Input
+                id="email-security-code"
+                ref={emailSecurityCodeRef}
+                autoComplete="one-time-code"
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={RECOVERY_CODE_INPUT_LENGTH}
+                placeholder="Enter an authenticator or recovery code"
+                required
+                disabled={isLoading}
+                data-sensitive="true"
+              />
+            </div>
+          )}
+        </>
+      )}
+      {security &&
+        !security.passkeyRequired &&
+        !security.hasPassword &&
+        !recentProof &&
+        !security.canUseRecentSso && (
+          <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
+            <p className="text-sm text-muted-foreground">
+              Confirm your identity with a fresh SSO sign-in, then return here
+              to change your email.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isLoading}
+              onClick={() =>
+                signIn('oidc', { callbackUrl: '/dashboard/profile' })
+              }
+            >
+              Confirm with SSO
+            </Button>
+          </div>
+        )}
+      {security?.passkeyRequired && !recentProof && (
+        <PasskeyConfirmation
+          busy={isLoading}
+          onBusyChange={onBusyChange}
+          onConfirmed={onPasskeyConfirmed}
+        />
+      )}
+      {security && recentProof && (
+        <p className="text-sm text-muted-foreground">
+          Your recent {recentSecurityProofName(security)} sign-in confirms your
+          identity for this email change.
+        </p>
       )}
     </>
   )

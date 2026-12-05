@@ -37,6 +37,22 @@ const UNATTENDED =
 
 type Decision = 'approve' | 'deny'
 
+/** Posts the decision and returns where the browser goes next. */
+async function postDecision(
+  request: string,
+  decision: Decision,
+  scopes: readonly string[]
+) {
+  const { redirect } = await apiRequest<{ redirect?: string }>(AUTHORIZE_PATH, {
+    body: { request, decision, scopes },
+    fallback: FAILED,
+    whole: true,
+  })
+  // Never an address the browser would run instead of leaving for.
+  if (!redirect || !returnDestination(redirect)) throw new Error(FAILED)
+  return redirect
+}
+
 /**
  * The consent screen of an agent's sign-in: what is asking, where the browser
  * goes back to, which account, what the agent may do, and the decision.
@@ -93,16 +109,7 @@ export function ConnectForm({
     setBusy(decision)
     setError('')
     try {
-      const { redirect } = await apiRequest<{ redirect?: string }>(
-        AUTHORIZE_PATH,
-        {
-          body: { request, decision, scopes: picker.scopes },
-          fallback: FAILED,
-          whole: true,
-        }
-      )
-      // Never an address the browser would run instead of leaving for.
-      if (!redirect || !returnDestination(redirect)) throw new Error(FAILED)
+      const redirect = await postDecision(request, decision, picker.scopes)
       // A website or a program on this device answers with a page of its
       // own. An app opened through its scheme leaves this one in place, so
       // it says what happened. Either way the request is spent: the
@@ -172,45 +179,73 @@ export function ConnectForm({
             : 'Cancelled. You can close this tab.'}
         </p>
       ) : (
-        <div className={cn('grid gap-2', grantable && 'grid-cols-2')}>
-          <Button
-            type="button"
-            variant="outline"
-            className="h-11"
-            disabled={busy !== null}
-            onClick={() => void decide('deny')}
-          >
-            {busy === 'deny' ? (
-              <>
-                <Icons.spinner className="animate-spin" aria-hidden="true" />
-                Cancelling…
-              </>
-            ) : (
-              'Cancel'
-            )}
-          </Button>
-          {grantable && (
-            <Button
-              type="button"
-              className={cn('h-11', UNATTENDED)}
-              disabled={busy !== null || picker.incomplete}
-              aria-disabled={!attention.attended || undefined}
-              onClick={() => {
-                // Asked now, not as last drawn: see `useAttention`.
-                if (attention.holds()) void decide('approve')
-              }}
-            >
-              {busy === 'approve' ? (
-                <>
-                  <Icons.spinner className="animate-spin" aria-hidden="true" />
-                  Connecting…
-                </>
-              ) : (
-                'Allow'
-              )}
-            </Button>
+        <DecisionButtons
+          busy={busy}
+          grantable={grantable}
+          incomplete={picker.incomplete}
+          attended={attention.attended}
+          onDeny={() => void decide('deny')}
+          onAllow={() => {
+            // Asked now, not as last drawn: see `useAttention`.
+            if (attention.holds()) void decide('approve')
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+/** Cancel and, when there is something to grant, Allow. */
+function DecisionButtons({
+  busy,
+  grantable,
+  incomplete,
+  attended,
+  onDeny,
+  onAllow,
+}: {
+  busy: Decision | null
+  grantable: boolean
+  incomplete: boolean
+  attended: boolean
+  onDeny: () => void
+  onAllow: () => void
+}) {
+  return (
+    <div className={cn('grid gap-2', grantable && 'grid-cols-2')}>
+      <Button
+        type="button"
+        variant="outline"
+        className="h-11"
+        disabled={busy !== null}
+        onClick={onDeny}
+      >
+        {busy === 'deny' ? (
+          <>
+            <Icons.spinner className="animate-spin" aria-hidden="true" />
+            Cancelling…
+          </>
+        ) : (
+          'Cancel'
+        )}
+      </Button>
+      {grantable && (
+        <Button
+          type="button"
+          className={cn('h-11', UNATTENDED)}
+          disabled={busy !== null || incomplete}
+          aria-disabled={!attended || undefined}
+          onClick={onAllow}
+        >
+          {busy === 'approve' ? (
+            <>
+              <Icons.spinner className="animate-spin" aria-hidden="true" />
+              Connecting…
+            </>
+          ) : (
+            'Allow'
           )}
-        </div>
+        </Button>
       )}
     </div>
   )

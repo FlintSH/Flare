@@ -66,6 +66,7 @@ export function usePreviewText(
 ): PreviewText {
   const [result, setResult] = useState<{ url: string; preview: PreviewText }>()
 
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- the request aborts on cleanup and a result for another url is never shown
   useEffect(() => {
     const controller = new AbortController()
     const settle = (preview: PreviewText) => {

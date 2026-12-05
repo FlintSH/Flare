@@ -571,6 +571,7 @@ async function cleanupWritten(
         )
         for (const path of paths)
           if (!committed.has(path))
+            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- deletions are queued inside the transaction, which runs one query at a time
             await queueStorageDeletion(
               tx,
               actor.user.id,
@@ -628,6 +629,7 @@ export async function extractArchive(
 ) {
   await validateOwnedFolderId(actor.user.id, input.folderId)
   const options = await archiveOptions(actor, input)
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- inspecting stages the archive on disk, so it starts only once the options are accepted
   const { file: source, manifest } = await inspect(actor, id, operation, true)
   const directories = plannedDirectories(manifest)
   await preflightCapacity(
@@ -646,6 +648,7 @@ export async function extractArchive(
           throw new ArchiveError('Archive entry was not staged.', 500)
         prepared.set(
           entry.path,
+          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- entries are staged one at a time to bound disk and storage use
           await stageOutput(
             actor,
             storage,
@@ -678,6 +681,7 @@ export async function extractArchive(
         const folderIds = new Map([['', wrapper.id]])
         for (const [path, directory] of directories) {
           operation.signal.throwIfAborted()
+          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each folder needs its parent created first, inside the transaction
           const folder = await insertFolder(
             tx,
             actor.user.id,
@@ -693,6 +697,7 @@ export async function extractArchive(
         for (const [path, upload] of prepared) {
           operation.signal.throwIfAborted()
           const parentPath = path.split('/').slice(0, -1).join('/')
+          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- files publish in order inside the transaction
           const file = await publishPreparedUpload({
             ...upload,
             options: {
@@ -767,6 +772,7 @@ export async function createAccountArchive(
     throw new ArchiveError('Your role cannot save archives into folders.', 403)
   await validateOwnedFolderId(actor.user.id, input.folderId)
   const options = await archiveOptions(actor, input)
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- sources are read only once the folder and profile are accepted, keeping refusals in order
   const sources = await ownedFiles(actor, input.fileIds)
   const names = memberNames(sources)
   const entries = []

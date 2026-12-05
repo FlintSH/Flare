@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react'
 
-import { usePathname, useRouter } from 'next/navigation'
+import { useRouter } from 'next/navigation'
 
 import { TagManager } from '@/components/dashboard/library-dialogs'
 import { onDemand } from '@/components/shared/on-demand'
@@ -49,7 +49,6 @@ export function FindHost({
   features: InstanceFeatures
   children: ReactNode
 }) {
-  const pathname = usePathname()
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [managingTags, setManagingTags] = useState(false)
@@ -119,7 +118,8 @@ export function FindHost({
           onOpenChange={setManagingTags}
           // Files filtered by a tag that's gone would show nothing.
           onDeleted={(id) => {
-            const params = new URLSearchParams(window.location.search)
+            const { pathname, search } = window.location
+            const params = new URLSearchParams(search)
             if (pathname !== libraryHref() || params.get('tag') !== id) return
             params.delete('tag')
             const kept = params.toString()

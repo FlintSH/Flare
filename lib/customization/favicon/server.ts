@@ -87,6 +87,7 @@ async function replaceSavedFavicon(next: string | null) {
     // the favicon saved now.
     const keys =
       previous === expected ? expectedObjects : possibleObjects(previous)
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- deletions are queued inside the transaction, which runs one query at a time
     for (const key of keys) await queueStorageDeletion(tx, OWNER, key, target)
   })
 }

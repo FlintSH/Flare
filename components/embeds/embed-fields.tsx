@@ -1,6 +1,6 @@
 'use client'
 
-import { type ChangeEvent, type ReactNode, useId, useState } from 'react'
+import { type ChangeEvent, useId, useState } from 'react'
 
 import { Check } from 'lucide-react'
 
@@ -10,12 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 
-import {
-  EMBED_LIMITS,
-  EMBED_MODES,
-  type EmbedCardTemplates,
-  type EmbedMode,
-} from '@/lib/embeds/schema'
+import { EMBED_LIMITS, type EmbedCardTemplates } from '@/lib/embeds/schema'
 import {
   EMBED_PLACEHOLDERS,
   EMBED_PLACEHOLDER_MESSAGE,
@@ -23,39 +18,7 @@ import {
 } from '@/lib/embeds/template'
 import { cn } from '@/lib/utils'
 
-export interface EmbedModeOption<T extends string> {
-  value: T
-  title: string
-  description: string
-  /** A small drawing of the choice, for the tile beside its name. */
-  glyph: ReactNode
-}
-
-/** How each mode is named and explained wherever it is offered. */
-export const EMBED_MODE_CHOICES: Record<
-  EmbedMode,
-  Omit<EmbedModeOption<EmbedMode>, 'value'>
-> = {
-  direct: {
-    title: 'Direct media',
-    description:
-      'Images and videos appear on their own. Other files show the card.',
-    glyph: <span className="h-6 w-7 rounded-sm bg-primary/20" />,
-  },
-  rich: {
-    title: 'Rich embed',
-    description: 'Every link shows the card, with the image or video inside.',
-    glyph: (
-      <span className="flex h-6 w-7 flex-col justify-between rounded-sm border-l-[3px] border-primary/40 bg-primary/10 p-1">
-        <span className="h-0.5 w-3 rounded-full bg-primary/40" />
-        <span className="h-2 rounded-[2px] bg-primary/25" />
-      </span>
-    ),
-  },
-}
-
-export const EMBED_MODE_OPTIONS: readonly EmbedModeOption<EmbedMode>[] =
-  EMBED_MODES.map((value) => ({ value, ...EMBED_MODE_CHOICES[value] }))
+import type { EmbedModeOption } from './embed-mode-choices'
 
 /** One choice of several, drawn like the studio's share style options. */
 export function EmbedModePicker<T extends string>({

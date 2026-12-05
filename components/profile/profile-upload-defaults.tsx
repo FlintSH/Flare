@@ -48,9 +48,8 @@ export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
           error instanceof Error ? error.message : 'Failed to update settings',
         variant: 'destructive',
       })
-    } finally {
-      setIsLoading(false)
     }
+    setIsLoading(false)
   }
 
   return (
@@ -114,9 +113,8 @@ export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
                       ? error.message
                       : 'Failed to update vanity URL'
                   )
-                } finally {
-                  setIsLoading(false)
                 }
+                setIsLoading(false)
               }}
             >
               {isLoading ? 'Saving…' : 'Save'}
@@ -146,9 +144,8 @@ export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
                         ? error.message
                         : 'Failed to remove vanity URL'
                     )
-                  } finally {
-                    setIsLoading(false)
                   }
+                  setIsLoading(false)
                 }}
               >
                 Clear

@@ -18,8 +18,10 @@ const api = routes('/api/urls/[id]', {
 /** A new destination; the code and its clicks stay. */
 export const PATCH = api(async (request, { params }: Context) => {
   const user = await requireAccount(request)
-  const { id } = await params
-  const { url } = await readJson(request, shortLinkUpdateSchema)
+  const [{ id }, { url }] = await Promise.all([
+    params,
+    readJson(request, shortLinkUpdateSchema),
+  ])
   return apiResponse(await updateOwnShortLink(user.id, id, url))
 })
 

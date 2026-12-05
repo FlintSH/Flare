@@ -50,10 +50,11 @@ export async function credentialHolds(
   if (connectionId) live = await connectionHolds(tx, connectionId, scopes)
   else if (tokenId) {
     const token = await tx.apiToken.findUnique({ where: { id: tokenId } })
+    const held = new Set(token?.scopes)
     live = Boolean(
       token &&
       tokenUsable(token) &&
-      [MCP_SCOPE, ...scopes].every((scope) => token.scopes.includes(scope))
+      [MCP_SCOPE, ...scopes].every((scope) => held.has(scope))
     )
   }
   if (!live) return false

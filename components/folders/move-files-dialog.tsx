@@ -52,6 +52,7 @@ export function MoveFilesDialog({
   const selectedFolder = folders.find((folder) => folder.id === destination)
   const destinationUnavailable =
     !!destination && !loading && !loadError && !selectedFolder
+  const createBlocked = busy || loading || !!loadError || destinationUnavailable
   const selectDestination = (id: string | null) => {
     setDestination(id)
     setError('')
@@ -62,13 +63,27 @@ export function MoveFilesDialog({
       folder.path.toLowerCase().includes(search.toLowerCase())
     )
     .sort((a, b) => a.path.localeCompare(b.path))
-  const move = async () => {
+  // Busy and error handling shared by moving and creating a folder.
+  const run = async (
+    fallback: string,
+    work: (signal: AbortSignal) => Promise<void>
+  ) => {
     const { signal } = lifetime.current
-    if (signal.aborted) return
-    if (busy || destination === undefined || destinationUnavailable) return
     setBusy(true)
     setError('')
     try {
+      await work(signal)
+    } catch (error) {
+      if (!signal.aborted) {
+        setError(error instanceof Error ? error.message : fallback)
+      }
+    }
+    if (!signal.aborted) setBusy(false)
+  }
+  const move = async () => {
+    if (lifetime.current.signal.aborted) return
+    if (busy || destination === undefined || destinationUnavailable) return
+    await run('Couldn’t move these files.', async (signal) => {
       await apiRequest('/api/files/folders', {
         body: {
           fileIds: files.map((file) => file.id),
@@ -79,30 +94,19 @@ export function MoveFilesDialog({
       })
       if (signal.aborted) return
       void changed()
-      toast({
-        title:
-          files.length === 1 ? 'File moved' : `${files.length} files moved`,
-        description: destination
-          ? `Moved to ${folderPath(folders, destination)}.`
-          : 'You can find these files in Unfiled.',
-      })
-      onClose()
-    } catch (error) {
-      if (signal.aborted) return
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t move these files.'
+      toast(
+        movedToast(
+          files.length,
+          destination ? folderPath(folders, destination) : null
+        )
       )
-    } finally {
-      if (!signal.aborted) setBusy(false)
-    }
+      onClose()
+    })
   }
   const create = async () => {
-    const { signal } = lifetime.current
-    if (signal.aborted) return
+    if (lifetime.current.signal.aborted) return
     if (busy || !name.trim() || destinationUnavailable) return
-    setBusy(true)
-    setError('')
-    try {
+    await run('Couldn’t create this folder.', async (signal) => {
       const folder = await apiRequest<FolderView>('/api/folders', {
         body: {
           name: name.trim(),
@@ -118,14 +122,7 @@ export function MoveFilesDialog({
       setCreating(false)
       setName('')
       setSearch('')
-    } catch (error) {
-      if (signal.aborted) return
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t create this folder.'
-      )
-    } finally {
-      if (!signal.aborted) setBusy(false)
-    }
+    })
   }
   return (
     <Dialog
@@ -140,18 +137,8 @@ export function MoveFilesDialog({
             {files.length === 1 ? 'Move file' : `Move ${files.length} files`}
           </DialogTitle>
           <DialogDescription className="break-words">
-            {files.length === 1 ? (
-              <>
-                Choose a folder for{' '}
-                <span className="font-medium text-foreground">
-                  {files[0].name}
-                </span>
-                .
-              </>
-            ) : (
-              'Choose a folder for your selected files.'
-            )}{' '}
-            Links, tags, and file privacy stay the same.
+            <MoveDescription files={files} /> Links, tags, and file privacy stay
+            the same.
           </DialogDescription>
         </DialogHeader>
         <Input
@@ -171,93 +158,34 @@ export function MoveFilesDialog({
             aria-label="Destination folder"
             aria-busy={loading || busy}
           >
-            {loading ? (
-              <p className="p-3 text-sm text-muted-foreground">
-                Loading folders…
-              </p>
-            ) : loadError ? (
-              <Button variant="outline" onClick={() => void reload()}>
-                Retry loading folders
-              </Button>
-            ) : (
-              <>
-                {'unfiled'.includes(search.toLowerCase()) && (
-                  <FolderOption
-                    icon={<Inbox aria-hidden="true" />}
-                    label="Unfiled"
-                    selected={destination === null}
-                    disabled={busy}
-                    onSelect={() => selectDestination(null)}
-                  />
-                )}
-                {matching.map((folder) => (
-                  <FolderOption
-                    key={folder.id}
-                    icon={<Folder aria-hidden="true" />}
-                    label={folder.path}
-                    selected={destination === folder.id}
-                    disabled={busy}
-                    onSelect={() => selectDestination(folder.id)}
-                  />
-                ))}
-                {search &&
-                  !matching.length &&
-                  !'unfiled'.includes(search.toLowerCase()) && (
-                    <p className="p-3 text-sm text-muted-foreground">
-                      No matching folders.
-                    </p>
-                  )}
-              </>
-            )}
+            <DestinationChoices
+              loading={loading}
+              loadError={!!loadError}
+              onRetry={() => void reload()}
+              search={search}
+              matching={matching}
+              destination={destination}
+              busy={busy}
+              onSelect={selectDestination}
+            />
           </div>
         </div>
         {creating ? (
-          <form
-            className="space-y-2 rounded-xl border bg-muted/30 p-3"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void create()
-            }}
-          >
-            <p className="break-words text-xs text-muted-foreground">
-              {destination
-                ? `New folder inside ${folderPath(folders, destination)}`
-                : 'New top-level folder'}
-            </p>
-            <Input
-              autoFocus
-              aria-label="New folder name"
-              placeholder="Folder name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              maxLength={FOLDER_NAME_MAX_LENGTH}
-              disabled={busy}
-            />
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => setCreating(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={busy || destinationUnavailable || !name.trim()}
-              >
-                Create folder
-              </Button>
-            </div>
-          </form>
+          <NewFolderForm
+            parentPath={destination ? folderPath(folders, destination) : null}
+            name={name}
+            onNameChange={setName}
+            busy={busy}
+            blocked={destinationUnavailable}
+            onSubmit={() => void create()}
+            onCancel={() => setCreating(false)}
+          />
         ) : (
           // An action under the list, not one more destination row.
           <Button
             variant="outline"
             size="sm"
-            disabled={busy || loading || loadError || destinationUnavailable}
+            disabled={createBlocked}
             onClick={() => setCreating(true)}
           >
             <Plus aria-hidden="true" />
@@ -273,30 +201,13 @@ export function MoveFilesDialog({
             </AlertDescription>
           </Alert>
         )}
-        {destinationUnavailable && (
-          <p role="alert" className="text-sm text-destructive">
-            The selected folder is no longer available. Choose another
-            destination.
-          </p>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        <MoveNotices unavailable={destinationUnavailable} error={error} />
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
           <Button
-            disabled={
-              busy ||
-              loading ||
-              loadError ||
-              destination === undefined ||
-              destinationUnavailable ||
-              creating
-            }
+            disabled={createBlocked || destination === undefined || creating}
             onClick={() => void move()}
           >
             {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Move here
@@ -304,5 +215,167 @@ export function MoveFilesDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function movedToast(count: number, path: string | null) {
+  return {
+    title: count === 1 ? 'File moved' : `${count} files moved`,
+    description: path
+      ? `Moved to ${path}.`
+      : 'You can find these files in Unfiled.',
+  }
+}
+
+function MoveDescription({ files }: { files: FileType[] }) {
+  if (files.length !== 1) return 'Choose a folder for your selected files.'
+  return (
+    <>
+      Choose a folder for{' '}
+      <span className="font-medium text-foreground">{files[0].name}</span>.
+    </>
+  )
+}
+
+function DestinationChoices({
+  loading,
+  loadError,
+  onRetry,
+  search,
+  matching,
+  destination,
+  busy,
+  onSelect,
+}: {
+  loading: boolean
+  loadError: boolean
+  onRetry: () => void
+  search: string
+  matching: { id: string; path: string }[]
+  destination: string | null | undefined
+  busy: boolean
+  onSelect: (id: string | null) => void
+}) {
+  if (loading)
+    return <p className="p-3 text-sm text-muted-foreground">Loading folders…</p>
+  if (loadError)
+    return (
+      <Button variant="outline" onClick={onRetry}>
+        Retry loading folders
+      </Button>
+    )
+  const showUnfiled = 'unfiled'.includes(search.toLowerCase())
+  return (
+    <>
+      {showUnfiled && (
+        <FolderOption
+          icon={<Inbox aria-hidden="true" />}
+          label="Unfiled"
+          selected={destination === null}
+          disabled={busy}
+          onSelect={() => onSelect(null)}
+        />
+      )}
+      {matching.map((folder) => (
+        <FolderOption
+          key={folder.id}
+          icon={<Folder aria-hidden="true" />}
+          label={folder.path}
+          selected={destination === folder.id}
+          disabled={busy}
+          onSelect={() => onSelect(folder.id)}
+        />
+      ))}
+      {search && !matching.length && !showUnfiled && (
+        <p className="p-3 text-sm text-muted-foreground">
+          No matching folders.
+        </p>
+      )}
+    </>
+  )
+}
+
+function NewFolderForm({
+  parentPath,
+  name,
+  onNameChange,
+  busy,
+  blocked,
+  onSubmit,
+  onCancel,
+}: {
+  parentPath: string | null
+  name: string
+  onNameChange: (name: string) => void
+  busy: boolean
+  blocked: boolean
+  onSubmit: () => void
+  onCancel: () => void
+}) {
+  return (
+    <form
+      className="space-y-2 rounded-xl border bg-muted/30 p-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        onSubmit()
+      }}
+    >
+      <p className="break-words text-xs text-muted-foreground">
+        {parentPath
+          ? `New folder inside ${parentPath}`
+          : 'New top-level folder'}
+      </p>
+      <Input
+        autoFocus
+        aria-label="New folder name"
+        placeholder="Folder name"
+        value={name}
+        onChange={(event) => onNameChange(event.target.value)}
+        maxLength={FOLDER_NAME_MAX_LENGTH}
+        disabled={busy}
+      />
+      <div className="flex justify-end gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          size="sm"
+          disabled={busy || blocked || !name.trim()}
+        >
+          Create folder
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function MoveNotices({
+  unavailable,
+  error,
+}: {
+  unavailable: boolean
+  error: string
+}) {
+  return (
+    <>
+      {unavailable && (
+        <p role="alert" className="text-sm text-destructive">
+          The selected folder is no longer available. Choose another
+          destination.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </>
   )
 }

@@ -22,8 +22,8 @@ import { IntegrationsPanel } from '@/components/integrations/integrations-panel'
 import {
   ADMINISTRATION_NOTE,
   SIGN_IN_ONLY_REASON,
-  ScopePicker,
-} from '@/components/integrations/scope-picker'
+} from '@/components/integrations/scope-catalog'
+import { ScopePicker } from '@/components/integrations/scope-picker'
 import {
   ADMIN_LIFETIME_REASON,
   adminConnectionEnd,

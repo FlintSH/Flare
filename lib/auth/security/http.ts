@@ -15,15 +15,13 @@ export const proofSchema = z.object({
 export const passkeyName = z.string().trim().min(1).max(64)
 export const challengeResponseSchema = z.object({
   challengeId: z.string().min(20).max(100),
-  response: z
-    .object({
-      id: z.string().min(1).max(2048),
-      rawId: z.string(),
-      type: z.literal('public-key'),
-      response: z.record(z.string(), z.unknown()),
-      clientExtensionResults: z.record(z.string(), z.unknown()),
-    })
-    .passthrough(),
+  response: z.looseObject({
+    id: z.string().min(1).max(2048),
+    rawId: z.string(),
+    type: z.literal('public-key'),
+    response: z.record(z.string(), z.unknown()),
+    clientExtensionResults: z.record(z.string(), z.unknown()),
+  }),
 })
 
 /** Account security routes never cache, and explain only their own refusals. */

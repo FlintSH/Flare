@@ -23,13 +23,12 @@ import { isEmbedTemplate } from '@/lib/embeds/template'
 
 import { useToast } from '@/hooks/use-toast'
 
+import { EmbedCardFields, EmbedModePicker } from './embed-fields'
 import {
   EMBED_MODE_CHOICES,
   EMBED_MODE_OPTIONS,
-  EmbedCardFields,
   type EmbedModeOption,
-  EmbedModePicker,
-} from './embed-fields'
+} from './embed-mode-choices'
 import { EmbedPreview } from './embed-preview'
 
 const CARD_LINES = Object.keys(EMBED_LIMITS) as (keyof typeof EMBED_LIMITS)[]
@@ -129,9 +128,8 @@ export function PersonalEmbedSettings({
           ? cause.message
           : 'Embed settings could not be saved.'
       )
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
 
   return (

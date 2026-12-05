@@ -192,6 +192,7 @@ export async function exchangeCode(
       where: { hash, usedAt: null, expiresAt: { gt: now } },
       data: { usedAt: now },
     })
+    // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- reads the code row after claiming it inside the transaction
     const row = await tx.oAuthCode.findUnique({
       where: { hash },
       include: { user: { select: { name: true, sessionVersion: true } } },
@@ -355,9 +356,9 @@ export async function refreshTokens(
       return { refused: 'grant' as const }
     let ceiling: Ceiling = { narrowed: token.narrowed, scopes: token.scopes }
     if (requested.length) {
-      const held = effectiveScopes(connection.scopes, token)
+      const held = new Set(effectiveScopes(connection.scopes, token))
       // Checked before the token is used up, so asking for too much costs nothing.
-      if (!requested.every((scope) => held.includes(scope)))
+      if (!requested.every((scope) => held.has(scope)))
         return { refused: 'scope' as const }
       ceiling = { narrowed: true, scopes: signInScopes(requested) }
     }

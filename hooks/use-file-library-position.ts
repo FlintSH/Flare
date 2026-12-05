@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef } from 'react'
 
 import { FILE_SHEET_PARAM, LINK_SHEET_PARAM } from '@/lib/client/file-sheet'
 import { type LibraryFilters, readLibraryFilters } from '@/lib/library/contract'
@@ -51,8 +51,7 @@ export function useFileLibraryPosition(
     query: urlQuery,
     address: addressQuery,
   })
-  const restoreCallback = useRef(onRestore)
-  restoreCallback.current = onRestore
+  const restoreView = useEffectEvent(() => onRestore())
 
   const flush = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current)
@@ -120,7 +119,7 @@ export function useFileLibraryPosition(
       last.query !== urlQuery &&
       moved
     )
-      restoreCallback.current()
+      restoreView()
   }, [key, pathname, urlQuery, addressQuery, fallback, scope])
 
   useEffect(() => {
@@ -151,7 +150,7 @@ export function useFileLibraryPosition(
         key,
         fallback
       )
-      restoreCallback.current()
+      restoreView()
     }
     window.addEventListener('click', click, true)
     window.addEventListener('pagehide', flush)

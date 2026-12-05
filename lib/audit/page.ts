@@ -1,3 +1,4 @@
+// react-doctor-disable-next-line react-doctor/nextjs-missing-metadata -- a library module, not a Next.js route page
 import type { AuditEvent } from '@prisma/client'
 
 import { prisma } from '@/lib/database/prisma'

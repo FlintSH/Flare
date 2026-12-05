@@ -94,11 +94,9 @@ export function totpCounter(secret: string, token: string, now = Date.now()) {
 }
 
 function newCodes(bytes: number, group: number) {
+  const groups = new RegExp(`.{1,${group}}`, 'g')
   return Array.from({ length: 10 }, () =>
-    randomBytes(bytes)
-      .toString('hex')
-      .match(new RegExp(`.{1,${group}}`, 'g'))!
-      .join('-')
+    (randomBytes(bytes).toString('hex').match(groups) ?? []).join('-')
   )
 }
 

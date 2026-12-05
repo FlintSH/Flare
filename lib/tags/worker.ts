@@ -10,6 +10,7 @@ export async function retryPendingOcrTags(): Promise<void> {
     orderBy: [{ ocrTagsPendingAt: 'asc' }, { id: 'asc' }],
     take: 20,
   })
+  // react-doctor-disable-next-line react-doctor/async-await-in-loop -- background retries run one file at a time to keep load low
   for (const file of files) await applyPendingOcrTags(file.id)
 }
 

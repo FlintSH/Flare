@@ -23,7 +23,10 @@ import type { TagView } from '@/lib/tags/schema'
 import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
-import { useFileTagMemberships } from '@/hooks/use-file-tag-memberships'
+import {
+  type FileTagMembership,
+  useFileTagMemberships,
+} from '@/hooks/use-file-tag-memberships'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 import { TAG_REQUEST_FAILED, useTags } from '@/hooks/use-tags'
 
@@ -48,7 +51,10 @@ export function FileTagsDialog({
   const ready = !!currentFiles && !loading && !loadError
   // Names compare as they are stored, so the list and Create agree.
   const searchKey = nameKey(normalizeName(search))
-  const matching = tags.filter((tag) => nameKey(tag.name).includes(searchKey))
+  const matching = tags.filter((tag) =>
+    // react-doctor-disable-next-line react-doctor/js-set-map-lookups -- substring match on one string, not an array lookup
+    nameKey(tag.name).includes(searchKey)
+  )
   const update = async (
     tag: Pick<TagView, 'id' | 'name'>,
     action: 'add' | 'remove'
@@ -76,11 +82,13 @@ export function FileTagsDialog({
     try {
       await update(tag, all ? 'remove' : 'add')
     } catch (error) {
-      if (signal.aborted) return
-      setError(error instanceof Error ? error.message : 'Couldn’t update tags.')
-    } finally {
-      if (!signal.aborted) setBusy(false)
+      if (!signal.aborted) {
+        setError(
+          error instanceof Error ? error.message : 'Couldn’t update tags.'
+        )
+      }
     }
+    if (!signal.aborted) setBusy(false)
   }
   const create = async () => {
     const { signal } = lifetime.current
@@ -97,19 +105,19 @@ export function FileTagsDialog({
           signal,
           fallback: TAG_REQUEST_FAILED,
         }))
-      if (signal.aborted) return
-      void reload()
-      await update(tag, 'add')
-      if (signal.aborted) return
-      setSearch('')
+      if (!signal.aborted) {
+        void reload()
+        await update(tag, 'add')
+        if (!signal.aborted) setSearch('')
+      }
     } catch (error) {
-      if (signal.aborted) return
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t create this tag.'
-      )
-    } finally {
-      if (!signal.aborted) setBusy(false)
+      if (!signal.aborted) {
+        setError(
+          error instanceof Error ? error.message : 'Couldn’t create this tag.'
+        )
+      }
     }
+    if (!signal.aborted) setBusy(false)
   }
   return (
     <Dialog
@@ -125,17 +133,7 @@ export function FileTagsDialog({
             {files.length === 1 ? 'Edit tags' : `Tag ${files.length} files`}
           </DialogTitle>
           <DialogDescription className="break-words">
-            {files.length === 1 ? (
-              <>
-                Add or remove tags for{' '}
-                <span className="font-medium text-foreground">
-                  {files[0].name}
-                </span>
-                .
-              </>
-            ) : (
-              'Add or remove a tag across your selection. Other tags stay as they are.'
-            )}
+            <TagsDialogDescription files={files} />
           </DialogDescription>
         </DialogHeader>
         <form
@@ -159,96 +157,33 @@ export function FileTagsDialog({
           className="scroll-fade max-h-64 space-y-1 overflow-y-auto overscroll-contain"
           aria-busy={busy || loading || memberships.loading}
         >
-          {memberships.loading && (
-            <p role="status" className="p-3 text-sm text-muted-foreground">
-              Loading file tags…
-            </p>
-          )}
-          {memberships.error && (
-            <div className="space-y-2 p-2">
-              <p role="alert" className="text-sm text-destructive">
-                {memberships.error}
-              </p>
-              <Button variant="outline" onClick={memberships.reload}>
-                Retry loading file tags
-              </Button>
-            </div>
-          )}
-          {loading && (
-            <p className="p-3 text-sm text-muted-foreground">Loading tags…</p>
-          )}
-          {loadError && (
-            <Button variant="outline" onClick={() => void reload()}>
-              Retry loading tags
-            </Button>
-          )}
+          <TagListNotices
+            membershipsLoading={memberships.loading}
+            membershipsError={memberships.error}
+            onRetryMemberships={memberships.reload}
+            loading={loading}
+            loadError={!!loadError}
+            onRetryTags={() => void reload()}
+          />
           {currentFiles &&
-            matching.map((tag) => {
-              const count = currentFiles.filter((file) =>
-                file.tags?.some((item) => item.id === tag.id)
-              ).length
-              const all = count === currentFiles.length
-              return (
-                <button
-                  key={tag.id}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={all ? true : count ? 'mixed' : false}
-                  disabled={busy || !ready}
-                  onClick={() => void toggle(tag, all)}
-                  className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
-                >
-                  {/* Drawn like the native checkboxes (app/globals.css): a
-                      3:1 outline when off, and the same filled tick and dash. */}
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'flex h-4 w-4 shrink-0 items-center justify-center rounded-[0.3rem] border border-control',
-                      (all || count > 0) && 'border-primary bg-primary'
-                    )}
-                  >
-                    {(all || count > 0) && (
-                      <span
-                        className={cn(
-                          'h-2.5 w-2.5 bg-primary-foreground',
-                          all
-                            ? '[clip-path:polygon(14%_44%,0_65%,50%_100%,100%_16%,80%_0%,43%_62%)]'
-                            : '[clip-path:inset(42%_12%)]'
-                        )}
-                      />
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">{tag.name}</span>
-                  {currentFiles.length > 1 && count > 0 && (
-                    <span className="text-xs text-muted-foreground">
-                      {all ? 'All' : `${count} of ${currentFiles.length}`}
-                    </span>
-                  )}
-                </button>
-              )
-            })}
-          {ready && !tags.length && !search && (
-            <div className="px-2 py-5 text-center text-sm text-muted-foreground">
-              <Tag className="mx-auto mb-2 h-5 w-5" />
-              Type a name to create your first tag.
-            </div>
-          )}
-          {search.trim() &&
-            ready &&
-            !tags.some((tag) => nameKey(tag.name) === searchKey) && (
-              <Button
-                variant="ghost"
-                // On the rows' columns: the plus over the checkboxes.
-                className="h-auto w-full justify-start gap-3 whitespace-normal rounded-lg px-2 py-2.5 text-left font-normal"
+            matching.map((tag) => (
+              <TagOption
+                key={tag.id}
+                tag={tag}
+                files={currentFiles}
                 disabled={busy || !ready}
-                onClick={() => void create()}
-              >
-                <Plus className="h-4 w-4 shrink-0" />
-                <span className="min-w-0 break-words">
-                  Create “{search.trim()}”
-                </span>
-              </Button>
-            )}
+                onToggle={(all) => void toggle(tag, all)}
+              />
+            ))}
+          {ready && (
+            <TagListEnd
+              search={search}
+              noTags={!tags.length}
+              exists={tags.some((tag) => nameKey(tag.name) === searchKey)}
+              disabled={busy}
+              onCreate={() => void create()}
+            />
+          )}
         </div>
         {error && (
           <p role="alert" className="text-sm text-destructive">
@@ -260,14 +195,7 @@ export function FileTagsDialog({
         </p>
         <DialogFooter>
           <span className="order-1 flex flex-1 items-center text-xs text-muted-foreground sm:order-none">
-            {busy ? (
-              <>
-                <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                Saving…
-              </>
-            ) : (
-              'Tags are not shown on public file pages.'
-            )}
+            <FooterStatus busy={busy} />
           </span>
           <Button onClick={onClose} disabled={busy}>
             Done
@@ -275,5 +203,162 @@ export function FileTagsDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function TagsDialogDescription({ files }: { files: FileType[] }) {
+  if (files.length !== 1) {
+    return 'Add or remove a tag across your selection. Other tags stay as they are.'
+  }
+  return (
+    <>
+      Add or remove tags for{' '}
+      <span className="font-medium text-foreground">{files[0].name}</span>.
+    </>
+  )
+}
+
+function TagOption({
+  tag,
+  files,
+  disabled,
+  onToggle,
+}: {
+  tag: TagView
+  files: FileTagMembership[]
+  disabled: boolean
+  onToggle: (all: boolean) => void
+}) {
+  const count = files.filter((file) =>
+    file.tags?.some((item) => item.id === tag.id)
+  ).length
+  const all = count === files.length
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={all ? true : count ? 'mixed' : false}
+      disabled={disabled}
+      onClick={() => onToggle(all)}
+      className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
+    >
+      {/* Drawn like the native checkboxes (app/globals.css): a
+          3:1 outline when off, and the same filled tick and dash. */}
+      <span
+        aria-hidden="true"
+        className={cn(
+          'flex h-4 w-4 shrink-0 items-center justify-center rounded-[0.3rem] border border-control',
+          (all || count > 0) && 'border-primary bg-primary'
+        )}
+      >
+        {(all || count > 0) && (
+          <span
+            className={cn(
+              'h-2.5 w-2.5 bg-primary-foreground',
+              all
+                ? '[clip-path:polygon(14%_44%,0_65%,50%_100%,100%_16%,80%_0%,43%_62%)]'
+                : '[clip-path:inset(42%_12%)]'
+            )}
+          />
+        )}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{tag.name}</span>
+      {files.length > 1 && count > 0 && (
+        <span className="text-xs text-muted-foreground">
+          {all ? 'All' : `${count} of ${files.length}`}
+        </span>
+      )}
+    </button>
+  )
+}
+
+function TagListNotices({
+  membershipsLoading,
+  membershipsError,
+  onRetryMemberships,
+  loading,
+  loadError,
+  onRetryTags,
+}: {
+  membershipsLoading: boolean
+  membershipsError: string | null | undefined
+  onRetryMemberships: () => void
+  loading: boolean
+  loadError: boolean
+  onRetryTags: () => void
+}) {
+  return (
+    <>
+      {membershipsLoading && (
+        <p role="status" className="p-3 text-sm text-muted-foreground">
+          Loading file tags…
+        </p>
+      )}
+      {membershipsError && (
+        <div className="space-y-2 p-2">
+          <p role="alert" className="text-sm text-destructive">
+            {membershipsError}
+          </p>
+          <Button variant="outline" onClick={onRetryMemberships}>
+            Retry loading file tags
+          </Button>
+        </div>
+      )}
+      {loading && (
+        <p className="p-3 text-sm text-muted-foreground">Loading tags…</p>
+      )}
+      {loadError && (
+        <Button variant="outline" onClick={onRetryTags}>
+          Retry loading tags
+        </Button>
+      )}
+    </>
+  )
+}
+
+function TagListEnd({
+  search,
+  noTags,
+  exists,
+  disabled,
+  onCreate,
+}: {
+  search: string
+  noTags: boolean
+  exists: boolean
+  disabled: boolean
+  onCreate: () => void
+}) {
+  return (
+    <>
+      {noTags && !search && (
+        <div className="px-2 py-5 text-center text-sm text-muted-foreground">
+          <Tag className="mx-auto mb-2 h-5 w-5" />
+          Type a name to create your first tag.
+        </div>
+      )}
+      {search.trim() && !exists && (
+        <Button
+          variant="ghost"
+          // On the rows' columns: the plus over the checkboxes.
+          className="h-auto w-full justify-start gap-3 whitespace-normal rounded-lg px-2 py-2.5 text-left font-normal"
+          disabled={disabled}
+          onClick={onCreate}
+        >
+          <Plus className="h-4 w-4 shrink-0" />
+          <span className="min-w-0 break-words">Create “{search.trim()}”</span>
+        </Button>
+      )}
+    </>
+  )
+}
+
+function FooterStatus({ busy }: { busy: boolean }) {
+  if (!busy) return 'Tags are not shown on public file pages.'
+  return (
+    <>
+      <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+      Saving…
+    </>
   )
 }

@@ -63,6 +63,7 @@ export function PdfViewer({ name, src }: { name: string; src?: string }) {
       )}
       {src && (
         // Chromium otherwise opens a thumbnail sidebar that shrinks the page.
+        // react-doctor-disable-next-line react-doctor/iframe-missing-sandbox -- browsers refuse to run their PDF viewer in a sandboxed frame; the frame only shows this file's own PDF
         <iframe
           src={`${src}#navpanes=0&view=FitH`}
           onLoad={() => setLoadedSrc(src)}

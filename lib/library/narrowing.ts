@@ -188,8 +188,10 @@ export function withType(
   /** Every type of its kind that the account has. */
   kind: readonly string[]
 ) {
-  return kind.every((other) => chosen.includes(other))
-    ? [...chosen.filter((other) => !kind.includes(other)), type]
+  const picked = new Set(chosen)
+  const ofKind = new Set(kind)
+  return kind.every((other) => picked.has(other))
+    ? [...chosen.filter((other) => !ofKind.has(other)), type]
     : union(chosen, [type])
 }
 
@@ -219,13 +221,15 @@ export function filterTokens(
   now: Date | null
 ): FilterToken[] {
   const tokens: FilterToken[] = []
-  const without = (types: readonly string[]) => ({
-    types: filters.types.filter((type) => !types.includes(type)),
-  })
+  const chosenTypes = new Set(filters.types)
+  const without = (types: readonly string[]) => {
+    const removed = new Set(types)
+    return { types: filters.types.filter((type) => !removed.has(type)) }
+  }
 
   const grouped = new Set<string>()
   for (const { group, types } of typeGroups(context.fileTypes)) {
-    if (!types.every((type) => filters.types.includes(type))) continue
+    if (!types.every((type) => chosenTypes.has(type))) continue
     for (const type of types) grouped.add(type)
     tokens.push({
       id: `type:${group}`,
@@ -354,6 +358,7 @@ export function suggestFilters(
   }
 
   const groups = typeGroups(context.fileTypes)
+  const chosenTypes = new Set(filters.types)
   for (const { group, types } of groups)
     add(
       {
@@ -364,14 +369,14 @@ export function suggestFilters(
       },
       // The only type of its group goes by the group's name.
       [group, ...(types.length === 1 ? typeNames(types[0]) : [])],
-      types.every((type) => filters.types.includes(type)),
+      types.every((type) => chosenTypes.has(type)),
       GROUP_WORDS[group]
     )
   for (const { types } of groups)
     if (types.length > 1) {
       // Under its whole kind a type is in the results but isn't the one
       // chosen: naming it narrows the kind to it, as the Filter panel does.
-      const whole = types.every((type) => filters.types.includes(type))
+      const whole = types.every((type) => chosenTypes.has(type))
       for (const type of types)
         add(
           {
@@ -381,7 +386,7 @@ export function suggestFilters(
             apply: { types: withType(filters.types, type, types) },
           },
           typeNames(type),
-          !whole && filters.types.includes(type)
+          !whole && chosenTypes.has(type)
         )
     }
 

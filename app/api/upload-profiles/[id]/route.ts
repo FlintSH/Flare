@@ -16,8 +16,10 @@ const api = routes('/api/upload-profiles/[id]', uploadProfileRoutes)
 
 export const PUT = api(async (request, { params }: Context) => {
   const { user } = await requireSession(request, 'uploadProfiles.manage')
-  const { id } = await params
-  const { revision, ...input } = await readJson(request, updateSchema)
+  const [{ id }, { revision, ...input }] = await Promise.all([
+    params,
+    readJson(request, updateSchema),
+  ])
   return Response.json({
     data: await updateProfile(user.id, id, revision, input),
   })

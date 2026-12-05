@@ -158,9 +158,9 @@ export function useSaveDefaults() {
         })
       } catch (failure) {
         failed(failure, 'Couldn’t save the default')
-      } finally {
-        saving.expiry = false
       }
+      // Reached however the save ended: the catch only shows a notice.
+      saving.expiry = false
     },
     /** Makes a profile (or none) the default; `done` clears the chip's choice. */
     async makeDefault(
@@ -191,9 +191,9 @@ export function useSaveDefaults() {
         })
       } catch (failure) {
         failed(failure, 'Couldn’t change the default profile')
-      } finally {
-        saving.profile = false
       }
+      // Reached however the save ended: the catch only shows a notice.
+      saving.profile = false
     },
   }
 }

@@ -163,6 +163,7 @@ export async function indexZip(
   for (let count = 0; count < layout.entryCount; count++) {
     // Parsing runs on the main thread; let other requests in now and then.
     if (count && count % YIELD_ENTRIES === 0) {
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- deliberately yields to other requests while parsing
       await nextTurn()
       limits.signal?.throwIfAborted()
     }

@@ -68,6 +68,7 @@ describe('classic appearance values', () => {
   })
 
   it('reads an old configuration with unsafe classic values instead of failing', () => {
+    // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- an untyped copy, like an old config read back from the Json column
     const saved = JSON.parse(JSON.stringify(DEFAULT_CONFIG))
     saved.settings.appearance.theme = '</script><script>alert(1)</script>'
     saved.settings.appearance.customColors = {

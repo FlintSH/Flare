@@ -166,6 +166,7 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       email: EmailConfig,
       tx: Pick<Prisma.TransactionClient, 'config'> = prisma
     ) {
+      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
       const value = JSON.parse(
         JSON.stringify({
           ...DEFAULT_CONFIG,

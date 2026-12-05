@@ -41,7 +41,7 @@ const paletteShape = {
   ring: color,
 }
 
-export const paletteSchema = z.object(paletteShape).strict()
+export const paletteSchema = z.strictObject(paletteShape)
 export type Palette = z.infer<typeof paletteSchema>
 
 // Packs cannot cause external requests or introduce executable image formats.
@@ -73,142 +73,114 @@ function withEmbedText(sharing: unknown): unknown {
   }
 }
 
-export const appearanceDocumentSchema = z
-  .object({
-    brand: z
-      .object({
-        name: z.string().trim().min(1).max(60),
-        tagline: z.string().trim().max(180),
-        logoLight: logoSchema,
-        logoDark: logoSchema,
-        footerText: z.string().trim().max(200),
-      })
-      .strict(),
-    theme: z
-      .object({
-        enabled: z.boolean(),
-        defaultMode: z.enum(['system', 'light', 'dark']),
-        light: paletteSchema,
-        // A theme saved with an earlier default palette reads as today's.
-        dark: paletteSchema.transform(defaultDarkPalette),
-        radius: z.number().min(0).max(1.5),
-        background: z.enum(['glow', 'plain', 'grid']),
-        font: z.enum(['inter', 'system', 'mono']),
-      })
-      .strict(),
-    sharing: z.preprocess(
-      withEmbedText,
-      z
-        .object({
-          defaultStyle: z.enum(['minimal', 'framed', 'delivery']),
-          showUploader: z.boolean(),
-          showFilename: z.boolean(),
-          showSize: z.boolean(),
-          /** Tell visitors how long a file with a scheduled expiry has left. */
-          showExpiry: z.boolean().default(true),
-          showFooter: z.boolean().nullable(),
-          imageFit: z.enum(['contain', 'cover']).default('contain'),
-          embedMode: z.enum(EMBED_MODES).default('direct'),
-          /** Whether accounts may choose their own embed mode and card. */
-          personalEmbeds: z.boolean().default(true),
-          siteNameTemplate: embedTemplateSchema(EMBED_LIMITS.siteName).default(
-            DEFAULT_EMBED_CARD.siteName
-          ),
-          authorTemplate: embedTemplateSchema(EMBED_LIMITS.author).default(
-            DEFAULT_EMBED_CARD.author
-          ),
-          titleTemplate: embedTemplateSchema(EMBED_LIMITS.title).default(
-            DEFAULT_EMBED_CARD.title
-          ),
-          descriptionTemplate: embedTemplateSchema(
-            EMBED_LIMITS.description
-          ).default(DEFAULT_EMBED_CARD.description),
-          embedColor: embedColorSchema.default(DEFAULT_EMBED_CARD.color),
-        })
-        .strict()
-    ),
-  })
-  .strict()
+export const appearanceDocumentSchema = z.strictObject({
+  brand: z.strictObject({
+    name: z.string().trim().min(1).max(60),
+    tagline: z.string().trim().max(180),
+    logoLight: logoSchema,
+    logoDark: logoSchema,
+    footerText: z.string().trim().max(200),
+  }),
+  theme: z.strictObject({
+    enabled: z.boolean(),
+    defaultMode: z.enum(['system', 'light', 'dark']),
+    light: paletteSchema,
+    // A theme saved with an earlier default palette reads as today's.
+    dark: paletteSchema.transform(defaultDarkPalette),
+    radius: z.number().min(0).max(1.5),
+    background: z.enum(['glow', 'plain', 'grid']),
+    font: z.enum(['inter', 'system', 'mono']),
+  }),
+  sharing: z.preprocess(
+    withEmbedText,
+    z.strictObject({
+      defaultStyle: z.enum(['minimal', 'framed', 'delivery']),
+      showUploader: z.boolean(),
+      showFilename: z.boolean(),
+      showSize: z.boolean(),
+      /** Tell visitors how long a file with a scheduled expiry has left. */
+      showExpiry: z.boolean().default(true),
+      showFooter: z.boolean().nullable(),
+      imageFit: z.enum(['contain', 'cover']).default('contain'),
+      embedMode: z.enum(EMBED_MODES).default('direct'),
+      /** Whether accounts may choose their own embed mode and card. */
+      personalEmbeds: z.boolean().default(true),
+      siteNameTemplate: embedTemplateSchema(EMBED_LIMITS.siteName).default(
+        DEFAULT_EMBED_CARD.siteName
+      ),
+      authorTemplate: embedTemplateSchema(EMBED_LIMITS.author).default(
+        DEFAULT_EMBED_CARD.author
+      ),
+      titleTemplate: embedTemplateSchema(EMBED_LIMITS.title).default(
+        DEFAULT_EMBED_CARD.title
+      ),
+      descriptionTemplate: embedTemplateSchema(
+        EMBED_LIMITS.description
+      ).default(DEFAULT_EMBED_CARD.description),
+      embedColor: embedColorSchema.default(DEFAULT_EMBED_CARD.color),
+    })
+  ),
+})
 
 export type AppearanceDocument = z.infer<typeof appearanceDocumentSchema>
 export type ShareStyle = AppearanceDocument['sharing']['defaultStyle']
 
-export const customizationSchema = z
-  .object({
-    version: z.literal(1).default(1),
-    revision: z.number().int().nonnegative().default(0),
-    published: appearanceDocumentSchema.prefault(DEFAULT_APPEARANCE),
-    draft: appearanceDocumentSchema.nullable().default(null),
-    previous: appearanceDocumentSchema.nullable().default(null),
-    publishedAt: z.string().datetime().nullable().default(null),
-  })
-  .strict()
+export const customizationSchema = z.strictObject({
+  version: z.literal(1).default(1),
+  revision: z.number().int().nonnegative().default(0),
+  published: appearanceDocumentSchema.prefault(DEFAULT_APPEARANCE),
+  draft: appearanceDocumentSchema.nullable().default(null),
+  previous: appearanceDocumentSchema.nullable().default(null),
+  publishedAt: z.string().datetime().nullable().default(null),
+})
 
 export type CustomizationState = z.infer<typeof customizationSchema>
 export const DEFAULT_CUSTOMIZATION = customizationSchema.parse({})
 
-export const appearancePackSchema = z
-  .object({
-    kind: z.literal('flare.appearance'),
-    version: z.literal(1),
-    name: z.string().trim().min(1).max(80),
-    appearance: appearanceDocumentSchema,
-  })
-  .strict()
+export const appearancePackSchema = z.strictObject({
+  kind: z.literal('flare.appearance'),
+  version: z.literal(1),
+  name: z.string().trim().min(1).max(80),
+  appearance: appearanceDocumentSchema,
+})
 export type AppearancePack = z.infer<typeof appearancePackSchema>
 
 export const appearanceCommandSchema = z.discriminatedUnion('action', [
-  z
-    .object({
-      action: z.literal('save'),
-      revision: z.number().int().nonnegative(),
-      document: appearanceDocumentSchema,
-    })
-    .strict(),
-  z
-    .object({
-      action: z.literal('publish'),
-      revision: z.number().int().nonnegative(),
-      document: appearanceDocumentSchema,
-    })
-    .strict(),
-  z
-    .object({
-      action: z.literal('restore'),
-      revision: z.number().int().nonnegative(),
-    })
-    .strict(),
+  z.strictObject({
+    action: z.literal('save'),
+    revision: z.number().int().nonnegative(),
+    document: appearanceDocumentSchema,
+  }),
+  z.strictObject({
+    action: z.literal('publish'),
+    revision: z.number().int().nonnegative(),
+    document: appearanceDocumentSchema,
+  }),
+  z.strictObject({
+    action: z.literal('restore'),
+    revision: z.number().int().nonnegative(),
+  }),
   // Puts the studio theme and classic colors back to Flare's defaults and
   // publishes that at once. Identity and sharing choices are kept.
-  z
-    .object({
-      action: z.literal('reset-theme'),
-      revision: z.number().int().nonnegative(),
-    })
-    .strict(),
-  z
-    .object({
-      action: z.literal('discard'),
-      revision: z.number().int().nonnegative(),
-    })
-    .strict(),
-  z
-    .object({
-      action: z.literal('import'),
-      revision: z.number().int().nonnegative(),
-      pack: appearancePackSchema,
-    })
-    .strict(),
+  z.strictObject({
+    action: z.literal('reset-theme'),
+    revision: z.number().int().nonnegative(),
+  }),
+  z.strictObject({
+    action: z.literal('discard'),
+    revision: z.number().int().nonnegative(),
+  }),
+  z.strictObject({
+    action: z.literal('import'),
+    revision: z.number().int().nonnegative(),
+    pack: appearancePackSchema,
+  }),
 ])
 export type AppearanceCommand = z.infer<typeof appearanceCommandSchema>
 
-export const personalAppearanceSchema = z
-  .object({
-    themeMode: z
-      .enum(['inherit', 'system', 'light', 'dark'])
-      .default('inherit'),
-  })
-  .strict()
+export const personalAppearanceSchema = z.strictObject({
+  themeMode: z.enum(['inherit', 'system', 'light', 'dark']).default('inherit'),
+})
 export type PersonalAppearance = z.infer<typeof personalAppearanceSchema>
 
 export function readPersonalAppearance(

@@ -37,11 +37,14 @@ function Fields({
   seen: (card: EmbedCardTemplates) => void
 }) {
   const [card, setCard] = useState(initial)
-  seen(card)
   return createElement(EmbedCardFields, {
     value: card,
     onChange: (key, value) =>
-      setCard((previous) => ({ ...previous, [key]: value })),
+      setCard((previous) => {
+        const next = { ...previous, [key]: value }
+        seen(next)
+        return next
+      }),
   })
 }
 

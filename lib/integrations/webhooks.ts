@@ -90,6 +90,7 @@ export async function webhooksWithQueueRoom(
   const admitted: string[] = []
   for (const webhookId of webhookIds) {
     if (available <= 0) break
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- admission stops once the account budget is used, so it counts in order
     const count = await tx.webhookDelivery.count({
       where: { ...unfinished, webhookId },
     })

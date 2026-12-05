@@ -37,10 +37,9 @@ export function PasskeyConfirmation({
       await onConfirmed()
     } catch (error) {
       setError(passkeyError(error))
-    } finally {
-      setConfirming(false)
-      onBusyChange(false)
     }
+    setConfirming(false)
+    onBusyChange(false)
   }
 
   return (

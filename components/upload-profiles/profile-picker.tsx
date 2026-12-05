@@ -55,6 +55,57 @@ export function useUploadProfiles(refreshKey = 0) {
   }
 }
 
+const FIXED_PRIVATE =
+  'Private · no expiry · original filenames. No upload profile or account defaults are applied.'
+
+type ProfileEntry = ProfilesData['profiles'][number]
+
+function effectiveOptions(
+  selectedId: string | null,
+  data: ProfilesData | null,
+  profile: ProfileEntry | undefined
+) {
+  return !selectedId
+    ? { ...UPLOAD_DEFAULTS, visibility: 'PRIVATE' as const }
+    : { ...UPLOAD_DEFAULTS, ...data?.accountOptions, ...profile?.options }
+}
+
+function describeExpiry(effective: ReturnType<typeof effectiveOptions>) {
+  if (effective.expiration === 'DISABLED') return 'no expiry'
+  const span = {
+    HOUR: '1 hour',
+    DAY: '1 day',
+    WEEK: '1 week',
+    MONTH: '1 month',
+  }[effective.expiration]
+  return `${span}, then ${effective.expiryAction === 'SET_PRIVATE' ? 'private' : 'deleted'}`
+}
+
+/** The one-line summary under the picker. */
+function describeProfile({
+  selectedId,
+  profile,
+  data,
+  error,
+  canShare,
+}: {
+  selectedId: string | null
+  profile: ProfileEntry | undefined
+  data: ProfilesData | null
+  error: string
+  canShare: boolean
+}) {
+  if (!selectedId) return FIXED_PRIVATE
+  if (error) return error
+  if (!profile)
+    return data
+      ? 'This profile is no longer available. Choose another profile or private output.'
+      : 'Loading the selected upload profile…'
+  const effective = effectiveOptions(selectedId, data, profile)
+  const tagCount = effective.tagIds?.length || 0
+  return `${!canShare || effective.visibility === 'PRIVATE' ? 'Private' : 'Public'} · ${describeExpiry(effective)} · ${effective.randomizeFileUrls ? 'Random filenames' : 'Original filenames'}. ${tagCount} ${effective.tagIds?.length === 1 ? 'tag' : 'tags'} · ${effective.shareStyle} share page.`
+}
+
 /**
  * The upload profile for an archive's output. Archives start private with no
  * profile, so the account's default profile only applies when chosen.
@@ -90,6 +141,7 @@ export function ProfilePicker({
   const selectedId = value
   const profile = data?.profiles.find((entry) => entry.id === selectedId)
   useEffect(() => {
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent, react-doctor/no-pass-live-state-to-parent, react-doctor/no-prop-callback-in-effect -- the archive forms own the request and only need the snapshot this picker already loads; lifting the query means changing both forms
     onSnapshotChange?.(
       profile?.effectiveRevision && typeof data?.canShare === 'boolean'
         ? {
@@ -100,22 +152,21 @@ export function ProfilePicker({
         : null
     )
   }, [profile, data?.canShare, onSnapshotChange])
-  const effective = !selectedId
-    ? { ...UPLOAD_DEFAULTS, visibility: 'PRIVATE' as const }
-    : { ...UPLOAD_DEFAULTS, ...data?.accountOptions, ...profile?.options }
-  const expiry =
-    effective.expiration === 'DISABLED'
-      ? 'no expiry'
-      : `${{ HOUR: '1 hour', DAY: '1 day', WEEK: '1 week', MONTH: '1 month' }[effective.expiration]}, then ${effective.expiryAction === 'SET_PRIVATE' ? 'private' : 'deleted'}`
-  const fixedPrivate =
-    'Private · no expiry · original filenames. No upload profile or account defaults are applied.'
+  const effective = effectiveOptions(selectedId, data, profile)
+  const summary = describeProfile({
+    selectedId,
+    profile,
+    data,
+    error,
+    canShare,
+  })
   if (!canManageProfiles)
     return (
       <p
         aria-live="polite"
         className="text-pretty text-xs leading-relaxed text-muted-foreground"
       >
-        {fixedPrivate}
+        {FIXED_PRIVATE}
       </p>
     )
   return (
@@ -159,15 +210,7 @@ export function ProfilePicker({
         aria-live="polite"
         className="text-pretty text-xs leading-relaxed text-muted-foreground"
       >
-        {!selectedId
-          ? fixedPrivate
-          : !profile
-            ? error ||
-              (data
-                ? 'This profile is no longer available. Choose another profile or private output.'
-                : 'Loading the selected upload profile…')
-            : error ||
-              `${!canShare || effective.visibility === 'PRIVATE' ? 'Private' : 'Public'} · ${expiry} · ${effective.randomizeFileUrls ? 'Random filenames' : 'Original filenames'}. ${effective.tagIds?.length || 0} ${effective.tagIds?.length === 1 ? 'tag' : 'tags'} · ${effective.shareStyle} share page.`}
+        {summary}
       </p>
       {selectedId &&
         profile &&

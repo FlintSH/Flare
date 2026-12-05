@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef } from 'react'
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -23,9 +23,10 @@ import {
 import { findShortcut, openFind } from '@/lib/client/find'
 import { cn } from '@/lib/utils'
 
+import { useHydrated } from '@/hooks/use-hydrated'
 import { useSignOut } from '@/hooks/use-sign-out'
 
-import { barMenuItemClassName, barMenuProps } from './nav'
+import { barMenuItemClassName, barMenuProps } from './bar-menu'
 import { PROFILE_ITEM, isCurrentPage } from './navigation'
 
 /** The account menu: who is signed in, search, their profile, and signing out. */
@@ -44,8 +45,8 @@ export function UserNav() {
   const accountId = useId()
   // Search was chosen: it opens once the menu has closed and let go of focus.
   const searching = useRef(false)
-  const [shortcut, setShortcut] = useState('')
-  useEffect(() => setShortcut(findShortcut()), [])
+  // The key depends on the reader's platform, so it waits for hydration.
+  const shortcut = useHydrated() ? findShortcut() : ''
 
   return (
     <DropdownMenu modal={false}>

@@ -7,12 +7,12 @@ import { notFound } from 'next/navigation'
 import type { Prisma } from '@prisma/client'
 import { Lock } from 'lucide-react'
 
+import { FilePasswordForm } from '@/components/auth/file-password-form'
 import {
   FILE_PASSWORD_DESCRIPTION,
   FILE_PASSWORD_TITLE,
-  FilePasswordForm,
   filePasswordProblem,
-} from '@/components/auth/file-password-form'
+} from '@/components/auth/file-password-problem'
 import { PublicState } from '@/components/auth/public-state'
 import { ShareLayout } from '@/components/customization/share-layout'
 import { FileActions } from '@/components/file/file-actions'
@@ -114,14 +114,14 @@ export default async function FilePage({
   params,
   searchParams,
 }: FilePageProps) {
-  const config = await getConfig()
+  const [config, { userUrlId, filename }, providedPassword] = await Promise.all(
+    [getConfig(), params, passwordParam(searchParams)]
+  )
   const appearance = config.settings.customization.published
   const showFooter = showsShareFooter(
     appearance,
     config.settings.general.credits.showFooter
   )
-  const { userUrlId, filename } = await params
-  const providedPassword = await passwordParam(searchParams)
 
   const file = await findSharedFile(userUrlId, filename)
 

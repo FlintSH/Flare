@@ -128,6 +128,7 @@ export async function recordAuditMany(
     return
   }
   for (let offset = 0; offset < events.length; offset += AUDIT_BATCH_SIZE)
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- batches are written in order to keep database load bounded
     await writeEvents(
       events.slice(offset, offset + AUDIT_BATCH_SIZE),
       events.length > 1
@@ -154,6 +155,7 @@ async function writeEvents(events: readonly QueuedEvent[], together: boolean) {
     else
       for (const row of rows) {
         try {
+          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- fallback writes one row at a time so one failure does not drop the rest
           await write(row)
         } catch (error) {
           reportAuditFailure(error)
@@ -192,6 +194,7 @@ function recordAuditLater(input: AuditInput) {
 
 /** Resolves once every event `recordAuditLater` queued has been written. */
 export async function auditSettled(): Promise<void> {
+  // react-doctor-disable-next-line react-doctor/async-await-in-loop -- waits until a drain that started meanwhile has finished too
   while (deferred.draining) await deferred.draining
 }
 
@@ -225,6 +228,7 @@ export async function recordCascadedDeletes(
   const column = (field: string) => {
     if (!fields.includes(field))
       throw new Error(`${model}.${field} is not an audited field`)
+    // react-doctor-disable-next-line react-doctor/raw-sql-injection-risk -- the field is checked against the audited model's fixed field list above
     return Prisma.raw(`"${field}"`)
   }
   const row = auditRow(

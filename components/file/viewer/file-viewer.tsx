@@ -1,6 +1,8 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
+
+import { useHydrated } from '@/hooks/use-hydrated'
 
 import { FileViewerContent } from './file-viewer-content'
 import type { FileViewerFile } from './types'
@@ -47,7 +49,9 @@ function useSettledHeight() {
         return
       element.animate(
         [
+          // react-doctor-disable-next-line react-doctor/no-layout-property-animation -- the frame's real height has to change so the centred card moves with it; a transform would stretch the preview
           { height: `${previous}px`, overflow: 'hidden' },
+          // react-doctor-disable-next-line react-doctor/no-layout-property-animation -- the frame's real height has to change so the centred card moves with it; a transform would stretch the preview
           { height: `${next}px`, overflow: 'hidden' },
         ],
         { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
@@ -64,8 +68,7 @@ export function FileViewer({ file, password, ownView }: FileViewerProps) {
   // PDFs and audio load once hydrated: whether a PDF shows inline depends on
   // the browser, and the audio player must be listening before its file
   // starts to load. An image doesn't wait; its viewer reads how it ended.
-  const [hydrated, setHydrated] = useState(false)
-  useEffect(() => setHydrated(true), [])
+  const hydrated = useHydrated()
   const frame = useSettledHeight()
 
   return (

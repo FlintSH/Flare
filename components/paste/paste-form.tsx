@@ -110,13 +110,13 @@ function useDetectedLanguage(content: string) {
     content.trim() ? detectLanguage(content) : 'text'
   )
   const last = useRef(deferred)
+  // Emptied text is plain text at once.
+  const empty = !deferred.trim()
+  if (empty && detected !== 'text') setDetected('text')
   useEffect(() => {
     const jump = Math.abs(deferred.length - last.current.length) > 24
     last.current = deferred
-    if (!deferred.trim()) {
-      setDetected('text')
-      return
-    }
+    if (!deferred.trim()) return
     // A paste reads at once; typing waits for a pause, so colours don't
     // flicker between languages with each key.
     const timer = setTimeout(
@@ -142,7 +142,7 @@ export function PasteForm({
   /** The signed-in account, whose draft this page keeps. */
   owner: string
 }) {
-  const hydrated = useHydrated()
+  const mac = useApple()
   const options = useUploadOptions(saved)
   const { setChoices } = options
   const { can, user } = usePermissions()
@@ -154,17 +154,13 @@ export function PasteForm({
   const chosenVisibility = options.choices.visibility
   // Once each time the page opens with such a draft: a visibility reset
   // afterwards is a choice too.
-  const madePrivate = useRef(false)
-  useEffect(() => {
-    if (!keepPrivate) {
-      madePrivate.current = false
-      return
-    }
-    if (madePrivate.current) return
-    madePrivate.current = true
-    if (chosenVisibility === undefined)
+  const [madePrivate, setMadePrivate] = useState(false)
+  if (keepPrivate !== madePrivate) {
+    setMadePrivate(keepPrivate)
+    if (keepPrivate && chosenVisibility === undefined)
+      // react-doctor-disable-next-line react-doctor/no-prop-callback-in-render -- setChoices is this component's own useState setter (from useUploadOptions), adjusted during render as React recommends
       setChoices((current) => ({ ...current, visibility: 'PRIVATE' }))
-  }, [keepPrivate, chosenVisibility, setChoices])
+  }
   const handOffs = useRef(0)
   const [created, setCreated] = useState<Created | null>(null)
   // Pastes on this page go into its editor, not the dashboard's card.
@@ -195,6 +191,7 @@ export function PasteForm({
       // Shown at once, in place of a paste just made; one still being made
       // leaves this draft alone when it finishes.
       handOffs.current += 1
+      // react-doctor-disable-next-line react-doctor/no-adjust-state-on-prop-change -- answers the handoff store, read once the page is on screen, not a prop change
       setCreated(null)
       if (kept.content.trim())
         toast({ title: 'Added to the end of your draft' })
@@ -253,13 +250,7 @@ export function PasteForm({
     const file = new File([draft.content], final.fileName, {
       type: 'text/plain',
     })
-    const { effective } = options
-    const summary = [
-      languageName(language),
-      effective.visibility === 'PUBLIC' ? 'Public' : 'Private',
-      ...(options.passwordSet ? ['Password'] : []),
-      expiryLabel(effective.expiry, effective.expiryAction),
-    ].join(' · ')
+    const summary = pasteSummary(language, options)
     const handOffsAtSubmit = handOffs.current
     const making = uploadPaste(file, options.options)
     // Asked for within the click or key press, written once the link exists.
@@ -273,22 +264,7 @@ export function PasteForm({
         if (handOffs.current !== handOffsAtSubmit) {
           // What was just published comes off the front of the draft; what
           // was handed over stays, so it isn't published twice.
-          const kept = readDraft(owner)
-          // (Appending trimmed the end of the draft, so compare that way.)
-          const published = submitted.content.replace(/\s+$/, '')
-          // Only the joiner goes with it, so the handed text keeps its
-          // own leading indentation.
-          const rest = kept.content.startsWith(`${published}\n\n`)
-            ? kept.content.slice(published.length + 2)
-            : kept.content.startsWith(published)
-              ? kept.content.slice(published.length).replace(/^\n+/, '')
-              : kept.content
-          // The name was the published paste's.
-          const next = {
-            ...kept,
-            content: rest,
-            name: kept.name === submitted.name ? '' : kept.name,
-          }
+          const next = afterPublishing(readDraft(owner), submitted)
           writeDraft(owner, next)
           setDraft(next)
           toast({ title: copiedNow ? 'Link copied' : 'Paste created' })
@@ -336,139 +312,17 @@ export function PasteForm({
       })
   }
 
-  const mac = hydrated && /Mac|iPhone|iPad/.test(navigator.userAgent)
-
-  // Its sheet when this account can open it (it reads the library).
-  const sheetId = allows(user, 'viewFiles') ? created?.id : undefined
   if (created)
     return (
-      <div className="overflow-hidden rounded-xl border bg-background/40">
-        <div
-          role="status"
-          className="flex flex-col gap-3 border-b border-border/60 p-3 sm:flex-row sm:items-center sm:px-4"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <CheckCircle2
-              className="h-5 w-5 shrink-0 text-success"
-              aria-hidden="true"
-            />
-            <div className="min-w-0">
-              <a
-                href={created.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block truncate font-mono text-sm underline-offset-4 hover:underline"
-              >
-                {created.url.replace(/^https?:\/\//, '')}
-              </a>
-              <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                {created.name} · {created.summary}
-              </p>
-            </div>
-          </div>
-          <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex">
-            <Button
-              onClick={() => void copyLink()}
-              className="col-span-2 sm:col-span-1"
-            >
-              {copied ? (
-                <Check className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Copy className="h-4 w-4" aria-hidden="true" />
-              )}
-              {copied ? 'Copied' : 'Copy link'}
-            </Button>
-            <Button asChild variant="outline">
-              <a
-                href={created.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                // Its sheet in the app; a modified click opens its page.
-                onClick={(event) => {
-                  if (
-                    !sheetId ||
-                    event.metaKey ||
-                    event.ctrlKey ||
-                    event.shiftKey ||
-                    event.altKey
-                  )
-                    return
-                  event.preventDefault()
-                  openFileSheet(sheetId)
-                }}
-              >
-                {sheetId ? 'Manage' : 'Open'}
-                {!sheetId && (
-                  <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                )}
-              </a>
-            </Button>
-            <Button variant="ghost" onClick={() => setCreated(null)}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              New paste
-            </Button>
-          </div>
-        </div>
-        {/* What was shared, as recipients see it. */}
-        <PasteEditor
-          value={created.content}
-          onChange={() => {}}
-          language={created.language}
-          onSubmit={() => {}}
-          disabled
-          describedBy={hintId}
-          label="Shared paste"
-        />
-      </div>
-    )
-
-  const notes: ReactNode[] = []
-  if (secret)
-    notes.push(
-      <Note
-        key="secret"
-        icon={ShieldAlert}
-        tone="warning"
-        actions={
-          options.can.share
-            ? [
-                {
-                  label: 'Add a password',
-                  run: () => setPasswordRequest((count) => count + 1),
-                },
-                {
-                  label: 'Make private',
-                  run: () =>
-                    options.setChoices((current) => ({
-                      ...current,
-                      visibility: 'PRIVATE',
-                    })),
-                },
-              ]
-            : []
-        }
-      >
-        This looks like it has {secret} in it, and anyone with the link could
-        read it.
-      </Note>
-    )
-  if (link && can('links.create'))
-    notes.push(
-      <Note
-        key="link"
-        icon={Link2}
-        actions={[
-          {
-            label: 'Shorten it instead',
-            run: () => {
-              handOff({ kind: 'link', url: link })
-              router.push('/dashboard/urls')
-            },
-          },
-        ]}
-      >
-        This is a single link.
-      </Note>
+      <CreatedPaste
+        created={created}
+        copied={copied}
+        // Its sheet when this account can open it (it reads the library).
+        sheetId={allows(user, 'viewFiles') ? created.id : undefined}
+        describedBy={hintId}
+        onCopy={() => void copyLink()}
+        onNew={() => setCreated(null)}
+      />
     )
 
   return (
@@ -487,21 +341,7 @@ export function PasteForm({
           if (!files.length || event.clipboardData.getData('text/plain')) return
           event.preventDefault()
           if (!can('files.upload')) return
-          toast({
-            title: files.length === 1 ? 'That’s a file' : 'Those are files',
-            action: (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  handOff({ kind: 'files', files })
-                  router.push('/dashboard/upload')
-                }}
-              >
-                Upload {files.length === 1 ? 'it' : 'them'}
-              </Button>
-            ),
-          })
+          toast(uploadInstead(files, router))
         }}
       >
         <div className="flex items-center gap-2 border-b border-border/60 py-1.5 pl-3 pr-1.5">
@@ -509,91 +349,35 @@ export function PasteForm({
             className="h-4 w-4 shrink-0 text-muted-foreground"
             aria-hidden="true"
           />
-          <div className="relative min-w-0 flex-1">
-            <input
-              aria-label="Filename"
-              placeholder={fileName}
-              value={draft.name}
-              onChange={(event) => update({ name: event.target.value })}
-              disabled={submitting}
-              spellCheck={false}
-              autoComplete="off"
-              className="h-8 w-full min-w-0 bg-transparent px-1 font-mono text-sm outline-none placeholder:text-muted-foreground"
-            />
-            {/* The extension that will be added, after what was typed. */}
-            {suffix && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-1 flex items-center overflow-hidden whitespace-pre font-mono text-sm"
-              >
-                <span className="invisible">{draft.name}</span>
-                <span className="text-muted-foreground">{suffix}</span>
-              </span>
-            )}
-          </div>
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild disabled={submitting}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={`Language: ${languageName(language)}${auto ? ', detected' : ''}`}
-                className="h-8 shrink-0 gap-1.5 px-2 font-normal text-muted-foreground hover:text-foreground data-[state=open]:bg-accent"
-              >
-                {languageName(language)}
-                {auto && !empty && (
-                  <span className="rounded border border-border/80 px-1 text-[10px] leading-4 text-muted-foreground">
-                    Auto
-                  </span>
-                )}
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-56 overflow-y-auto"
-            >
-              <DropdownMenuRadioGroup
-                value={auto ? 'auto' : language}
-                onValueChange={(next) => {
-                  if (next === 'auto') {
-                    update({ language: undefined })
-                    return
-                  }
-                  const chosen = next as Language
-                  // A typed name follows the language; otherwise the choice
-                  // is kept apart, and the name is suggested from it.
-                  if (typed)
-                    update({
-                      name: renameForLanguage(draft.name, chosen),
-                      language: undefined,
-                    })
-                  else update({ language: chosen })
-                }}
-              >
-                {!named && (
-                  <>
-                    <DropdownMenuRadioItem value="auto">
-                      <span>
-                        <span className="block">Detect automatically</span>
-                        {!empty && (
-                          <span className="block text-xs text-muted-foreground">
-                            {languageName(detected)}
-                          </span>
-                        )}
-                      </span>
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuSeparator />
-                  </>
-                )}
-                {LANGUAGE_CHOICES.map((choice) => (
-                  <DropdownMenuRadioItem key={choice} value={choice}>
-                    {languageName(choice)}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <FileNameField
+            name={draft.name}
+            placeholder={fileName}
+            suffix={suffix}
+            disabled={submitting}
+            onChange={(name) => update({ name })}
+          />
+          <LanguageMenu
+            language={language}
+            detected={detected}
+            auto={auto}
+            named={named}
+            empty={empty}
+            disabled={submitting}
+            onChoose={(next) => {
+              if (next === 'auto') {
+                update({ language: undefined })
+                return
+              }
+              // A typed name follows the language; otherwise the choice
+              // is kept apart, and the name is suggested from it.
+              if (typed)
+                update({
+                  name: renameForLanguage(draft.name, next),
+                  language: undefined,
+                })
+              else update({ language: next })
+            }}
+          />
         </div>
         <PasteEditor
           value={draft.content}
@@ -606,11 +390,22 @@ export function PasteForm({
           disabled={submitting}
           describedBy={hintId}
         />
-        {notes.length > 0 && (
-          <div className="space-y-1 border-t border-border/60 px-3 py-2 sm:px-4">
-            {notes}
-          </div>
-        )}
+        <PasteNotes
+          secret={secret}
+          canShare={options.can.share}
+          onAddPassword={() => setPasswordRequest((count) => count + 1)}
+          onMakePrivate={() =>
+            options.setChoices((current) => ({
+              ...current,
+              visibility: 'PRIVATE',
+            }))
+          }
+          link={can('links.create') ? link : null}
+          onShorten={(address) => {
+            handOff({ kind: 'link', url: address })
+            router.push('/dashboard/urls')
+          }}
+        />
         <div className="border-t border-border/60 bg-muted/20 p-2.5 sm:p-3">
           <UploadOptionsBar
             state={options}
@@ -618,17 +413,7 @@ export function PasteForm({
             passwordId="paste-password"
             passwordRequest={passwordRequest}
           >
-            <Button type="submit" disabled={blocked}>
-              {submitting && (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              )}
-              {submitting ? 'Creating…' : 'Create paste'}
-              {!submitting && (
-                <kbd className="ml-1 hidden rounded border border-current/30 px-1 font-sans text-[11px] leading-4 opacity-70 [@media(pointer:fine)]:sm:inline">
-                  {mac ? '⌘' : 'Ctrl'} ↵
-                </kbd>
-              )}
-            </Button>
+            <CreateButton submitting={submitting} blocked={blocked} mac={mac} />
           </UploadOptionsBar>
         </div>
       </div>
@@ -645,6 +430,344 @@ export function PasteForm({
         </Alert>
       )}
     </form>
+  )
+}
+
+/** Apple keyboards say ⌘; known only once the page runs in the browser. */
+function useApple() {
+  const hydrated = useHydrated()
+  return hydrated && /Mac|iPhone|iPad/.test(navigator.userAgent)
+}
+
+function pasteSummary(
+  language: Language,
+  options: ReturnType<typeof useUploadOptions>
+) {
+  const { effective } = options
+  return [
+    languageName(language),
+    effective.visibility === 'PUBLIC' ? 'Public' : 'Private',
+    ...(options.passwordSet ? ['Password'] : []),
+    expiryLabel(effective.expiry, effective.expiryAction),
+  ].join(' · ')
+}
+
+/**
+ * The draft after a paste made from `submitted`, when text was handed over
+ * meanwhile: what was published comes off the front; what was handed over
+ * stays, so it isn't published twice.
+ */
+function afterPublishing(kept: PasteDraft, submitted: PasteDraft) {
+  // (Appending trimmed the end of the draft, so compare that way.)
+  const published = submitted.content.replace(/\s+$/, '')
+  // Only the joiner goes with it, so the handed text keeps its own leading
+  // indentation.
+  const rest = kept.content.startsWith(`${published}\n\n`)
+    ? kept.content.slice(published.length + 2)
+    : kept.content.startsWith(published)
+      ? kept.content.slice(published.length).replace(/^\n+/, '')
+      : kept.content
+  // The name was the published paste's.
+  return {
+    ...kept,
+    content: rest,
+    name: kept.name === submitted.name ? '' : kept.name,
+  }
+}
+
+/** A copied file or screenshot is an upload, not text. */
+function uploadInstead(files: File[], router: ReturnType<typeof useRouter>) {
+  return {
+    title: files.length === 1 ? 'That’s a file' : 'Those are files',
+    action: (
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => {
+          handOff({ kind: 'files', files })
+          router.push('/dashboard/upload')
+        }}
+      >
+        Upload {files.length === 1 ? 'it' : 'them'}
+      </Button>
+    ),
+  }
+}
+
+function CreatedPaste({
+  created,
+  copied,
+  sheetId,
+  describedBy,
+  onCopy,
+  onNew,
+}: {
+  created: Created
+  copied: boolean
+  sheetId: string | undefined
+  describedBy: string
+  onCopy: () => void
+  onNew: () => void
+}) {
+  return (
+    <div className="overflow-hidden rounded-xl border bg-background/40">
+      <div
+        role="status"
+        className="flex flex-col gap-3 border-b border-border/60 p-3 sm:flex-row sm:items-center sm:px-4"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <CheckCircle2
+            className="h-5 w-5 shrink-0 text-success"
+            aria-hidden="true"
+          />
+          <div className="min-w-0">
+            <a
+              href={created.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block truncate font-mono text-sm underline-offset-4 hover:underline"
+            >
+              {created.url.replace(/^https?:\/\//, '')}
+            </a>
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+              {created.name} · {created.summary}
+            </p>
+          </div>
+        </div>
+        <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex">
+          <Button onClick={onCopy} className="col-span-2 sm:col-span-1">
+            {copied ? (
+              <Check className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Copy className="h-4 w-4" aria-hidden="true" />
+            )}
+            {copied ? 'Copied' : 'Copy link'}
+          </Button>
+          <Button asChild variant="outline">
+            <a
+              href={created.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              // Its sheet in the app; a modified click opens its page.
+              onClick={(event) => {
+                if (
+                  !sheetId ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return
+                event.preventDefault()
+                openFileSheet(sheetId)
+              }}
+            >
+              {sheetId ? 'Manage' : 'Open'}
+              {!sheetId && (
+                <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+              )}
+            </a>
+          </Button>
+          <Button variant="ghost" onClick={onNew}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            New paste
+          </Button>
+        </div>
+      </div>
+      {/* What was shared, as recipients see it. */}
+      <PasteEditor
+        value={created.content}
+        onChange={() => {}}
+        language={created.language}
+        onSubmit={() => {}}
+        disabled
+        describedBy={describedBy}
+        label="Shared paste"
+      />
+    </div>
+  )
+}
+
+function PasteNotes({
+  secret,
+  canShare,
+  onAddPassword,
+  onMakePrivate,
+  link,
+  onShorten,
+}: {
+  secret: string | null
+  canShare: boolean
+  onAddPassword: () => void
+  onMakePrivate: () => void
+  /** A lone link, when this account can shorten it. */
+  link: string | null
+  onShorten: (link: string) => void
+}) {
+  if (!secret && !link) return null
+  return (
+    <div className="space-y-1 border-t border-border/60 px-3 py-2 sm:px-4">
+      {secret && (
+        <Note
+          icon={ShieldAlert}
+          tone="warning"
+          actions={
+            canShare
+              ? [
+                  { label: 'Add a password', run: onAddPassword },
+                  { label: 'Make private', run: onMakePrivate },
+                ]
+              : []
+          }
+        >
+          This looks like it has {secret} in it, and anyone with the link could
+          read it.
+        </Note>
+      )}
+      {link && (
+        <Note
+          icon={Link2}
+          actions={[
+            { label: 'Shorten it instead', run: () => onShorten(link) },
+          ]}
+        >
+          This is a single link.
+        </Note>
+      )}
+    </div>
+  )
+}
+
+function FileNameField({
+  name,
+  placeholder,
+  suffix,
+  disabled,
+  onChange,
+}: {
+  name: string
+  placeholder: string
+  suffix: string
+  disabled: boolean
+  onChange: (name: string) => void
+}) {
+  return (
+    <div className="relative min-w-0 flex-1">
+      <input
+        aria-label="Filename"
+        placeholder={placeholder}
+        value={name}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+        spellCheck={false}
+        autoComplete="off"
+        className="h-8 w-full min-w-0 bg-transparent px-1 font-mono text-sm outline-none placeholder:text-muted-foreground"
+      />
+      {/* The extension that will be added, after what was typed. */}
+      {suffix && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-1 flex items-center overflow-hidden whitespace-pre font-mono text-sm"
+        >
+          <span className="invisible">{name}</span>
+          <span className="text-muted-foreground">{suffix}</span>
+        </span>
+      )}
+    </div>
+  )
+}
+
+function LanguageMenu({
+  language,
+  detected,
+  auto,
+  named,
+  empty,
+  disabled,
+  onChoose,
+}: {
+  language: Language
+  detected: Language
+  auto: boolean
+  named: boolean
+  empty: boolean
+  disabled: boolean
+  onChoose: (next: Language | 'auto') => void
+}) {
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild disabled={disabled}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={`Language: ${languageName(language)}${auto ? ', detected' : ''}`}
+          className="h-8 shrink-0 gap-1.5 px-2 font-normal text-muted-foreground hover:text-foreground data-[state=open]:bg-accent"
+        >
+          {languageName(language)}
+          {auto && !empty && (
+            <span className="rounded border border-border/80 px-1 text-[10px] leading-4 text-muted-foreground">
+              Auto
+            </span>
+          )}
+          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-56 overflow-y-auto"
+      >
+        <DropdownMenuRadioGroup
+          value={auto ? 'auto' : language}
+          onValueChange={(next) => onChoose(next as Language | 'auto')}
+        >
+          {!named && (
+            <>
+              <DropdownMenuRadioItem value="auto">
+                <span>
+                  <span className="block">Detect automatically</span>
+                  {!empty && (
+                    <span className="block text-xs text-muted-foreground">
+                      {languageName(detected)}
+                    </span>
+                  )}
+                </span>
+              </DropdownMenuRadioItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
+          {LANGUAGE_CHOICES.map((choice) => (
+            <DropdownMenuRadioItem key={choice} value={choice}>
+              {languageName(choice)}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function CreateButton({
+  submitting,
+  blocked,
+  mac,
+}: {
+  submitting: boolean
+  blocked: boolean
+  mac: boolean
+}) {
+  return (
+    <Button type="submit" disabled={blocked}>
+      {submitting && (
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+      )}
+      {submitting ? 'Creating…' : 'Create paste'}
+      {!submitting && (
+        <kbd className="ml-1 hidden rounded border border-current/30 px-1 font-sans text-[11px] leading-4 opacity-70 [@media(pointer:fine)]:sm:inline">
+          {mac ? '⌘' : 'Ctrl'} ↵
+        </kbd>
+      )}
+    </Button>
   )
 }
 

@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { dropFolder } from '@/components/dashboard/global-drop-zone'
+import { dropFolder } from '@/components/dashboard/drop-folder'
 import { UploadForm } from '@/components/upload/upload-form'
 
 import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'

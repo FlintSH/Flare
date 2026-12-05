@@ -22,30 +22,25 @@ export const folderNameSchema = z
 
 export const folderIdSchema = z.string().min(1).max(128)
 
-export const folderInputSchema = z
-  .object({
-    name: folderNameSchema,
-    parentId: folderIdSchema.nullable().default(null),
-  })
-  .strict()
+export const folderInputSchema = z.strictObject({
+  name: folderNameSchema,
+  parentId: folderIdSchema.nullable().default(null),
+})
 
 export const folderUpdateSchema = z
-  .object({
+  .strictObject({
     name: folderNameSchema.optional(),
     sharing: z.boolean().optional(),
   })
-  .strict()
   .refine(
     (input) => input.name !== undefined || input.sharing !== undefined,
     'Choose a name or sharing setting to update.'
   )
 
-export const fileFoldersInputSchema = z
-  .object({
-    fileIds: z.array(folderIdSchema).min(1).max(BATCH_LIMIT),
-    folderId: folderIdSchema.nullable(),
-  })
-  .strict()
+export const fileFoldersInputSchema = z.strictObject({
+  fileIds: z.array(folderIdSchema).min(1).max(BATCH_LIMIT),
+  folderId: folderIdSchema.nullable(),
+})
 
 export type FolderInput = z.infer<typeof folderInputSchema>
 export type FolderUpdate = z.infer<typeof folderUpdateSchema>

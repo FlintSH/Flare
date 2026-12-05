@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useRef,
+  useState,
 } from 'react'
 
 type Lifetime = MutableRefObject<AbortController>
@@ -29,7 +30,8 @@ export function RequestLifetimeProvider({
 /** Capture its signal when an action starts; never continue an unmounted action. */
 export function useRequestLifetime() {
   const inherited = useContext(RequestLifetimeContext)
-  const lifetime = useRef(new AbortController())
+  const [initial] = useState(() => new AbortController())
+  const lifetime = useRef(initial)
   useEffect(() => {
     if (lifetime.current.signal.aborted)
       lifetime.current = new AbortController()

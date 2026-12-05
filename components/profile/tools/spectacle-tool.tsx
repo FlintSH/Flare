@@ -2,11 +2,9 @@
 
 import { useState } from 'react'
 
-import Image from 'next/image'
-
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Camera, Monitor, Video } from 'lucide-react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -18,16 +16,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-} from '@/components/ui/form'
+import { Form, FormControl, FormField, FormItem } from '@/components/ui/form'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
-import { Switch } from '@/components/ui/switch'
 
 import {
   SPECTACLE_CAPTURE_MODES,
@@ -36,6 +26,7 @@ import {
   uploaderClients,
 } from '@/lib/uploads/uploader-clients'
 
+import { OptionLogo, SwitchOption } from './switch-option'
 import { DependencyNotice, ToolRow, type UploaderToolProps } from './tool-parts'
 import { useUploaderDownload } from './use-uploader-download'
 
@@ -63,7 +54,10 @@ export function SpectacleTool({
     },
   })
 
-  const values = form.watch()
+  const values = {
+    ...spectacle.defaults,
+    ...useWatch({ control: form.control }),
+  }
   const scriptType = values.scriptType
 
   const dialog = (
@@ -231,32 +225,13 @@ export function SpectacleTool({
                     control={form.control}
                     name="useWayland"
                     render={({ field }) => (
-                      <FormItem className="flex items-center justify-between p-3">
-                        <div className="flex gap-3 items-center">
-                          <div className="relative w-5 h-5 flex-shrink-0">
-                            <Image
-                              src="/wayland.svg"
-                              alt="Wayland"
-                              fill
-                              className="object-contain"
-                            />
-                          </div>
-                          <div className="space-y-0.5">
-                            <FormLabel className="text-sm">
-                              Wayland clipboard support
-                            </FormLabel>
-                            <FormDescription className="text-xs">
-                              Enable if you&apos;re using Wayland
-                            </FormDescription>
-                          </div>
-                        </div>
-                        <FormControl>
-                          <Switch
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                      </FormItem>
+                      <SwitchOption
+                        icon={<OptionLogo src="/wayland.svg" alt="Wayland" />}
+                        label="Wayland clipboard support"
+                        description="Enable if you're using Wayland"
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
                     )}
                   />
 
@@ -264,25 +239,13 @@ export function SpectacleTool({
                     control={form.control}
                     name="includePointer"
                     render={({ field }) => (
-                      <FormItem className="flex items-center justify-between p-3">
-                        <div className="flex gap-3 items-center">
-                          <Monitor className="h-5 w-5 flex-shrink-0" />
-                          <div className="space-y-0.5">
-                            <FormLabel className="text-sm">
-                              Include mouse pointer
-                            </FormLabel>
-                            <FormDescription className="text-xs">
-                              Show cursor in screenshots/recordings
-                            </FormDescription>
-                          </div>
-                        </div>
-                        <FormControl>
-                          <Switch
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                      </FormItem>
+                      <SwitchOption
+                        icon={<Monitor className="h-5 w-5 flex-shrink-0" />}
+                        label="Include mouse pointer"
+                        description="Show cursor in screenshots/recordings"
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
                     )}
                   />
                 </div>
