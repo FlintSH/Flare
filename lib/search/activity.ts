@@ -3,6 +3,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { hostname } from 'node:os'
 
 import { prisma } from '@/lib/database/prisma'
+import { utc } from '@/lib/database/utc'
 import { loggers } from '@/lib/logger'
 
 /** One row per process: several can share a database. */
@@ -178,11 +179,6 @@ function kind(mimeType: string): LiveFile['kind'] {
   if (mimeType.startsWith('image/')) return 'image'
   if (mimeType.startsWith('video/')) return 'video'
   return 'other'
-}
-
-/** A time as the timestamp columns hold it, in UTC. */
-function utc(time: Date) {
-  return Prisma.sql`(${time}::timestamptz AT TIME ZONE 'UTC')`
 }
 
 /**

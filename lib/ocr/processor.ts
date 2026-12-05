@@ -1,6 +1,7 @@
 import { recordAudit } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
+import { utc } from '@/lib/database/utc'
 import { Unreadable } from '@/lib/files/stored-image'
 import { loggers } from '@/lib/logger'
 import { applyPendingOcrTags } from '@/lib/tags/ocr'
@@ -119,8 +120,7 @@ async function waitForModel(fileId: string): Promise<OCRResult> {
     // write: a file already waiting keeps its place.
     await prisma.$executeRaw`
       UPDATE "File" SET "ocrQueued" = true,
-        "searchIndexPendingAt" = COALESCE("searchIndexPendingAt",
-          (${new Date()}::timestamptz AT TIME ZONE 'UTC'))
+        "searchIndexPendingAt" = COALESCE("searchIndexPendingAt", ${utc(new Date())})
       WHERE id = ${fileId}
     `
   }

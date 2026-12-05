@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 
 import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
+import { utc } from '@/lib/database/utc'
 import { loggers } from '@/lib/logger'
 import { ocrQueue } from '@/lib/ocr'
 import {
@@ -65,14 +66,6 @@ type Claimed = {
   uploadedAt: Date
   /** Failed runs so far, when the file has failed before. */
   attempts: number | null
-}
-
-/**
- * A time as the timestamp columns hold it, in UTC, whatever the database
- * session's time zone.
- */
-function utc(time: Date) {
-  return Prisma.sql`(${time}::timestamptz AT TIME ZONE 'UTC')`
 }
 
 /** A lease's end, a little apart for each run so two runs never share one. */
@@ -172,9 +165,11 @@ async function indexVisually(file: Claimed): Promise<string | null> {
 async function readText(
   file: Claimed,
   keep: () => Promise<boolean>
-): Promise<'done' | { later: number } | { unreadable: string }> {
-  // Upload processing or Extract text may have read it since the claim.
-  if (await readByCurrentModel(file.id)) return 'done'
+): Promise<'done' | 'dropped' | { later: number } | { unreadable: string }> {
+  // Upload processing or Extract text may have read it since the claim, or
+  // the request was dropped.
+  const request = await textRequest(file.id)
+  if (request !== 'asked') return request
   let outcome: Awaited<ReturnType<typeof ocrQueue.request>> = {
     status: 'pending',
   }
@@ -212,11 +207,20 @@ async function readText(
 }
 
 async function readByCurrentModel(id: string) {
+  return (await textRequest(id)) === 'done'
+}
+
+/**
+ * Whether the file's text still needs reading: done by the current model,
+ * or no longer asked for, as after Pause or turning OCR off.
+ */
+async function textRequest(id: string) {
   const file = await prisma.file.findUnique({
     where: { id },
-    select: { ocrModel: true },
+    select: { ocrModel: true, ocrQueued: true },
   })
-  return file?.ocrModel === OCR_MODEL.id
+  if (file?.ocrModel === OCR_MODEL.id) return 'done'
+  return file?.ocrQueued ? 'asked' : 'dropped'
 }
 
 /**
@@ -259,9 +263,9 @@ async function release(
     done: boolean
     /** Reading its text failed in this run. */
     failed: boolean
-    /** It wasn't to be read when claimed, but may have been asked for since. */
+    /** Its text wasn't read this run, so a request still standing waits. */
     askable: boolean
-    /** Its text was asked for, but OCR is off: the request lapses. */
+    /** Its text was asked for, but OCR is off or the request was dropped. */
     lapsed: boolean
     /** Nothing was done for it this run, the picture included. */
     idle: boolean
@@ -289,10 +293,9 @@ async function release(
             searchIndexedAt: new Date(),
           }),
         // Done asking for its text once this run read it or gave up on
-        // it, or OCR was turned off.
-        ...((text.done ||
-          text.lapsed ||
-          (text.failed && outcome.ok === false && !retry)) && {
+        // it. Dropping a request is left to whatever dropped it, so one
+        // made since stands.
+        ...((text.done || (text.failed && outcome.ok === false && !retry)) && {
           ocrQueued: false,
         }),
       },
@@ -341,8 +344,8 @@ async function release(
       }
       return
     }
-    // Indexing existing files asked for its text while this run held it:
-    // it waits for the next run.
+    // Its text is asked for and wasn't read, as when Index existing files
+    // asked while this run held it: it waits for the next run.
     if (text.askable && !next)
       await tx.file.updateMany({
         where: { id: file.id, ocrQueued: true, searchIndexPendingAt: null },
@@ -449,8 +452,9 @@ async function indexClaimed(
   let held = claimed
   let can = ran
   for (const [index, file] of files.entries()) {
-    // OCR turned off since the run began: what was asked lapses now, and no
-    // more text is read.
+    // OCR turned off since the run began, here or in another process: what
+    // was asked lapses now, and no more text is read. Read for each file,
+    // which takes far longer than the read.
     if (can.ocr && !(await getConfig()).settings.general.ocr.enabled) {
       can = { ...can, ocr: false, ocrReady: false }
       await lapseTextRequests(can.visual)
@@ -481,6 +485,7 @@ async function indexClaimed(
     let laterMs: number | null = null
     let textDone = false
     let textFailed = false
+    let dropped = false
     const fail = (error: unknown) => {
       const failure = { error: message(error), retry: true }
       logger.warn('Search indexing failed for a file', {
@@ -517,7 +522,8 @@ async function indexClaimed(
           held = lease
           return kept.has(file.id)
         })
-        if (reading === 'done') textDone = true
+        if (reading === 'dropped') dropped = true
+        else if (reading === 'done') textDone = true
         else if ('later' in reading) {
           laterMs = Math.min(laterMs ?? reading.later, reading.later)
         } else {
@@ -551,18 +557,19 @@ async function indexClaimed(
         {
           done: textDone,
           failed: textFailed,
-          // OCR is off: the request lapses.
+          // OCR is off, or the request was dropped before its reading.
           lapsed:
-            !can.ocr &&
-            file.ocrQueued &&
-            textReadable(file.mimeType) &&
-            file.ocrModel !== OCR_MODEL.id,
+            dropped ||
+            (!can.ocr &&
+              file.ocrQueued &&
+              textReadable(file.mimeType) &&
+              file.ocrModel !== OCR_MODEL.id),
           // Neither part ran: nothing to show as indexed.
-          idle: !visual && !text,
-          // Not asked when claimed, whatever the settings then: a request
-          // since is this run's to pass on.
+          idle: !visual && (!text || dropped),
+          // Its text wasn't read: a request standing when it's let go, made
+          // since or never dropped, is the next run's.
           askable:
-            !file.ocrQueued &&
+            !textDone &&
             textReadable(file.mimeType) &&
             file.ocrModel !== OCR_MODEL.id,
         },

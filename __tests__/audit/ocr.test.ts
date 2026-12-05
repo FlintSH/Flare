@@ -100,10 +100,7 @@ describe('OCR audit lifecycle', () => {
     expect(mocks.executeRaw.mock.calls[0].join(' ')).toContain(
       '"ocrQueued" = true'
     )
-    expect(mocks.executeRaw.mock.calls[0].slice(1)).toEqual([
-      expect.any(Date),
-      'file-1',
-    ])
+    expect(mocks.executeRaw.mock.calls[0].at(-1)).toBe('file-1')
     expect(recorded).toEqual([])
   })
 
@@ -126,10 +123,7 @@ describe('OCR audit lifecycle', () => {
     expect(mocks.executeRaw.mock.calls[0].join(' ')).toContain(
       '"ocrQueued" = true'
     )
-    expect(mocks.executeRaw.mock.calls[0].slice(1)).toEqual([
-      expect.any(Date),
-      'file-1',
-    ])
+    expect(mocks.executeRaw.mock.calls[0].at(-1)).toBe('file-1')
     expect(recorded).toEqual([])
   })
 
