@@ -114,11 +114,17 @@ const NO_MODEL = 'The OCR model is not downloaded yet'
  */
 async function waitForModel(fileId: string): Promise<OCRResult> {
   const config = await getConfig()
-  if (config.settings.general.ocr.enabled)
+  if (config.settings.general.ocr.enabled) {
+    // Asks the worker for its text, as Index existing files does.
+    await prisma.file.updateMany({
+      where: { id: fileId },
+      data: { ocrQueued: true },
+    })
     await prisma.file.updateMany({
       where: { id: fileId, searchIndexPendingAt: null },
       data: { searchIndexPendingAt: new Date() },
     })
+  }
   return { success: false, error: NO_MODEL, waiting: true }
 }
 

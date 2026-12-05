@@ -59,8 +59,6 @@ type Claimed = {
   ocrModel: string | null
   /** Indexing existing files asked for its text to be read again. */
   ocrQueued: boolean
-  /** No model has read text from it. */
-  unread: boolean
   /** Whether it has vectors from the current visual search model. */
   indexed: boolean
   uploadedAt: Date
@@ -98,7 +96,7 @@ async function claim(limit: number, lease: Date): Promise<Claimed[]> {
       FOR UPDATE SKIP LOCKED
     )
     RETURNING id, path, "mimeType", "userId", "ocrModel", "ocrQueued",
-      "uploadedAt", "ocrConfidence" IS NULL AS unread,
+      "uploadedAt",
       EXISTS (
         SELECT 1 FROM "FileVisualIndex" v
         WHERE v."fileId" = "File".id AND v.model = ${VISUAL_MODEL.id}
@@ -314,12 +312,18 @@ async function release(
           create: { fileId: file.id, ...record },
           update: record,
         })
-      } else if (text.finished && file.attempts !== null)
+      } else if (text.finished && file.attempts !== null) {
         // What failed before worked this time; a busy queue or a wait says
-        // nothing either way.
+        // nothing either way. The file isn't finished, so it leaves Just
+        // finished too.
         await tx.searchIndexFailure.deleteMany({
           where: { fileId: file.id, gaveUpAt: null },
         })
+        await tx.file.update({
+          where: { id: file.id },
+          data: { searchIndexedAt: null },
+        })
+      }
       return
     }
     if (outcome.ok) {
@@ -409,13 +413,15 @@ async function indexClaimed(
     if (!owned.has(file.id)) continue
     const visual =
       can.visual && visuallyIndexable(file.mimeType) && !file.indexed
-    // Text some model read is read again only when indexing existing files
-    // asked for it, not for every file that happens to be queued.
+    // Text is read only when asked for: by Index existing files, or for an
+    // upload whose reading waited for the model. Not for every file that
+    // happens to be queued, such as one queued for visual search before
+    // the upgrade.
     const text =
       can.ocr &&
       textReadable(file.mimeType) &&
       file.ocrModel !== OCR_MODEL.id &&
-      (file.unread || file.ocrQueued)
+      file.ocrQueued
     const startedAt = new Date()
     // Each kind runs whatever happens to the other, and the file stays
     // queued while either has work left.

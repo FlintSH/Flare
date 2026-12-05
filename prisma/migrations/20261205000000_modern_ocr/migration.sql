@@ -1,8 +1,8 @@
 -- OCR moves from Tesseract to PP-OCRv6. Text already read stays as it is:
 -- `ocrModel` is null for it, which Settings counts as read by Tesseract and
 -- offers to read again. Nothing is queued here, and files already queued
--- for visual search don't have their text read again: only `ocrQueued`,
--- which indexing existing files sets, asks for that. `searchIndexedAt` and
+-- for visual search have no text read: only `ocrQueued`, which indexing
+-- existing files sets, asks for that. `searchIndexedAt` and
 -- `SearchIndexActivity` feed the live view of search indexing in Settings.
 
 -- AlterTable

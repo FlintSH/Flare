@@ -255,8 +255,9 @@ model File {
   /// The model that read `ocrText`. Null for text read before Flare kept
   /// this, which Tesseract read.
   ocrModel             String?
-  /// Set by indexing existing files: read the text again, even though some
-  /// model already read it. Other queued work leaves such text alone.
+  /// Asks the indexing worker to read its text: set by indexing existing
+  /// files, and for an upload that waited for the OCR model. Other queued
+  /// work leaves text alone.
   ocrQueued            Boolean             @default(false)
   ocrTagsPendingAt     DateTime?
   /// Waiting for search indexing from this time; a future time is a claim

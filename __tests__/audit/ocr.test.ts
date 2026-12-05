@@ -94,10 +94,15 @@ describe('OCR audit lifecycle', () => {
     })
     expect(mocks.update).not.toHaveBeenCalled()
     // Queued for the indexing worker, which reads it once the model is there.
-    expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
-      where: { id: 'file-1', searchIndexPendingAt: null },
-      data: { searchIndexPendingAt: expect.any(Date) },
-    })
+    expect(mocks.updateMany.mock.calls).toEqual([
+      [{ where: { id: 'file-1' }, data: { ocrQueued: true } }],
+      [
+        {
+          where: { id: 'file-1', searchIndexPendingAt: null },
+          data: { searchIndexPendingAt: expect.any(Date) },
+        },
+      ],
+    ])
     expect(recorded).toEqual([])
   })
 
@@ -116,10 +121,15 @@ describe('OCR audit lifecycle', () => {
       await processImageOCRTask({ fileId: 'file-1', filePath: 'a.png' })
     ).toMatchObject({ success: false, waiting: true })
     expect(mocks.update).not.toHaveBeenCalled()
-    expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
-      where: { id: 'file-1', searchIndexPendingAt: null },
-      data: { searchIndexPendingAt: expect.any(Date) },
-    })
+    expect(mocks.updateMany.mock.calls).toEqual([
+      [{ where: { id: 'file-1' }, data: { ocrQueued: true } }],
+      [
+        {
+          where: { id: 'file-1', searchIndexPendingAt: null },
+          data: { searchIndexPendingAt: expect.any(Date) },
+        },
+      ],
+    ])
     expect(recorded).toEqual([])
   })
 

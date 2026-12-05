@@ -608,7 +608,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
     await prisma.file.update({
       where: { id: 'photo-new' },
-      data: { searchIndexPendingAt: new Date() },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
     })
     await indexer.indexPendingFiles()
     expect(
@@ -659,6 +659,10 @@ suite('visual search indexing against disposable PostgreSQL', () => {
         where: { fileId: 'photo-new' },
       })
     ).toBeNull()
+    // Still waiting for visual search: not shown as finished.
+    expect(
+      (await searchIndexLive(everything, options)).recent.map(({ id }) => id)
+    ).not.toContain('photo-new')
   })
 
   it('doesn’t read text an upload read while the run looked at the picture', async () => {
@@ -684,7 +688,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     })
     await prisma.file.update({
       where: { id: 'photo-new' },
-      data: { searchIndexPendingAt: new Date() },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
     })
     await indexer.indexPendingFiles()
     expect(
@@ -710,7 +714,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     // Its picture is indexed; its text failed once.
     await prisma.file.update({
       where: { id: 'photo-new' },
-      data: { searchIndexPendingAt: new Date() },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
     })
     mocks.ocr.mockRejectedValueOnce(new Error('storage away'))
     await indexer.indexPendingFiles()
@@ -753,7 +757,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     await settings(false, true)
     await prisma.file.update({
       where: { id: 'photo-new' },
-      data: { searchIndexPendingAt: new Date() },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
     })
     // The first wait times out; the reading lands before the next request.
     mocks.ocr.mockImplementationOnce(async ({ fileId }) => {
@@ -777,6 +781,10 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     await settings(true, true)
     mocks.embed.mockRejectedValue(new Error('model crashed'))
     await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { ocrQueued: true },
+    })
     await indexer.indexPendingFiles()
     expect(mocks.ocr.mock.calls.map(([task]) => task.fileId)).toEqual([
       'photo-new',
@@ -803,9 +811,9 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       data: { searchIndexPendingAt: new Date() },
     })
     await indexer.indexPendingFiles()
-    expect(mocks.ocr.mock.calls.map(([task]) => task.fileId)).toEqual([
-      'photo-new',
-    ])
+    // Visual search only: no text is read, not even for the image without
+    // any, until someone asks.
+    expect(mocks.ocr).not.toHaveBeenCalled()
     expect(mocks.frames).toHaveBeenCalledTimes(2)
 
     // Indexing existing files asks for it, also of a file already waiting.
@@ -1142,7 +1150,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
     await prisma.file.update({
       where: { id: 'photo-new' },
-      data: { searchIndexPendingAt: new Date() },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
     })
     const { searchIndexLive } = await import('@/lib/search/activity')
     let during: Awaited<ReturnType<typeof searchIndexLive>> | null = null
