@@ -111,11 +111,18 @@ export function modelProcess(options: ModelProcessOptions) {
         }
       )
       let errors = ''
+      // A process that never says it's ready is stopped, so the next
+      // request starts another instead of waiting on this one forever.
+      const startup = setTimeout(() => {
+        reject(new Error(`${options.name} did not start`))
+        child.kill('SIGKILL')
+      }, options.requestMs)
       child.stderr?.on('data', (chunk: Buffer) => {
         if (errors.length < 2000) errors += chunk.toString()
       })
       child.on('message', (message: Answer) => {
         if (message.ready) {
+          clearTimeout(startup)
           state.child = child
           resolve(child)
           return
@@ -133,9 +140,11 @@ export function modelProcess(options: ModelProcessOptions) {
           pending.reject(new Error(message.error ?? `${options.name} failed`))
       })
       child.on('error', (error) => {
+        clearTimeout(startup)
         reject(error)
       })
       child.on('exit', (code, signal) => {
+        clearTimeout(startup)
         // One that exits before it is ready is cleared by the catch below.
         if (state.child === child) {
           state.child = null

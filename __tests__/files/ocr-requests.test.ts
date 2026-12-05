@@ -221,6 +221,19 @@ describe('on-demand OCR requests', () => {
     expect(mocks.recognize).toHaveBeenCalledTimes(2)
   })
 
+  it('reads an image as soon as the model is there, without a cool-down', async () => {
+    const { get } = await modules()
+    mocks.files.set('early', image('early'))
+    mocks.modelUsable.mockReturnValue(false)
+    expect(await (await get('early', '198.51.100.1')).json()).toMatchObject({
+      success: false,
+    })
+    expect(mocks.recognize).not.toHaveBeenCalled()
+    mocks.modelUsable.mockReturnValue(true)
+    await get('early', '198.51.100.2')
+    expect(mocks.recognize).toHaveBeenCalledOnce()
+  })
+
   it('limits how often one requester can start recognition, but not cached reads', async () => {
     const { get } = await modules()
     mocks.files.set(

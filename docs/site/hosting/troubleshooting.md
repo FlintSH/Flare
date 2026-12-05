@@ -189,7 +189,7 @@ The model process logs nothing on success. If it exits, the next search or index
 
 Flare's application process must remain running for background work. Check startup logs, database reachability, memory pressure, and whether the host sleeps the service. OCR is enabled in Settings → General and may be opted out for an upload. Processing an image takes time and does not guarantee useful extracted text.
 
-OCR needs its model before it reads anything. If Settings → General shows **The OCR model could not be downloaded**, the server can't reach Hugging Face: allow `huggingface.co` and its file host, or give Flare the files with [`FLARE_OCR_MODEL_DIR`](./configuration#core-environment-variables). Flare tries the download again within 15 minutes, and logs it from the `ocr` component. Until then, **Extract text** answers that Flare couldn't read the image, and the image is read normally once the model is there.
+OCR needs its model before it reads anything. If Settings → General shows **The OCR model could not be downloaded**, the server can't reach Hugging Face: allow `huggingface.co` and its file host, or give Flare the files with [`FLARE_OCR_MODEL_DIR`](./configuration#core-environment-variables). Flare tries the download again within 15 minutes, and logs it from the `ocr` component. Until then, **Extract text** answers that Flare couldn't read the image. Uploaded images and the image someone asked about wait in the indexing queue and are read once the model is there, with no need to ask again.
 
 With `audit.read`, filter [Audit log](/admin/audit) for the relevant file and processing outcomes, then compare the timestamps with worker diagnostics. Recorded OCR events retain outcomes rather than extracted text.
 

@@ -37,7 +37,9 @@ const BATCH = 16
 const LEASE_MS = 15 * 60 * 1000
 /** How long reading one image's text may hold up indexing. */
 const OCR_WAIT_MS = 2 * 60 * 1000
-/** When reading outlasts that wait, the file is looked at again this soon. */
+/** Waits for one file's reading, renewing the claims between them. */
+const OCR_WAITS = 5
+/** A file whose reading couldn't start yet is looked at again this soon. */
 const SOON_MS = 30_000
 /**
  * Failed runs before the worker stops trying a file. Each waits longer
@@ -159,25 +161,40 @@ async function indexVisually(file: Claimed): Promise<string | null> {
 
 /**
  * Reads an image's text through the OCR queue, which joins recognition
- * already running for the file, as after an upload. Answers 'later' when
- * reading is still going after the wait: it finishes in the background, and
- * the file's next run finds the text read. Throws when the queue turns the
- * request away or reading failed for a reason that may pass, such as
- * storage being away, so the file is tried again; answers why when the
- * image can't be read at all. Text an older model read stays either way.
+ * already running for the file, as after an upload. While reading is still
+ * queued or running, the worker keeps waiting and keeps its claims, so no
+ * other process starts the same reading; `keep` renews them and answers
+ * whether this run still holds the file. Answers 'later' when it no longer
+ * does, or after `OCR_WAITS` waits, and when every place in the queue is
+ * taken or the image failed moments ago. Throws when reading failed for a
+ * reason that may pass, such as storage being away, so the file is tried
+ * again; answers why when the image can't be read at all. Text an older model read stays either way.
  */
 async function readText(
-  file: Claimed
-): Promise<'done' | 'later' | { unreadable: string }> {
-  const outcome = await ocrQueue.request(
-    {
-      filePath: file.path,
-      fileId: file.id,
-      onLines: (lines) => void showProgress(file.id, lines),
-    },
-    { waitMs: OCR_WAIT_MS }
-  )
-  if (outcome.status === 'pending') return 'later'
+  file: Claimed,
+  keep: () => Promise<boolean>
+): Promise<'done' | { later: number } | { unreadable: string }> {
+  let outcome: Awaited<ReturnType<typeof ocrQueue.request>> = {
+    status: 'pending',
+  }
+  for (let wait = 0; wait < OCR_WAITS && outcome.status === 'pending'; wait++) {
+    if (wait > 0 && !(await keep())) return { later: LEASE_MS }
+    // A second request joins the reading the first one started.
+    outcome = await ocrQueue.request(
+      {
+        filePath: file.path,
+        fileId: file.id,
+        onLines: (lines) => void showProgress(file.id, lines),
+      },
+      { waitMs: OCR_WAIT_MS }
+    )
+  }
+  if (outcome.status === 'pending') return { later: LEASE_MS }
+  // Other reading takes every place, or this image just failed: neither is
+  // this file's failure, so it waits without using up a try.
+  if (outcome.status === 'busy') return { later: SOON_MS }
+  if (outcome.status === 'failed-recently')
+    return { later: Math.max(outcome.retryAfterMs, SOON_MS) }
   if (outcome.status !== 'done')
     throw new Error(`OCR did not start (${outcome.status})`)
   const { result } = outcome
@@ -213,7 +230,19 @@ type Outcome =
  * its failure record in step: gone when it worked, counted when it didn't.
  * One transaction, and only while this run still holds the file.
  */
-async function release(file: Claimed, held: Date, outcome: Outcome) {
+async function release(
+  file: Claimed,
+  held: Date,
+  outcome: Outcome,
+  text: {
+    /** This run read its text, or found it can't be read. */
+    done: boolean
+    /** This run tried to read its text. */
+    tried: boolean
+    /** It wasn't to be read when claimed, but may have been asked for since. */
+    askable: boolean
+  }
+) {
   const attempts = (file.attempts ?? 0) + 1
   const retry = outcome.ok === false && outcome.retry && attempts < MAX_ATTEMPTS
   const next =
@@ -229,11 +258,21 @@ async function release(file: Claimed, held: Date, outcome: Outcome) {
         searchIndexPendingAt: next,
         // A file waiting for a model isn't finished with.
         ...(outcome.ok !== 'later' && { searchIndexedAt: new Date() }),
-        // Done asking for its text once it is read or given up on.
-        ...(outcome.ok !== 'later' && !retry && { ocrQueued: false }),
+        // Done asking for its text once this run read it or gave up on it.
+        ...((text.done || (text.tried && outcome.ok === false && !retry)) && {
+          ocrQueued: false,
+        }),
       },
     })
-    if (!count || outcome.ok === 'later') return
+    if (!count) return
+    // Indexing existing files asked for its text while this run held it:
+    // it waits for the next run.
+    if (text.askable && !next)
+      await tx.file.updateMany({
+        where: { id: file.id, ocrQueued: true, searchIndexPendingAt: null },
+        data: { searchIndexPendingAt: new Date() },
+      })
+    if (outcome.ok === 'later') return
     if (outcome.ok) {
       if (file.attempts !== null)
         await tx.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
@@ -329,35 +368,74 @@ async function indexClaimed(
       file.ocrModel !== OCR_MODEL.id &&
       (file.unread || file.ocrQueued)
     const startedAt = new Date()
-    let outcome: Outcome = { ok: true }
-    try {
-      let unreadable: string | null = null
-      if (visual && can.visualReady) {
-        await showActivity({ fileId: file.id, stage: 'looking', startedAt })
-        unreadable = await indexVisually(file)
-      }
-      let reading: Awaited<ReturnType<typeof readText>> = 'done'
-      if (text && can.ocrReady) {
-        await showActivity({ fileId: file.id, stage: 'finding', startedAt })
-        reading = await readText(file)
-        if (typeof reading === 'object') unreadable ??= reading.unreadable
-      }
-      if (unreadable) outcome = { ok: false, error: unreadable, retry: false }
-      else if (reading === 'later') outcome = { ok: 'later', afterMs: SOON_MS }
-      else if ((visual && !can.visualReady) || (text && !can.ocrReady))
-        outcome = { ok: 'later' }
-    } catch (error) {
-      outcome = { ok: false, error: message(error), retry: true }
+    // Each kind runs whatever happens to the other, and the file stays
+    // queued while either has work left.
+    let failed: { error: string; retry: boolean } | null = null
+    let laterMs: number | null = null
+    let textDone = false
+    const fail = (error: unknown) => {
+      failed = { error: message(error), retry: true }
       logger.warn('Search indexing failed for a file', {
         fileId: file.id,
         attempt: (file.attempts ?? 0) + 1,
-        error: outcome.error,
+        error: failed.error,
         ...(error instanceof Error &&
           error.cause !== undefined && { cause: message(error.cause) }),
       })
     }
+    if (visual && !can.visualReady) laterMs = LEASE_MS
+    else if (visual)
+      try {
+        await showActivity({ fileId: file.id, stage: 'looking', startedAt })
+        const unreadable = await indexVisually(file)
+        if (unreadable) failed = { error: unreadable, retry: false }
+      } catch (error) {
+        fail(error)
+      }
+    // An image that can't be decoded for one won't be for the other.
+    if (text && failed && !(failed as { retry: boolean }).retry) textDone = true
+    else if (text && !can.ocrReady) laterMs = LEASE_MS
+    else if (text)
+      try {
+        await showActivity({ fileId: file.id, stage: 'finding', startedAt })
+        const reading = await readText(file, async () => {
+          const lease = leaseUntil()
+          const kept = await renew(
+            files.slice(index).map(({ id }) => id),
+            held,
+            lease
+          )
+          held = lease
+          return kept.has(file.id)
+        })
+        if (reading === 'done') textDone = true
+        else if ('later' in reading)
+          laterMs = Math.min(laterMs ?? reading.later, reading.later)
+        else {
+          textDone = true
+          failed ??= { error: reading.unreadable, retry: false }
+        }
+      } catch (error) {
+        fail(error)
+      }
+    const failure = failed as { error: string; retry: boolean } | null
+    const outcome: Outcome = failure?.retry
+      ? { ok: false, ...failure }
+      : laterMs !== null
+        ? { ok: 'later', afterMs: laterMs }
+        : failure
+          ? { ok: false, ...failure }
+          : { ok: true }
     try {
-      await release(file, held, outcome)
+      await release(file, held, outcome, {
+        done: textDone,
+        tried: text && can.ocrReady,
+        askable:
+          !text &&
+          can.ocr &&
+          textReadable(file.mimeType) &&
+          file.ocrModel !== OCR_MODEL.id,
+      })
     } catch {
       // The claim runs out and the file is taken again.
     }
@@ -424,9 +502,12 @@ export async function queueExistingFiles(): Promise<number> {
     WHERE f."searchIndexPendingAt" IS NULL
       AND (${Prisma.join(parts, ' OR ')})
   `)
-  // Asks for text to be read again, also for files already waiting.
+  // Asks for text to be read again, also for files already waiting. A file
+  // a run held during the step above is queued here, so the request and
+  // the queueing land together.
   const reread = prisma.$executeRaw(Prisma.sql`
-    UPDATE "File" f SET "ocrQueued" = true
+    UPDATE "File" f SET "ocrQueued" = true,
+      "searchIndexPendingAt" = COALESCE(f."searchIndexPendingAt", ${utc(new Date())})
     WHERE ${TEXT_NOT_CURRENT} AND NOT f."ocrQueued"
   `)
   const retry = prisma.$executeRaw(Prisma.sql`

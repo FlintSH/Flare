@@ -280,7 +280,9 @@ export function SearchIndexing({
           method === 'POST'
             ? answer.queued
               ? `${count(answer.queued)} files queued for indexing`
-              : 'Every file is already indexed'
+              : answer.status.queued
+                ? 'Files are already queued'
+                : 'Every file is already indexed'
             : 'Indexing paused',
       })
     } catch (error) {

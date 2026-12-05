@@ -6,6 +6,7 @@ import { processImageOCRTask } from '@/lib/ocr/processor'
 
 const mocks = vi.hoisted(() => ({
   modelUsable: vi.fn(() => true),
+  ensure: vi.fn(),
   findUnique: vi.fn(),
   update: vi.fn(),
   updateMany: vi.fn(),
@@ -28,7 +29,7 @@ vi.mock('@/lib/storage', () => ({
 }))
 vi.mock('@/lib/ocr/model', () => ({
   OCR_MODEL: { id: 'pp-ocrv6-small' },
-  ensureOcrModel: async () => undefined,
+  ensureOcrModel: () => mocks.ensure(),
   ocrModelUsable: async () => mocks.modelUsable(),
 }))
 // Reads the stored bytes as the real one does, then the model's answer.
@@ -46,7 +47,7 @@ vi.mock('@/lib/tags/ocr', () => ({
   applyPendingOcrTags: mocks.applyPendingOcrTags,
 }))
 vi.mock('@/lib/logger', () => ({
-  loggers: { ocr: { info: vi.fn(), error: vi.fn() } },
+  loggers: { ocr: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } },
 }))
 
 const recorded: Record<string, unknown>[] = []
@@ -71,6 +72,7 @@ beforeEach(() => {
   })
   mocks.update.mockResolvedValue({ id: 'file-1' })
   mocks.modelUsable.mockReturnValue(true)
+  mocks.ensure.mockResolvedValue(undefined)
 })
 
 describe('OCR audit lifecycle', () => {
@@ -78,9 +80,30 @@ describe('OCR audit lifecycle', () => {
     mocks.modelUsable.mockReturnValue(false)
     expect(
       await processImageOCRTask({ fileId: 'file-1', filePath: 'a.png' })
-    ).toEqual({ success: false, error: 'The OCR model is not downloaded yet' })
+    ).toEqual({
+      success: false,
+      error: 'The OCR model is not downloaded yet',
+      waiting: true,
+    })
     expect(mocks.update).not.toHaveBeenCalled()
-    expect(mocks.updateMany).not.toHaveBeenCalled()
+    // Queued for the indexing worker, which reads it once the model is there.
+    expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'file-1', searchIndexPendingAt: null },
+      data: { searchIndexPendingAt: expect.any(Date) },
+    })
+    expect(recorded).toEqual([])
+  })
+
+  it('leaves the image unread and queued when the model download fails', async () => {
+    mocks.ensure.mockRejectedValue(new Error('download failed'))
+    expect(
+      await processImageOCRTask({ fileId: 'file-1', filePath: 'a.png' })
+    ).toMatchObject({ success: false, waiting: true })
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'file-1', searchIndexPendingAt: null },
+      data: { searchIndexPendingAt: expect.any(Date) },
+    })
     expect(recorded).toEqual([])
   })
 

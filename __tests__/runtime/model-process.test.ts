@@ -23,4 +23,24 @@ describe('a model process', () => {
       model.request<string>({ value: 'answer', delay: 600 })
     ).resolves.toBe('answer')
   })
+
+  it('stops a process that never gets ready, and starts another', async () => {
+    let silent = true
+    const model = modelProcess({
+      key: 'flare.test.silentModel',
+      name: 'Test model',
+      script: ['__tests__', 'fixtures', 'slow-model.mjs'],
+      args: () => (silent ? ['--silent'] : []),
+      idleMs: 60_000,
+      requestMs: 500,
+      logger: { debug: () => {} },
+    })
+    await expect(model.request({ value: 'lost' })).rejects.toThrow(
+      'Test model did not start'
+    )
+    silent = false
+    await expect(model.request<string>({ value: 'answer' })).resolves.toBe(
+      'answer'
+    )
+  })
 })

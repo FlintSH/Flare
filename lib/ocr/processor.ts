@@ -15,10 +15,19 @@ export async function processImageOCRTask({
   fileId,
   onLines,
 }: OCRTask): Promise<OCRResult> {
-  // Not a reading of the image: the file stays unread, to be read once the
-  // model is there.
-  if (!(await ocrModelUsable()))
-    return { success: false, error: 'The OCR model is not downloaded yet' }
+  // Not a reading of the image: the file stays unread, and waits in the
+  // indexing queue to be read once the model is there.
+  if (!(await ocrModelUsable())) return await waitForModel(fileId)
+  try {
+    // The first image read on a new installation waits for the download.
+    await ensureOcrModel()
+  } catch (error) {
+    logger.warn('OCR model unavailable; the image waits for it', {
+      fileId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return await waitForModel(fileId)
+  }
   const file = await prisma.file.findUnique({
     where: { id: fileId },
     select: { name: true, userId: true },
@@ -35,8 +44,6 @@ export async function processImageOCRTask({
     details: { ownerId: file?.userId },
   })
   try {
-    // The first image read on a new installation waits for the download.
-    await ensureOcrModel()
     const read = await recognizeStoredImage(filePath, onLines)
     const { confidence, lines } = read
     const text = read.text.trim()
@@ -95,6 +102,17 @@ export async function processImageOCRTask({
   }
 }
 
+const NO_MODEL = 'The OCR model is not downloaded yet'
+
+/** Queues the file for the indexing worker, which reads it once the model is ready. */
+async function waitForModel(fileId: string): Promise<OCRResult> {
+  await prisma.file.updateMany({
+    where: { id: fileId, searchIndexPendingAt: null },
+    data: { searchIndexPendingAt: new Date() },
+  })
+  return { success: false, error: NO_MODEL, waiting: true }
+}
+
 export interface OCRResult {
   success: boolean
   text?: string
@@ -102,4 +120,6 @@ export interface OCRResult {
   error?: string
   /** The bytes can't be read as an image, so reading again won't help. */
   unreadable?: boolean
+  /** Nothing was read: the model isn't there yet, and the file waits for it. */
+  waiting?: boolean
 }

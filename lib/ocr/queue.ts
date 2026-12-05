@@ -270,7 +270,8 @@ class OCRQueue {
       }
 
       if (result.success) this.failures.delete(task.fileId)
-      else this.rememberFailure(task.fileId)
+      // Waiting for the model says nothing about the image.
+      else if (!result.waiting) this.rememberFailure(task.fileId)
       this.inFlight.delete(task.fileId)
       task.settle(result)
     }

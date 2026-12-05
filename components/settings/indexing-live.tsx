@@ -97,7 +97,7 @@ function stageLabel(work: LiveWork) {
   if (work.stage === 'looking') return 'Looking at the picture'
   if (work.stage === 'finding') return 'Finding text'
   if (work.lines === 0) return 'No text'
-  return `Reading ${count(work.lines ?? 0)} ${work.lines === 1 ? 'line' : 'lines'}`
+  return `Found ${count(work.lines ?? 0)} ${work.lines === 1 ? 'line' : 'lines'}`
 }
 
 /** Seconds since a time, updated every second. */
@@ -154,8 +154,9 @@ export function NowIndexing({ work }: { work: LiveWork[] }) {
 }
 
 function resultSummary(result: LiveResult) {
-  if (result.outcome !== 'indexed')
-    return result.error ?? 'Could not be indexed'
+  // The reason stays in the server log: it can name paths and internals.
+  if (result.outcome === 'retrying') return 'Will try again'
+  if (result.outcome === 'failed') return 'Could not be indexed'
   const parts: string[] = []
   if (result.lines !== null)
     parts.push(
@@ -202,7 +203,6 @@ export function JustFinished({ recent }: { recent: LiveResult[] }) {
                   result.outcome !== 'indexed' && 'text-destructive'
                 )}
               >
-                {result.outcome === 'retrying' && 'Will try again: '}
                 {resultSummary(result)}
               </p>
             </div>

@@ -91,15 +91,15 @@ Below the switches, **Existing files** shows how far each enabled kind of search
 While files wait, the card shows the work as it happens:
 
 - **Indexing existing files**, with how many files are left, how many Flare finishes a minute, about how long the rest will take, and a small chart of the last four minutes.
-- **The file being read now** in each Flare process, with its account, and the step it is on: **Looking at the picture** for visual search, then **Finding text** and **Reading N lines**. A file that takes more than a few seconds shows how long it has taken. A process that stops mid-file, in a restart or an update, drops off within 30 seconds.
+- **The file being read now** in each Flare process, with its account, and the step it is on: **Looking at the picture** for visual search, then **Finding text** and **Found N lines**. A file that takes more than a few seconds shows how long it has taken. A process that stops mid-file, in a restart or an update, drops off within 30 seconds.
 - **The last few files finished**, with how many lines of text each had, how many stills of a video were indexed, or why it failed.
 - **By account**: the accounts the waiting files belong to, most waiting first, with how many of each account's files are waiting and how many failed. It shows ten accounts and counts the rest.
 
-<Screenshot src="/screenshots/search-indexing/indexing-live.webp" alt="The Search card while indexing: Indexing existing files with 47 left, 21 a minute, about 2 minutes, a small throughput chart and a Pause button; ui-29.webp from Mira Chen being read, Reading 17 lines; the Text in images bar at 6 of 55 with 49 that can be read again more accurately; five files under Just finished with their line counts; and By account listing Mira Chen with 32 waiting and Sam Okafor with 17" caption="Indexing existing files in Settings → General. Each file shows its name and account, never its contents." />
+<Screenshot src="/screenshots/search-indexing/indexing-live.webp" alt="The Search card while indexing: Indexing existing files with 46 left, 36 a minute, about 1 minute, a small throughput chart and a Pause button; ui-28.webp from Sam Okafor being read, Found 8 lines; the Text in images bar at 6 of 55 with 49 that can be read again more accurately; five files under Just finished with their line counts; and By account listing Mira Chen with 32 waiting and Sam Okafor with 17" caption="Indexing existing files in Settings → General. Each file shows its name and account, never its contents." />
 
 The card shows file names and accounts only, never what a file contains: no text that was read, and no previews. To look at an account's files, open it in [Users](./users). File names need `content.read` and accounts need `users.read`; without them the card says **An image** or **A video**. With motion reduced in the system settings, the counts change without animating.
 
-The card keeps checking while you have it open, so indexing that another administrator starts shows up without reloading. An image still being read after two minutes stays counted as left and finishes in the background.
+The card keeps checking while you have it open, so indexing that another administrator starts shows up without reloading. An image that takes long to read keeps its process waiting for up to 10 minutes, so no other process starts it again; after that it stays counted as left and finishes in the background. A file that was being indexed when you chose **Index existing files** goes back in the queue if its text is to be read again. When the files are already waiting, the button answers **Files are already queued**.
 
 **Pause** takes the waiting files off the queue. The file being read finishes, and nothing after it starts. Files already done stay done, so choosing **Index existing files** later continues with the rest.
 
@@ -108,7 +108,9 @@ The queue is kept in the database, so a restart or a new version continues where
 When a file can't be indexed, the card lists it under **N files could not be indexed** with its account and the reason, ten at a time, newest first:
 
 - **The file can't be read**, such as an image whose contents aren't JPEG, PNG, WebP, AVIF, GIF or TIFF, an image larger than 64 MB, a damaged image, or a video ffmpeg takes no frames from. The same bytes give the same answer, so Flare doesn't try again on its own.
-- **Something else failed**, such as storage not answering, the model process crashing, or the OCR queue being full. Flare tries the file again after 15, 30, 45 and 60 minutes; the list shows it as **Will try again** meanwhile. After 5 failed tries it stops and lists it as failed.
+- **Something else failed**, such as storage not answering or the model process crashing. Flare tries the file again after 15, 30, 45 and 60 minutes; **Just finished** shows it as **Will try again** meanwhile. After 5 failed tries it stops and lists it as failed. If looking at the picture fails, its text is still read, and the other way round.
+
+A file whose text can't be read yet because every place for reading text is taken, as during a burst of uploads, or because the same image failed in the last 5 minutes, waits and is tried again without using up a try. **Just finished** shows **Will try again** or **Could not be indexed** without the reason, which can name paths on the server; the list of failed files and the server log have it.
 
 **Index existing files** queues every failed file again with a fresh 5 tries, so after fixing the cause (installing ffmpeg, bringing storage back, replacing a damaged file) choose it once. A failure is removed from the list when the file indexes, and when the file is deleted. The server log has each failure as `Search indexing failed for a file` at `warn` from the `visual-search` component, with the file ID, the try, and the underlying error.
 

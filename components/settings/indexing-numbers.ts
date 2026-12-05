@@ -21,7 +21,7 @@ export function useRunningNumber(target: number) {
   const from = useRef(target)
   const reduced = prefersReducedMotion()
   useEffect(() => {
-    if (reduced) {
+    if (reduced || from.current === target) {
       from.current = target
       return
     }
