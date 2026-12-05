@@ -26,7 +26,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
@@ -123,9 +122,7 @@ export function FolderBrowser({
             onToggle={toggleExpanded}
           />
         ) : (
-          <p className="text-sm text-muted-foreground">
-            A place for everything, when you need it.
-          </p>
+          <NoFolders loading={loading} error={error} />
         )}
         <FolderToolbar
           current={current}
@@ -391,6 +388,12 @@ function LibraryNavButton({
   )
 }
 
+/** Holds the toolbar's place while folders load or fail; otherwise says there are none. */
+function NoFolders({ loading, error }: { loading: boolean; error: boolean }) {
+  if (loading || error) return <span aria-hidden="true" />
+  return <p className="text-sm text-muted-foreground">No folders yet</p>
+}
+
 function FolderMenu({
   folder,
   canManage,
@@ -415,10 +418,8 @@ function FolderMenu({
           <MoreHorizontal className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
-      {/* Titled and sized like the file card's menu. */}
+      {/* Sized like the file card's menu. */}
       <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuLabel>Manage folder</DropdownMenuLabel>
-        <DropdownMenuSeparator />
         {canManage && (
           <DropdownMenuItem
             onSelect={() => onAction({ kind: 'rename', folder })}

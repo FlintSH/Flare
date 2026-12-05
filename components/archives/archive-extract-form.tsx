@@ -207,10 +207,9 @@ export function ArchiveExtractForm({
           <Alert variant="info" role="status">
             <Lock aria-hidden="true" />
             <AlertDescription>
-              Files keep their archive folder structure and use the settings
-              shown above. No file password is inherited. Your original archive
-              stays in place. This uses up to {formatBytes(manifest.totalBytes)}{' '}
-              of account storage.
+              Files keep the archive’s folder structure. No file password
+              carries over, and the archive stays in place. Uses up to{' '}
+              {formatBytes(manifest.totalBytes)} of your storage.
             </AlertDescription>
           </Alert>
         </div>
@@ -261,17 +260,16 @@ function ExtractDone({
         </span>
         <DialogTitle>Archive extracted</DialogTitle>
         <DialogDescription>
-          {result.fileCount} {result.fileCount === 1 ? 'file is' : 'files are'}{' '}
-          ready in your new folder. The original archive is unchanged.
+          {result.fileCount} {result.fileCount === 1 ? 'file' : 'files'} (
+          {formatBytes(result.totalBytes)}) saved
+          {withProfile
+            ? ' in the new folder with your upload profile’s settings'
+            : result.fileCount === 1
+              ? ' as a private file in the new folder'
+              : ' as private files in the new folder'}
+          .
         </DialogDescription>
       </DialogHeader>
-      <p className="rounded-xl border bg-muted/30 p-4 text-sm">
-        {formatBytes(result.totalBytes)} saved
-        {withProfile
-          ? ' using your selected upload profile'
-          : ' as private files'}
-        , with the archive’s folder structure preserved.
-      </p>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
           Done

@@ -23,11 +23,11 @@ These actions are in the bar under the studio, which also shows whether you have
 | Control            | Effect / limit                                                                       |
 | ------------------ | ------------------------------------------------------------------------------------ |
 | Instance name      | Your public instance identity, 1–60 characters                                       |
-| Tagline            | Short description, up to 180 characters                                              |
+| Tagline            | The description in search results and some link previews, up to 180 characters       |
 | Light / dark logos | Separate images suited to each theme; embedded PNG, JPEG, or WebP, up to 256 KB each |
 | Footer text        | Your footer wording, up to 200 characters                                            |
 
-<Screenshot src="/screenshots/customization/appearance-identity.png" alt="Appearance studio identity section with instance name, tagline, and logo fields" caption="Identity controls give the workspace and shared files a recognizable home." />
+<Screenshot src="/screenshots/customization/appearance-identity.png" alt="Appearance studio identity section with instance name, tagline, and logo fields" caption="The name and logo appear in the dashboard and on shared pages. The tagline is the description in search results and some link previews." />
 
 Logos are embedded into the appearance document, making exported designs portable. SVG and external logo URLs are not accepted for these studio assets. Email branding has its own settings, including an optional external logo URL; publishing an appearance is not an email-template rollout.
 
@@ -147,7 +147,7 @@ These colors are written into every page, including the sign-in page, so Flare a
 - Colors chosen with the picker in earlier builds were saved as hex, which the theme could not use, so the affected elements lost their color; a primary button could turn transparent. They now display as the colors that were picked. Review **Classic color controls** if your palette changes unexpectedly.
 - If you delegated `appearance.manage` to people you don't fully trust, filter [Audit log](/admin/audit) to the `settings` category and review events whose `settingsKeys` include `settings.appearance`, then check the classic colors.
 
-Under **Favicon**, choose **Upload favicon** and select a **PNG up to 1 MB**, then choose **Save settings** to apply it. The server applies the same limits and also checks the file's content, so an image that isn't really a PNG, such as a JPEG renamed to `.png`, is refused: **Settings could not be saved** appears with _File content is not a PNG image._ and the current favicon stays. After a successful save, **Current favicon** shows the new icon.
+Under **Favicon**, choose **Upload favicon** and select a **PNG up to 1 MB**, then choose **Save settings** to apply it. The server applies the same limits and also checks the file's content, so an image that isn't really a PNG, such as a JPEG renamed to `.png`, is refused: **Couldn’t save settings** appears with _File content is not a PNG image._ and the current favicon stays. After a successful save, **Current favicon** shows the new icon.
 
 Flare accepts the upload only from its own pages, as a `multipart/form-data` request with the image in its `file` field: a request from another origin answers `403`, any other content type `415`, and a body that isn't the form its content type names `400` with `Invalid form data.` Earlier versions checked neither and answered a body that wasn't a multipart form with `500`.
 
@@ -163,7 +163,7 @@ The favicon is stored through the active storage provider as `uploads/favicons/<
 
 ## Custom CSS and head HTML
 
-With the **Administrator** permission, open **Settings → Appearance → Custom CSS and HTML** for the advanced editors. The delegated `appearance.manage` permission covers the studio, branding, and favicon; it does not authorize custom CSS/head HTML. They are saved separately from studio drafts and are not included in appearance packs: a dot beside **Custom CSS** or **Custom HTML** marks an edit that isn't saved yet, and **Save settings** in the bar at the bottom of the screen applies it. Custom CSS is applied to the live app; custom head content is inserted into the page as administrator-provided HTML.
+With the **Administrator** permission, open **Settings → Appearance → Custom CSS and HTML** for the advanced editors. The delegated `appearance.manage` permission covers the studio, branding, and favicon; it does not authorize custom CSS/head HTML. They are saved separately from studio drafts and are not included in appearance packs: a dot beside the **Custom CSS** or **Head HTML** heading marks an edit that isn't saved yet, and **Save settings** in the bar at the bottom of the screen applies it. Custom CSS is applied to the live app; custom head content is inserted into the page as administrator-provided HTML.
 
 Flare marks every declaration of your style rules `!important`, including those inside `@media`, `@supports`, `@container`, and `@layer` blocks, so they win over Flare's own styles whatever their selectors. Everything else arrives as you wrote it: strings, comments, `url()` values, `@import` and `@font-face` rules, and `@keyframes`. Flare's interface font stays in place, and a `font-family` rule changes only the elements it selects; set it on `body` to change the interface text. While your CSS contains `font-family` anywhere, the rest of the interface uses the studio theme's **Typeface**, or Inter while **Use studio theme** is off. Earlier versions split declarations at every `;`, which broke data URLs such as `url(data:image/png;base64,…)`, font imports such as `wght@400;700`, and quoted values containing `;`. They also marked declarations inside `@font-face` and `@keyframes`, where browsers ignore marked declarations, and dropped Inter whenever the CSS mentioned `font-family`, so even `code { font-family: monospace }` switched the rest of the interface to the browser's default font.
 

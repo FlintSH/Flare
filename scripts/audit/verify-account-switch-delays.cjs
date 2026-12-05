@@ -311,7 +311,7 @@ async function scenario(browser, name) {
       page.getByText('Session revoked', { exact: true })
     ).toHaveCount(0)
     await expect(
-      page.getByText('Unable to revoke session', { exact: true })
+      page.getByText('Couldn’t revoke session', { exact: true })
     ).toHaveCount(0)
     await expect(page.getByRole('dialog')).toHaveCount(0)
     assert.deepEqual(errors, [], 'Browser runtime errors')

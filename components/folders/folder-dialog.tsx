@@ -37,11 +37,11 @@ const TITLES: Record<FolderAction['kind'], string> = {
 function describe(kind: FolderAction['kind'], existing: FolderView | null) {
   switch (kind) {
     case 'create':
-      return 'Give a group of files a home. You can still find everything in All files.'
+      return 'Files in a folder still appear in All files.'
     case 'rename':
-      return 'Choose a name that makes this folder easy to find.'
+      return `“${existing?.name}”`
     case 'delete':
-      return `“${existing?.name}” will be removed. Its files and subfolders move ${existing?.parentId ? 'up to the parent folder' : 'out of this folder'}. No files are deleted. Its folder link stops working.`
+      return `“${existing?.name}” will be removed. Its files and subfolders move ${existing?.parentId ? 'up to the parent folder' : 'out of this folder'}. Its folder link stops working. No files are deleted.`
     default:
       return `Share the public files directly inside “${existing?.name}” with one link.`
   }
@@ -170,10 +170,7 @@ export function FolderDialog({
       })
       void changed()
       onDeleted(existing)
-      toast({
-        title: 'Folder removed',
-        description: 'Your files have been kept.',
-      })
+      toast({ title: 'Folder removed' })
       onClose()
     })
   const share = (sharing: boolean) =>

@@ -130,7 +130,7 @@ function UserTableSkeleton() {
               Storage used
             </TableHead>
             <TableHead className="hidden text-right lg:table-cell">
-              URLs
+              Links
             </TableHead>
             <TableHead className="pr-4 text-right">Actions</TableHead>
           </TableRow>
@@ -336,10 +336,8 @@ export function UserList() {
         <DialogContent className={formDialogClassName}>
           <DialogHeader className="shrink-0">
             <DialogTitle>{editingUser ? 'Edit user' : 'New user'}</DialogTitle>
-            <DialogDescription>
-              {editingUser
-                ? 'Edit user details and permissions.'
-                : 'Create a new user account.'}
+            <DialogDescription className={editingUser ? undefined : 'sr-only'}>
+              {editingUser ? editingUser.email : 'Create a new user account.'}
             </DialogDescription>
           </DialogHeader>
           {/* Mounted with each opening, so it starts from the user chosen. */}
@@ -372,14 +370,12 @@ export function UserList() {
       >
         <AlertDialogContent onCloseAutoFocus={restoreRowMenuFocus}>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete user</AlertDialogTitle>
+            <AlertDialogTitle>Delete this user?</AlertDialogTitle>
             <AlertDialogDescription className="break-words">
-              Are you sure you want to delete{' '}
               <span className="font-medium text-foreground">
                 {userToDelete?.name}
-              </span>
-              ? This action cannot be undone. All of their files and data will
-              be permanently deleted.
+              </span>{' '}
+              and all of their files and data will be permanently deleted.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -494,7 +490,7 @@ function UsersResults({
               Storage used
             </TableHead>
             <TableHead className="hidden text-right lg:table-cell">
-              URLs
+              Links
             </TableHead>
             <TableHead className="w-[136px] pr-3 text-right sm:pr-4">
               Actions
@@ -1010,7 +1006,7 @@ function SignOutDialog({
     try {
       await apiRequest(`/api/users/${user.id}/sessions`, {
         method: 'DELETE',
-        fallback: 'Could not revoke sessions.',
+        fallback: 'Please try again.',
       })
       toast({
         title: 'Sessions revoked',
@@ -1019,7 +1015,7 @@ function SignOutDialog({
       onDone()
     } catch (error) {
       toast({
-        title: 'Could not revoke sessions',
+        title: 'Couldn’t revoke sessions',
         description:
           error instanceof Error ? error.message : 'Please try again.',
         variant: 'destructive',

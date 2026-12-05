@@ -43,10 +43,7 @@ export default async function RegisterPage({
   if (invite === undefined) {
     if (!open) notFound()
     return (
-      <AuthShell
-        title="Create an account"
-        description="Enter your details to get started."
-      >
+      <AuthShell title="Create an account">
         <RegisterForm verificationRequired={verificationRequired} />
       </AuthShell>
     )
@@ -60,8 +57,8 @@ export default async function RegisterPage({
         title="You’re invited"
         description={
           inspected.inviterName
-            ? `${inspected.inviterName} invited you to join ${instance}. Create your account to get started.`
-            : `You’re invited to join ${instance}. Create your account to get started.`
+            ? `${inspected.inviterName} invited you to join ${instance}.`
+            : `You’re invited to join ${instance}.`
         }
       >
         <RegisterForm
@@ -75,10 +72,7 @@ export default async function RegisterPage({
   const message = INVITE_LINK_MESSAGES[inspected.status]
   if (open)
     return (
-      <AuthShell
-        title="Create an account"
-        description="Enter your details to get started."
-      >
+      <AuthShell title="Create an account">
         <RegisterForm
           notice={`${message} You can still create an account without it.`}
           verificationRequired={verificationRequired}

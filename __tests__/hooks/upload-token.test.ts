@@ -59,9 +59,8 @@ describe('account upload token', () => {
       expect.objectContaining({ method: 'POST' })
     )
     expect(harness.toast).toHaveBeenCalledWith({
-      title: 'Success',
-      description:
-        'Upload token replaced. Download fresh configurations to reconnect your tools.',
+      title: 'Upload token replaced',
+      description: 'Download fresh configurations to reconnect your tools.',
     })
   })
 
@@ -71,7 +70,7 @@ describe('account upload token', () => {
     )
     await render().handleRefreshToken()
     expect(harness.toast).toHaveBeenCalledWith({
-      title: 'Error',
+      title: 'Couldn’t replace upload token',
       description: 'Too many requests',
       variant: 'destructive',
     })
@@ -85,13 +84,13 @@ describe('account upload token', () => {
     await render().handleRefreshToken()
     expect(harness.toast.mock.calls.map(([notice]) => notice)).toEqual([
       {
-        title: 'Error',
-        description: 'Failed to fetch upload token',
+        title: 'Couldn’t load upload token',
+        description: 'Please try again.',
         variant: 'destructive',
       },
       {
-        title: 'Error',
-        description: 'Failed to refresh upload token',
+        title: 'Couldn’t replace upload token',
+        description: 'Please try again.',
         variant: 'destructive',
       },
     ])

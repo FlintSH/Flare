@@ -53,12 +53,12 @@ export default async function LoginPage({
           ? params.error
             ? 'Sign-in failed'
             : 'Redirecting to sign-in'
-          : 'Welcome back'
+          : 'Sign in'
       }
       description={
         oidcAutoRedirect
-          ? 'Use your organization’s sign-in to access your space.'
-          : 'Sign in to your account.'
+          ? 'Continue with your organization’s sign-in.'
+          : undefined
       }
     >
       {agentWaiting && (

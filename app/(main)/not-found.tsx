@@ -19,9 +19,8 @@ export default async function NotFound() {
   )
   return (
     <PublicState
-      statusCode="404"
       title="Page not found"
-      description="The link may have changed, the file may have expired, or you may not have access to it. Check the address or head back to your files."
+      description="The address may be wrong, or the link may have changed or expired."
       footer={showFooter ? <Footer /> : undefined}
     >
       <Button asChild className="h-11 w-full">
@@ -30,9 +29,6 @@ export default async function NotFound() {
           <ArrowRight aria-hidden="true" />
         </Link>
       </Button>
-      <p className="mt-4 text-center text-xs text-muted-foreground">
-        Expecting a shared file? Ask its owner for a new link.
-      </p>
     </PublicState>
   )
 }

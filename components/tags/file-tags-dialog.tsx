@@ -207,15 +207,9 @@ export function FileTagsDialog({
 }
 
 function TagsDialogDescription({ files }: { files: FileType[] }) {
-  if (files.length !== 1) {
-    return 'Add or remove a tag across your selection. Other tags stay as they are.'
-  }
-  return (
-    <>
-      Add or remove tags for{' '}
-      <span className="font-medium text-foreground">{files[0].name}</span>.
-    </>
-  )
+  return files.length === 1
+    ? files[0].name
+    : 'Other tags on these files stay as they are.'
 }
 
 function TagOption({

@@ -9,11 +9,11 @@ Your [roles](/admin/roles) determine which profile actions are available. Editin
 
 Select your avatar at the right of the dashboard bar and choose **Profile** to manage settings that belong to you. **Settings**, in the **Admin** menu, is the administrators' separate area for instance-wide behavior.
 
-On a phone or narrow window, open the **Section** selector to see all your available Profile sections. On a wider screen, use the section list at the left; it stays within reach while you scroll. **Account** starts with shortcuts to **Identity**, **Sign-in security**, **Active sessions**, **Login history**, **Password**, and **Appearance**, where your permissions allow them. Choose a shortcut to move directly to that card. The section and card address can be bookmarked, and browser Back and Forward return to earlier choices.
+On a phone or narrow window, open the section menu at the top to see all your available Profile sections. On a wider screen, use the section list at the left; it stays within reach while you scroll. **Account** starts with shortcuts to **Identity**, **Sign-in security**, **Active sessions**, **Login history**, **Password**, and **Appearance**, where your permissions allow them. Choose a shortcut to move directly to that card. The section and card address can be bookmarked, and browser Back and Forward return to earlier choices.
 
 Switching sections keeps unfinished edits available in the same page, but does not save them. Use each card's save action before leaving or reloading Profile.
 
-<Screenshot src="/screenshots/preferences-grouping/profile-account-desktop.png" alt="Profile Account section showing the demonstration account's Admin and Everyone roles above its identity fields, security, and personal preferences" caption="Your roles shows the account’s current grants alongside identity and personal preferences." />
+<Screenshot src="/screenshots/preferences-grouping/profile-account-desktop.png" alt="Profile Account section showing identity, email address, sign-in security, sessions and personal preferences, with the demonstration account's Admin and Everyone roles listed at the end" caption="Your roles are listed at the end of Account, after identity and personal preferences." />
 
 Verification, recovery-address enrollment, password recovery, and confirmed email-change flows remain available under their own identity and email-policy checks, even without `profile.update`. Role restrictions on application preferences do not remove those account-security paths.
 
@@ -78,7 +78,7 @@ Under **Profile → Account**, choose **Identity**, update **Username** and choo
 
 Choose **Change avatar** and select a PNG, JPEG, GIF, or WebP image of at most 2 MB to update your photo. A larger file shows **File too large** and another format, such as SVG, HEIC, or AVIF, shows **Invalid file type**; nothing is uploaded, so resize or convert the image and try again. The server checks the same rules again and also checks that the content really is a PNG, JPEG, GIF, or WebP image, though not necessarily the one its name says: a JPEG saved as `photo.png` works. Earlier versions accepted an image of any type and size, but refused one whose content was another format than its name said. When your instance enforces [storage quotas](#check-storage-and-usage), the image must fit in your remaining space, although it isn't added to your used space. An avatar may appear wherever the instance presents your identity, so use an image you are comfortable associating with your account.
 
-If Flare refuses the image, **Upload failed** gives its reason, for example **This would exceed your storage quota.** or **File content is not a PNG, JPEG, GIF, or WebP image.** Earlier versions said **Failed to upload avatar** whatever the reason, which is still the message when Flare gives none.
+If Flare refuses the image, **Couldn’t update avatar** gives its reason, for example **This would exceed your storage quota.** or **File content is not a PNG, JPEG, GIF, or WebP image.** When Flare gives no reason, it says **Please try again.** Earlier versions said **Failed to upload avatar** whatever the reason.
 
 Wait for the avatar save to finish. Your existing photo stays in place if publication fails. If your account is deleted or its profile-edit permission is removed while the upload is running, the new image is not published; any written bytes are retained for cleanup. Sign in again or ask the instance administrator about an access error before retrying.
 
@@ -88,7 +88,7 @@ Changing your username does not automatically change file URL paths. For a memor
 
 ## Change your password
 
-In **Profile → Account**, choose the **Password** shortcut. Under **Change your password**, enter your current password, choose a new password of at least eight characters and at most 72 UTF-8 bytes, and confirm it. If two-factor authentication is enabled, complete **Authenticator or recovery code** with a fresh code unless the form confirms a recent passkey or recovery-code sign-in already supplies that proof. **Update password** becomes available once you start filling in the form. Choose it, then sign in again; registered factors remain in place. The new password also cancels an email address change you haven't finished, and links Flare already emailed you, such as verification links, stop working.
+In **Profile → Account**, choose the **Password** shortcut. Under **Password**, enter your current password, choose a new password of at least eight characters and at most 72 UTF-8 bytes, and confirm it. If two-factor authentication is enabled, complete **Authenticator or recovery code** with a fresh code unless the form confirms a recent passkey or recovery-code sign-in already supplies that proof. **Update password** becomes available once you start filling in the form. Choose it, then sign in again; registered factors remain in place. The new password also cancels an email address change you haven't finished, and links Flare already emailed you, such as verification links, stop working.
 
 If you require passkeys, confirm with a passkey or dedicated passkey-recovery sign-in within five minutes before changing the password; the current password is still needed to replace it. Updating or resetting the password preserves the requirement, so the new password alone still cannot sign you in.
 
@@ -174,7 +174,7 @@ Two files with the same name from the same day both appear. The older one keeps 
 
 This is a personal content export. It is not a full instance backup or a one-click restore package. Current exports do not include folder/tag organization, upload profiles, appearance preferences, API credentials, webhook configuration, authenticator setup secrets, either recovery-code set, passkeys, the passkey requirement, active-session records, login history, or instance audit events. Export profile recipes separately if you want to keep those settings.
 
-If Flare refuses to start the export, the error gives its reason, for example **Permission denied** after your role changed, or **Failed to export data** when it gives none. Earlier versions showed only the status, such as **Export failed with status: 403**.
+If Flare refuses to start the export, **Couldn’t export data** gives its reason, for example **Permission denied** after your role changed, or **Please try again.** when it gives none. Earlier versions showed only the status, such as **Export failed with status: 403**.
 
 An [AI agent you connected](./agents#export-your-account) can download the same export through a one-time link, without the progress display. That link gives every file in your account to whoever has it, so read the guide before you ask for one.
 

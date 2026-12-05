@@ -124,8 +124,8 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           setLoadError(true)
           console.error('Error fetching users:', error)
           toast({
-            title: 'Error',
-            description: 'Failed to fetch users',
+            title: 'Couldn’t load users',
+            description: 'Please try again.',
             variant: 'destructive',
           })
         }
@@ -141,7 +141,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
         try {
           const newUser = await apiRequest<User>('/api/users', {
             body: formData,
-            fallback: 'Failed to create user',
+            fallback: 'Please try again.',
           })
 
           await fetchUsers(1)
@@ -151,17 +151,16 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           }
 
           toast({
-            title: 'Success',
-            description: 'User created successfully',
+            title: 'User created',
           })
 
           return newUser
         } catch (error) {
           console.error('Error creating user:', error)
           toast({
-            title: 'Error',
+            title: 'Couldn’t create user',
             description:
-              error instanceof Error ? error.message : 'Failed to create user',
+              error instanceof Error ? error.message : 'Please try again.',
             variant: 'destructive',
           })
           throw error
@@ -184,7 +183,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
                 : {}),
               id: userId,
             },
-            fallback: 'Failed to update user',
+            fallback: 'Please try again.',
           })
 
           await fetchUsers(currentPage)
@@ -194,17 +193,16 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           }
 
           toast({
-            title: 'Success',
-            description: 'User updated successfully',
+            title: 'User updated',
           })
 
           return updatedUser
         } catch (error) {
           console.error('Error updating user:', error)
           toast({
-            title: 'Error',
+            title: 'Couldn’t update user',
             description:
-              error instanceof Error ? error.message : 'Failed to update user',
+              error instanceof Error ? error.message : 'Please try again.',
             variant: 'destructive',
           })
           throw error
@@ -219,7 +217,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
         try {
           await apiRequest(`/api/users/${userId}`, {
             method: 'DELETE',
-            fallback: 'Failed to delete user',
+            fallback: 'Please try again.',
           })
 
           await fetchUsers(currentPage)
@@ -229,17 +227,16 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           }
 
           toast({
-            title: 'Success',
-            description: 'User deleted successfully',
+            title: 'User deleted',
           })
 
           router.refresh()
         } catch (error) {
           console.error('Error deleting user:', error)
           toast({
-            title: 'Error',
+            title: 'Couldn’t delete user',
             description:
-              error instanceof Error ? error.message : 'Failed to delete user',
+              error instanceof Error ? error.message : 'Please try again.',
             variant: 'destructive',
           })
           throw error
@@ -254,7 +251,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
         try {
           await apiRequest(`/api/users/${userId}/avatar`, {
             method: 'DELETE',
-            fallback: 'Failed to remove avatar',
+            fallback: 'Please try again.',
           })
 
           setUsers((prevUsers) =>
@@ -264,17 +261,14 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           )
 
           toast({
-            title: 'Success',
-            description: 'Avatar removed successfully',
+            title: 'Avatar removed',
           })
         } catch (error) {
           console.error('Error removing avatar:', error)
           toast({
-            title: 'Error',
+            title: 'Couldn’t remove the avatar',
             description:
-              error instanceof Error
-                ? error.message
-                : 'Failed to remove avatar',
+              error instanceof Error ? error.message : 'Please try again.',
             variant: 'destructive',
           })
         }

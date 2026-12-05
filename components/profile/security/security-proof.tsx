@@ -26,15 +26,12 @@ export function SecurityProof({
   status,
   busy,
   requirePasskey = false,
-  showHint = true,
   onConfirmed,
   onBusyChange,
 }: {
   status: SecurityStatus
   busy: boolean
   requirePasskey?: boolean
-  /** Off when the dialog's description already asks for confirmation. */
-  showHint?: boolean
   onConfirmed: () => Promise<void>
   onBusyChange: (busy: boolean) => void
 }) {
@@ -59,11 +56,7 @@ export function SecurityProof({
   if (!status.hasPassword) return <SsoProof busy={busy} />
 
   return (
-    <PasswordProof
-      twoFactorEnabled={status.twoFactorEnabled}
-      busy={busy}
-      showHint={showHint}
-    />
+    <PasswordProof twoFactorEnabled={status.twoFactorEnabled} busy={busy} />
   )
 }
 
@@ -105,11 +98,9 @@ function SsoProof({ busy }: { busy: boolean }) {
 function PasswordProof({
   twoFactorEnabled,
   busy,
-  showHint,
 }: {
   twoFactorEnabled: boolean
   busy: boolean
-  showHint: boolean
 }) {
   const [useRecoveryCode, setUseRecoveryCode] = useState(false)
   return (
@@ -120,18 +111,11 @@ function PasswordProof({
           id="proof-password"
           name="proof-password"
           type="password"
-          placeholder="Enter your current password"
           autoComplete="current-password"
           data-sensitive="true"
           required
           disabled={busy}
-          aria-describedby={showHint ? 'proof-password-hint' : undefined}
         />
-        {showHint && (
-          <p id="proof-password-hint" className="text-xs text-muted-foreground">
-            Confirm your identity to make this change.
-          </p>
-        )}
       </div>
       {twoFactorEnabled && (
         <div className="space-y-2">
@@ -147,9 +131,7 @@ function PasswordProof({
             autoCapitalize="none"
             spellCheck={false}
             data-sensitive="true"
-            placeholder={
-              useRecoveryCode ? 'Enter a saved recovery code' : TOTP_PLACEHOLDER
-            }
+            placeholder={useRecoveryCode ? undefined : TOTP_PLACEHOLDER}
             pattern={useRecoveryCode ? undefined : TOTP_CODE_PATTERN}
             maxLength={
               useRecoveryCode ? RECOVERY_CODE_INPUT_LENGTH : TOTP_DIGITS

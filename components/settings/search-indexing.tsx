@@ -263,7 +263,7 @@ export function SearchIndexing({
       toast({ title: actionTitle(method, answer.queued) })
     } catch (error) {
       toast({
-        title: 'Could not change indexing',
+        title: 'Couldn’t change indexing',
         description: error instanceof Error ? error.message : undefined,
         variant: 'destructive',
       })

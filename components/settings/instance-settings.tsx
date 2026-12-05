@@ -230,9 +230,7 @@ function settingsSections(
     {
       id: 'general',
       title: 'General',
-      hint: 'Features, credits, and version',
-      description:
-        'Manage everyday features and keep your instance up to date.',
+      description: 'Search, credits, version',
       icon: Settings2,
       dirty:
         !deepEqual(
@@ -251,8 +249,7 @@ function settingsSections(
     {
       id: 'access',
       title: 'Access',
-      hint: 'Registration and sign-in',
-      description: 'Choose who can join and how they sign in.',
+      description: 'Registration, invites, SSO, MCP',
       icon: ShieldCheck,
       dirty:
         changes.inviteAccessChanged ||
@@ -272,8 +269,7 @@ function settingsSections(
     {
       id: 'storage',
       title: 'Storage',
-      hint: 'Storage, limits, and quotas',
-      description: 'A home for your files, with limits that fit your server.',
+      description: 'Provider, upload size, quotas',
       icon: HardDrive,
       dirty: !deepEqual(
         savedConfig.settings.general.storage,
@@ -283,9 +279,7 @@ function settingsSections(
     {
       id: 'appearance',
       title: 'Appearance',
-      hint: 'Branding, themes, and custom styles',
-      description:
-        'Shape your instance with branding, themes, sharing, and custom styles.',
+      description: 'Branding, theme, share page, CSS',
       icon: Palette,
       dirty:
         changes.studioDirty ||
@@ -302,9 +296,7 @@ function settingsSections(
     {
       id: 'email',
       title: 'Email',
-      hint: 'Recovery and verification',
-      description:
-        'Account recovery and verification, delivered by your mail provider.',
+      description: 'Password recovery, verification',
       icon: Mail,
     },
   ] as const
@@ -483,7 +475,7 @@ export function InstanceSettings({
         await apiRequest('/api/settings', {
           method: 'PATCH',
           body: { settings },
-          fallback: 'Settings could not be saved.',
+          fallback: 'Please try again.',
         })
         // Appearance publication and email own their own saves. Preserve any
         // changes they completed while the general settings request was running.
@@ -501,18 +493,17 @@ export function InstanceSettings({
         await apiRequest('/api/settings/invites', {
           method: 'PUT',
           body: { everyoneCanInvite: requested },
-          fallback: 'Who can create invites could not be saved.',
+          fallback: 'Who can create invites wasn’t saved. Please try again.',
         })
         setSavedEveryoneCanInvite(requested)
       }
       router.refresh()
       toast({
-        title: 'Settings updated',
-        description: 'Your instance settings are saved.',
+        title: 'Settings saved',
       })
     } catch (error) {
       toast({
-        title: 'Settings could not be saved',
+        title: 'Couldn’t save settings',
         description:
           error instanceof Error ? error.message : 'Please try again.',
         variant: 'destructive',
@@ -529,10 +520,7 @@ export function InstanceSettings({
     setWorkingConfig(structuredClone(savedConfig))
     setEveryoneCanInvite(savedEveryoneCanInvite)
 
-    toast({
-      title: 'Changes discarded',
-      description: 'All changes have been reverted to the saved state.',
-    })
+    toast({ title: 'Changes discarded' })
   }
 
   const handleSettingChange = useCallback(
@@ -585,9 +573,7 @@ export function InstanceSettings({
   )
   return (
     <PreferencesShell
-      eyebrow="Your instance"
       title="Settings"
-      description="Make Flare feel at home. Everything you manage for your instance lives here."
       sections={sections}
       activeSection={activeSection}
       onSectionChange={setSection}
@@ -820,17 +806,13 @@ function SearchCard({ form }: { form: SettingsForm }) {
     <Card id="image-search" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>Search</CardTitle>
-        <CardDescription className="text-pretty">
-          Find images and videos by the words inside them and by what they show.
-        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-0.5">
-            <Label>Background OCR processing</Label>
+            <Label>Read text in images</Label>
             <p className="text-pretty text-sm text-muted-foreground">
-              Enable OCR to allow searching through text content in uploaded
-              images.
+              Lets search and tag rules find the words in uploaded images.
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -838,7 +820,7 @@ function SearchCard({ form }: { form: SettingsForm }) {
               <ChangeIndicator />
             )}
             <Switch
-              aria-label="Background OCR processing"
+              aria-label="Read text in images"
               checked={workingConfig.settings.general.ocr.enabled}
               onCheckedChange={(checked) =>
                 handleSettingChange('general', {
@@ -904,17 +886,11 @@ function CreditsCard({ form }: { form: SettingsForm }) {
     <Card id="credits" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>Credits</CardTitle>
-        <CardDescription className="text-pretty">
-          Manage footer credits visibility.
-        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-0.5">
             <Label>Show credits footer</Label>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Display Flare credits in the footer.
-            </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {isFieldChanged('general', ['credits', 'showFooter']) && (
@@ -949,10 +925,7 @@ function InstanceInfoCard({ buildInfo }: { buildInfo: BuildInfo }) {
   return (
     <Card id="instance-information" className="scroll-mt-28">
       <CardHeader>
-        <CardTitle>Instance information</CardTitle>
-        <CardDescription className="text-pretty">
-          View and manage your Flare instance details.
-        </CardDescription>
+        <CardTitle>Version</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         <InstanceVersion buildInfo={buildInfo} />
@@ -995,17 +968,11 @@ function RegistrationCard({ form }: { form: SettingsForm }) {
     <Card id="registration" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>Registration</CardTitle>
-        <CardDescription className="text-pretty">
-          Decide whether your instance is open to new accounts.
-        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-0.5">
             <Label>Allow registrations</Label>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Enable or disable new user registrations.
-            </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {isFieldChanged('general', ['registrations', 'enabled']) && (
@@ -1059,8 +1026,7 @@ function RegistrationCard({ form }: { form: SettingsForm }) {
               ]) && <ChangeIndicator />}
             </div>
             <p className="text-pretty text-sm text-muted-foreground">
-              This message will be shown to users on the login page when
-              registrations are disabled.
+              Shown on the sign-in page.
             </p>
           </div>
         )}
@@ -1096,10 +1062,6 @@ function InvitesCard({
     <Card id="invites" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>Invites</CardTitle>
-        <CardDescription className="text-pretty">
-          Invite links let people create an account, even while registration is
-          closed. Administrators can always create them.
-        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="flex items-center justify-between gap-4">
@@ -1108,9 +1070,8 @@ function InvitesCard({
               Let everyone create invites
             </Label>
             <p className="text-pretty text-sm text-muted-foreground">
-              Every account can invite people from Profile → Invites. This
-              grants Create invites to the Everyone role; use Roles to allow
-              only some people instead.
+              Grants Create invites to the Everyone role. Administrators can
+              always invite. To allow only some people, use Roles.
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -1230,18 +1191,11 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
     <Card id="single-sign-on" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>Single sign-on (OIDC)</CardTitle>
-        <CardDescription className="text-pretty">
-          Let users sign in through an external OpenID Connect identity
-          provider.
-        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-0.5">
             <Label>Enable OIDC sign-in</Label>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Enable or disable single sign-on with OIDC.
-            </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {isFieldChanged('general', ['oidc', 'enabled']) && (
@@ -1404,9 +1358,8 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
               <div className="min-w-0 flex-1 space-y-0.5">
                 <Label>Require verified email</Label>
                 <p className="text-pretty text-sm text-muted-foreground">
-                  Require OIDC provider to confirm user email is verified.
-                  Disable only if you trust all accounts that may register with
-                  your provider.
+                  The provider must confirm the address first. Turn off only if
+                  you trust every account your provider can create.
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -1623,11 +1576,9 @@ function McpServerCard({
             </div>
             {!reachableFromCloud(mcpUrl) && (
               <p className="text-pretty text-sm text-muted-foreground">
-                Claude and ChatGPT on the web connect from their own servers and
-                need a public HTTPS address. Local clients such as Claude Code,
-                Cursor and VS Code work with this address. Links and upload URLs
-                that Flare gives agents use it, so agents must be able to reach
-                it.
+                Claude and ChatGPT on the web need a public HTTPS address. Local
+                clients such as Claude Code, Cursor and VS Code can use this
+                one. Links that Flare gives agents use it too.
               </p>
             )}
           </div>
@@ -1658,9 +1609,6 @@ function FileStorageCard({ form }: { form: SettingsForm }) {
     <Card id="file-storage" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>File storage</CardTitle>
-        <CardDescription className="text-pretty">
-          Choose where uploads live and how large each file can be.
-        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="space-y-2">
@@ -1812,7 +1760,6 @@ function S3Settings({ form }: { form: SettingsForm }) {
                 },
               })
             }
-            placeholder="XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
             className={getFieldClasses('general', [
               'storage',
               's3',
@@ -1865,7 +1812,8 @@ function S3Settings({ form }: { form: SettingsForm }) {
         <div className="min-w-0 flex-1 space-y-0.5">
           <Label>Force path style</Label>
           <p className="text-pretty text-sm text-muted-foreground">
-            Enable this for S3-compatible services that require path-style URLs.
+            For services that expect endpoint/bucket/key URLs instead of a
+            bucket subdomain.
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -2010,17 +1958,11 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
     <Card id="storage-quotas" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>Storage quotas</CardTitle>
-        <CardDescription className="text-pretty">
-          Set a fair amount of space for each account.
-        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-0.5">
             <Label>User quotas</Label>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Enable storage limits per user.
-            </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {isFieldChanged('general', ['storage', 'quotas', 'enabled']) && (
@@ -2160,10 +2102,6 @@ function FaviconCard({
       <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
         <div className="space-y-1.5">
           <CardTitle>Favicon</CardTitle>
-          <CardDescription className="text-pretty">
-            Upload a custom favicon for your instance, or remove it to use
-            Flare&apos;s icon.
-          </CardDescription>
         </div>
         {hasFaviconChanged() && <ChangeIndicator />}
       </CardHeader>
@@ -2248,17 +2186,10 @@ function FaviconCard({
 
                     setPendingFaviconFile(file)
                     setFaviconRemoval(false)
-
-                    toast({
-                      title: 'Favicon changed',
-                      description:
-                        'Save your changes to apply the new favicon.',
-                    })
                   } catch (error) {
                     console.error('Failed to handle favicon:', error)
                     toast({
-                      title: 'Failed to update favicon',
-                      description: 'Please try again.',
+                      title: 'Couldn’t read that file',
                       variant: 'destructive',
                     })
                   }
@@ -2290,8 +2221,8 @@ function ClassicColors({ form }: { form: SettingsForm }) {
       </summary>
       <p className="my-4 text-sm text-muted-foreground">
         {workingConfig.settings.customization.published.theme.enabled
-          ? 'Your published studio theme currently controls the colors. Turn off Use studio theme and publish to use these controls.'
-          : 'The original Flare palette is active. Use these controls for a single palette, or enable the studio theme above for paired light and dark designs.'}
+          ? 'The published studio theme sets the colors. To use these, turn off Use studio theme and publish.'
+          : 'One palette for light and dark. For separate light and dark designs, use the studio theme above.'}
       </p>
       <fieldset
         disabled={workingConfig.settings.customization.published.theme.enabled}
@@ -2304,8 +2235,8 @@ function ClassicColors({ form }: { form: SettingsForm }) {
         />
       </fieldset>
       <p className="mt-4 text-xs text-muted-foreground">
-        Color edits apply when you save settings. Appearance drafts and packs
-        are published separately above.
+        These apply when you save settings. Studio changes publish separately
+        above.
       </p>
     </details>
   )
@@ -2336,127 +2267,99 @@ function CustomStyles({
             Custom CSS and HTML
           </summary>
           <p className="mt-2 text-sm text-muted-foreground">
-            Add your own styles and head content. These changes apply when you
-            save settings.
+            These apply when you save settings.
           </p>
           <div className="mt-5 space-y-6">
             <Card>
-              <CardHeader>
-                <CardTitle>Custom styling</CardTitle>
-                <CardDescription className="text-pretty">
-                  Add custom CSS to your instance.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Label>Custom CSS</Label>
-                      {isFieldChanged('advanced', ['customCSS']) && (
-                        <ChangeIndicator />
-                      )}
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCssEditorOpen(!cssEditorOpen)}
-                    >
-                      <Code aria-hidden="true" />
-                      {cssEditorOpen ? 'Close editor' : 'Open editor'}
-                    </Button>
-                  </div>
-                  {cssEditorOpen && (
-                    <Card
-                      className={`mt-4 rounded-xl ${isFieldChanged('advanced', ['customCSS']) ? 'border-primary' : ''}`}
-                    >
-                      <CardHeader className="flex flex-row items-center justify-between">
-                        <div>
-                          <CardTitle>Custom CSS editor</CardTitle>
-                          <CardDescription className="text-pretty">
-                            Add custom CSS to customize your instance.
-                          </CardDescription>
-                        </div>
-                        {isFieldChanged('advanced', ['customCSS']) && (
-                          <ChangeIndicator />
-                        )}
-                      </CardHeader>
-                      <CardContent>
-                        <CodeMirror
-                          value={workingConfig.settings.advanced.customCSS}
-                          height="200px"
-                          extensions={[css()]}
-                          onChange={(value) => {
-                            handleSettingChange('advanced', {
-                              customCSS: value,
-                            })
-                          }}
-                          theme="dark"
-                          className="border rounded-md"
-                        />
-                      </CardContent>
-                    </Card>
-                  )}
+              <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
+                <div className="min-w-0 space-y-1.5">
+                  <CardTitle className="flex items-center gap-2">
+                    Custom CSS
+                    {isFieldChanged('advanced', ['customCSS']) && (
+                      <ChangeIndicator />
+                    )}
+                  </CardTitle>
                 </div>
-              </CardContent>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-expanded={cssEditorOpen}
+                  aria-label={`${cssEditorOpen ? 'Close' : 'Open'} editor for Custom CSS`}
+                  onClick={() => setCssEditorOpen(!cssEditorOpen)}
+                >
+                  <Code aria-hidden="true" />
+                  {cssEditorOpen ? 'Close editor' : 'Open editor'}
+                </Button>
+              </CardHeader>
+              {cssEditorOpen && (
+                <CardContent>
+                  <Card
+                    className={`rounded-xl ${isFieldChanged('advanced', ['customCSS']) ? 'border-primary' : ''}`}
+                  >
+                    <CardContent className="pt-6">
+                      <CodeMirror
+                        value={workingConfig.settings.advanced.customCSS}
+                        height="200px"
+                        extensions={[css()]}
+                        onChange={(value) => {
+                          handleSettingChange('advanced', {
+                            customCSS: value,
+                          })
+                        }}
+                        theme="dark"
+                        className="border rounded-md"
+                      />
+                    </CardContent>
+                  </Card>
+                </CardContent>
+              )}
             </Card>
             <Card>
-              <CardHeader>
-                <CardTitle>HTML head content</CardTitle>
-                <CardDescription className="text-pretty">
-                  Add custom HTML to the head section.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Label>Custom HTML</Label>
-                      {isFieldChanged('advanced', ['customHead']) && (
-                        <ChangeIndicator />
-                      )}
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setHtmlEditorOpen(!htmlEditorOpen)}
-                    >
-                      <FileCode aria-hidden="true" />
-                      {htmlEditorOpen ? 'Close editor' : 'Open editor'}
-                    </Button>
-                  </div>
-                  {htmlEditorOpen && (
-                    <Card
-                      className={`mt-4 rounded-xl ${isFieldChanged('advanced', ['customHead']) ? 'border-primary' : ''}`}
-                    >
-                      <CardHeader className="flex flex-row items-center justify-between">
-                        <div>
-                          <CardTitle>Custom HTML editor</CardTitle>
-                          <CardDescription className="text-pretty">
-                            Add custom HTML to the head of your instance.
-                          </CardDescription>
-                        </div>
-                        {isFieldChanged('advanced', ['customHead']) && (
-                          <ChangeIndicator />
-                        )}
-                      </CardHeader>
-                      <CardContent>
-                        <CodeMirror
-                          value={workingConfig.settings.advanced.customHead}
-                          height="200px"
-                          extensions={[html()]}
-                          onChange={(value) => {
-                            handleSettingChange('advanced', {
-                              customHead: value,
-                            })
-                          }}
-                          theme="dark"
-                          className="border rounded-md"
-                        />
-                      </CardContent>
-                    </Card>
-                  )}
+              <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
+                <div className="min-w-0 space-y-1.5">
+                  <CardTitle className="flex items-center gap-2">
+                    Head HTML
+                    {isFieldChanged('advanced', ['customHead']) && (
+                      <ChangeIndicator />
+                    )}
+                  </CardTitle>
+                  <CardDescription className="text-pretty">
+                    Added to the head of every page.
+                  </CardDescription>
                 </div>
-              </CardContent>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-expanded={htmlEditorOpen}
+                  aria-label={`${htmlEditorOpen ? 'Close' : 'Open'} editor for Head HTML`}
+                  onClick={() => setHtmlEditorOpen(!htmlEditorOpen)}
+                >
+                  <FileCode aria-hidden="true" />
+                  {htmlEditorOpen ? 'Close editor' : 'Open editor'}
+                </Button>
+              </CardHeader>
+              {htmlEditorOpen && (
+                <CardContent>
+                  <Card
+                    className={`rounded-xl ${isFieldChanged('advanced', ['customHead']) ? 'border-primary' : ''}`}
+                  >
+                    <CardContent className="pt-6">
+                      <CodeMirror
+                        value={workingConfig.settings.advanced.customHead}
+                        height="200px"
+                        extensions={[html()]}
+                        onChange={(value) => {
+                          handleSettingChange('advanced', {
+                            customHead: value,
+                          })
+                        }}
+                        theme="dark"
+                        className="border rounded-md"
+                      />
+                    </CardContent>
+                  </Card>
+                </CardContent>
+              )}
             </Card>
           </div>
         </details>
@@ -2511,8 +2414,7 @@ function EditablePanel({
 function NoAccessNote({ area }: { area: 'appearance' | 'email' }) {
   return (
     <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">
-      Your roles allow viewing instance settings. Ask an administrator for
-      access to {area} settings.
+      Your roles don’t include {area} settings. Ask an administrator for access.
     </p>
   )
 }
@@ -2538,7 +2440,7 @@ function UnsavedSettingsBar({
     <SaveBar
       role="status"
       tone="unsaved"
-      title="You have unsaved instance settings"
+      title="Unsaved changes"
       description={description}
       className="fixed inset-x-4 bottom-4 z-40 mx-auto max-w-3xl bg-overlay shadow-xl shadow-black/20 dark:shadow-black/60"
     >

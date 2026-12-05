@@ -189,10 +189,7 @@ export function ImageLightbox({
                     await navigator.clipboard.writeText(
                       new URL(current.shareUrl!, window.location.origin).href
                     )
-                    toast({
-                      title: 'Link copied',
-                      description: 'Your file is ready to share.',
-                    })
+                    toast({ title: 'Link copied' })
                   } catch {
                     toast({
                       title: 'Couldn’t copy the link',

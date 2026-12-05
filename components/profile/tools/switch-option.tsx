@@ -4,25 +4,18 @@ import type { ReactNode } from 'react'
 
 import Image from 'next/image'
 
-import {
-  FormControl,
-  FormDescription,
-  FormItem,
-  FormLabel,
-} from '@/components/ui/form'
+import { FormControl, FormItem, FormLabel } from '@/components/ui/form'
 import { Switch } from '@/components/ui/switch'
 
 /** One on/off option in a tool's settings list, inside its `FormField`. */
 export function SwitchOption({
   icon,
   label,
-  description,
   checked,
   onCheckedChange,
 }: {
   icon: ReactNode
   label: string
-  description: string
   checked: boolean
   onCheckedChange: (checked: boolean) => void
 }) {
@@ -30,10 +23,7 @@ export function SwitchOption({
     <FormItem className="flex items-center justify-between p-3">
       <div className="flex gap-3 items-center">
         {icon}
-        <div className="space-y-0.5">
-          <FormLabel className="text-sm">{label}</FormLabel>
-          <FormDescription className="text-xs">{description}</FormDescription>
-        </div>
+        <FormLabel className="text-sm">{label}</FormLabel>
       </div>
       <FormControl>
         <Switch checked={checked} onCheckedChange={onCheckedChange} />

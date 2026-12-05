@@ -258,10 +258,7 @@ export function ProfileManager({ embedded = false }: { embedded?: boolean }) {
         { name, options, ...(editing ? { revision: editing.updatedAt } : {}) }
       )
       choose(profile)
-      toast({
-        title: 'Upload profile saved',
-        description: 'It is ready for your next upload.',
-      })
+      toast({ title: 'Upload profile saved' })
     })
   }
 
@@ -475,17 +472,14 @@ function ProfilesHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div>
-        {!embedded && (
-          <p className="mb-2 text-sm font-medium text-primary">Your workflow</p>
-        )}
         {embedded ? (
-          <h3 className="font-semibold">Reusable upload profiles</h3>
+          <h3 className="font-semibold">Upload profiles</h3>
         ) : (
           <h1 className="text-3xl font-bold tracking-tight">Upload profiles</h1>
         )}
         <p className="mt-1.5 max-w-2xl text-pretty text-sm text-muted-foreground">
-          Save how you share. Use the same settings from your browser,
-          screenshot tools and API.
+          Saved upload settings you can pick in the browser, screenshot tools
+          and the API.
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -523,9 +517,11 @@ function ProfileList({
         <CardHeading className="font-semibold leading-none tracking-tight">
           Your profiles
         </CardHeading>
-        <span className="text-xs text-muted-foreground">
-          {data?.profiles.length ?? 0} saved
-        </span>
+        {!!data?.profiles.length && (
+          <span className="text-xs text-muted-foreground">
+            {data.profiles.length} saved
+          </span>
+        )}
       </CardHeader>
       <CardContent className="space-y-3">
         {data?.profiles.map((profile) => (
@@ -566,9 +562,7 @@ function ProfileList({
           </button>
         ))}
         {data?.profiles.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            Start with a recipe, or create a profile with your own defaults.
-          </p>
+          <p className="text-sm text-muted-foreground">No profiles yet.</p>
         )}
         {data?.defaultProfileId && (
           <Button
@@ -785,11 +779,7 @@ function TagOptions({
       </div>
     )
   if (tags.length === 0)
-    return (
-      <p className="p-2 text-sm text-muted-foreground">
-        Create a tag in your vault, then choose it here.
-      </p>
-    )
+    return <p className="p-2 text-sm text-muted-foreground">No tags yet.</p>
   const search = tagSearch.toLowerCase()
   const matches = tags.filter((tag) => tag.name.toLowerCase().includes(search))
   if (matches.length === 0)
@@ -926,9 +916,7 @@ function ProfileFields({
         </div>
       </div>
       <p className="text-pretty text-xs text-muted-foreground">
-        Passwords are set on individual uploads. Recipes contain preferences
-        only and never include account credentials. Tags in a recipe belong to
-        this account.
+        Passwords are set on individual uploads.
       </p>
     </>
   )

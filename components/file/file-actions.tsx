@@ -98,9 +98,9 @@ export function FileActions({
   // Where the toolbar shows icons without their names (below Tailwind's
   // `lg`), a copied link or text is confirmed in a toast as well: the icon
   // that changes is under the finger that tapped it.
-  const confirm = (title: string, description?: string) => {
+  const confirm = (title: string) => {
     if (toolbar && !window.matchMedia('(min-width: 1024px)').matches)
-      toast({ title, description })
+      toast({ title })
   }
 
   const handleCopyLink = async () => {
@@ -125,7 +125,7 @@ export function FileActions({
     try {
       await navigator.clipboard.writeText(await fileText(urls.content))
       setCopied('text')
-      confirm('Text copied', 'File content is ready to paste.')
+      confirm('Text copied')
     } catch {
       toast({
         title: 'Couldn’t copy the text',

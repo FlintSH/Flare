@@ -76,7 +76,7 @@ async function recentProofProblem(
 function statusLine(status: AccountEmailStatus) {
   if (status.verified) return 'Email address verified.'
   if (status.required)
-    return 'Verify your email address to continue using Flare.'
+    return 'Verify your email address to keep using your account.'
   if (status.exempt)
     return 'Your account can continue without verification. Confirm your address to prove that you own it.'
   return 'Your email address has not been verified.'

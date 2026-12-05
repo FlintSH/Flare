@@ -87,8 +87,7 @@ export function useUserFiles(user: User | null) {
         if (!current()) return
         console.error('Error fetching user files:', error)
         toast({
-          title: 'Error',
-          description: 'Failed to fetch user files',
+          title: 'Couldn’t load their files',
           variant: 'destructive',
         })
       })
@@ -143,20 +142,17 @@ export function useUserFiles(user: User | null) {
       try {
         await apiRequest(`/api/users/${user.id}/files/${fileId}`, {
           method: 'DELETE',
-          fallback: 'Failed to delete file',
+          fallback: 'Please try again.',
         })
 
-        toast({
-          title: 'Success',
-          description: 'File deleted successfully',
-        })
+        toast({ title: 'File deleted' })
 
         fetchPage(user.id, files.length === 1 ? Math.max(1, page - 1) : page)
       } catch (error) {
         console.error('Error deleting file:', error)
         toast({
-          title: 'Error',
-          description: failureMessage(error, 'Failed to delete file'),
+          title: 'Couldn’t delete the file',
+          description: failureMessage(error, 'Please try again.'),
           variant: 'destructive',
         })
       }
@@ -168,20 +164,17 @@ export function useUserFiles(user: User | null) {
         await apiRequest(`/api/users/${user.id}/files/${fileId}`, {
           method: 'PATCH',
           body: changes,
-          fallback: 'Failed to update file settings',
+          fallback: 'Please try again.',
         })
 
-        toast({
-          title: 'Success',
-          description: 'File settings updated successfully',
-        })
+        toast({ title: 'File updated' })
 
         fetchPage(user.id, page)
       } catch (error) {
         console.error('Error updating file settings:', error)
         toast({
-          title: 'Error',
-          description: failureMessage(error, 'Failed to update file settings'),
+          title: 'Couldn’t update the file',
+          description: failureMessage(error, 'Please try again.'),
           variant: 'destructive',
         })
       }
@@ -214,8 +207,7 @@ export function useUserUrls(user: User | null) {
         if (!current()) return
         console.error('Error fetching user URLs:', error)
         toast({
-          title: 'Error',
-          description: 'Failed to fetch user URLs',
+          title: 'Couldn’t load their links',
           variant: 'destructive',
         })
       })
@@ -261,20 +253,17 @@ export function useUserUrls(user: User | null) {
       try {
         await apiRequest(`/api/users/${user.id}/urls/${urlId}`, {
           method: 'DELETE',
-          fallback: 'Failed to delete URL',
+          fallback: 'Please try again.',
         })
 
-        toast({
-          title: 'Success',
-          description: 'URL deleted successfully',
-        })
+        toast({ title: 'Link deleted' })
 
         fetchPage(user.id, urls.length === 1 ? Math.max(1, page - 1) : page)
       } catch (error) {
         console.error('Error deleting URL:', error)
         toast({
-          title: 'Error',
-          description: failureMessage(error, 'Failed to delete URL'),
+          title: 'Couldn’t delete the link',
+          description: failureMessage(error, 'Please try again.'),
           variant: 'destructive',
         })
       }

@@ -599,13 +599,13 @@ export function VirtualFiles({
         ))}
       </div>
       {failed && <LoadFailure onRetry={retry} onRefresh={onRefresh} />}
-      <p className="py-6 text-center text-xs text-muted-foreground">
-        {timeline!.total.toLocaleString()}{' '}
-        {timeline!.total === 1 ? 'file' : 'files'} ·{' '}
-        {windowStart + TIMELINE_WINDOW_ROWS >= layout.rowCount
-          ? 'You’re all caught up'
-          : 'Continue scrolling'}
-      </p>
+      {windowStart + TIMELINE_WINDOW_ROWS >= layout.rowCount ? (
+        <p className="py-6 text-center text-xs text-muted-foreground">
+          End of your files
+        </p>
+      ) : (
+        <div aria-hidden="true" className="h-16" />
+      )}
     </>
   )
 }

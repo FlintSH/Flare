@@ -232,9 +232,12 @@ async function checkSessionRevocation(admin, member, user) {
     { times: 1 }
   )
   await confirm.click()
-  await expect(
-    page.getByText('Could not revoke sessions.', { exact: true })
-  ).toBeVisible()
+  const refusal = page
+    .getByRole('status')
+    .filter({ hasText: 'Couldn’t revoke sessions' })
+    .first()
+  await expect(refusal).toContainText('Couldn’t revoke sessions')
+  await expect(refusal).toContainText('Please try again.')
   await expect(dialog).toBeVisible()
   await expect(confirm).toBeEnabled()
   await page.route(

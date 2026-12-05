@@ -305,18 +305,25 @@ function emptyTitle(
       ? 'Every file has a tag'
       : `No files tagged “${tagName}” yet`
   if (narrowed) return emptyFilterTitle
-  if (filters.folder === UNFILED) return 'Everything has a home'
-  return filters.folder ? 'No files in this folder yet' : 'No files uploaded'
+  if (filters.folder === UNFILED) return 'Every file is in a folder'
+  return filters.folder ? 'No files in this folder yet' : 'No files yet'
 }
 
-function emptyHint(filters: LibraryFilters, user: User) {
+/**
+ * A search or filter that found nothing says so, and offers the one way out:
+ * no sentence between the two. A tag with no files yet says how it gets
+ * some, to someone who can tag.
+ */
+function emptyHint(filters: LibraryFilters, narrowed: boolean, user: User) {
   if (onlyTag(filters))
-    return 'Add this tag from a file’s menu, select several files, or give it an automatic rule in Manage tags.'
-  if (filters.folder === UNFILED)
-    return 'All your files are organized into folders. You can always find them in All files.'
-  return filters.folder
-    ? emptyFolderHint(user)
-    : 'Upload your first file to get started.'
+    return filters.tag !== UNTAGGED && allows(user, 'tagFiles')
+      ? 'Add this tag from a file’s menu, select several files, or give it an automatic rule in Manage tags.'
+      : null
+  if (narrowed || filters.folder === UNFILED) return null
+  if (filters.folder) return emptyFolderHint(user)
+  return allows(user, 'uploadFiles')
+    ? 'Drop files anywhere on this page.'
+    : null
 }
 
 /** A library, folder or filter with no files, and the way out of it. */
@@ -345,14 +352,7 @@ export function EmptyLibrary({
     filters.tag === UNTAGGED
       ? 'Untagged'
       : tags.find((tag) => tag.id === filters.tag)?.name || 'Selected tag'
-  // A search or filter that found nothing says so, and offers the one way
-  // out: no sentence between the two. A tag with no files yet says how it
-  // gets some, to someone who can tag.
-  const explained =
-    (onlyTag(filters) &&
-      filters.tag !== UNTAGGED &&
-      allows(user, 'tagFiles')) ||
-    !narrowed
+  const hint = emptyHint(filters, narrowed, user)
   return (
     <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-border/60 bg-panel p-6 text-center">
       <div className="mb-4 rounded-xl bg-primary/10 p-3 text-primary">
@@ -365,13 +365,12 @@ export function EmptyLibrary({
       <h2 className="max-w-full break-words text-xl font-semibold">
         {emptyTitle(filters, narrowed, activeTagName, empty.title)}
       </h2>
-      {explained ? (
-        <p className="mb-6 mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
-          {emptyHint(filters, user)}
+      {hint && (
+        <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
+          {hint}
         </p>
-      ) : (
-        <div className="h-5" />
       )}
+      <div aria-hidden="true" className="h-6" />
       <EmptyLibraryAction
         filters={filters}
         narrowed={narrowed}
@@ -429,7 +428,7 @@ function EmptyLibraryAction({
     <Button asChild>
       <Link href={uploadHref(filters.folder)}>
         <Upload className="mr-2 h-4 w-4" />
-        {filters.folder ? 'Upload here' : 'Upload your first file'}
+        {filters.folder ? 'Upload here' : 'Upload files'}
       </Link>
     </Button>
   )

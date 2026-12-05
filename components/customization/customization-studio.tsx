@@ -54,7 +54,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -97,31 +96,31 @@ const sections = [
     id: 'identity',
     name: 'Identity',
     icon: Globe2,
-    description: 'Your name and marks',
+    description: 'Name, tagline, logos, footer',
   },
   {
     id: 'theme',
     name: 'Theme',
     icon: PaletteIcon,
-    description: 'Color, type and atmosphere',
+    description: 'Palettes, typeface, background',
   },
   {
     id: 'sharing',
     name: 'Sharing',
     icon: Layers3,
-    description: 'The page behind every link',
+    description: 'Share page layout and details',
   },
   {
     id: 'embeds',
     name: 'Embeds',
     icon: MessageSquareShare,
-    description: 'How links look where they are pasted',
+    description: 'Link previews in chat apps',
   },
   {
     id: 'packs',
     name: 'Appearance packs',
     icon: Download,
-    description: 'Save it. Share it. Make it yours.',
+    description: 'Import and export',
   },
 ] as const
 
@@ -129,17 +128,17 @@ const styleOptions = [
   {
     value: 'minimal',
     title: 'Minimal',
-    description: 'Let the image do the talking.',
+    description: 'The file on the page, without a card.',
   },
   {
     value: 'framed',
     title: 'Framed',
-    description: 'A familiar frame for every file.',
+    description: 'The file in a card, the uploader in the header.',
   },
   {
     value: 'delivery',
     title: 'Delivery',
-    description: 'A polished handoff, with room to breathe.',
+    description: 'A wide card that opens with “A file for you”.',
   },
 ] as const
 
@@ -354,21 +353,13 @@ export function CustomizationStudio({
       }
       const messages = {
         save: 'Draft saved',
-        publish: 'Your new appearance is live',
+        publish: 'Appearance published',
         restore: 'Previous appearance restored',
         'reset-theme': 'Flare theme restored',
         discard: 'Draft discarded',
         import: 'Pack imported into your draft',
       }
-      toast({
-        title: messages[command.action],
-        description:
-          command.action === 'save' || command.action === 'import'
-            ? 'Preview your changes, then publish when you are ready.'
-            : command.action === 'reset-theme'
-              ? 'Your instance uses the default colors, typeface, and background again.'
-              : undefined,
-      })
+      toast({ title: messages[command.action] })
       if (
         command.action === 'publish' ||
         command.action === 'restore' ||
@@ -568,7 +559,7 @@ function saveBarStatus(
   if (state.draft)
     return {
       tone: 'draft',
-      title: 'Draft saved · ready to preview',
+      title: 'Draft saved',
       description: 'Your live instance stays the same until you publish.',
     } as const
   return {
@@ -704,9 +695,8 @@ function IdentitySection({
   return (
     <>
       <CardHeader>
-        <CardTitle>Give your instance an identity</CardTitle>
         <CardDescription>
-          The details people see when they open one of your links.
+          What people see when they open one of your links.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -732,13 +722,15 @@ function IdentitySection({
             onChange={(event) =>
               change('brand', { tagline: event.target.value })
             }
-            placeholder="A home for things worth sharing"
           />
+          <p className="text-xs text-muted-foreground">
+            The description in search results and some link previews.
+          </p>
         </div>
         <div>
-          <Label>Your logo</Label>
+          <Label>Logo</Label>
           <p className="text-xs text-muted-foreground mt-1 mb-3">
-            PNG, JPEG or WebP, up to 256 KB. Included in your appearance pack.
+            PNG, JPEG or WebP, up to 256 KB.
           </p>
           <div className="grid grid-cols-2 gap-3">
             {(['logoLight', 'logoDark'] as const).map((variant) => (
@@ -862,16 +854,10 @@ function ThemeSection({
 }) {
   return (
     <>
-      <CardHeader>
-        <CardTitle>Set the atmosphere</CardTitle>
-        <CardDescription>
-          A matched light and dark palette, with room for your own details.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
+      <CardContent className="space-y-6 pt-4 sm:pt-6">
         <SettingRow
           label="Use studio theme"
-          description="Apply these palettes and surfaces. Your current colors stay active until you turn this on."
+          description="Your current colors stay active until you turn this on."
         >
           <Switch
             aria-label="Use studio theme"
@@ -1147,9 +1133,7 @@ function ThemeReset({
   return (
     <div className="flex flex-col gap-3 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
       <div className="space-y-1">
-        <p className="text-sm font-medium">
-          Start over with Flare&apos;s theme
-        </p>
+        <p className="text-sm font-medium">Reset theme</p>
         <p className="text-pretty text-sm text-muted-foreground">
           Reset the palettes, typeface, background, corners, and classic colors
           for everyone.
@@ -1219,10 +1203,9 @@ function SharingSection({
   return (
     <>
       <CardHeader>
-        <CardTitle>Make every link feel intentional</CardTitle>
         <CardDescription>
-          Choose the default page for new and existing shares. Upload profiles
-          can select a different layout.
+          Applies to new and existing shares. Upload profiles can pick a
+          different layout.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -1278,7 +1261,7 @@ function SharingSection({
           </SettingRow>
           <SettingRow
             label="Show filename"
-            description="Display the name in the page heading and embeds."
+            description="In the page heading and embeds."
           >
             <Switch
               aria-label="Show filename"
@@ -1290,7 +1273,7 @@ function SharingSection({
           </SettingRow>
           <SettingRow
             label="Show file size"
-            description="Include the size on the share page and in its title."
+            description="On the share page and in its title."
           >
             <Switch
               aria-label="Show file size"
@@ -1300,7 +1283,7 @@ function SharingSection({
           </SettingRow>
           <SettingRow
             label="Show expiration"
-            description="Tell visitors how long a file with a scheduled expiration has left."
+            description="How long a file with an expiration date has left."
           >
             <Switch
               aria-label="Show expiration"
@@ -1353,9 +1336,8 @@ function SharingSection({
           </Select>
         </div>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          These controls change presentation. Existing URLs and downloaded files
-          can still contain their original names. File access stays governed by
-          visibility and passwords.
+          These change presentation only. URLs and downloads can still carry the
+          original name, and access still follows visibility and passwords.
         </p>
       </CardContent>
     </>
@@ -1372,7 +1354,6 @@ function EmbedsSection({
   return (
     <>
       <CardHeader>
-        <CardTitle>Decide how links unfold</CardTitle>
         <CardDescription>
           What chat apps and social networks show when someone pastes a link to
           a file.
@@ -1427,14 +1408,7 @@ function PacksSection({
 }) {
   return (
     <>
-      <CardHeader>
-        <CardTitle>A design worth passing along</CardTitle>
-        <CardDescription>
-          Bring an appearance into Flare, or give someone a starting point of
-          their own.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-5">
+      <CardContent className="space-y-5 pt-4 sm:pt-6">
         <div className="space-y-4 rounded-xl border-2 border-dashed border-control bg-muted/20 p-7 text-center">
           <Upload className="h-8 w-8 mx-auto text-muted-foreground" />
           <div>
@@ -1469,10 +1443,10 @@ function PacksSection({
             description as one group, then the action. */}
         <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
           <div className="space-y-1">
-            <p className="text-sm font-medium">Take this appearance with you</p>
+            <p className="text-sm font-medium">Export this appearance</p>
             <p className="text-pretty text-sm text-muted-foreground">
-              Export the design you are previewing: identity, embedded logos,
-              both palettes, surfaces, share-page choices and embeds.
+              Includes the identity, logos, both palettes, surfaces, share-page
+              choices and embeds you are previewing.
             </p>
           </div>
           <Button variant="outline" onClick={exportPack}>
@@ -1481,8 +1455,8 @@ function PacksSection({
           </Button>
         </div>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          Imports open as a saved draft. Review the design before publishing.
-          Packs include no accounts, credentials, files, or executable code.
+          Imports open as a saved draft. Packs include no accounts, credentials,
+          files, or executable code.
         </p>
       </CardContent>
     </>

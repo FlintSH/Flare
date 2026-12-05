@@ -111,16 +111,21 @@ export function TagManager({
   }
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="max-w-lg">
+      <DialogContent
+        className="max-w-lg"
+        // The tag form's fields say what they do; only the list has a line
+        // under its title.
+        {...(editing ? { 'aria-describedby': undefined } : {})}
+      >
         <DialogHeader>
           <DialogTitle>
-            {editing ? (existing ? 'Edit tag' : 'Create a tag') : 'Tags'}
+            {editing ? (existing ? 'Edit tag' : 'New tag') : 'Tags'}
           </DialogTitle>
-          <DialogDescription>
-            {editing
-              ? 'Give related files a name to find them by.'
-              : 'Your files stay together. Tags help you find a few.'}
-          </DialogDescription>
+          {!editing && (
+            <DialogDescription>
+              Tags group related files across folders. A file can have several.
+            </DialogDescription>
+          )}
         </DialogHeader>
         {editing ? (
           <TagEditor
@@ -213,10 +218,7 @@ function TagEditor({
       void changed()
       onDeleted(tag.id)
       onDone()
-      toast({
-        title: 'Tag deleted',
-        description: 'Your files are still in your vault.',
-      })
+      toast({ title: 'Tag deleted' })
     })
   const apply = (tag: TagView) =>
     run('Couldn’t apply this rule.', async (signal) => {
@@ -422,9 +424,9 @@ function TagRuleFields({
       />
       <p className="text-xs leading-5 text-muted-foreground">
         {source === 'ocr'
-          ? 'Looks for this phrase after Flare extracts text from an image. Automatic OCR must be enabled in Settings; you can also extract text from a file’s menu.'
+          ? 'Looks for this phrase in text read from an image: automatically when your instance reads text in images, or after you choose Extract text in a file’s menu.'
           : 'Looks for this phrase anywhere in the uploaded file’s name.'}{' '}
-        Capitalization doesn’t matter. You can always remove a tag.
+        Capitalization doesn’t matter.
       </p>
     </div>
   )
@@ -492,10 +494,7 @@ function DeleteTagConfirm({
 }) {
   return (
     <div className="rounded-lg border border-destructive/30 p-3 text-sm">
-      <p>
-        Delete “{name}”? This removes the tag and its rule. Your files stay in
-        your vault.
-      </p>
+      <p>Delete “{name}” and its rule? Files with this tag aren’t deleted.</p>
       <div className="mt-3 flex gap-2">
         <Button
           type="button"
@@ -594,12 +593,10 @@ function TagListBody({
     return (
       <div className="py-8 text-center">
         <Tag className="mx-auto mb-3 h-7 w-7 text-muted-foreground" />
-        <p className="text-sm font-medium">
-          A place for the things that belong together.
-        </p>
+        <p className="text-sm font-medium">No tags yet</p>
         <p className="mx-auto mt-2 max-w-xs text-sm leading-6 text-muted-foreground">
-          Try “Work” or “Receipts”. Add tags yourself, or let a simple rule do
-          it for you.
+          Add tags to files yourself, or give a tag a rule that adds it to new
+          uploads.
         </p>
       </div>
     )

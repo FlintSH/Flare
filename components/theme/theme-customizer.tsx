@@ -281,7 +281,6 @@ function SimpleThemeCustomizer({
             value={draft?.text ?? (colors[key] || DEFAULT_COLORS[key])}
             onChange={(e) => handleTextChange(key, e.target.value)}
             onBlur={() => handleTextBlur(key)}
-            placeholder={`${label} color`}
             aria-label={`${label} value`}
             aria-invalid={invalid || undefined}
             aria-describedby={invalid ? `${key}-error` : undefined}

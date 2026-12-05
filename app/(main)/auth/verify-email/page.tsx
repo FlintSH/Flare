@@ -27,10 +27,7 @@ export default async function VerifyEmailPage({
   // account's status, which needs a session, so ask the visitor to sign in.
   if (!emailToken && !(await getRequestSession())?.user)
     return (
-      <AuthShell
-        title="Confirm your email"
-        description="Keep your account reachable and enable secure email recovery."
-      >
+      <AuthShell title="Confirm your email">
         <Alert variant="info" role="status">
           <LogIn aria-hidden="true" />
           <AlertDescription>
@@ -45,10 +42,7 @@ export default async function VerifyEmailPage({
     )
 
   return (
-    <AuthShell
-      title="Confirm your email"
-      description="Keep your account reachable and enable secure email recovery."
-    >
+    <AuthShell title="Confirm your email">
       <VerifyEmailForm token={emailToken} />
     </AuthShell>
   )

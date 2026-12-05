@@ -325,7 +325,7 @@ async function checkModerator(page) {
   assert.deepEqual(await menuItemNames(page), ['Users', 'Audit log'])
   await expect(
     page.getByRole('menuitem', { name: 'Users', exact: true })
-  ).toHaveAccessibleDescription('Accounts on this instance')
+  ).toHaveAccessibleDescription('Accounts')
   await screenshot(page, 'moderator-menu')
   await page.keyboard.press('Escape')
   pass('An account with users.read and audit.read gets an Admin menu of two')

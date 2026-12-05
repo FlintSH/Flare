@@ -101,20 +101,20 @@ The file library shows each action only to roles with the permissions below; whe
 
 Dashboard pages and Profile cards follow the same rule:
 
-| Page or card                                                                                                          | Needs                                                                        |
-| --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| **Files**                                                                                                             | `files.read`                                                                 |
-| **Upload**                                                                                                            | `files.upload`                                                               |
-| **Paste**                                                                                                             | `files.upload` and `pastes.create`                                           |
-| **Links**                                                                                                             | `links.read`                                                                 |
-| **Admin → Users**                                                                                                     | `users.read`; its **Invites** tab needs `invites.create` or `invites.manage` |
-| **Admin → Roles**                                                                                                     | `roles.manage`                                                               |
-| **Admin → Audit log**                                                                                                 | `audit.read`                                                                 |
-| **Admin → Settings**                                                                                                  | `settings.read`                                                              |
-| **Profile → Uploads → Screenshot tools and scripts**, and a saved upload profile's **Use this profile in your tools** | `files.upload` and `tokens.manage`                                           |
-| **Profile → Your data → Take your files with you**                                                                    | `profile.export`, `files.read`, and `links.read`                             |
-| **Profile → Integrations → Agents**, and **Agent access** in **New token**                                            | `tokens.manage`, while the instance's MCP server is on                       |
-| **Allow** on the **Connect an agent** screen an agent's sign-in opens                                                 | `tokens.manage`, while the instance's MCP server is on                       |
+| Page or card                                                                                              | Needs                                                                        |
+| --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| **Files**                                                                                                 | `files.read`                                                                 |
+| **Upload**                                                                                                | `files.upload`                                                               |
+| **Paste**                                                                                                 | `files.upload` and `pastes.create`                                           |
+| **Links**                                                                                                 | `links.read`                                                                 |
+| **Admin → Users**                                                                                         | `users.read`; its **Invites** tab needs `invites.create` or `invites.manage` |
+| **Admin → Roles**                                                                                         | `roles.manage`                                                               |
+| **Admin → Audit log**                                                                                     | `audit.read`                                                                 |
+| **Admin → Settings**                                                                                      | `settings.read`                                                              |
+| **Profile → Uploads → Screenshot tools**, and a saved upload profile's **Use this profile in your tools** | `files.upload` and `tokens.manage`                                           |
+| **Profile → Your data → Export**                                                                          | `profile.export`, `files.read`, and `links.read`                             |
+| **Profile → Integrations → Agents**, and **Agent access** in **New token**                                | `tokens.manage`, while the instance's MCP server is on                       |
+| **Allow** on the **Connect an agent** screen an agent's sign-in opens                                     | `tokens.manage`, while the instance's MCP server is on                       |
 
 Opening the address of a page without its permissions leads to **Profile**, which every account has, and a signed-out visitor to the sign-in page. Earlier versions sent people without `users.read` from **Users** to **Files** instead.
 

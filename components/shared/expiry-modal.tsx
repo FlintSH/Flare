@@ -57,8 +57,8 @@ export function ExpiryModal({
   onConfirm,
   initialDate,
   initialAction = ExpiryAction.DELETE,
-  title = 'Configure expiration',
-  description = 'Set when this file should expire.',
+  title = 'Choose when it expires',
+  description,
 }: ExpiryModalProps) {
   // The form starts over when the dialog opens or, while open, when its
   // starting value changes, not each time a caller makes a new Date for the
@@ -75,7 +75,10 @@ export function ExpiryModal({
   }
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="sm:max-w-md"
+        {...(description ? {} : { 'aria-describedby': undefined })}
+      >
         <ExpiryForm
           key={`${form.round}:${form.start}`}
           initialTime={initialTime}
@@ -125,7 +128,7 @@ function ExpiryForm({
   onOpenChange: (open: boolean) => void
   onConfirm: (expiresAt: Date | null, action?: ExpiryAction) => Promise<void>
   title: string
-  description: string
+  description?: string
 }) {
   const { user } = usePermissions()
   const permitted = (expiry: ExpiryAction) =>
@@ -269,7 +272,7 @@ function ExpiryActionChoice({
         className="space-y-2"
       >
         <p id="expiry-action-label" className="text-sm font-medium">
-          When file expires
+          When it expires
         </p>
         <div className="grid grid-cols-2 gap-2">
           <Button
@@ -524,17 +527,12 @@ function ExpirySummary({
 }) {
   const deletes = action === ExpiryAction.DELETE
   return (
-    <div className="rounded-xl border border-border bg-muted/30 p-3">
-      <div className="flex items-center gap-2">
-        <CalendarIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <p className="text-sm font-medium">
-          {deletes ? 'Auto-delete scheduled' : 'Auto-private scheduled'}
-        </p>
-      </div>
-      <p className="mt-1 text-pretty text-sm text-muted-foreground">
+    <div className="flex items-start gap-2 rounded-xl border border-border bg-muted/30 p-3">
+      <CalendarIcon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+      <p className="text-pretty text-sm text-muted-foreground">
         {deletes
-          ? 'File will be permanently deleted on '
-          : 'File will be set to private on '}
+          ? 'The file is permanently deleted on '
+          : 'The file becomes private on '}
         {format(expiresAt, 'PPPP')}{' '}
         <span className="whitespace-nowrap">{format(expiresAt, 'p')}</span>
       </p>

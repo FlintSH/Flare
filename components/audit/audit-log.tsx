@@ -417,7 +417,7 @@ function EventDetails({
       {Object.keys(event.details).length > 0 && (
         <div>
           <p className="mb-2 text-xs font-medium text-muted-foreground">
-            Recorded details
+            Details
           </p>
           <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-background p-3 text-xs leading-relaxed">
             {JSON.stringify(event.details, null, 2)}
@@ -491,21 +491,8 @@ function AccountAuditLog() {
   return (
     <div className="container space-y-7">
       <PageHeader
-        eyebrow="Your instance"
         title="Audit log"
-        description={
-          <>
-            Trace file activity, sign-ins, account changes, and background
-            processing across your instance.
-            {/* Balanced: the header's pretty wrapping (inherited) still
-                left a three-word last line. */}
-            <span className="mt-2 block text-balance text-xs leading-relaxed">
-              Includes private filenames and historical account names. Events
-              are retained after account or file deletion. History begins when
-              audit logging was installed.
-            </span>
-          </>
-        }
+        description="Shows private filenames and past account names. Events stay after an account or file is deleted, and history starts when audit logging was installed."
         actions={
           <Button variant="outline" onClick={reload} disabled={loading}>
             <RefreshCw
@@ -697,9 +684,7 @@ function FilterForm({
           ))}
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Presets apply immediately and keep your search, time range, and exact
-          IDs. Failed activity shows failures; choose Denied under Outcome to
-          investigate access refusals.
+          For access refusals, choose Denied under Outcome.
         </p>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -817,8 +802,7 @@ function FilterForm({
       </details>
       {pendingFilters && (
         <p role="status" className="text-xs text-warning">
-          Filter edits are not applied yet. Choose Apply filters or an
-          investigation preset to update the activity below.
+          These filters aren’t applied yet.
         </p>
       )}
       <div className="flex flex-wrap gap-2">
@@ -925,8 +909,7 @@ function ActivitySection({
       {!error && result && result.total > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
           <p className="text-xs text-muted-foreground">
-            Page {result.page} of {result.pages} · up to {result.limit} events
-            per page
+            Page {result.page} of {result.pages}
           </p>
           <div className="flex gap-2">
             <Button

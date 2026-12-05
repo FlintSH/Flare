@@ -135,7 +135,7 @@ async function main() {
       }
       await goto('/dashboard/profile?section=invites')
       const heading = page.getByRole('heading', {
-        name: 'Invite people',
+        name: 'Invite links',
         exact: true,
       })
       await expect(heading).toBeVisible()
@@ -181,7 +181,7 @@ async function main() {
     )
     await goto('/dashboard/profile')
     await expect(
-      page.getByText('Your access combines Everyone with your assigned roles.')
+      page.getByText('Your roles. Ask an administrator to change them.')
     ).toBeVisible()
     await expect(page.getByText('Your roles', { exact: true })).toHaveCount(0)
     assert.deepEqual(errors, [])

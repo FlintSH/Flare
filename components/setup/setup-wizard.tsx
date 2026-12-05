@@ -43,7 +43,7 @@ import {
   setupSecondaryActionClassName,
 } from '@/components/shared/setup-actions'
 import { SetupOption, SetupOptionIcon } from '@/components/shared/setup-option'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -82,9 +82,8 @@ import { SetupAppearance } from './setup-appearance'
 
 type StepDetails = {
   label: string
-  detail: string
   title: string
-  description: string
+  description?: string
   icon: LucideIcon
   optional?: boolean
 }
@@ -92,51 +91,36 @@ type StepDetails = {
 const stepDetails: Record<SetupStep, StepDetails> = {
   account: {
     label: 'Account',
-    detail: 'Your administrator account',
-    title: 'Your space starts with you.',
-    description: 'Create the account you’ll use to manage your Flare instance.',
+    title: 'Create your admin account',
     icon: KeyRound,
   },
   storage: {
     label: 'Storage',
-    detail: 'A home for your files',
-    title: 'Give your files a home.',
-    description:
-      'Keep files on this server or connect storage you already use.',
+    title: 'Choose where uploads are stored',
     icon: HardDrive,
   },
   access: {
     label: 'Access',
-    detail: 'Choose who can join',
-    title: 'Just you, or your people.',
-    description:
-      'Decide whether others can create an account on your instance.',
+    title: 'Choose who can join',
     icon: Users,
   },
   appearance: {
     label: 'Appearance',
-    detail: 'Make it feel like yours',
-    title: 'A little more you.',
-    description:
-      'Give your instance a name and a look. Keeping the Flare defaults is a great place to start.',
+    title: 'Name and theme',
     icon: Paintbrush,
     optional: true,
   },
   email: {
     label: 'Email',
-    detail: 'Account recovery, ready',
-    title: 'Make your account recoverable.',
+    title: 'Set up email',
     description:
-      'Connect your mail provider for password recovery and email verification. You can do this later.',
+      'Connect a mail provider for password recovery and email verification.',
     icon: Mail,
     optional: true,
   },
   ready: {
     label: 'Ready',
-    detail: 'Welcome to your Flare',
-    title: 'Your Flare is ready.',
-    description:
-      'A home for your files, screenshots, and everything you want to share.',
+    title: 'Your instance is ready',
     icon: CheckCheck,
   },
 }
@@ -451,7 +435,7 @@ export function SetupWizard({
           </main>
         </div>
         <footer className="mt-6 border-t pt-6 text-center text-xs text-muted-foreground">
-          Flare · Open source. Self-hosted. Yours.
+          Flare
         </footer>
       </div>
     </div>
@@ -468,10 +452,6 @@ function SetupHeader({ documentationUrl }: { documentationUrl: string }) {
         <span className="flare-text text-2xl tracking-tight">Flare</span>
       </div>
       <div className="flex items-center gap-4">
-        {/* A greeting, not a control: plain text beside the guide. */}
-        <span className="hidden text-sm text-muted-foreground sm:inline">
-          Welcome home
-        </span>
         <Button variant="outline" asChild>
           <a href={documentationUrl} target="_blank" rel="noopener noreferrer">
             <BookOpen aria-hidden="true" />
@@ -551,9 +531,11 @@ function StepRail({
                       >
                         {item.label}
                       </span>
-                      <span className="mt-0.5 hidden text-xs text-muted-foreground lg:block">
-                        {item.detail}
-                      </span>
+                      {item.optional && (
+                        <span className="mt-0.5 hidden text-xs text-muted-foreground lg:block">
+                          Optional
+                        </span>
+                      )}
                     </span>
                   </button>
                 </li>
@@ -562,11 +544,8 @@ function StepRail({
           </ol>
         </nav>
         <div className="mt-10 hidden border-t px-3 pt-6 lg:block">
-          <ShieldCheck className="mb-3 h-5 w-5 text-muted-foreground" />
-          <p className="text-sm font-medium">Your files. Your home.</p>
-          <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-            Hosted by you, shaped around you. You can revisit these choices in
-            Settings whenever you like.
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            You can change all of this later in Settings.
           </p>
         </div>
       </div>
@@ -577,14 +556,7 @@ function StepRail({
 function SignInCard({ step }: { step: SetupStep }) {
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Continue with your new account</CardTitle>
-        <CardDescription>
-          Use the email address and password you just chose. Your account and
-          storage settings are already saved.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
+      <CardContent className="pt-4 sm:pt-6">
         <Button asChild>
           <Link href={getSetupSignInPath(step)}>
             Sign in to continue
@@ -605,50 +577,36 @@ function ReadyStep({
 }) {
   return (
     <div className="space-y-5">
-      <Card className="overflow-hidden">
-        <CardHeader className="space-y-4 pb-5">
-          <span className="flex h-12 w-12 items-center justify-center rounded-xl border bg-primary/5">
-            <CheckCheck className="h-6 w-6" />
-          </span>
-          <CardTitle className="text-xl">
-            All set. Make yourself at home.
-          </CardTitle>
-          <CardDescription>
-            Your administrator account, storage, and registration settings are
-            saved. The rest can grow with you.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          {emailEnabled && (
-            <Alert variant="info" role="status">
-              <MailCheck aria-hidden="true" />
-              <AlertDescription>
-                Email is configured.{' '}
-                <Link
-                  href="/auth/verify-email"
-                  className="font-medium underline underline-offset-4"
-                >
-                  Verify your email address
-                </Link>{' '}
-                {emailRecoveryEnabled
-                  ? 'to make password recovery available for your account.'
-                  : 'to confirm the address associated with your account.'}
-              </AlertDescription>
-            </Alert>
-          )}
-          <Button asChild className="h-11 w-full sm:w-auto">
-            <Link href="/dashboard">
-              Open my workspace
-              <ArrowRight aria-hidden="true" />
-            </Link>
-          </Button>
-        </CardContent>
-      </Card>
+      <div className="space-y-5">
+        {emailEnabled && (
+          <Alert variant="info" role="status">
+            <MailCheck aria-hidden="true" />
+            <AlertDescription>
+              Email is configured.{' '}
+              <Link
+                href="/auth/verify-email"
+                className="font-medium underline underline-offset-4"
+              >
+                Verify your email address
+              </Link>{' '}
+              {emailRecoveryEnabled
+                ? 'to make password recovery available for your account.'
+                : 'to confirm the address associated with your account.'}
+            </AlertDescription>
+          </Alert>
+        )}
+        <Button asChild className="h-11 w-full sm:w-auto">
+          <Link href="/dashboard">
+            Go to your files
+            <ArrowRight aria-hidden="true" />
+          </Link>
+        </Button>
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <Link href="/dashboard/upload" className={nextStepClassName}>
           <Folder className="mb-4 h-5 w-5 text-muted-foreground" />
           <p className="font-medium">
-            Share your first file
+            Upload a file
             <span
               aria-hidden="true"
               className="ml-2 inline-block transition-transform group-hover:translate-x-1"
@@ -657,7 +615,7 @@ function ReadyStep({
             </span>
           </p>
           <p className="mt-2 text-pretty text-sm text-muted-foreground">
-            Drop in a screenshot and make your first link.
+            Drop in a screenshot and copy its link.
           </p>
         </Link>
         <Link
@@ -666,7 +624,7 @@ function ReadyStep({
         >
           <Sparkles className="mb-4 h-5 w-5 text-muted-foreground" />
           <p className="font-medium">
-            Keep making it yours
+            Customize appearance
             <span
               aria-hidden="true"
               className="ml-2 inline-block transition-transform group-hover:translate-x-1"
@@ -675,7 +633,7 @@ function ReadyStep({
             </span>
           </p>
           <p className="mt-2 text-pretty text-sm text-muted-foreground">
-            Explore themes, branding, and your share pages.
+            Themes, branding and share pages.
           </p>
         </Link>
       </div>
@@ -781,13 +739,7 @@ function AccountStep({
   const field = fieldRenderer(busy, errorField)
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Create your admin account</CardTitle>
-        <CardDescription>
-          This account will manage your instance and its settings.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-5">
+      <CardContent className="space-y-5 pt-4 sm:pt-6">
         {field(
           'admin.name',
           'Username',
@@ -817,7 +769,6 @@ function AccountStep({
           (value) => onChange('password', value),
           {
             type: 'password',
-            placeholder: 'Choose a strong password',
             autoComplete: 'new-password',
             hint: `At least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters.`,
           }
@@ -847,13 +798,11 @@ function StorageStep({
   return (
     <>
       <Card>
-        <CardHeader>
-          <CardTitle id="setup-storage-title">Choose your storage</CardTitle>
-          <CardDescription>
-            Flare will use this location for new uploads.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
+        {/* The step heading already asks the question. */}
+        <span id="setup-storage-title" className="sr-only">
+          Storage location
+        </span>
+        <CardContent className="space-y-5 pt-4 sm:pt-6">
           <RadioGroup
             value={storage.provider}
             onValueChange={(value) => onProviderChange(value as 'local' | 's3')}
@@ -871,7 +820,7 @@ function StorageStep({
                 </SetupOptionIcon>
               }
               title="Local storage"
-              description="Simple and ready to go. Store uploads on your Flare server."
+              description="Store uploads on this server’s disk."
             />
             <SetupOption
               id="setup-storage-s3"
@@ -883,7 +832,7 @@ function StorageStep({
                 </SetupOptionIcon>
               }
               title="S3-compatible storage"
-              description="Use a bucket from Amazon S3, MinIO, or another compatible provider."
+              description="Amazon S3, MinIO, or another compatible provider."
             />
           </RadioGroup>
           {storage.provider === 'local' && (
@@ -900,10 +849,9 @@ function StorageStep({
       {storage.provider === 's3' && (
         <Card>
           <CardHeader>
-            <CardTitle>Your bucket details</CardTitle>
+            <CardTitle>Bucket</CardTitle>
             <CardDescription>
-              Use the connection details from your storage provider.
-              Connectivity is not tested during setup.
+              Setup doesn’t test the connection.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
@@ -954,7 +902,8 @@ function StorageStep({
               <div className="min-w-0 flex-1 space-y-0.5">
                 <Label htmlFor="setup-path-style">Use path-style URLs</Label>
                 <p className="text-pretty text-sm text-muted-foreground">
-                  Enable if your S3-compatible provider requires it.
+                  For services that expect endpoint/bucket/key URLs instead of a
+                  bucket subdomain.
                 </p>
               </div>
               <Switch
@@ -987,15 +936,10 @@ function AccessStep({
   return (
     <>
       <Card>
-        <CardHeader>
-          <CardTitle id="setup-access-title">
-            Who can create an account?
-          </CardTitle>
-          <CardDescription>
-            Your administrator account is included either way.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
+        <span id="setup-access-title" className="sr-only">
+          Registration
+        </span>
+        <CardContent className="space-y-5 pt-4 sm:pt-6">
           <RadioGroup
             value={data.registrations.enabled ? 'open' : 'private'}
             onValueChange={(value) =>
@@ -1015,7 +959,7 @@ function AccessStep({
                 </SetupOptionIcon>
               }
               title="Open registration"
-              description="Let people create their own accounts on your instance."
+              description="Anyone with the address can create an account."
             />
             <SetupOption
               id="setup-access-private"
@@ -1027,7 +971,7 @@ function AccessStep({
                 </SetupOptionIcon>
               }
               title="Private instance"
-              description="Keep sign-ups closed. You can create accounts for others later."
+              description="Sign-ups closed. You create accounts or send invites."
             />
           </RadioGroup>
           {!data.registrations.enabled &&
@@ -1045,10 +989,9 @@ function AccessStep({
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>Ready to create your instance</CardTitle>
+          <CardTitle>Summary</CardTitle>
           <CardDescription>
-            Next, you can personalize your instance and add email. Both are
-            optional.
+            Appearance and email come next. Both are optional.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -1099,9 +1042,7 @@ function WizardActions({
           Back
         </Button>
       ) : (
-        <span className="hidden text-xs text-muted-foreground sm:block">
-          A few choices. Then you’re home.
-        </span>
+        <span aria-hidden="true" />
       )}
       <Button
         type="submit"
@@ -1145,13 +1086,15 @@ function StepIntro({
         tabIndex={-1}
         className="text-3xl font-semibold tracking-tight outline-none sm:text-4xl"
       >
-        {needsSignIn ? 'Your account is ready.' : current.title}
+        {needsSignIn ? 'Sign in to continue' : current.title}
       </h1>
-      <p className="max-w-2xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
-        {needsSignIn
-          ? 'Your instance was created successfully. Sign in to finish the optional steps.'
-          : current.description}
-      </p>
+      {(needsSignIn || current.description) && (
+        <p className="max-w-2xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
+          {needsSignIn
+            ? 'Your instance is created. Sign in with the email and password you just chose to finish the optional steps.'
+            : current.description}
+        </p>
+      )}
     </div>
   )
 }
@@ -1169,11 +1112,9 @@ function EmailStep({
           the footer every step shares. */}
       <Alert variant="info" role="status">
         <InfoIcon aria-hidden="true" />
-        <AlertTitle>Prefer to do this later?</AlertTitle>
         <AlertDescription>
-          Choose <strong>Set up email later</strong> at the end of this step.
-          You can add a mail provider any time in{' '}
-          <strong>Settings → Email</strong>.
+          To skip this, choose <strong>Set up email later</strong> at the end of
+          this step.
         </AlertDescription>
       </Alert>
       <EmailSettings setup onSkip={onSkip} onComplete={onComplete} />

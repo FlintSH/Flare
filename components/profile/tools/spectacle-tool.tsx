@@ -49,8 +49,8 @@ export function SpectacleTool({
         'Run the downloaded script with Bash to capture and upload. Setup instructions are included in the script.',
     },
     failed: {
-      title: 'Error',
-      description: 'Failed to download Spectacle configuration',
+      title: 'Couldn’t download the Spectacle script',
+      description: 'Please try again.',
     },
   })
 
@@ -75,8 +75,7 @@ export function SpectacleTool({
         <DialogHeader>
           <DialogTitle>Spectacle upload script</DialogTitle>
           <DialogDescription>
-            Choose your KDE capture options. Your upload token is already
-            included in the script.
+            The script includes your upload token. Keep it private.
           </DialogDescription>
         </DialogHeader>
 
@@ -228,7 +227,6 @@ export function SpectacleTool({
                       <SwitchOption
                         icon={<OptionLogo src="/wayland.svg" alt="Wayland" />}
                         label="Wayland clipboard support"
-                        description="Enable if you're using Wayland"
                         checked={field.value}
                         onCheckedChange={field.onChange}
                       />
@@ -242,7 +240,6 @@ export function SpectacleTool({
                       <SwitchOption
                         icon={<Monitor className="h-5 w-5 flex-shrink-0" />}
                         label="Include mouse pointer"
-                        description="Show cursor in screenshots/recordings"
                         checked={field.value}
                         onCheckedChange={field.onChange}
                       />
@@ -278,7 +275,7 @@ export function SpectacleTool({
   return (
     <ToolRow
       title="Spectacle"
-      description="Screenshots and screen recordings on KDE. Choose your capture options, then run the downloaded script with Bash."
+      description="KDE Plasma, screenshots and recordings. Run the downloaded script with Bash."
       action={dialog}
     />
   )

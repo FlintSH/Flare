@@ -1074,8 +1074,6 @@ function ExpiryChip({
         }}
         initialDate={expiry.kind === 'at' ? expiry.at : null}
         initialAction={action as ExpiryActionEnum}
-        title="Choose when it expires"
-        description="Pick a date and time, and what happens then."
       />
     </>
   )

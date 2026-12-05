@@ -70,9 +70,7 @@ const ADMIN_ITEMS = [
     href: '/dashboard/users',
     label: 'Users',
     hint: (user: Subject) =>
-      canSeeInvites(user)
-        ? 'Accounts and invite links'
-        : 'Accounts on this instance',
+      canSeeInvites(user) ? 'Accounts and invite links' : 'Accounts',
     icon: Users,
     permissions: ['users.read'],
   },
@@ -86,14 +84,14 @@ const ADMIN_ITEMS = [
   {
     href: '/dashboard/audit',
     label: 'Audit log',
-    hint: 'Who did what, and when',
+    hint: 'Sign-ins, changes and requests',
     icon: Activity,
     permissions: ['audit.read'],
   },
   {
     href: '/dashboard/settings',
     label: 'Settings',
-    hint: 'Access, storage, and branding',
+    hint: 'Access, storage and branding',
     icon: Settings,
     permissions: ['settings.read'],
   },

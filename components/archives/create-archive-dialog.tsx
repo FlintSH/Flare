@@ -175,9 +175,8 @@ export function CreateArchiveDialog({
             <DialogHeader className="shrink-0">
               <DialogTitle>Create archive</DialogTitle>
               <DialogDescription>
-                Save {files.length} selected{' '}
-                {files.length === 1 ? 'file' : 'files'} (
-                {formatBytes(totalBytes)}) together in your account.
+                {files.length} {files.length === 1 ? 'file' : 'files'},{' '}
+                {formatBytes(totalBytes)} in total.
               </DialogDescription>
             </DialogHeader>
             <form
@@ -216,8 +215,8 @@ export function CreateArchiveDialog({
                 <Alert variant="info" role="status">
                   <Lock aria-hidden="true" />
                   <AlertDescription>
-                    Your archive uses the settings shown above. Original files
-                    stay unchanged. No file password is inherited.
+                    The original files stay as they are. No file password
+                    carries over.
                   </AlertDescription>
                 </Alert>
               </div>
@@ -273,11 +272,11 @@ function CreateDone({
         <DialogTitle>Archive created</DialogTitle>
         <DialogDescription className="break-words">
           <span className="font-medium text-foreground">{file.name}</span> is
-          saved in your account
+          saved
           {withProfile
-            ? ' using your selected upload profile'
+            ? ' with your upload profile’s settings'
             : ' as a private file'}
-          . Your original files are unchanged.
+          .
         </DialogDescription>
       </DialogHeader>
       <DialogFooter>

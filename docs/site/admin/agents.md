@@ -11,7 +11,7 @@ The MCP server lets people connect AI agents such as Claude Code, Codex, Cursor,
 
 1. Choose **Admin → Settings**, then the **Access** section, and find the **MCP server** card below **Single sign-on (OIDC)**.
 2. Turn on **Enable the MCP server**.
-3. Choose **Save settings**. **Settings updated** confirms it.
+3. Choose **Save settings**. **Settings saved** confirms it.
 
 <Screenshot src="/screenshots/agents/settings-mcp-server.webp" alt="MCP server card in Settings Access with Enable the MCP server switched on above the sentence Agents can connect and act for an account, once its owner signs them in or gives them a token, then Allow administration through MCP switched on above the sentence Agents can be given permission to manage users, roles, other accounts' content and instance settings, up to what the account's role allows, the Server URL http://localhost:3193/api/mcp beside a Copy URL button, a note that Claude and ChatGPT on the web need a public HTTPS address while local clients work with this address, and a link to the agents guide" caption="Both switches and the address agents connect to, on a local demonstration instance. The second switch appears once the server is on. The note under the address appears when it is not a public HTTPS one." />
 
@@ -183,7 +183,7 @@ The **Server URL** is the instance's public address, from [`NEXTAUTH_URL`](/host
 
 Sign-in depends on this address more than tokens do. Flare tells clients to sign in at `NEXTAUTH_URL` and issues access for that address only, so **clients must connect to exactly the Server URL**. A client that reaches the instance under another name or port is refused sign-in. A reverse proxy in front of Flare must also [pass `/.well-known/` to it](/hosting/reverse-proxy#agent-sign-in).
 
-When the address is not a public HTTPS one, the card adds a note: **Claude and ChatGPT on the web connect from their own servers and need a public HTTPS address. Local clients such as Claude Code, Cursor and VS Code work with this address. Links and upload URLs that Flare gives agents use it, so agents must be able to reach it.** Flare treats an address as public when it uses `https` and its host is not `localhost`, an address in a private or link-local range, a name without a dot, or a name ending in `.local`, `.internal`, `.lan`, or `.home.arpa`. On such an instance **Connect an agent** shows people no steps for Claude or ChatGPT and says why. An instance on a private network works for clients that run on that network.
+When the address is not a public HTTPS one, the card adds a note: **Claude and ChatGPT on the web need a public HTTPS address. Local clients such as Claude Code, Cursor and VS Code can use this one. Links that Flare gives agents use it too.** Claude and ChatGPT on the web connect from their vendors' servers, not from your network. The links and upload URLs Flare gives agents use this address, so agents must be able to reach it. Flare treats an address as public when it uses `https` and its host is not `localhost`, an address in a private or link-local range, a name without a dot, or a name ending in `.local`, `.internal`, `.lan`, or `.home.arpa`. On such an instance **Connect an agent** shows people no steps for Claude or ChatGPT and says why. An instance on a private network works for clients that run on that network.
 
 ## Turn it off
 
@@ -207,7 +207,7 @@ Every tool call an agent makes is recorded in the [audit log](./audit). Set **Ca
 
 The changes themselves also appear as the usual events, such as `file.create`, `user.update`, or `upload_profile.create`, in their own categories. To see what agents changed in the instance, filter **Category** to `mcp` and look for the administration tools, or search by **Action**, such as `mcp.update_instance_settings`. The [reference](/api/mcp#audit) has the details.
 
-<Screenshot src="/screenshots/agents/audit-mcp.webp" alt="Audit log filtered to the mcp category: a denied MCP delete files call, then successful set file sharing, search files, tag files, move files and transfer upload events by Alex, with invoice-2026-10.pdf, 2 files and team-offsite.png as targets" caption="Two agents at work on demonstration files. The read-only one was refused when it tried to delete." />
+<Screenshot src="/screenshots/agents/audit-mcp.webp" alt="Audit log filtered to the mcp category: a denied MCP delete files call, then successful set file sharing, search files, tag files, move files and upload file events by Alex Morgan, with resize.py, 2 files, lavender-hills.jpg and release-notes.md as targets" caption="Two agents at work on demonstration files. The read-only one was refused when it tried to delete." />
 
 Connecting is recorded in the `authentication` category, beside the sign-ins of people. Set **Category** to `authentication` and choose an **Action**, or search for `agent_connection` or `oauth`:
 

@@ -27,7 +27,7 @@ async function exportData(onProgress: (progress: number) => void) {
   try {
     const response = await sendRequest(urls.download)
 
-    if (!response.ok) throw await refusal(response, 'Failed to export data')
+    if (!response.ok) throw await refusal(response, 'Please try again.')
 
     // The export is running once its response arrives, so follow it now.
     events = new EventSource(urls.progress)
@@ -60,16 +60,14 @@ export function useDataExport() {
     try {
       await exportData(setProgress)
       toast({
-        title: 'Success',
-        description: 'Your data has been exported successfully',
-        variant: 'default',
+        title: 'Data exported',
       })
     } catch (error) {
       console.error('Export error:', error)
       toast({
-        title: 'Error',
+        title: 'Couldn’t export data',
         description:
-          error instanceof Error ? error.message : 'Failed to export data',
+          error instanceof Error ? error.message : 'Please try again.',
         variant: 'destructive',
       })
     }

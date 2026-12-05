@@ -281,8 +281,7 @@ export function EmbedCardFields({
           ))}
         </div>
         <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
-          Leave a line empty to leave it off the card. Details this instance
-          hides from share pages stay hidden here too.
+          Details this instance hides from share pages stay hidden here too.
         </p>
       </div>
       <AccentColorField

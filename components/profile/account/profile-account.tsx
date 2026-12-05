@@ -38,7 +38,7 @@ async function uploadAvatar(file: File) {
   formData.append('file', file)
   await apiRequest('/api/profile/avatar', {
     body: formData,
-    fallback: 'Failed to upload avatar',
+    fallback: 'Please try again.',
   })
 }
 
@@ -87,15 +87,14 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
       onUpdate()
 
       toast({
-        title: 'Success',
-        description: 'Avatar updated successfully',
+        title: 'Avatar updated',
       })
     } catch (error) {
       console.error('Avatar upload error:', error)
       toast({
-        title: 'Upload failed',
+        title: 'Couldn’t update avatar',
         description:
-          error instanceof Error ? error.message : 'Failed to update avatar',
+          error instanceof Error ? error.message : 'Please try again.',
         variant: 'destructive',
       })
     }
@@ -108,9 +107,8 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
   const saveFailed = (error: unknown, mutationStarted: boolean) => {
     if (mutationStarted) void refreshSecurity()
     toast({
-      title: 'Error',
-      description:
-        error instanceof Error ? error.message : 'Failed to update profile',
+      title: 'Couldn’t save profile',
+      description: error instanceof Error ? error.message : 'Please try again.',
       variant: 'destructive',
     })
   }
@@ -141,7 +139,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
         ...(emailStatus?.enabled ? {} : { email: emailRef.current?.value }),
         ...(changesEmail ? proof : {}),
       },
-      'Failed to update profile'
+      'Please try again.'
     )
 
     if (changesEmail) {
@@ -164,8 +162,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
     if (emailSecurityCodeRef.current) emailSecurityCodeRef.current.value = ''
 
     toast({
-      title: 'Success',
-      description: 'Profile updated successfully',
+      title: 'Profile saved',
     })
   }
 
@@ -213,7 +210,6 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
                   id="username"
                   ref={nameRef}
                   defaultValue={user.name || ''}
-                  placeholder="Your username"
                   minLength={ACCOUNT_NAME_MIN_LENGTH}
                   autoComplete="username"
                   required
@@ -232,7 +228,6 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
                     type="email"
                     ref={emailRef}
                     defaultValue={user.email || ''}
-                    placeholder="Your email"
                     autoComplete="email"
                     required
                     disabled={isLoading}
@@ -356,14 +351,13 @@ function EmailChangeProof({
               id="email-current-password"
               ref={emailPasswordRef}
               type="password"
-              placeholder="Enter your current password"
               autoComplete="current-password"
               required
               disabled={isLoading}
               data-sensitive="true"
             />
             <p className="text-xs text-muted-foreground">
-              Confirm your password to change your sign-in email address.
+              Needed to change your sign-in email.
             </p>
           </div>
           {security.twoFactorEnabled && (
@@ -378,7 +372,6 @@ function EmailChangeProof({
                 autoCapitalize="none"
                 spellCheck={false}
                 maxLength={RECOVERY_CODE_INPUT_LENGTH}
-                placeholder="Enter an authenticator or recovery code"
                 required
                 disabled={isLoading}
                 data-sensitive="true"
