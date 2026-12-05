@@ -77,6 +77,7 @@ function Accounts({
   accounts: SearchIndexAccount[]
   total: number
 }) {
+  if (accounts.length === 0) return null
   return (
     <div className="space-y-1.5">
       <h4 className="text-sm font-medium">By account</h4>
@@ -193,20 +194,190 @@ function Progress({
   )
 }
 
-/**
- * Search indexing across the instance: how far each kind has come, what it
- * is doing this moment, and the action that indexes files uploaded before a
- * kind of search was turned on, or read by an older OCR model. It reads the
- * saved settings, so a change waiting in the save bar shows after saving.
- */
-export function SearchIndexing({
-  canManage,
-  saved,
+// The counts follow less often than the live view; downloads closely.
+function statusInterval(
+  current: SearchIndexStatus | undefined,
+  running: boolean
+) {
+  if (!current) return false
+  const downloading = [current.visualSearch, current.ocr].some(
+    (kind) => kind.enabled && kind.model.status === 'downloading'
+  )
+  if (downloading) return 2000
+  return current.queued > 0 || running ? 5000 : 30_000
+}
+
+function actionTitle(
+  method: 'POST' | 'DELETE',
+  answer: { queued?: number; status: SearchIndexStatus }
+) {
+  if (method === 'DELETE') return 'Indexing paused'
+  if (answer.queued) return `${count(answer.queued)} files queued for indexing`
+  return answer.status.queued
+    ? 'Files are already queued'
+    : 'Every file is already indexed'
+}
+
+// Files with nothing to read count too: choosing the button tries them
+// again.
+function missingFiles({ visualSearch, ocr }: SearchIndexStatus) {
+  return (
+    (visualSearch.enabled ? visualSearch.files - visualSearch.indexed : 0) +
+    (ocr.enabled ? ocr.files - ocr.read : 0)
+  )
+}
+
+function waitingForModel({ visualSearch, ocr }: SearchIndexStatus) {
+  return [visualSearch, ocr].some(
+    (kind) => kind.enabled && kind.model.status !== 'ready'
+  )
+}
+
+function Models({ status }: { status: SearchIndexStatus }) {
+  const { visualSearch, ocr } = status
+  return (
+    <>
+      {visualSearch.enabled && (
+        <ModelLine model={visualSearch.model} purpose="visual search" />
+      )}
+      {ocr.enabled && <ModelLine model={ocr.model} purpose="OCR" />}
+    </>
+  )
+}
+
+function Heading({
+  queued,
+  live,
+  waitingForModel,
+  disabled,
+  onPause,
 }: {
-  canManage: boolean
-  /** The saved switches, so saving them reads the status again. */
-  saved: { visualSearch: boolean; ocr: boolean }
+  queued: number
+  live: SearchIndexLive | undefined
+  waitingForModel: boolean
+  disabled: boolean
+  onPause: () => void
 }) {
+  if (queued === 0)
+    return (
+      <div className="space-y-0.5">
+        <h3 className="text-sm font-medium leading-none">Existing files</h3>
+        <p className="text-pretty text-sm text-muted-foreground">
+          New uploads are indexed as they arrive. Files uploaded before are
+          indexed in the background, newest first.
+        </p>
+      </div>
+    )
+  return (
+    <div className="flex items-center gap-3">
+      <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden>
+        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-60 motion-reduce:hidden" />
+        <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-primary" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <h3 className="text-sm font-medium leading-snug">
+          Indexing existing files
+        </h3>
+        {live && <Progress live={live} waitingForModel={waitingForModel} />}
+      </div>
+      {live && <Throughput spans={live.throughput} />}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disabled}
+        onClick={onPause}
+      >
+        Pause
+      </Button>
+    </div>
+  )
+}
+
+function Meters({
+  status,
+  running,
+}: {
+  status: SearchIndexStatus
+  running: boolean
+}) {
+  const { visualSearch, ocr } = status
+  return (
+    <div className="space-y-3">
+      {visualSearch.enabled && (
+        <Meter
+          label="Images and videos"
+          done={visualSearch.indexed}
+          total={visualSearch.files}
+          running={running}
+        />
+      )}
+      {ocr.enabled && (
+        <Meter
+          label="Text in images"
+          done={ocr.read}
+          older={ocr.older}
+          total={ocr.files}
+          running={running}
+        >
+          {ocr.older > 0 && (
+            <p className="text-pretty text-sm text-muted-foreground">
+              <span
+                className="mr-1.5 inline-block h-2 w-2 rounded-full bg-primary/45 align-middle"
+                aria-hidden
+              />
+              {count(ocr.older)} can be read again more accurately.
+            </p>
+          )}
+        </Meter>
+      )}
+    </div>
+  )
+}
+
+function IndexAction({
+  missing,
+  disabled,
+  onIndex,
+}: {
+  missing: number
+  disabled: boolean
+  onIndex: () => void
+}) {
+  if (missing <= 0)
+    return (
+      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <CircleCheck className="h-4 w-4 text-success" aria-hidden />
+        Every file is indexed.
+      </p>
+    )
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={disabled}
+      onClick={onIndex}
+    >
+      Index existing files
+    </Button>
+  )
+}
+
+function FailedFiles({ status }: { status: SearchIndexStatus }) {
+  if (status.failures.length > 0) return <Failures status={status} />
+  if (status.failed === 0) return null
+  return (
+    <p className="text-pretty text-sm text-muted-foreground">
+      {count(status.failed)} {status.failed === 1 ? 'file' : 'files'} could not
+      be indexed. <strong className="font-medium">Index existing files</strong>{' '}
+      tries them again.
+    </p>
+  )
+}
+
+/** The indexing status and live view, and pausing or starting indexing. */
+function useSearchIndex(saved: { visualSearch: boolean; ocr: boolean }) {
   const STATUS_KEY = ['settings', 'search-index', saved.visualSearch, saved.ocr]
   const LIVE_KEY = ['settings', 'search-index', 'live']
   const queryClient = useQueryClient()
@@ -231,16 +402,7 @@ export function SearchIndexing({
     queryKey: STATUS_KEY,
     queryFn: () => apiRequest<SearchIndexStatus>('/api/settings/search-index'),
     enabled,
-    // The counts follow less often than the live view; downloads closely.
-    refetchInterval: (query) => {
-      const current = query.state.data
-      if (!current) return false
-      const downloading = [current.visualSearch, current.ocr].some(
-        (kind) => kind.enabled && kind.model.status === 'downloading'
-      )
-      if (downloading) return 2000
-      return current.queued > 0 || running ? 5000 : 30_000
-    },
+    refetchInterval: (query) => statusInterval(query.state.data, running),
   })
 
   // The counts are read once more when the queue empties, so they end on
@@ -252,20 +414,6 @@ export function SearchIndexing({
     wasRunning.current = running
   })
 
-  if (!status || !enabled) return null
-  const { visualSearch, ocr, failures, accounts } = status
-  if (!visualSearch.enabled && !ocr.enabled) return null
-
-  // Files with nothing to read count too: choosing the button tries them
-  // again.
-  const missing =
-    (visualSearch.enabled ? visualSearch.files - visualSearch.indexed : 0) +
-    (ocr.enabled ? ocr.files - ocr.read : 0)
-  const waitingForModel = [visualSearch, ocr].some(
-    (kind) => kind.enabled && kind.model.status !== 'ready'
-  )
-  const queued = live?.queued ?? status.queued
-
   async function act(method: 'POST' | 'DELETE') {
     setBusy(true)
     try {
@@ -276,16 +424,7 @@ export function SearchIndexing({
       }>('/api/settings/search-index', { method })
       queryClient.setQueryData(STATUS_KEY, answer.status)
       await queryClient.invalidateQueries({ queryKey: LIVE_KEY })
-      toast({
-        title:
-          method === 'POST'
-            ? answer.queued
-              ? `${count(answer.queued)} files queued for indexing`
-              : answer.status.queued
-                ? 'Files are already queued'
-                : 'Every file is already indexed'
-            : 'Indexing paused',
-      })
+      toast({ title: actionTitle(method, answer) })
     } catch (error) {
       toast({
         title: 'Couldn’t change indexing',
@@ -296,115 +435,53 @@ export function SearchIndexing({
     setBusy(false)
   }
 
+  return { status: enabled ? status : undefined, live, running, busy, act }
+}
+
+/**
+ * Search indexing across the instance: how far each kind has come, what it
+ * is doing this moment, and the action that indexes files uploaded before a
+ * kind of search was turned on, or read by an older OCR model. It reads the
+ * saved settings, so a change waiting in the save bar shows after saving.
+ */
+export function SearchIndexing({
+  canManage,
+  saved,
+}: {
+  canManage: boolean
+  /** The saved switches, so saving them reads the status again. */
+  saved: { visualSearch: boolean; ocr: boolean }
+}) {
+  const { status, live, running, busy, act } = useSearchIndex(saved)
+  if (!status || !(status.visualSearch.enabled || status.ocr.enabled))
+    return null
+  const queued = live?.queued ?? status.queued
+  const disabled = !canManage || busy
+
   return (
     <div className="space-y-4 border-t pt-6">
-      {visualSearch.enabled && (
-        <ModelLine model={visualSearch.model} purpose="visual search" />
+      <Models status={status} />
+      <Heading
+        queued={queued}
+        live={live}
+        waitingForModel={waitingForModel(status)}
+        disabled={disabled}
+        onPause={() => void act('DELETE')}
+      />
+      {running && <NowIndexing work={live?.now ?? []} />}
+      <Meters status={status} running={running} />
+      {queued === 0 && (
+        <IndexAction
+          missing={missingFiles(status)}
+          disabled={disabled}
+          onIndex={() => void act('POST')}
+        />
       )}
-      {ocr.enabled && <ModelLine model={ocr.model} purpose="OCR" />}
-
-      {queued > 0 ? (
-        <div className="flex items-center gap-3">
-          <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden>
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-60 motion-reduce:hidden" />
-            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-primary" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-medium leading-snug">
-              Indexing existing files
-            </h3>
-            {live && <Progress live={live} waitingForModel={waitingForModel} />}
-          </div>
-          {live && <Throughput spans={live.throughput} />}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!canManage || busy}
-            onClick={() => act('DELETE')}
-          >
-            Pause
-          </Button>
-        </div>
-      ) : (
-        <div className="space-y-0.5">
-          <h3 className="text-sm font-medium leading-none">Existing files</h3>
-          <p className="text-pretty text-sm text-muted-foreground">
-            New uploads are indexed as they arrive. Files uploaded before are
-            indexed in the background, newest first.
-          </p>
-        </div>
+      <JustFinished recent={live?.recent ?? []} />
+      {queued > 0 && (
+        <Accounts accounts={status.accounts} total={status.accountCount} />
       )}
-
-      {running && live && live.now.length > 0 && (
-        <NowIndexing work={live.now} />
-      )}
-
-      <div className="space-y-3">
-        {visualSearch.enabled && (
-          <Meter
-            label="Images and videos"
-            done={visualSearch.indexed}
-            total={visualSearch.files}
-            running={running}
-          />
-        )}
-        {ocr.enabled && (
-          <Meter
-            label="Text in images"
-            done={ocr.read}
-            older={ocr.older}
-            total={ocr.files}
-            running={running}
-          >
-            {ocr.older > 0 && (
-              <p className="text-pretty text-sm text-muted-foreground">
-                <span
-                  className="mr-1.5 inline-block h-2 w-2 rounded-full bg-primary/45 align-middle"
-                  aria-hidden
-                />
-                {count(ocr.older)} can be read again more accurately.
-              </p>
-            )}
-          </Meter>
-        )}
-      </div>
-
-      {queued === 0 &&
-        (missing > 0 ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!canManage || busy}
-            onClick={() => act('POST')}
-          >
-            Index existing files
-          </Button>
-        ) : (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <CircleCheck className="h-4 w-4 text-success" aria-hidden />
-            Every file is indexed.
-          </p>
-        ))}
-
-      {live && live.recent.length > 0 && <JustFinished recent={live.recent} />}
-
-      {queued > 0 && accounts.length > 0 && (
-        <Accounts accounts={accounts} total={status.accountCount} />
-      )}
-      {failures.length > 0 ? (
-        <Failures status={status} />
-      ) : (
-        status.failed > 0 && (
-          <p className="text-pretty text-sm text-muted-foreground">
-            {count(status.failed)} {status.failed === 1 ? 'file' : 'files'}{' '}
-            could not be indexed.{' '}
-            <strong className="font-medium">Index existing files</strong> tries
-            them again.
-          </p>
-        )
-      )}
+      <FailedFiles status={status} />
     </div>
   )
 }

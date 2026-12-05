@@ -119,6 +119,7 @@ function Elapsed({ since }: { since: string }) {
 
 /** The file each worker is on, with what it is doing to it. */
 export function NowIndexing({ work }: { work: LiveWork[] }) {
+  if (work.length === 0) return null
   return (
     <ul className="space-y-2" aria-label="Indexing now">
       {work.map((item) => (
@@ -179,6 +180,7 @@ function Ago({ at }: { at: string }) {
 
 /** The files indexing just finished, newest first, each as it arrives. */
 export function JustFinished({ recent }: { recent: LiveResult[] }) {
+  if (recent.length === 0) return null
   return (
     <div className="space-y-1.5">
       <h4 className="text-sm font-medium">Just finished</h4>
