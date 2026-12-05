@@ -261,7 +261,10 @@ async function release(
     failed: boolean
     /** It wasn't to be read when claimed, but may have been asked for since. */
     askable: boolean
-  }
+    /** Its text was asked for, but OCR is off: the request lapses. */
+    lapsed: boolean
+  },
+  startedAt: Date
 ) {
   const attempts = (file.attempts ?? 0) + 1
   const retry = outcome.ok === false && outcome.retry && attempts < MAX_ATTEMPTS
@@ -282,21 +285,48 @@ async function release(
         ...((outcome.ok !== 'later' || outcome.error) && {
           searchIndexedAt: new Date(),
         }),
-        // Done asking for its text once this run read it or gave up on it.
-        ...((text.done || (text.failed && outcome.ok === false && !retry)) && {
+        // Done asking for its text once this run read it or gave up on
+        // it, or OCR was turned off.
+        ...((text.done ||
+          text.lapsed ||
+          (text.failed && outcome.ok === false && !retry)) && {
           ocrQueued: false,
         }),
       },
     })
     if (!count) {
-      // Pause took it off the queue while this run read it: what worked
-      // stays done, so its old failure goes, without queueing it again.
-      if (outcome.ok === true) {
-        await tx.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
-        await tx.file.update({
-          where: { id: file.id },
-          data: { searchIndexedAt: new Date() },
+      // Pause took it off the queue while this run read it: what this run
+      // found stands, without queueing it again. Only while it is still
+      // off the queue, and only over records older than this run: after
+      // Index existing files, another run's word is newer.
+      if (outcome.ok === 'later') return
+      const { count: off } = await tx.file.updateMany({
+        where: { id: file.id, searchIndexPendingAt: null },
+        data: { searchIndexedAt: new Date() },
+      })
+      if (!off) return
+      if (outcome.ok === true)
+        await tx.searchIndexFailure.deleteMany({
+          where: { fileId: file.id, updatedAt: { lt: startedAt } },
         })
+      else if (outcome.ok === false) {
+        const existing = await tx.searchIndexFailure.findUnique({
+          where: { fileId: file.id },
+          select: { updatedAt: true },
+        })
+        if (!existing || existing.updatedAt < startedAt) {
+          const record = {
+            userId: file.userId,
+            attempts,
+            error: outcome.error,
+            gaveUpAt: retry ? null : new Date(),
+          }
+          await tx.searchIndexFailure.upsert({
+            where: { fileId: file.id },
+            create: { fileId: file.id, ...record },
+            update: record,
+          })
+        }
       }
       return
     }
@@ -328,7 +358,8 @@ async function release(
       return
     }
     if (outcome.ok) {
-      if (file.attempts !== null)
+      // A lapsed request did nothing to show its failure passed.
+      if (file.attempts !== null && !text.lapsed)
         await tx.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
       return
     }
@@ -493,16 +524,27 @@ async function indexClaimed(
           ? { ok: false, ...failed }
           : { ok: true }
     try {
-      await release(file, held, outcome, {
-        done: textDone,
-        failed: textFailed,
-        // Not asked when claimed, whatever the settings then: a request
-        // since is this run's to pass on.
-        askable:
-          !file.ocrQueued &&
-          textReadable(file.mimeType) &&
-          file.ocrModel !== OCR_MODEL.id,
-      })
+      await release(
+        file,
+        held,
+        outcome,
+        {
+          done: textDone,
+          failed: textFailed,
+          // Not asked when claimed, whatever the settings then: a request
+          // since is this run's to pass on.
+          lapsed:
+            !can.ocr &&
+            file.ocrQueued &&
+            textReadable(file.mimeType) &&
+            file.ocrModel !== OCR_MODEL.id,
+          askable:
+            !file.ocrQueued &&
+            textReadable(file.mimeType) &&
+            file.ocrModel !== OCR_MODEL.id,
+        },
+        startedAt
+      )
     } catch {
       // The claim runs out and the file is taken again.
     }

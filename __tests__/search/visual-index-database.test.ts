@@ -737,6 +737,82 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     ).toMatchObject({ ocrQueued: true, searchIndexPendingAt: expect.any(Date) })
   })
 
+  it('leaves a newer run’s failure alone after Pause and a fresh start', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    mocks.ocr.mockImplementation(async ({ fileId }) => {
+      // Pause, then Index existing files, and another process fails it.
+      await indexer.clearQueue()
+      await indexer.queueExistingFiles()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      await prisma.searchIndexFailure.create({
+        data: { fileId, userId: owner, attempts: 1, error: 'newer' },
+      })
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { ocrModel: 'pp-ocrv6-small', ocrConfidence: 80, ocrText: 'a' },
+      })
+      return { status: 'done', result: { success: true } }
+    })
+    const claimed = await indexer.indexPendingFiles()
+    expect(claimed).toBeGreaterThan(0)
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ error: 'newer' })
+  })
+
+  it('records a failure Pause came during', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    mocks.ocr.mockImplementation(async () => {
+      await indexer.clearQueue()
+      return {
+        status: 'done',
+        result: { success: false, error: 'Not an image', unreadable: true },
+      }
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ error: 'Not an image', gaveUpAt: expect.any(Date) })
+  })
+
+  it('lets a request for text lapse when OCR is off, keeping its failure', async () => {
+    await settings(true, false)
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
+    })
+    await prisma.searchIndexFailure.create({
+      data: { fileId: 'photo-new', userId: owner, attempts: 1, error: 'x' },
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).not.toHaveBeenCalled()
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { ocrQueued: true, searchIndexPendingAt: true },
+      })
+    ).toEqual({ ocrQueued: false, searchIndexPendingAt: null })
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ error: 'x' })
+  })
+
   it('records a retry that worked though Pause came during it', async () => {
     await settings(false, true)
     await indexer.queueExistingFiles()
