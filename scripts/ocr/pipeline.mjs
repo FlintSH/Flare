@@ -398,46 +398,63 @@ export function decodeLine(probabilities, steps, classes, characters, row = 0) {
 }
 
 /**
- * Read pieces in reading order: grouped into lines by how much they
- * overlap vertically, each line left to right, joined by spaces, lines by
- * newlines.
+ * Where a piece sits along its own slant: its centre, direction, thickness
+ * across, and where its line meets the page's left edge. A box tilted more
+ * than 45 degrees, as text running down, is placed as if level.
+ */
+function placePiece(piece) {
+  const [tl, tr, br, bl] = piece.quad
+  const x = piece.quad.reduce((sum, p) => sum + p[0], 0) / 4
+  const y = piece.quad.reduce((sum, p) => sum + p[1], 0) / 4
+  let angle = Math.atan2(tr[1] - tl[1], tr[0] - tl[0])
+  let thickness = (distance(tl, bl) + distance(tr, br)) / 2
+  if (Math.abs(angle) > Math.PI / 4) {
+    const ys = piece.quad.map((p) => p[1])
+    angle = 0
+    thickness = Math.max(...ys) - Math.min(...ys)
+  }
+  return { ...piece, x, y, angle, thickness }
+}
+
+/**
+ * Read pieces in reading order: grouped into lines by how close their
+ * centres sit across the line's slant, so the rows of a tilted page stay
+ * apart; each line in order along it, joined by spaces, lines top to bottom
+ * by newlines.
  */
 export function arrangeLines(pieces) {
-  const placed = pieces
-    .filter((piece) => piece.text)
-    .map((piece) => {
-      const ys = piece.quad.map((p) => p[1])
-      const xs = piece.quad.map((p) => p[0])
-      return {
-        ...piece,
-        top: Math.min(...ys),
-        bottom: Math.max(...ys),
-        left: Math.min(...xs),
-      }
-    })
-    .sort((a, b) => a.top - b.top || a.left - b.left)
+  const placed = pieces.filter((piece) => piece.text).map(placePiece)
+  if (placed.length === 0) return ''
+  const left = Math.min(...placed.map((piece) => piece.x))
+  placed.sort((a, b) => a.y - b.y || a.x - b.x)
   const lines = []
   for (const piece of placed) {
-    const height = piece.bottom - piece.top
-    const line = lines.find((candidate) => {
-      const overlap =
-        Math.min(candidate.bottom, piece.bottom) -
-        Math.max(candidate.top, piece.top)
-      return overlap > 0.5 * Math.min(height, candidate.bottom - candidate.top)
+    const line = lines.find(({ first }) => {
+      // How far the piece's centre is from the line, across its slant.
+      const across = Math.abs(
+        -Math.sin(first.angle) * (piece.x - first.x) +
+          Math.cos(first.angle) * (piece.y - first.y)
+      )
+      return across < 0.5 * Math.min(piece.thickness, first.thickness)
     })
-    if (line) {
-      line.pieces.push(piece)
-      line.top = Math.min(line.top, piece.top)
-      line.bottom = Math.max(line.bottom, piece.bottom)
-    } else lines.push({ top: piece.top, bottom: piece.bottom, pieces: [piece] })
+    if (line) line.pieces.push(piece)
+    else
+      lines.push({
+        first: piece,
+        // Where the line crosses the page's left edge, to order the lines.
+        start: piece.y - Math.tan(piece.angle) * (piece.x - left),
+        pieces: [piece],
+      })
   }
   return lines
-    .sort((a, b) => a.top - b.top)
-    .map((line) =>
-      line.pieces
-        .sort((a, b) => a.left - b.left)
+    .sort((a, b) => a.start - b.start)
+    .map(({ first, pieces: row }) => {
+      const along = (piece) =>
+        Math.cos(first.angle) * piece.x + Math.sin(first.angle) * piece.y
+      return row
+        .sort((a, b) => along(a) - along(b))
         .map((piece) => piece.text)
         .join(' ')
-    )
+    })
     .join('\n')
 }

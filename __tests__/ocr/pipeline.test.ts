@@ -173,4 +173,44 @@ describe('OCR pipeline', () => {
       ])
     ).toBe('hello world\nsecond line')
   })
+
+  it('keeps the rows of a tilted page apart and in order', () => {
+    // A box w wide and h thick, its top-left corner at (x, y), turned by
+    // `degrees` clockwise.
+    const tilted = (
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      degrees = 8
+    ) => {
+      const t = (degrees * Math.PI) / 180
+      const along = [Math.cos(t), Math.sin(t)]
+      const down = [-Math.sin(t), Math.cos(t)]
+      const at = (a: number, d: number) => [
+        x + along[0] * a + down[0] * d,
+        y + along[1] * a + down[1] * d,
+      ]
+      return [at(0, 0), at(w, 0), at(w, h), at(0, h)]
+    }
+    // Rows 50 pixels apart, which overlap on the page when tilted.
+    expect(
+      arrangeLines([
+        { text: 'Second line', quad: tilted(10, 60, 700, 30) },
+        { text: 'First line', quad: tilted(10, 10, 700, 30) },
+      ])
+    ).toBe('First line\nSecond line')
+    // A tilted row read in two pieces stays one line, in order.
+    const t = (8 * Math.PI) / 180
+    expect(
+      arrangeLines([
+        {
+          text: 'right',
+          quad: tilted(10 + 400 * Math.cos(t), 10 + 400 * Math.sin(t), 300, 30),
+        },
+        { text: 'left', quad: tilted(10, 10, 380, 30) },
+        { text: 'below', quad: tilted(10, 60, 700, 30) },
+      ])
+    ).toBe('left right\nbelow')
+  })
 })

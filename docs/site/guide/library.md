@@ -212,7 +212,7 @@ Flare reads one image at a time, and requests and automatic processing share tha
 
 Administrators with `audit.read` can inspect OCR start, completion, and failure events alongside the file’s other activity in [Audit log](/admin/audit). Those audit details do not include extracted text. Ask for an investigation when processing repeatedly fails; do not assume a successful upload also completed OCR.
 
-OCR supports images, not a general PDF or office-document indexing workflow. Results depend on legibility, resolution, and the recognition language. Review extracted text before using it as an exact transcription. Flare reads English and other Latin-alphabet languages, Chinese and Japanese; it does not read Cyrillic, Korean, Arabic or Thai, or text in SVG images.
+OCR supports images, not a general PDF or office-document indexing workflow. Results depend on legibility, resolution, and the recognition language. Review extracted text before using it as an exact transcription. Text in a tilted photo is read row by row, top to bottom. Flare reads English and other Latin-alphabet languages, Chinese and Japanese; it does not read Cyrillic, Korean, Arabic or Thai, or text in SVG images.
 
 ## Understand activity and refresh
 
