@@ -288,7 +288,8 @@ async function release(
         : null
   await prisma.$transaction(async (tx) => {
     // The settings lock comes before the file's row, as when switched-off
-    // work is dropped, so the two never wait on each other.
+    // work is dropped, so the two never wait on each other. Held only for
+    // this short transaction, and only for an image whose picture is left.
     const askVisual = text.pictureLeft && !next
     if (askVisual) await lockSettings(tx)
     const { count } = await tx.file.updateMany({
@@ -576,7 +577,8 @@ async function indexClaimed(
       } catch (error) {
         // Another process may have read it meanwhile, as after Pause: its
         // text stands, and this failure isn't the file's.
-        if ((await textRequest(file.id)) === 'done') textDone = true
+        const request = await textRequest(file.id).catch(() => 'asked')
+        if (request === 'done') textDone = true
         else {
           textFailed = true
           failed = fail(error)
