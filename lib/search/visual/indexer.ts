@@ -258,8 +258,6 @@ async function release(
     done: boolean
     /** Reading its text failed in this run. */
     failed: boolean
-    /** A part ran to the end, with nothing of this run's deferred or failed. */
-    finished: boolean
     /** It wasn't to be read when claimed, but may have been asked for since. */
     askable: boolean
   }
@@ -289,7 +287,18 @@ async function release(
         }),
       },
     })
-    if (!count) return
+    if (!count) {
+      // Pause took it off the queue while this run read it: what worked
+      // stays done, so its old failure goes, without queueing it again.
+      if (outcome.ok === true) {
+        await tx.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
+        await tx.file.update({
+          where: { id: file.id },
+          data: { searchIndexedAt: new Date() },
+        })
+      }
+      return
+    }
     // Indexing existing files asked for its text while this run held it:
     // it waits for the next run.
     if (text.askable && !next)
@@ -299,7 +308,9 @@ async function release(
       })
     if (outcome.ok === 'later') {
       // Not counted as a try, which the waiting part would use up, but
-      // listed, so a failure behind a missing model isn't hidden.
+      // listed, so a failure behind a missing model isn't hidden. An earlier
+      // failure stays until the whole file is done: the record doesn't say
+      // which part failed.
       if (outcome.error) {
         const record = {
           userId: file.userId,
@@ -311,17 +322,6 @@ async function release(
           where: { fileId: file.id },
           create: { fileId: file.id, ...record },
           update: record,
-        })
-      } else if (text.finished && file.attempts !== null) {
-        // What failed before worked this time; a busy queue or a wait says
-        // nothing either way. The file isn't finished, so it leaves Just
-        // finished too.
-        await tx.searchIndexFailure.deleteMany({
-          where: { fileId: file.id, gaveUpAt: null },
-        })
-        await tx.file.update({
-          where: { id: file.id },
-          data: { searchIndexedAt: null },
         })
       }
       return
@@ -429,10 +429,6 @@ async function indexClaimed(
     let laterMs: number | null = null
     let textDone = false
     let textFailed = false
-    // A part this run finished: only that says an earlier failure passed.
-    let finished = false
-    // Reading text that couldn't start or end this run.
-    let deferred = false
     const fail = (error: unknown) => {
       const failure = { error: message(error), retry: true }
       logger.warn('Search indexing failed for a file', {
@@ -450,7 +446,6 @@ async function indexClaimed(
         await showActivity({ fileId: file.id, stage: 'looking', startedAt })
         const unreadable = await indexVisually(file)
         if (unreadable) failed = { error: unreadable, retry: false }
-        else finished = true
       } catch (error) {
         failed = fail(error)
       }
@@ -470,10 +465,9 @@ async function indexClaimed(
           held = lease
           return kept.has(file.id)
         })
-        if (reading === 'done') textDone = finished = true
+        if (reading === 'done') textDone = true
         else if ('later' in reading) {
           laterMs = Math.min(laterMs ?? reading.later, reading.later)
-          deferred = true
         } else {
           textDone = true
           failed ??= { error: reading.unreadable, retry: false }
@@ -500,11 +494,11 @@ async function indexClaimed(
     try {
       await release(file, held, outcome, {
         done: textDone,
-        finished: finished && !deferred,
         failed: textFailed,
+        // Not asked when claimed, whatever the settings then: a request
+        // since is this run's to pass on.
         askable:
-          !text &&
-          can.ocr &&
+          !file.ocrQueued &&
           textReadable(file.mimeType) &&
           file.ocrModel !== OCR_MODEL.id,
       })
