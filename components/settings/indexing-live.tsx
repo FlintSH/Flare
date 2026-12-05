@@ -201,7 +201,10 @@ export function JustFinished({ recent }: { recent: LiveResult[] }) {
               <p
                 className={cn(
                   'truncate text-muted-foreground',
-                  result.outcome !== 'indexed' && 'text-destructive'
+                  // Pausing is a choice, not a failure.
+                  (result.outcome === 'retrying' ||
+                    result.outcome === 'failed') &&
+                    'text-destructive'
                 )}
               >
                 {resultSummary(result)}
