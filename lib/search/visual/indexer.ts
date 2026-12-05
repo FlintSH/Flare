@@ -49,15 +49,30 @@ type Claimed = {
 }
 
 /**
+ * A time as the timestamp columns hold it, in UTC, whatever the database
+ * session's time zone.
+ */
+function utc(time: Date) {
+  return Prisma.sql`(${time}::timestamptz AT TIME ZONE 'UTC')`
+}
+
+/** A lease's end, a little apart for each run so two runs never share one. */
+function leaseUntil() {
+  return new Date(Date.now() + LEASE_MS + Math.floor(Math.random() * 1000))
+}
+
+/**
  * Claims the next files waiting, newest upload first, so recent files are
  * searchable soonest. Row locks keep replicas from claiming the same file.
+ * The claim is the lease's end written on each file: whoever holds that
+ * value holds the file, until Stop or another run's claim replaces it.
  */
-async function claim(limit: number): Promise<Claimed[]> {
+async function claim(limit: number, lease: Date): Promise<Claimed[]> {
   const claimed = await prisma.$queryRaw<Claimed[]>(Prisma.sql`
-    UPDATE "File" SET "searchIndexPendingAt" = ${new Date(Date.now() + LEASE_MS)}
+    UPDATE "File" SET "searchIndexPendingAt" = ${utc(lease)}
     WHERE id IN (
       SELECT id FROM "File"
-      WHERE "searchIndexPendingAt" <= ${new Date()}
+      WHERE "searchIndexPendingAt" <= ${utc(new Date())}
       ORDER BY "uploadedAt" DESC, id DESC
       LIMIT ${limit}
       FOR UPDATE SKIP LOCKED
@@ -142,81 +157,107 @@ async function readText(file: Claimed) {
   throw new Error(`OCR did not start (${outcome.status})`)
 }
 
-/** Whether the file is still waiting: Stop clears what a run has claimed. */
-async function stillQueued(id: string) {
-  return (
-    (await prisma.file.count({
-      where: { id, searchIndexPendingAt: { not: null } },
-    })) > 0
-  )
+/**
+ * Renews this run's claim on the files it hasn't finished, so a slow batch
+ * never outlasts its lease, and answers which of them it still holds: Stop,
+ * or another run's claim after an expired lease, takes a file away.
+ */
+async function renew(ids: string[], held: Date, lease: Date) {
+  if (!ids.length) return new Set<string>()
+  const kept = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+    UPDATE "File" SET "searchIndexPendingAt" = ${utc(lease)}
+    WHERE id IN (${Prisma.join(ids)}) AND "searchIndexPendingAt" = ${utc(held)}
+    RETURNING id
+  `)
+  return new Set(kept.map(({ id }) => id))
 }
+
+type Outcome =
+  | { ok: true }
+  /** Visual search waits for its model; the file waits too, without failing. */
+  | { ok: 'later' }
+  | { ok: false; error: string; retry: boolean }
 
 /**
  * Takes the file off the queue, or puts it back for a later try, and keeps
  * its failure record in step: gone when it worked, counted when it didn't.
+ * One transaction, and only while this run still holds the file.
  */
-async function release(
-  file: Claimed,
-  outcome: { ok: true } | { ok: false; error: string; retry: boolean }
-) {
-  if (outcome.ok) {
-    await prisma.file.updateMany({
-      where: { id: file.id },
-      data: { searchIndexPendingAt: null },
-    })
-    if (file.attempts !== null)
-      await prisma.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
-    return
-  }
+async function release(file: Claimed, held: Date, outcome: Outcome) {
   const attempts = (file.attempts ?? 0) + 1
-  const retry = outcome.retry && attempts < MAX_ATTEMPTS
-  await prisma.file.updateMany({
-    where: { id: file.id },
-    data: {
-      searchIndexPendingAt: retry
+  const retry = outcome.ok === false && outcome.retry && attempts < MAX_ATTEMPTS
+  const next =
+    outcome.ok === 'later'
+      ? new Date(Date.now() + LEASE_MS)
+      : retry
         ? new Date(Date.now() + LEASE_MS * attempts)
-        : null,
-    },
-  })
-  const record = {
-    userId: file.userId,
-    attempts,
-    error: outcome.error,
-    gaveUpAt: retry ? null : new Date(),
-  }
-  await prisma.searchIndexFailure.upsert({
-    where: { fileId: file.id },
-    create: { fileId: file.id, ...record },
-    update: record,
+        : null
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.file.updateMany({
+      where: { id: file.id, searchIndexPendingAt: held },
+      data: { searchIndexPendingAt: next },
+    })
+    if (!count || outcome.ok === 'later') return
+    if (outcome.ok) {
+      if (file.attempts !== null)
+        await tx.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
+      return
+    }
+    const record = {
+      userId: file.userId,
+      attempts,
+      error: outcome.error,
+      gaveUpAt: retry ? null : new Date(),
+    }
+    await tx.searchIndexFailure.upsert({
+      where: { fileId: file.id },
+      create: { fileId: file.id, ...record },
+      update: record,
+    })
   })
 }
 
-/** What a run may do, from the settings and whether the model is ready. */
+/**
+ * What a run may do, from the settings and whether the model is ready.
+ * Starts the model's download when it's missing. OCR doesn't wait for it.
+ */
 async function runnable() {
   const config = await getConfig()
   const visual = config.settings.general.visualSearch.enabled
   const ocr = config.settings.general.ocr.enabled
-  if (!visual) return { visual: false, ocr }
+  if (!visual) return { visual: false, modelReady: false, ocr }
   const model = await modelState()
-  if (model.status === 'ready') return { visual: true, ocr }
-  if (model.status !== 'downloading' && downloadMayStart())
+  if (
+    model.status !== 'ready' &&
+    model.status !== 'downloading' &&
+    downloadMayStart()
+  )
     void ensureModel().catch(() => {})
-  // Waits for the model rather than leaving files without vectors.
-  return null
+  return { visual: true, modelReady: model.status === 'ready', ocr }
 }
 
 /** One run: claims a batch and indexes it. Returns how many were claimed. */
 export async function indexPendingFiles(): Promise<number> {
   const can = await runnable()
-  if (!can || (!can.visual && !can.ocr)) return 0
-  const files = await claim(BATCH)
-  for (const file of files) {
-    if (!(await stillQueued(file.id))) continue
-    let outcome: Parameters<typeof release>[1] = { ok: true }
+  // Without the model and without OCR there's nothing to do yet; queued
+  // files keep waiting.
+  if (!can.ocr && !(can.visual && can.modelReady)) return 0
+  let held = leaseUntil()
+  const files = await claim(BATCH, held)
+  for (const [index, file] of files.entries()) {
+    const lease = leaseUntil()
+    const owned = await renew(
+      files.slice(index).map(({ id }) => id),
+      held,
+      lease
+    )
+    held = lease
+    if (!owned.has(file.id)) continue
+    const visual = can.visual && visuallyIndexable(file.mimeType)
+    let outcome: Outcome = { ok: true }
     try {
       let unreadable: string | null = null
-      if (can.visual && visuallyIndexable(file.mimeType))
-        unreadable = await indexVisually(file)
+      if (visual && can.modelReady) unreadable = await indexVisually(file)
       if (
         can.ocr &&
         file.mimeType.startsWith('image/') &&
@@ -224,6 +265,7 @@ export async function indexPendingFiles(): Promise<number> {
       )
         await readText(file)
       if (unreadable) outcome = { ok: false, error: unreadable, retry: false }
+      else if (visual && !can.modelReady) outcome = { ok: 'later' }
     } catch (error) {
       outcome = { ok: false, error: message(error), retry: true }
       logger.warn('Search indexing failed for a file', {
@@ -235,7 +277,7 @@ export async function indexPendingFiles(): Promise<number> {
       })
     }
     try {
-      await release(file, outcome)
+      await release(file, held, outcome)
     } catch {
       // The claim runs out and the file is taken again.
     }
@@ -286,19 +328,22 @@ export async function queueExistingFiles(): Promise<number> {
     parts.push(Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`)
   if (config.settings.general.ocr.enabled) parts.push(UNREAD_IMAGES)
   if (!parts.length) return 0
-  const queued = await prisma.$executeRaw(Prisma.sql`
-    UPDATE "File" f SET "searchIndexPendingAt" = ${new Date()}
-    WHERE f."searchIndexPendingAt" IS NULL
-      AND (${Prisma.join(parts, ' OR ')})
-  `)
-  // Files the worker gave up on get a full round of tries again. Their
-  // reason stays until one works.
-  await prisma.$executeRaw(Prisma.sql`
-    UPDATE "SearchIndexFailure" s SET attempts = 0, "gaveUpAt" = NULL
-    FROM "File" f
-    WHERE f.id = s."fileId" AND s."gaveUpAt" IS NOT NULL
-      AND f."searchIndexPendingAt" IS NOT NULL
-  `)
+  // Files the worker gave up on get a full round of tries again; their
+  // reason stays until one works. One transaction, so no run claims a file
+  // before its tries are reset.
+  const [queued] = await prisma.$transaction([
+    prisma.$executeRaw(Prisma.sql`
+      UPDATE "File" f SET "searchIndexPendingAt" = ${utc(new Date())}
+      WHERE f."searchIndexPendingAt" IS NULL
+        AND (${Prisma.join(parts, ' OR ')})
+    `),
+    prisma.$executeRaw(Prisma.sql`
+      UPDATE "SearchIndexFailure" s SET attempts = 0, "gaveUpAt" = NULL
+      FROM "File" f
+      WHERE f.id = s."fileId" AND s."gaveUpAt" IS NOT NULL
+        AND f."searchIndexPendingAt" IS NOT NULL
+    `),
+  ])
   return queued
 }
 

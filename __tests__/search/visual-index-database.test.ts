@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   embed: vi.fn(),
   embedText: vi.fn(),
   ocr: vi.fn(),
+  modelState: vi.fn(),
 }))
 // The model and the bytes are stand-ins; the queue, claims, vectors and
 // counts are real.
@@ -32,7 +33,7 @@ vi.mock('@/lib/search/visual/embedder', () => ({
 }))
 vi.mock('@/lib/search/visual/model', async (original) => ({
   ...(await original<typeof import('@/lib/search/visual/model')>()),
-  modelState: async () => ({ status: 'ready' }),
+  modelState: mocks.modelState,
   modelPresent: async () => true,
 }))
 vi.mock('@/lib/ocr', () => ({ ocrQueue: { request: mocks.ocr } }))
@@ -95,6 +96,12 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       throw new Error('Use an explicitly named disposable local _test database')
     vi.stubEnv('DATABASE_URL', url.toString())
     prisma = (await import('@/lib/database/prisma')).prisma
+    // Timestamp columns hold UTC; a session in another zone must not move
+    // claims and leases by hours.
+    await prisma.$executeRawUnsafe(
+      `ALTER DATABASE "${url.pathname.slice(1)}" SET timezone TO 'America/New_York'`
+    )
+    await prisma.$disconnect()
     indexer = await import('@/lib/search/visual/indexer')
     store = await import('@/lib/search/visual/store')
     search = await import('@/lib/search/visual/search')
@@ -103,6 +110,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
 
   beforeEach(async () => {
     vi.resetAllMocks()
+    mocks.modelState.mockResolvedValue({ status: 'ready' })
     store.forgetVectors()
     await prisma.user.deleteMany()
     for (const id of [owner, other])
@@ -477,5 +485,77 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     })
     const scores = await store.scoreAccount(owner, vector(5))
     expect(scores.find(({ fileId }) => fileId === 'late')?.score).toBeCloseTo(1)
+  })
+
+  it('leaves a file another run has claimed, and renews its own claims', async () => {
+    await settings(true, false)
+    await indexer.queueExistingFiles()
+    const pending = async (id: string) =>
+      (
+        await prisma.file.findUniqueOrThrow({
+          where: { id },
+          select: { searchIndexPendingAt: true },
+        })
+      ).searchIndexPendingAt
+    const taken = new Date(Date.now() + 3_600_000)
+    let renewed: Date | null = null
+    mocks.frames.mockImplementation(async ({ path }) => {
+      if (path === 'uploads/photo-new') {
+        // Another replica claims the next file after this run's lease ran out.
+        await prisma.file.update({
+          where: { id: 'theirs' },
+          data: { searchIndexPendingAt: taken },
+        })
+        renewed = await pending('clip')
+      }
+      return [Buffer.alloc(1)]
+    })
+    const before = Date.now()
+    await indexer.indexPendingFiles()
+    // The other run's file was neither read nor released.
+    expect(mocks.frames.mock.calls.map(([file]) => file.path)).toEqual([
+      'uploads/photo-new',
+      'uploads/clip',
+      'uploads/photo-old',
+    ])
+    expect(await pending('theirs')).toEqual(taken)
+    // Files still ahead were renewed from when each file started.
+    expect(renewed!.getTime()).toBeGreaterThan(before + 14 * 60_000)
+    expect(await pending('clip')).toBeNull()
+  })
+
+  it('reads text while the model is missing, and keeps visual work queued', async () => {
+    await settings(true, true)
+    mocks.modelState.mockResolvedValue({ status: 'downloading' })
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    expect(mocks.frames).not.toHaveBeenCalled()
+    expect(mocks.ocr.mock.calls.map(([task]) => task.fileId).sort()).toEqual([
+      'drawing',
+      'photo-new',
+      'theirs',
+    ])
+    // Files that need the model wait, without counting as failures.
+    const waiting = await prisma.file.findMany({
+      where: { searchIndexPendingAt: { gt: new Date() } },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    })
+    expect(waiting.map(({ id }) => id)).toEqual([
+      'clip',
+      'photo-new',
+      'photo-old',
+      'theirs',
+    ])
+    expect(await prisma.searchIndexFailure.count()).toBe(0)
+
+    // Without OCR, a run without the model does nothing.
+    await settings(true, false)
+    mocks.ocr.mockClear()
+    await prisma.file.updateMany({
+      where: { searchIndexPendingAt: { not: null } },
+      data: { searchIndexPendingAt: new Date() },
+    })
+    expect(await indexer.indexPendingFiles()).toBe(0)
   })
 })

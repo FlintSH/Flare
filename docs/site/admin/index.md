@@ -75,7 +75,7 @@ Below the switches, **Existing files** shows how many images and videos visual s
 
 While files wait, **By account** lists the accounts they belong to, most waiting first, with how many of each account's files are waiting and how many failed. It shows ten accounts and counts the rest.
 
-The queue is kept in the database, so a restart or a new version continues where it stopped: a file that was being read when the process stopped is picked up again within 15 minutes. Text reading through OCR is slower than visual search, about 1 to 3 seconds an image, so with both switches on, a large library takes longer.
+The queue is kept in the database, so a restart or a new version continues where it stopped: a file that was being read when the process stopped is picked up again within 15 minutes. Several Flare processes sharing a database split the work without reading a file twice. While the model is downloading, or after its download failed, OCR keeps reading text from images; files waiting for visual search stay queued, without counting as failures, until the model is there. Text reading through OCR is slower than visual search, about 1 to 3 seconds an image, so with both switches on, a large library takes longer.
 
 When a file can't be indexed, the card lists it under **N files could not be indexed** with its account and the reason, ten at a time, newest first:
 
