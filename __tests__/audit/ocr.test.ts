@@ -2,6 +2,7 @@ import { Readable } from 'node:stream'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
+import { Unreadable } from '@/lib/files/stored-image'
 import { processImageOCRTask } from '@/lib/ocr/processor'
 
 const mocks = vi.hoisted(() => ({
@@ -204,6 +205,17 @@ describe('OCR audit lifecycle', () => {
       })
       expect(mocks.update).not.toHaveBeenCalled()
       expect(mocks.applyPendingOcrTags).not.toHaveBeenCalled()
+      // It may pass, so the indexing worker is asked to try it again.
+      expect(mocks.executeRaw).toHaveBeenCalledOnce()
+      expect(mocks.executeRaw.mock.calls[0].at(-1)).toBe('file-1')
     }
   )
+
+  it('does not queue again an image that cannot be read at all', async () => {
+    mocks.recognize.mockRejectedValue(new Unreadable('not an image'))
+    expect(
+      await processImageOCRTask({ fileId: 'file-1', filePath: 'a.png' })
+    ).toMatchObject({ success: false, unreadable: true })
+    expect(mocks.executeRaw).not.toHaveBeenCalled()
+  })
 })

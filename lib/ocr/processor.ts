@@ -19,7 +19,10 @@ export async function processImageOCRTask({
 }: OCRTask): Promise<OCRResult> {
   // Not a reading of the image: the file stays unread, and waits in the
   // indexing queue to be read once the model is there.
-  if (!(await ocrModelUsable())) return await waitForModel(fileId)
+  if (!(await ocrModelUsable())) {
+    await askWorker(fileId)
+    return { success: false, error: NO_MODEL, waiting: true }
+  }
   try {
     // The first image read on a new installation waits for the download.
     await ensureOcrModel()
@@ -28,7 +31,8 @@ export async function processImageOCRTask({
       fileId,
       error: error instanceof Error ? error.message : String(error),
     })
-    return await waitForModel(fileId)
+    await askWorker(fileId)
+    return { success: false, error: NO_MODEL, waiting: true }
   }
   const file = await prisma.file.findUnique({
     where: { id: fileId },
@@ -97,6 +101,18 @@ export async function processImageOCRTask({
       where: { id: fileId, ocrConfidence: null },
       data: { isOcrProcessed: true, ocrText: null },
     })
+    // A reason that may pass, such as storage being away: the indexing
+    // worker tries it again, as it does any text it is asked for.
+    if (!(error instanceof Unreadable))
+      await askWorker(fileId).catch((queueError) =>
+        logger.warn('Could not queue a failed OCR reading again', {
+          fileId,
+          error:
+            queueError instanceof Error
+              ? queueError.message
+              : String(queueError),
+        })
+      )
 
     return {
       success: false,
@@ -109,11 +125,12 @@ export async function processImageOCRTask({
 const NO_MODEL = 'The OCR model is not downloaded yet'
 
 /**
- * Queues the file for the indexing worker, which reads it once the model is
- * ready. With background OCR off the worker reads no text, so the file
- * isn't queued; whoever asked tries again.
+ * Asks the indexing worker for the file's text, for a reading that waits for
+ * the model or failed for a reason that may pass. With background OCR off
+ * the worker reads no text, so the file isn't queued; whoever asked tries
+ * again.
  */
-async function waitForModel(fileId: string): Promise<OCRResult> {
+async function askWorker(fileId: string) {
   const config = await getConfig()
   if (config.settings.general.ocr.enabled) {
     // Asks the worker for its text, as Index existing files does, in one
@@ -124,7 +141,6 @@ async function waitForModel(fileId: string): Promise<OCRResult> {
       WHERE id = ${fileId}
     `
   }
-  return { success: false, error: NO_MODEL, waiting: true }
 }
 
 export interface OCRResult {

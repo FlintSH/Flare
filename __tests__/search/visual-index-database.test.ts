@@ -1436,6 +1436,33 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     ).toEqual({ searchIndexPendingAt: null })
   })
 
+  it('joins the reading it waited on instead of starting another', async () => {
+    await settings(false, true)
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
+    })
+    // The first wait times out, and the reading ends without text before
+    // the run joins it again.
+    mocks.ocr
+      .mockResolvedValueOnce({ status: 'pending' })
+      .mockResolvedValueOnce({ status: 'ended' })
+    await indexer.indexPendingFiles()
+    expect(
+      mocks.ocr.mock.calls.map(([, options]) => options?.joinOnly)
+    ).toEqual([false, true])
+    // It waits for a later run, without using up a try.
+    expect(
+      (
+        await prisma.file.findUniqueOrThrow({
+          where: { id: 'photo-new' },
+          select: { searchIndexPendingAt: true },
+        })
+      ).searchIndexPendingAt!.getTime()
+    ).toBeGreaterThan(Date.now())
+    expect(await prisma.searchIndexFailure.count()).toBe(0)
+  })
+
   it('reads text even when looking at the picture failed', async () => {
     await settings(true, true)
     mocks.embed.mockRejectedValue(new Error('model crashed'))

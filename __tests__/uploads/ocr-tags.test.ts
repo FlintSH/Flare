@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
     updateMany: vi.fn(),
   },
   queryRaw: vi.fn(),
+  executeRaw: vi.fn(async () => 1),
   transaction: vi.fn(),
   recognize: vi.fn(),
   terminate: vi.fn(),
@@ -31,7 +32,13 @@ vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     file: mocks.file,
     $transaction: mocks.transaction,
+    $executeRaw: mocks.executeRaw,
   },
+}))
+vi.mock('@/lib/config', () => ({
+  getConfig: async () => ({
+    settings: { general: { ocr: { enabled: true } } },
+  }),
 }))
 vi.mock('@/lib/auth', () => ({
   getAccessSession: async () => ({ user: { id: 'owner' } }),
@@ -201,6 +208,41 @@ describe('tags after OCR', () => {
     expect(mocks.recognize).toHaveBeenCalledTimes(1)
     expect(mocks.applyAutomaticTags).not.toHaveBeenCalled()
     expect(file.ocrTagsPendingAt).toBeNull()
+    // The indexing worker is asked to try it again.
+    expect(mocks.executeRaw).toHaveBeenCalledOnce()
+  })
+})
+
+describe('joining a reading', () => {
+  it('waits on a reading already running, and starts none of its own', async () => {
+    expect(
+      await ocrQueue.request(
+        { filePath: 'image.png', fileId: 'file' },
+        { joinOnly: true }
+      )
+    ).toEqual({ status: 'ended' })
+    expect(mocks.recognize).not.toHaveBeenCalled()
+
+    let finish!: () => void
+    mocks.recognize.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ text: 'Receipt', confidence: 90, lines: 1 })
+        })
+    )
+    const first = ocrQueue.request({ filePath: 'image.png', fileId: 'file' })
+    await vi.waitFor(() => expect(mocks.recognize).toHaveBeenCalledOnce())
+    const joined = ocrQueue.request(
+      { filePath: 'image.png', fileId: 'file' },
+      { joinOnly: true }
+    )
+    finish()
+    expect(await joined).toMatchObject({
+      status: 'done',
+      result: { success: true },
+    })
+    await first
+    expect(mocks.recognize).toHaveBeenCalledOnce()
   })
 })
 

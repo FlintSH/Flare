@@ -185,15 +185,21 @@ async function readText(
       const now = await textRequest(file.id)
       if (now !== 'asked') return now
     }
-    // A second request joins the reading the first one started.
+    // Later waits only join the reading the first one started, so one that
+    // finished while the claims were renewed isn't started again.
     outcome = await ocrQueue.request(
       {
         filePath: file.path,
         fileId: file.id,
         onLines: (lines) => void showProgress(file.id, lines),
       },
-      { waitMs: OCR_WAIT_MS }
+      { waitMs: OCR_WAIT_MS, joinOnly: wait > 0 }
     )
+  }
+  // It finished between the check and joining: its result is in the file.
+  if (outcome.status === 'ended') {
+    const now = await textRequest(file.id)
+    return now === 'asked' ? { later: SOON_MS } : now
   }
   if (outcome.status === 'pending') return { later: LEASE_MS }
   // Other reading takes every place, or this image just failed: neither is

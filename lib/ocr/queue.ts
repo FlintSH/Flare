@@ -44,6 +44,8 @@ export type OCRRequestOutcome =
   /** The requester's budget for starting recognition is spent. */
   | { status: 'limited'; retryAfterSeconds: number }
   | { status: 'failed-recently'; retryAfterMs: number }
+  /** With `joinOnly`: no reading of the file is queued or running. */
+  | { status: 'ended' }
 
 /** A spent budget point, or how long to wait when the budget is used up. */
 export type OCRAdmission =
@@ -57,6 +59,11 @@ interface OCRRequestOptions {
    */
   admit?: () => Promise<OCRAdmission>
   waitMs?: number
+  /**
+   * Only waits on a reading already queued or running, never starts one: a
+   * reading that just finished isn't started again.
+   */
+  joinOnly?: boolean
 }
 
 type QueuedTask = OCRTask & {
@@ -108,14 +115,14 @@ class OCRQueue {
    */
   async request(
     task: OCRTask,
-    { admit, waitMs = OCR_REQUEST_WAIT_MS }: OCRRequestOptions = {}
+    { admit, waitMs = OCR_REQUEST_WAIT_MS, joinOnly }: OCRRequestOptions = {}
   ): Promise<OCRRequestOutcome> {
     // Every waiting request holds a place, including ones joining work.
     if (this.waitingRequests >= OCR_WAITING_REQUEST_LIMIT)
       return { status: 'busy' }
     this.waitingRequests++
     try {
-      const found = await this.workFor(task, admit)
+      const found = await this.workFor(task, admit, joinOnly)
       if (!('work' in found)) return found
 
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -144,7 +151,8 @@ class OCRQueue {
    */
   private async workFor(
     task: OCRTask,
-    admit: OCRRequestOptions['admit']
+    admit: OCRRequestOptions['admit'],
+    joinOnly?: boolean
   ): Promise<{ work: Promise<OCRResult> } | OCRRequestOutcome> {
     for (;;) {
       const existing = this.inFlight.get(task.fileId)
@@ -160,6 +168,7 @@ class OCRQueue {
         if (retryAfterMs > 0) return { status: 'failed-recently', retryAfterMs }
         this.failures.delete(task.fileId)
       }
+      if (joinOnly) return { status: 'ended' }
       // A reservation can also go straight to a free recognition slot.
       const startable = Math.max(
         0,
