@@ -1116,7 +1116,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     expect(mocks.ocr).toHaveBeenCalledTimes(1)
   })
 
-  it('looks at a picture asked for while its text was being read', async () => {
+  it('looks at a picture once visual search comes on mid-read', async () => {
     await settings(false, true)
     await indexer.queueExistingFiles()
     await prisma.file.updateMany({
@@ -1125,9 +1125,8 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     })
     const read = mocks.ocr.getMockImplementation()!
     mocks.ocr.mockImplementationOnce(async (task) => {
-      // Visual search turned on, and Index existing files, mid-read.
+      // Visual search turned on mid-read.
       await settings(true, true)
-      await indexer.queueExistingFiles()
       return read(task)
     })
     await indexer.indexPendingFiles()
@@ -1151,6 +1150,36 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     expect(
       mocks.ocr.mock.calls.filter(([task]) => task.fileId === 'photo-new')
     ).toHaveLength(1)
+  })
+
+  it('records no failure for text another process read meanwhile', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    mocks.ocr.mockImplementationOnce(async ({ fileId }) => {
+      // Another process's reading of the same image finishes first; this
+      // one then fails.
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { ocrModel: 'pp-ocrv6-small', ocrConfidence: 80, ocrText: 'a' },
+      })
+      throw new Error('storage away')
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toBeNull()
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { ocrQueued: true, searchIndexPendingAt: true },
+      })
+    ).toEqual({ ocrQueued: false, searchIndexPendingAt: null })
   })
 
   it('drops a text request waiting to be tried again when OCR is off', async () => {

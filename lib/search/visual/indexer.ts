@@ -267,7 +267,7 @@ async function release(
     failed: boolean
     /** Its text wasn't read this run, so a request still standing waits. */
     askable: boolean
-    /** Its picture wasn't looked at, and visual search, now on, wants it. */
+    /** Its picture wasn't looked at, though visual search could look. */
     pictureLeft: boolean
     /**
      * Nothing was done for it this run, as when a switch went off or its
@@ -357,13 +357,17 @@ async function release(
         where: { id: file.id, ocrQueued: true, searchIndexPendingAt: null },
         data: { searchIndexPendingAt: new Date() },
       })
-    // The same for its picture, when visual search was turned on and
-    // Index existing files asked while this run held it.
-    if (text.pictureLeft && !next)
-      await tx.file.updateMany({
-        where: { id: file.id, searchIndexPendingAt: null },
-        data: { searchIndexPendingAt: new Date() },
-      })
+    // The same for its picture, when visual search is on now. Read under
+    // the settings lock, so Index existing files after turning it on comes
+    // after this release, or this release sees it on.
+    if (text.pictureLeft && !next) {
+      await lockSettings(tx)
+      if ((await readConfig(tx)).settings.general.visualSearch.enabled)
+        await tx.file.updateMany({
+          where: { id: file.id, searchIndexPendingAt: null },
+          data: { searchIndexPendingAt: new Date() },
+        })
+    }
     if (outcome.ok === 'later') {
       // Not counted as a try, which the waiting part would use up, but
       // listed, so a failure behind a missing model isn't hidden. An earlier
@@ -567,8 +571,13 @@ async function indexClaimed(
           laterMs = null
         }
       } catch (error) {
-        textFailed = true
-        failed = fail(error)
+        // Another process may have read it meanwhile, as after Pause: its
+        // text stands, and this failure isn't the file's.
+        if ((await textRequest(file.id)) === 'done') textDone = true
+        else {
+          textFailed = true
+          failed = fail(error)
+        }
       }
     // Work still waiting keeps the file queued, whatever else happened: the
     // failed part is tried again with it, without using up a try.
@@ -582,11 +591,12 @@ async function indexClaimed(
         : failed
           ? { ok: false, ...failed }
           : { ok: true }
+    // Bytes the text reader found unreadable aren't tried again.
     const pictureLeft =
       !visual &&
+      !(failed && !failed.retry) &&
       visuallyIndexable(file.mimeType) &&
-      !file.indexed &&
-      (await getConfig()).settings.general.visualSearch.enabled
+      !file.indexed
     try {
       await release(
         file,
