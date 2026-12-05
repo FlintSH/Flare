@@ -287,6 +287,10 @@ async function release(
         ? new Date(Date.now() + LEASE_MS * attempts)
         : null
   await prisma.$transaction(async (tx) => {
+    // The settings lock comes before the file's row, as when switched-off
+    // work is dropped, so the two never wait on each other.
+    const askVisual = text.pictureLeft && !next
+    if (askVisual) await lockSettings(tx)
     const { count } = await tx.file.updateMany({
       where: { id: file.id, searchIndexPendingAt: held },
       data: {
@@ -360,8 +364,7 @@ async function release(
     // The same for its picture, when visual search is on now. Read under
     // the settings lock, so Index existing files after turning it on comes
     // after this release, or this release sees it on.
-    if (text.pictureLeft && !next) {
-      await lockSettings(tx)
+    if (askVisual) {
       if ((await readConfig(tx)).settings.general.visualSearch.enabled)
         await tx.file.updateMany({
           where: { id: file.id, searchIndexPendingAt: null },

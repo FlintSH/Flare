@@ -1182,6 +1182,45 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     ).toEqual({ ocrQueued: false, searchIndexPendingAt: null })
   })
 
+  it('takes the settings lock before the file’s row when it may ask for a picture', async () => {
+    const { PrismaClient } = await import('@prisma/client')
+    // A second connection, as another process dropping switched-off work.
+    const other = new PrismaClient({ datasourceUrl: databaseUrl })
+    try {
+      await settings(false, true)
+      await indexer.queueExistingFiles()
+      await prisma.file.updateMany({
+        where: { id: { not: 'photo-new' } },
+        data: { searchIndexPendingAt: null },
+      })
+      await other.$executeRaw`SELECT pg_advisory_lock(721150092)`
+      const run = indexer.indexPendingFiles()
+      // The release waits on the settings lock...
+      for (let i = 0; i < 200; i++) {
+        const [{ waiting }] = await other.$queryRaw<{ waiting: number }[]>`
+          SELECT count(*)::int AS waiting FROM pg_locks
+          WHERE locktype = 'advisory' AND NOT granted`
+        if (waiting) break
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+      // ...without holding the file's row, which the other side may need.
+      const free = await other.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "File" WHERE id = 'photo-new' FOR UPDATE NOWAIT`
+      expect(free).toHaveLength(1)
+      await other.$executeRaw`SELECT pg_advisory_unlock(721150092)`
+      await run
+      expect(
+        await prisma.file.findUniqueOrThrow({
+          where: { id: 'photo-new' },
+          select: { ocrModel: true, searchIndexPendingAt: true },
+        })
+      ).toEqual({ ocrModel: 'pp-ocrv6-small', searchIndexPendingAt: null })
+    } finally {
+      await other.$executeRaw`SELECT pg_advisory_unlock_all()`
+      await other.$disconnect()
+    }
+  })
+
   it('drops a text request waiting to be tried again when OCR is off', async () => {
     await settings(false, false)
     await prisma.file.update({
