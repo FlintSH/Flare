@@ -11,6 +11,7 @@ import {
   ocrDownloadMayStart,
   ocrModelState,
 } from '@/lib/ocr/model'
+import { textReadable } from '@/lib/ocr/readable'
 import { startIntervalWorker } from '@/lib/runtime/interval-worker'
 import { showActivity, showProgress } from '@/lib/search/activity'
 
@@ -286,10 +287,7 @@ async function runnable() {
   }
 }
 
-/** Images OCR reads: not SVG, which is never rasterized. */
-export function textReadable(mimeType: string) {
-  return mimeType.startsWith('image/') && mimeType !== 'image/svg+xml'
-}
+export { textReadable }
 
 /** One run: claims a batch and indexes it. Returns how many were claimed. */
 export async function indexPendingFiles(): Promise<number> {

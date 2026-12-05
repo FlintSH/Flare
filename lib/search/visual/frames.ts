@@ -26,8 +26,10 @@ export function visuallyIndexable(mimeType: string) {
  * can't be read; the reason is shown in Settings.
  */
 async function imageFrame(path: string): Promise<Buffer> {
-  const source = await readStoredImage(path, 'visual search')
-  const sharp = await loadSharp()
+  const [source, sharp] = await Promise.all([
+    readStoredImage(path, 'visual search'),
+    loadSharp(),
+  ])
   const pixels = await sharp(source, {
     limitInputPixels: MAX_INDEXED_IMAGE_PIXELS,
     // A GIF's first frame.

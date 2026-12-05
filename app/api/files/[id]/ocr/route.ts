@@ -6,6 +6,7 @@ import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
 import { ocrQueue } from '@/lib/ocr'
 import { takeOcrRequest } from '@/lib/ocr/limits'
+import { textReadable } from '@/lib/ocr/readable'
 import { requesterKey } from '@/lib/security/rate-limit'
 import { applyPendingOcrTags } from '@/lib/tags/ocr'
 
@@ -102,8 +103,15 @@ export const GET = api(async (request, { params }: Context) => {
     )
   }
 
-  if (!file.isOcrProcessed || file.ocrText === null)
+  if (!file.isOcrProcessed || file.ocrText === null) {
+    // SVG is never rasterized; text read from one earlier still answers.
+    if (!textReadable(file.mimeType))
+      return NextResponse.json(
+        { success: false, error: 'Text is not read from SVG images' },
+        { status: 400 }
+      )
     return recognize(request, file, session?.user?.id)
+  }
 
   if (file.ocrTagsPendingAt) await applyPendingOcrTags(id)
 

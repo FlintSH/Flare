@@ -14,6 +14,7 @@ async function processImageOCR(filePath: string, fileId: string) {
 }
 
 const mocks = vi.hoisted(() => ({
+  modelUsable: vi.fn(() => true),
   file: {
     findUnique: vi.fn(),
     update: vi.fn(),
@@ -56,6 +57,7 @@ vi.mock('@/lib/logger', () => ({
 vi.mock('@/lib/ocr/model', () => ({
   OCR_MODEL: { id: 'pp-ocrv6-small' },
   ensureOcrModel: async () => undefined,
+  ocrModelUsable: async () => mocks.modelUsable(),
 }))
 vi.mock('@/lib/ocr/recognizer', () => ({
   recognizeStoredImage: () => mocks.recognize(),
@@ -88,6 +90,7 @@ beforeEach(async () => {
   ;({ ocrQueue } = await import('@/lib/ocr'))
   ;({ processImageOCRTask } = await import('@/lib/ocr/processor'))
   vi.resetAllMocks()
+  mocks.modelUsable.mockReturnValue(true)
   vi.useFakeTimers()
   vi.setSystemTime(now)
   file = newFile()

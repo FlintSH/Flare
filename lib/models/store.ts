@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { access, mkdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -121,8 +121,9 @@ export function modelStore(
       download.receivedBytes += file.bytes
       return
     }
-    // Replicas sharing the directory each write their own partial file.
-    const partial = `${target}.${process.pid}.partial`
+    // Replicas sharing the directory each write their own partial file;
+    // containers often share a PID, so the name is random.
+    const partial = `${target}.${randomUUID()}.partial`
     const response = await fetch(
       `https://huggingface.co/${file.repository}/resolve/${file.revision}/${file.remote}`,
       { redirect: 'follow', signal: AbortSignal.timeout(30 * 60 * 1000) }

@@ -80,7 +80,14 @@ async function read(id, image, detection) {
     detection,
     image
   )
-  process.send({ id, progress: { lines: boxes.length } })
+  // Counted as the text will be laid out, so the number matches the one
+  // Settings shows once the image is read.
+  const rows = boxes.length
+    ? arrangeLines(boxes.map((box) => ({ text: '.', quad: box.quad }))).split(
+        '\n'
+      ).length
+    : 0
+  process.send({ id, progress: { lines: rows } })
 
   // Lines of similar width are read together, so little is padding. Each
   // batch's lines are cut out only when it is read, so a page of small print
@@ -121,7 +128,8 @@ async function read(id, image, detection) {
         characterCount) *
       100
     : 0
-  return { text: arrangeLines(pieces), confidence, lines: pieces.length }
+  const text = arrangeLines(pieces)
+  return { text, confidence, lines: text ? text.split('\n').length : 0 }
 }
 
 process.on('message', async (message) => {

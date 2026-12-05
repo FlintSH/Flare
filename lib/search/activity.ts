@@ -74,7 +74,15 @@ export async function showActivity(
   }
   try {
     if (!activity) {
-      await prisma.searchIndexActivity.deleteMany({ where: { worker: WORKER } })
+      // Also rows that processes which stopped mid-file left a day ago.
+      await prisma.searchIndexActivity.deleteMany({
+        where: {
+          OR: [
+            { worker: WORKER },
+            { updatedAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+          ],
+        },
+      })
       return
     }
     const data = { ...activity, lines: activity.lines ?? null }
@@ -96,6 +104,8 @@ const SPAN_SECONDS = 10
 const SPANS = 24
 /** The pace is measured over this much of the latest work. */
 const PACE_MS = 3 * 60_000
+/** The pace is given once the files it is measured over span this long. */
+const MIN_PACE_MS = 10_000
 /** Finished files are listed for this long. */
 const RECENT_MS = 10 * 60_000
 
@@ -273,8 +283,11 @@ export async function searchIndexLive(
   const paced = Number(pace?.files ?? 0)
   const elapsed =
     pace?.first && pace.last ? pace.last.getTime() - pace.first.getTime() : 0
+  // Two files a moment apart say nothing about the pace yet.
   const perMinute =
-    paced >= 2 && elapsed > 0 ? ((paced - 1) * 60_000) / elapsed : null
+    paced >= 2 && elapsed >= MIN_PACE_MS
+      ? ((paced - 1) * 60_000) / elapsed
+      : null
 
   return {
     queued,

@@ -57,7 +57,7 @@ What it costs:
 
 - **Disk:** the 31 MB model, in `uploads/.models` next to the visual search model.
 - **CPU:** one core while it reads: about half a second for a small screenshot and 1 to 2 seconds for a full-screen one.
-- **Memory:** the model runs in a separate process that Flare starts when there is an image to read and stops after 5 idle minutes. It uses about 400 to 600 MB while it reads, and up to about 1 GB for a moment on a large photo.
+- **Memory:** the model runs in a separate process that Flare starts when there is an image to read and stops after 5 idle minutes. It uses about 400 to 600 MB while it reads, and up to about 1 GB for a moment on a large photo. With visual search on too, both processes can run at once while existing files are indexed, so plan for about 1.5 GB at the peak.
 
 Before PP-OCRv6, Flare read text with Tesseract. Text Tesseract read stays searchable after an update, and Flare reads nothing again on its own. **Index existing files** (below) reads those images again with PP-OCRv6, along with images uploaded while OCR was off and images whose text couldn't be read.
 

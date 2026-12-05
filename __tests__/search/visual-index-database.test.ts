@@ -700,6 +700,22 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     expect(mocks.ocr).toHaveBeenCalledTimes(3)
   })
 
+  it('gives the pace from files finished over a while', async () => {
+    const { searchIndexLive } = await import('@/lib/search/activity')
+    const now = Date.now()
+    // Three files, 20 seconds apart: three a minute.
+    for (const [index, id] of ['photo-new', 'photo-old', 'theirs'].entries())
+      await prisma.file.update({
+        where: { id },
+        data: { searchIndexedAt: new Date(now - index * 20_000) },
+      })
+    const live = await searchIndexLive(everything, {
+      ocrModel: 'pp-ocrv6-small',
+      visualModel: 'clip-vit-b32-int8',
+    })
+    expect(live.perMinute).toBeCloseTo(3, 1)
+  })
+
   it('leaves out a process that stopped mid-file', async () => {
     await settings(true, true)
     const { searchIndexLive } = await import('@/lib/search/activity')
@@ -757,7 +773,8 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     // Every file finished in the last few seconds.
     expect(live.throughput).toHaveLength(24)
     expect(live.throughput.at(-1)).toBe(4)
-    expect(live.perMinute).toBeGreaterThan(0)
+    // Finished a moment apart: too soon to give a pace.
+    expect(live.perMinute).toBeNull()
     expect(live.recent).toHaveLength(4)
     const photo = live.recent.find(({ id }) => id === 'photo-new')
     expect(photo).toMatchObject({

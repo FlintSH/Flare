@@ -10,10 +10,12 @@ import {
   Meter,
   NowIndexing,
   Throughput,
+} from '@/components/settings/indexing-live'
+import {
   count,
   timeLeft,
   useRunningNumber,
-} from '@/components/settings/indexing-live'
+} from '@/components/settings/indexing-numbers'
 import { Button } from '@/components/ui/button'
 
 import { apiRequest } from '@/lib/client/request'
@@ -174,10 +176,19 @@ function Progress({
     const remaining = timeLeft(live.queued, perMinute)
     if (remaining) parts.push(remaining)
   } else parts.push('starting')
+  // Screen readers hear the count in steps of ten, not every second.
+  const heard =
+    live.queued > 10 ? Math.ceil(live.queued / 10) * 10 : live.queued
   return (
-    <p className="text-pretty text-sm tabular-nums text-muted-foreground">
-      {parts.join(' · ')}
-    </p>
+    <>
+      <p className="text-pretty text-sm tabular-nums text-muted-foreground">
+        {parts.join(' · ')}
+      </p>
+      <p className="sr-only" aria-live="polite">
+        {live.queued > 10 ? `About ${count(heard)}` : count(heard)}{' '}
+        {heard === 1 ? 'file' : 'files'} left to index
+      </p>
+    </>
   )
 }
 

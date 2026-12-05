@@ -30,6 +30,8 @@ export interface ModelProcessOptions {
 }
 
 type Pending = {
+  /** The process the request went to; only its exit fails the request. */
+  child: ChildProcess
   resolve: (result: unknown) => void
   reject: (error: Error) => void
   progress?: (progress: unknown) => void
@@ -67,8 +69,11 @@ export function modelProcess(options: ModelProcessOptions) {
     idle: null,
   })
 
-  function failAll(error: Error) {
+  function failAll(child: ChildProcess, error: Error) {
     for (const [id, pending] of state.pending) {
+      // A process stopped after a timeout can exit while its replacement
+      // already has work; that work isn't its to fail.
+      if (pending.child !== child) continue
       clearTimeout(pending.timer)
       pending.reject(error)
       state.pending.delete(id)
@@ -141,7 +146,7 @@ export function modelProcess(options: ModelProcessOptions) {
         )
         reject(error)
         if (signal !== 'SIGTERM') options.logger.debug(error.message)
-        failAll(error)
+        failAll(child, error)
       })
     })
     // A failed start is tried again by the next request.
@@ -170,12 +175,19 @@ export function modelProcess(options: ModelProcessOptions) {
         if (state.child === child) stop()
       }, options.requestMs)
       state.pending.set(id, {
+        child,
         resolve: resolve as (result: unknown) => void,
         reject,
         progress,
         timer,
       })
-      child.send({ id, ...message })
+      // A process that went away since it was started can't take messages.
+      child.send({ id, ...message }, (error) => {
+        if (!error || !state.pending.has(id)) return
+        state.pending.delete(id)
+        clearTimeout(timer)
+        reject(new Error(`${options.name} could not be reached`))
+      })
     })
   }
 

@@ -4,7 +4,7 @@ import { Unreadable } from '@/lib/files/stored-image'
 import { loggers } from '@/lib/logger'
 import { applyPendingOcrTags } from '@/lib/tags/ocr'
 
-import { OCR_MODEL, ensureOcrModel } from './model'
+import { OCR_MODEL, ensureOcrModel, ocrModelUsable } from './model'
 import type { OCRTask } from './queue'
 import { recognizeStoredImage } from './recognizer'
 
@@ -14,7 +14,11 @@ export async function processImageOCRTask({
   filePath,
   fileId,
   onLines,
-}: OCRTask) {
+}: OCRTask): Promise<OCRResult> {
+  // Not a reading of the image: the file stays unread, to be read once the
+  // model is there.
+  if (!(await ocrModelUsable()))
+    return { success: false, error: 'The OCR model is not downloaded yet' }
   const file = await prisma.file.findUnique({
     where: { id: fileId },
     select: { name: true, userId: true },

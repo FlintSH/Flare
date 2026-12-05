@@ -21,6 +21,7 @@ import { tokenUsable } from '@/lib/integrations/tokens'
 import { enqueueFileReady } from '@/lib/integrations/webhooks'
 import { loggers } from '@/lib/logger'
 import { ocrQueue } from '@/lib/ocr'
+import { textReadable } from '@/lib/ocr/readable'
 import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
@@ -287,7 +288,7 @@ export function enqueueUploadProcessing(file: {
   // and link previews find it ready. It handles its own failures.
   const { kind } = fileKind(file)
   if (kind === 'video') void videoPoster(file)
-  if (file.mimeType.startsWith('image/')) {
+  if (textReadable(file.mimeType)) {
     void ocrQueue
       .add({ filePath: file.path, fileId: file.id })
       .catch((error) =>

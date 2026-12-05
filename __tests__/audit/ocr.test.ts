@@ -5,6 +5,7 @@ import { configureAuditWriter } from '@/lib/audit'
 import { processImageOCRTask } from '@/lib/ocr/processor'
 
 const mocks = vi.hoisted(() => ({
+  modelUsable: vi.fn(() => true),
   findUnique: vi.fn(),
   update: vi.fn(),
   updateMany: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock('@/lib/storage', () => ({
 vi.mock('@/lib/ocr/model', () => ({
   OCR_MODEL: { id: 'pp-ocrv6-small' },
   ensureOcrModel: async () => undefined,
+  ocrModelUsable: async () => mocks.modelUsable(),
 }))
 // Reads the stored bytes as the real one does, then the model's answer.
 vi.mock('@/lib/ocr/recognizer', async () => {
@@ -68,9 +70,20 @@ beforeEach(() => {
     lines: 1,
   })
   mocks.update.mockResolvedValue({ id: 'file-1' })
+  mocks.modelUsable.mockReturnValue(true)
 })
 
 describe('OCR audit lifecycle', () => {
+  it('leaves the image unread while the model is not there to read it', async () => {
+    mocks.modelUsable.mockReturnValue(false)
+    expect(
+      await processImageOCRTask({ fileId: 'file-1', filePath: 'a.png' })
+    ).toEqual({ success: false, error: 'The OCR model is not downloaded yet' })
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.updateMany).not.toHaveBeenCalled()
+    expect(recorded).toEqual([])
+  })
+
   it('records named start/completion with aggregate confidence and text length, never recognized content', async () => {
     const result = await processImageOCRTask({
       fileId: 'file-1',

@@ -1,0 +1,26 @@
+import { describe, expect, it } from 'vitest'
+
+import { modelProcess } from '@/lib/runtime/model-process'
+
+describe('a model process', () => {
+  it('lets a stopped process exit without failing its replacement’s work', async () => {
+    const model = modelProcess({
+      key: 'flare.test.slowModel',
+      name: 'Test model',
+      script: ['__tests__', 'fixtures', 'slow-model.mjs'],
+      args: () => [],
+      idleMs: 60_000,
+      requestMs: 1000,
+      logger: { debug: () => {} },
+    })
+    // Runs past the limit: the process is told to stop, and takes 400 ms.
+    await expect(model.request({ hang: true })).rejects.toThrow(
+      'Test model took too long'
+    )
+    // A new process takes this while the old one is still on its way out.
+    // It answers after the old one has exited.
+    await expect(
+      model.request<string>({ value: 'answer', delay: 600 })
+    ).resolves.toBe('answer')
+  })
+})

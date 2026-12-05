@@ -16,6 +16,7 @@ type FileRow = {
 }
 
 const mocks = vi.hoisted(() => ({
+  modelUsable: vi.fn(() => true),
   files: new Map<string, FileRow>(),
   recognize: vi.fn(),
   session: null as { user: { id: string } } | null,
@@ -84,6 +85,7 @@ vi.mock('@/lib/config', () => ({
 vi.mock('@/lib/ocr/model', () => ({
   OCR_MODEL: { id: 'pp-ocrv6-small' },
   ensureOcrModel: async () => undefined,
+  ocrModelUsable: async () => mocks.modelUsable(),
 }))
 vi.mock('@/lib/ocr/recognizer', () => ({
   recognizeStoredImage: () => mocks.recognize(),

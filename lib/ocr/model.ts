@@ -74,3 +74,13 @@ export const ocrModelState = store.state
 export const ensureOcrModel = store.ensure
 /** Whether a worker should try a download now, after any recent failure. */
 export const ocrDownloadMayStart = store.mayStart
+
+/**
+ * Whether reading can go ahead: the model is there, downloading, or may be
+ * downloaded now. After a failed download it waits out the retry delay, so
+ * a server that can't reach Hugging Face doesn't try again on every image.
+ */
+export async function ocrModelUsable() {
+  const { status } = await store.state()
+  return status === 'ready' || status === 'downloading' || store.mayStart()
+}

@@ -1,66 +1,13 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { FileText, Film, ImageIcon } from 'lucide-react'
 
+import { count, useRunningNumber } from '@/components/settings/indexing-numbers'
+
 import type { LiveFile, LiveResult, LiveWork } from '@/lib/search/activity'
 import { cn } from '@/lib/utils'
-
-export const count = (value: number) => Math.round(value).toLocaleString()
-
-function prefersReducedMotion() {
-  return (
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  )
-}
-
-/**
- * A number that runs to its new value instead of jumping, so a count that
- * changes every second reads as movement. Jumps straight there when the
- * reader asks for less motion.
- */
-export function useRunningNumber(target: number) {
-  const [shown, setShown] = useState(target)
-  const from = useRef(target)
-  useEffect(() => {
-    if (prefersReducedMotion()) {
-      from.current = target
-      setShown(target)
-      return
-    }
-    const start = from.current
-    const began = performance.now()
-    const duration = 700
-    let frame = 0
-    const step = (time: number) => {
-      const progress = Math.min(1, (time - began) / duration)
-      const eased = 1 - (1 - progress) ** 3
-      const value = start + (target - start) * eased
-      from.current = value
-      setShown(value)
-      if (progress < 1) frame = requestAnimationFrame(step)
-    }
-    frame = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(frame)
-  }, [target])
-  return shown
-}
-
-/** "about 12 minutes", "about 3 hours", or "under a minute". */
-export function timeLeft(files: number, perMinute: number) {
-  if (perMinute <= 0) return null
-  const minutes = files / perMinute
-  if (minutes < 1) return 'under a minute'
-  if (minutes < 90) {
-    const rounded = Math.round(minutes)
-    return `about ${rounded} ${rounded === 1 ? 'minute' : 'minutes'}`
-  }
-  const hours = Math.round(minutes / 60)
-  if (hours < 48) return `about ${hours} hours`
-  return `about ${Math.round(hours / 24)} days`
-}
 
 /** Files finished in each recent span of seconds, as bars. Left out on
  * phones, where the line beside it needs the room. */
@@ -82,7 +29,7 @@ export function Throughput({ spans }: { spans: number[] }) {
             width="3"
             height={height}
             rx="1"
-            className="fill-current transition-all duration-700 motion-reduce:transition-none"
+            className="fill-current transition-[y,height,opacity] duration-700 motion-reduce:transition-none"
             opacity={value ? 0.35 + (0.65 * (index + 1)) / spans.length : 0.2}
           />
         )
@@ -188,7 +135,7 @@ export function NowIndexing({ work }: { work: LiveWork[] }) {
               </p>
             )}
             <p className="flex items-center gap-2 text-sm text-muted-foreground">
-              <span className="relative flex h-2 w-2 shrink-0">
+              <span className="relative flex h-2 w-2 shrink-0" aria-hidden>
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-60 motion-reduce:hidden" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
               </span>
