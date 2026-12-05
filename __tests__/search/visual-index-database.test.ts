@@ -767,6 +767,36 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     ).toMatchObject({ error: 'newer' })
   })
 
+  it('leaves a newer run’s success alone when a stale run then fails', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    mocks.ocr.mockImplementation(async ({ fileId }) => {
+      // Pause, a fresh start, and another process reads it and finishes.
+      await indexer.clearQueue()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      await prisma.file.update({
+        where: { id: fileId },
+        data: {
+          ocrModel: 'pp-ocrv6-small',
+          ocrConfidence: 80,
+          ocrText: 'a',
+          searchIndexedAt: new Date(),
+        },
+      })
+      throw new Error('storage away')
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toBeNull()
+  })
+
   it('records a failure Pause came during', async () => {
     await settings(false, true)
     await indexer.queueExistingFiles()

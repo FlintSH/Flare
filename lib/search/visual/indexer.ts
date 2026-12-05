@@ -301,7 +301,15 @@ async function release(
       // Index existing files, another run's word is newer.
       if (outcome.ok === 'later') return
       const { count: off } = await tx.file.updateMany({
-        where: { id: file.id, searchIndexPendingAt: null },
+        where: {
+          id: file.id,
+          searchIndexPendingAt: null,
+          // Nor finished by a newer run, which leaves no record to compare.
+          OR: [
+            { searchIndexedAt: null },
+            { searchIndexedAt: { lt: startedAt } },
+          ],
+        },
         data: { searchIndexedAt: new Date() },
       })
       if (!off) return
@@ -446,9 +454,9 @@ async function indexClaimed(
     const visual =
       can.visual && visuallyIndexable(file.mimeType) && !file.indexed
     // Text is read only when asked for: by Index existing files, or for an
-    // upload or Extract text whose reading waited for the model. Not for every file that
-    // happens to be queued, such as one queued for visual search before
-    // the upgrade.
+    // upload or Extract text whose reading waited for the model. Not for
+    // every file that happens to be queued, such as one queued for visual
+    // search before the upgrade.
     const text =
       can.ocr &&
       textReadable(file.mimeType) &&
@@ -531,13 +539,14 @@ async function indexClaimed(
         {
           done: textDone,
           failed: textFailed,
-          // Not asked when claimed, whatever the settings then: a request
-          // since is this run's to pass on.
+          // OCR is off: the request lapses.
           lapsed:
             !can.ocr &&
             file.ocrQueued &&
             textReadable(file.mimeType) &&
             file.ocrModel !== OCR_MODEL.id,
+          // Not asked when claimed, whatever the settings then: a request
+          // since is this run's to pass on.
           askable:
             !file.ocrQueued &&
             textReadable(file.mimeType) &&
