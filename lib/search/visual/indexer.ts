@@ -57,7 +57,8 @@ type Claimed = {
   userId: string
   /** The model that read its text, if any did. */
   ocrModel: string | null
-  /** Indexing existing files asked for its text to be read again. */
+  /** Its text is asked for: by indexing existing files, or an upload or
+   * Extract text that waited for the model. */
   ocrQueued: boolean
   /** Whether it has vectors from the current visual search model. */
   indexed: boolean

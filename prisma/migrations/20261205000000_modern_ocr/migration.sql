@@ -2,7 +2,8 @@
 -- `ocrModel` is null for it, which Settings counts as read by Tesseract and
 -- offers to read again. Nothing is queued here, and files already queued
 -- for visual search have no text read: only `ocrQueued`, which indexing
--- existing files sets, asks for that. `searchIndexedAt` and
+-- existing files sets, and an upload or Extract text that waited for the
+-- model, asks for that. `searchIndexedAt` and
 -- `SearchIndexActivity` feed the live view of search indexing in Settings.
 
 -- AlterTable
