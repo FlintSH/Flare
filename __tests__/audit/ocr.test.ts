@@ -211,6 +211,19 @@ describe('OCR audit lifecycle', () => {
     }
   )
 
+  it('leaves retrying its own failed readings to the indexing worker', async () => {
+    // Pause may have taken the file off the queue meanwhile.
+    mocks.recognize.mockRejectedValue(new Error('storage away'))
+    expect(
+      await processImageOCRTask({
+        fileId: 'file-1',
+        filePath: 'a.png',
+        byIndexer: true,
+      })
+    ).toMatchObject({ success: false })
+    expect(mocks.executeRaw).not.toHaveBeenCalled()
+  })
+
   it('does not queue again an image that cannot be read at all', async () => {
     mocks.recognize.mockRejectedValue(new Unreadable('not an image'))
     expect(

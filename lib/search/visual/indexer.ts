@@ -192,6 +192,7 @@ async function readText(
         filePath: file.path,
         fileId: file.id,
         onLines: (lines) => void showProgress(file.id, lines),
+        byIndexer: true,
       },
       { waitMs: OCR_WAIT_MS, joinOnly: wait > 0 }
     )

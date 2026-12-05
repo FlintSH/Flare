@@ -16,6 +16,7 @@ export async function processImageOCRTask({
   filePath,
   fileId,
   onLines,
+  byIndexer,
 }: OCRTask): Promise<OCRResult> {
   // Not a reading of the image: the file stays unread, and waits in the
   // indexing queue to be read once the model is there.
@@ -102,8 +103,8 @@ export async function processImageOCRTask({
       data: { isOcrProcessed: true, ocrText: null },
     })
     // A reason that may pass, such as storage being away: the indexing
-    // worker tries it again, as it does any text it is asked for.
-    if (!(error instanceof Unreadable))
+    // worker tries it again. Its own readings it tries again itself.
+    if (!byIndexer && !(error instanceof Unreadable))
       await askWorker(fileId).catch((queueError) =>
         logger.warn('Could not queue a failed OCR reading again', {
           fileId,

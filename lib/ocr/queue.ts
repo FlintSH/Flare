@@ -16,6 +16,11 @@ interface OCRTask {
    * that queues the work hears it; ones that join it don't.
    */
   onLines?: (lines: number) => void
+  /**
+   * The indexing worker asked, and tries a failed reading again itself, so a
+   * failure doesn't queue the file again, as after Pause.
+   */
+  byIndexer?: boolean
 }
 
 /** New on-demand recognitions that may be queued at once, per process. */
