@@ -7,20 +7,39 @@ import { processImageOCRTask } from '@/lib/ocr/processor'
 const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   update: vi.fn(),
+  updateMany: vi.fn(),
   getStorageProvider: vi.fn(),
   getFileStream: vi.fn(),
-  createWorker: vi.fn(),
   recognize: vi.fn(),
-  terminate: vi.fn(),
   applyPendingOcrTags: vi.fn(),
 }))
 vi.mock('@/lib/database/prisma', () => ({
-  prisma: { file: { findUnique: mocks.findUnique, update: mocks.update } },
+  prisma: {
+    file: {
+      findUnique: mocks.findUnique,
+      update: mocks.update,
+      updateMany: mocks.updateMany,
+    },
+  },
 }))
 vi.mock('@/lib/storage', () => ({
   getStorageProvider: mocks.getStorageProvider,
 }))
-vi.mock('tesseract.js', () => ({ createWorker: mocks.createWorker }))
+vi.mock('@/lib/ocr/model', () => ({
+  OCR_MODEL: { id: 'pp-ocrv6-small' },
+  ensureOcrModel: async () => undefined,
+}))
+// Reads the stored bytes as the real one does, then the model's answer.
+vi.mock('@/lib/ocr/recognizer', async () => {
+  const { getStorageProvider } = await import('@/lib/storage')
+  return {
+    recognizeStoredImage: async (path: string) => {
+      const stream = await (await getStorageProvider()).getFileStream(path)
+      for await (const chunk of stream) void chunk
+      return mocks.recognize()
+    },
+  }
+})
 vi.mock('@/lib/tags/ocr', () => ({
   applyPendingOcrTags: mocks.applyPendingOcrTags,
 }))
@@ -43,12 +62,10 @@ beforeEach(() => {
   mocks.getFileStream.mockImplementation(async () =>
     Readable.from([Buffer.from('fixture image')])
   )
-  mocks.createWorker.mockResolvedValue({
-    recognize: mocks.recognize,
-    terminate: mocks.terminate,
-  })
   mocks.recognize.mockResolvedValue({
-    data: { text: ' private OCR receipt contents \n', confidence: 92.5 },
+    text: ' private OCR receipt contents \n',
+    confidence: 92.5,
+    lines: 1,
   })
   mocks.update.mockResolvedValue({ id: 'file-1' })
 })
@@ -79,11 +96,10 @@ describe('OCR audit lifecycle', () => {
         targetType: 'file',
         targetId: 'file-1',
         targetName: 'receipt.png',
-        details: { confidence: 92.5, textLength: 28 },
+        details: { confidence: 92.5, textLength: 28, model: 'pp-ocrv6-small' },
       }),
     ])
     expect(JSON.stringify(recorded)).not.toMatch(/private OCR|private\/storage/)
-    expect(mocks.terminate).toHaveBeenCalledOnce()
     expect(mocks.applyPendingOcrTags).toHaveBeenCalledWith('file-1')
   })
 
@@ -124,15 +140,14 @@ describe('OCR audit lifecycle', () => {
       expect(JSON.stringify(recorded)).not.toMatch(
         /private provider|private\/storage|recognized text/
       )
-      expect(mocks.update).toHaveBeenLastCalledWith({
-        where: { id: 'file-1' },
-        data: { isOcrProcessed: true, ocrText: null, ocrConfidence: null },
+      // Text an older model read stays: only an image without any is
+      // marked as having none.
+      expect(mocks.updateMany).toHaveBeenLastCalledWith({
+        where: { id: 'file-1', ocrConfidence: null },
+        data: { isOcrProcessed: true, ocrText: null },
       })
+      expect(mocks.update).not.toHaveBeenCalled()
       expect(mocks.applyPendingOcrTags).not.toHaveBeenCalled()
-      // A worker that was started is stopped, whether or not reading worked.
-      expect(mocks.terminate).toHaveBeenCalledTimes(
-        stage === 'recognition' ? 1 : 0
-      )
     }
   )
 })

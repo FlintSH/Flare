@@ -4,7 +4,7 @@
 //
 // Messages in: { id, kind: 'text', text } or { id, kind: 'image', frames }
 // where frames is an array of 224 × 224 RGB images, 3 bytes per pixel.
-// Messages out: { id, vectors } (one Float32Array per text or frame, unit
+// Messages out: { id, result } (one Float32Array per text or frame, unit
 // length) or { id, error }. The model directory is the first argument.
 import { Tokenizer } from '@huggingface/tokenizers'
 import { readFileSync } from 'node:fs'
@@ -103,7 +103,7 @@ process.on('message', async (message) => {
         : await embedFrames(
             message.frames.map((frame) => new Uint8Array(frame))
           )
-    process.send({ id: message.id, vectors })
+    process.send({ id: message.id, result: vectors })
   } catch (error) {
     process.send({
       id: message.id,

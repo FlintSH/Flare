@@ -252,10 +252,16 @@ model File {
   password             String?
   isPaste              Boolean             @default(false)
   ocrConfidence        Float?
+  /// The model that read `ocrText`. Null for text read before Flare kept
+  /// this, which Tesseract read.
+  ocrModel             String?
   ocrTagsPendingAt     DateTime?
   /// Waiting for search indexing from this time; a future time is a claim
   /// a worker holds. Null when nothing is waiting.
   searchIndexPendingAt DateTime?
+  /// When the search indexing worker last finished with the file, for the
+  /// live view in Settings.
+  searchIndexedAt      DateTime?
   views                Int                 @default(0)
   downloads            Int                 @default(0)
   uploadOptions        Json                @default("{}")
@@ -269,6 +275,7 @@ model File {
 
   @@index([ocrTagsPendingAt])
   @@index([searchIndexPendingAt])
+  @@index([searchIndexedAt])
   @@index([userId, folderId])
   @@index([userId, uploadedAt(sort: Desc), id])
   @@index([userId, mimeType])
@@ -321,6 +328,24 @@ model SearchIndexFailure {
   updatedAt DateTime  @updatedAt
 
   @@index([gaveUpAt, updatedAt])
+}
+
+/// What each search indexing worker is doing now, for the live view in
+/// Settings. One row per process, replaced as it moves through a file and
+/// removed when its queue is empty.
+model SearchIndexActivity {
+  /// Host name and process ID.
+  worker    String   @id
+  /// No foreign key: a file deleted while it is read just drops out.
+  fileId    String
+  /// `looking` (visual search), `finding` (OCR finding lines) or
+  /// `reading` (OCR reading them).
+  stage     String
+  /// Lines of text found, while reading them.
+  lines     Int?
+  /// When the worker started on this file.
+  startedAt DateTime
+  updatedAt DateTime @updatedAt
 }
 
 // Independent of retired Folder tables: folders organize existing files without

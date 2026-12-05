@@ -4,7 +4,15 @@ import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 import { loggers } from '@/lib/logger'
 import { ocrQueue } from '@/lib/ocr'
+import {
+  OCR_MODEL,
+  OCR_MODEL_BYTES,
+  ensureOcrModel,
+  ocrDownloadMayStart,
+  ocrModelState,
+} from '@/lib/ocr/model'
 import { startIntervalWorker } from '@/lib/runtime/interval-worker'
+import { showActivity } from '@/lib/search/activity'
 
 import { embedFrames } from './embedder'
 import { StorageUnavailable, framesFor, visuallyIndexable } from './frames'
@@ -42,7 +50,10 @@ type Claimed = {
   path: string
   mimeType: string
   userId: string
-  ocrConfidence: number | null
+  /** The model that read its text, if any did. */
+  ocrModel: string | null
+  /** Whether it has vectors from the current visual search model. */
+  indexed: boolean
   uploadedAt: Date
   /** Failed runs so far, when the file has failed before. */
   attempts: number | null
@@ -77,7 +88,12 @@ async function claim(limit: number, lease: Date): Promise<Claimed[]> {
       LIMIT ${limit}
       FOR UPDATE SKIP LOCKED
     )
-    RETURNING id, path, "mimeType", "userId", "ocrConfidence", "uploadedAt",
+    RETURNING id, path, "mimeType", "userId", "ocrModel", "uploadedAt",
+      EXISTS (
+        SELECT 1 FROM "FileVisualIndex" v
+        WHERE v."fileId" = "File".id AND v.model = ${VISUAL_MODEL.id}
+          AND v.frames > 0
+      ) AS indexed,
       (SELECT s.attempts FROM "SearchIndexFailure" s WHERE s."fileId" = "File".id)
         AS attempts
   `)
@@ -138,11 +154,22 @@ async function indexVisually(file: Claimed): Promise<string | null> {
  * already running for the file, as after an upload. Throws when the queue
  * turns the request away, so the file waits for another run. Recognition
  * that ran and failed isn't retried here: the image may never be readable,
- * and indexing existing files queues it again.
+ * and indexing existing files queues it again. Text an older model read
+ * stays until the new reading replaces it.
  */
-async function readText(file: Claimed) {
+async function readText(file: Claimed, startedAt: Date) {
   const outcome = await ocrQueue.request(
-    { filePath: file.path, fileId: file.id },
+    {
+      filePath: file.path,
+      fileId: file.id,
+      onLines: (lines) =>
+        void showActivity({
+          fileId: file.id,
+          stage: 'reading',
+          lines,
+          startedAt,
+        }),
+    },
     { waitMs: OCR_WAIT_MS }
   )
   // Pending work finishes in the background and records its own result.
@@ -195,7 +222,11 @@ async function release(file: Claimed, held: Date, outcome: Outcome) {
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.file.updateMany({
       where: { id: file.id, searchIndexPendingAt: held },
-      data: { searchIndexPendingAt: next },
+      data: {
+        searchIndexPendingAt: next,
+        // A file waiting for a model isn't finished with.
+        ...(outcome.ok !== 'later' && { searchIndexedAt: new Date() }),
+      },
     })
     if (!count || outcome.ok === 'later') return
     if (outcome.ok) {
@@ -218,32 +249,65 @@ async function release(file: Claimed, held: Date, outcome: Outcome) {
 }
 
 /**
- * What a run may do, from the settings and whether the model is ready.
- * Starts the model's download when it's missing. OCR doesn't wait for it.
+ * Whether a model is ready, starting its download when it's missing and
+ * hasn't just failed.
+ */
+async function modelReady(
+  state: () => Promise<{ status: string }>,
+  mayStart: () => boolean,
+  ensure: () => Promise<void>
+) {
+  const model = await state()
+  if (model.status !== 'ready' && model.status !== 'downloading' && mayStart())
+    void ensure().catch(() => {})
+  return model.status === 'ready'
+}
+
+/**
+ * What a run may do, from the settings and whether each model is ready.
+ * Starts a missing model's download. Neither kind waits for the other's.
  */
 async function runnable() {
   const config = await getConfig()
   const visual = config.settings.general.visualSearch.enabled
   const ocr = config.settings.general.ocr.enabled
-  if (!visual) return { visual: false, modelReady: false, ocr }
-  const model = await modelState()
-  if (
-    model.status !== 'ready' &&
-    model.status !== 'downloading' &&
-    downloadMayStart()
-  )
-    void ensureModel().catch(() => {})
-  return { visual: true, modelReady: model.status === 'ready', ocr }
+  return {
+    visual,
+    visualReady:
+      visual && (await modelReady(modelState, downloadMayStart, ensureModel)),
+    ocr,
+    ocrReady:
+      ocr &&
+      (await modelReady(ocrModelState, ocrDownloadMayStart, ensureOcrModel)),
+  }
+}
+
+/** Images OCR reads: not SVG, which is never rasterized. */
+export function textReadable(mimeType: string) {
+  return mimeType.startsWith('image/') && mimeType !== 'image/svg+xml'
 }
 
 /** One run: claims a batch and indexes it. Returns how many were claimed. */
 export async function indexPendingFiles(): Promise<number> {
   const can = await runnable()
-  // Without the model and without OCR there's nothing to do yet; queued
-  // files keep waiting.
-  if (!can.ocr && !(can.visual && can.modelReady)) return 0
-  let held = leaseUntil()
+  // Without a model there's nothing to do yet; queued files keep waiting.
+  if (!can.visualReady && !can.ocrReady) return 0
+  const held = leaseUntil()
   const files = await claim(BATCH, held)
+  try {
+    await indexClaimed(files, held, can)
+  } finally {
+    if (files.length) await showActivity(null)
+  }
+  return files.length
+}
+
+async function indexClaimed(
+  files: Claimed[],
+  claimed: Date,
+  can: Awaited<ReturnType<typeof runnable>>
+) {
+  let held = claimed
   for (const [index, file] of files.entries()) {
     const lease = leaseUntil()
     const owned = await renew(
@@ -253,19 +317,25 @@ export async function indexPendingFiles(): Promise<number> {
     )
     held = lease
     if (!owned.has(file.id)) continue
-    const visual = can.visual && visuallyIndexable(file.mimeType)
+    const visual =
+      can.visual && visuallyIndexable(file.mimeType) && !file.indexed
+    const text =
+      can.ocr && textReadable(file.mimeType) && file.ocrModel !== OCR_MODEL.id
+    const startedAt = new Date()
     let outcome: Outcome = { ok: true }
     try {
       let unreadable: string | null = null
-      if (visual && can.modelReady) unreadable = await indexVisually(file)
-      if (
-        can.ocr &&
-        file.mimeType.startsWith('image/') &&
-        file.ocrConfidence === null
-      )
-        await readText(file)
+      if (visual && can.visualReady) {
+        await showActivity({ fileId: file.id, stage: 'looking', startedAt })
+        unreadable = await indexVisually(file)
+      }
+      if (text && can.ocrReady) {
+        await showActivity({ fileId: file.id, stage: 'finding', startedAt })
+        await readText(file, startedAt)
+      }
       if (unreadable) outcome = { ok: false, error: unreadable, retry: false }
-      else if (visual && !can.modelReady) outcome = { ok: 'later' }
+      else if ((visual && !can.visualReady) || (text && !can.ocrReady))
+        outcome = { ok: 'later' }
     } catch (error) {
       outcome = { ok: false, error: message(error), retry: true }
       logger.warn('Search indexing failed for a file', {
@@ -282,7 +352,6 @@ export async function indexPendingFiles(): Promise<number> {
       // The claim runs out and the file is taken again.
     }
   }
-  return files.length
 }
 
 /** Polls for waiting files; continues a backlog without pausing between batches. */
@@ -305,9 +374,17 @@ const VISUAL_FILES = Prisma.sql`(
   OR f."mimeType" LIKE 'video/%'
 )`
 
-/** Images whose text hasn't been read, or couldn't be. */
-const UNREAD_IMAGES = Prisma.sql`(
-  f."mimeType" LIKE 'image/%' AND f."ocrConfidence" IS NULL
+/** Images OCR reads: not SVG. */
+const TEXT_IMAGES = Prisma.sql`(
+  f."mimeType" LIKE 'image/%' AND f."mimeType" <> 'image/svg+xml'
+)`
+
+/**
+ * Images whose text the current model hasn't read: never read, couldn't be,
+ * or read by an older model.
+ */
+const TEXT_NOT_CURRENT = Prisma.sql`(
+  ${TEXT_IMAGES} AND f."ocrModel" IS DISTINCT FROM ${OCR_MODEL.id}
 )`
 
 // Files with nothing read last time are tried again: ffmpeg may have been
@@ -326,7 +403,7 @@ export async function queueExistingFiles(): Promise<number> {
   const parts: Prisma.Sql[] = []
   if (config.settings.general.visualSearch.enabled)
     parts.push(Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`)
-  if (config.settings.general.ocr.enabled) parts.push(UNREAD_IMAGES)
+  if (config.settings.general.ocr.enabled) parts.push(TEXT_NOT_CURRENT)
   if (!parts.length) return 0
   // Files the worker gave up on get a full round of tries again; their
   // reason stays until one works. One transaction, so no run claims a file
@@ -383,10 +460,18 @@ export interface SearchIndexStatus {
   }
   ocr: {
     enabled: boolean
-    /** Image files. */
+    model: Awaited<ReturnType<typeof ocrModelState>>
+    modelName: string
+    modelBytes: number
+    /** Image files, apart from SVG. */
     files: number
-    /** Those whose text has been read. */
+    /** Those whose text the current model has read. */
     read: number
+    /**
+     * Those with text an older model read, Tesseract before PP-OCRv6. It
+     * stays searchable until they are read again.
+     */
+    older: number
   }
   /** Files waiting, or being indexed now. */
   queued: number
@@ -450,7 +535,9 @@ export async function searchIndexStatus(
   viewer: SearchIndexViewer = { accounts: false, files: false }
 ): Promise<SearchIndexStatus> {
   const config = await getConfig()
-  if (config.settings.general.visualSearch.enabled) await runnable()
+  // Starts a missing model's download now, rather than at the worker's next
+  // poll.
+  await runnable()
   const [counts] = await prisma.$queryRaw<
     {
       visual: bigint
@@ -458,6 +545,7 @@ export async function searchIndexStatus(
       unreadable: bigint
       images: bigint
       read: bigint
+      older: bigint
       queued: bigint
     }[]
   >(Prisma.sql`
@@ -465,10 +553,13 @@ export async function searchIndexStatus(
       count(*) FILTER (WHERE ${VISUAL_FILES}) AS visual,
       count(v."fileId") FILTER (WHERE v.frames > 0) AS indexed,
       count(v."fileId") FILTER (WHERE v.frames = 0) AS unreadable,
-      count(*) FILTER (WHERE f."mimeType" LIKE 'image/%') AS images,
+      count(*) FILTER (WHERE ${TEXT_IMAGES}) AS images,
       count(*) FILTER (
-        WHERE f."mimeType" LIKE 'image/%' AND f."ocrConfidence" IS NOT NULL
+        WHERE ${TEXT_IMAGES} AND f."ocrModel" = ${OCR_MODEL.id}
       ) AS read,
+      count(*) FILTER (
+        WHERE ${TEXT_NOT_CURRENT} AND f."ocrConfidence" IS NOT NULL
+      ) AS older,
       count(*) FILTER (WHERE f."searchIndexPendingAt" IS NOT NULL) AS queued
     FROM "File" f
     LEFT JOIN "FileVisualIndex" v
@@ -537,8 +628,12 @@ export async function searchIndexStatus(
     },
     ocr: {
       enabled: config.settings.general.ocr.enabled,
+      model: await ocrModelState(),
+      modelName: OCR_MODEL.name,
+      modelBytes: OCR_MODEL_BYTES,
       files: Number(counts.images),
       read: Number(counts.read),
+      older: Number(counts.older),
     },
     queued: Number(counts.queued),
     failed,

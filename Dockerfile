@@ -33,8 +33,9 @@ RUN pnpm install --frozen-lockfile && chmod -R a+rX /usr/local/corepack
 # The same tree without devDependencies, for the runtime image. Pruning the
 # finished install keeps the generated Prisma client and downloaded engines.
 FROM deps AS prod-deps
-# onnxruntime-node, which runs visual search, ships its library for every
-# platform: about 300 MB, of which the image needs only its own Linux one.
+# onnxruntime-node, which runs OCR and visual search, ships its library
+# for every platform: about 300 MB, of which the image needs only its own
+# Linux one.
 ARG TARGETARCH
 RUN pnpm prune --prod --ignore-scripts && \
     arch=$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64) && \

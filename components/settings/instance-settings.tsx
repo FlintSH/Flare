@@ -629,7 +629,9 @@ export function InstanceSettings({
             Read only. Your roles do not allow changing these settings.
           </p>
         )}
-        <fieldset disabled={!can('settings.general')}>
+        {/* min-w-0: a fieldset is otherwise never narrower than its widest
+            line, which would push the page past a phone's screen. */}
+        <fieldset disabled={!can('settings.general')} className="min-w-0">
           <div className="space-y-6">
             <Card id="image-search" className="scroll-mt-28">
               <CardHeader>
@@ -644,8 +646,7 @@ export function InstanceSettings({
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <Label>Background OCR processing</Label>
                     <p className="text-pretty text-sm text-muted-foreground">
-                      Enable OCR to allow searching through text content in
-                      uploaded images.
+                      Find images by the words in them.
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">

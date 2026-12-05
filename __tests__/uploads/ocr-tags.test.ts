@@ -53,11 +53,12 @@ vi.mock('@/lib/logger', () => ({
     files: { error: vi.fn() },
   },
 }))
-vi.mock('tesseract.js', () => ({
-  createWorker: async () => ({
-    recognize: mocks.recognize,
-    terminate: mocks.terminate,
-  }),
+vi.mock('@/lib/ocr/model', () => ({
+  OCR_MODEL: { id: 'pp-ocrv6-small' },
+  ensureOcrModel: async () => undefined,
+}))
+vi.mock('@/lib/ocr/recognizer', () => ({
+  recognizeStoredImage: () => mocks.recognize(),
 }))
 
 const now = new Date('2026-09-18T12:00:00.000Z')
@@ -91,7 +92,9 @@ beforeEach(async () => {
   vi.setSystemTime(now)
   file = newFile()
   mocks.recognize.mockResolvedValue({
-    data: { text: ' Receipt 123 ', confidence: 95 },
+    text: ' Receipt 123 ',
+    confidence: 95,
+    lines: 1,
   })
   mocks.checkFileAccess.mockResolvedValue({ allowed: true })
   mocks.applyAutomaticTags.mockResolvedValue(1)
@@ -146,6 +149,8 @@ describe('tags after OCR', () => {
         data: {
           ocrText: 'Receipt 123',
           ocrConfidence: 95,
+          // Which model read it, so text from an older one can be read again.
+          ocrModel: 'pp-ocrv6-small',
           isOcrProcessed: true,
           ocrTagsPendingAt: now,
         },
@@ -237,7 +242,7 @@ describe('cached OCR requests', () => {
   })
 
   it('caches a successful empty OCR result without extracting or tagging it again', async () => {
-    mocks.recognize.mockResolvedValue({ data: { text: '  ', confidence: 0 } })
+    mocks.recognize.mockResolvedValue({ text: '  ', confidence: 0, lines: 1 })
     for (let attempt = 0; attempt < 2; attempt++) {
       const response = await getOcr()
       expect(await response.json()).toEqual({

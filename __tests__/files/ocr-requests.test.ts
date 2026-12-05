@@ -41,6 +41,22 @@ vi.mock('@/lib/database/prisma', () => ({
         Object.assign(file, data)
         return { ...file }
       },
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: { id: string; ocrConfidence?: null }
+        data: Partial<FileRow>
+      }) => {
+        const file = mocks.files.get(where.id)
+        if (
+          !file ||
+          (where.ocrConfidence === null && file.ocrConfidence !== null)
+        )
+          return { count: 0 }
+        Object.assign(file, data)
+        return { count: 1 }
+      },
     },
   },
 }))
@@ -65,11 +81,12 @@ vi.mock('@/lib/config', () => ({
     settings: { general: { ocr: { enabled: mocks.ocrEnabled } } },
   }),
 }))
-vi.mock('tesseract.js', () => ({
-  createWorker: async () => ({
-    recognize: mocks.recognize,
-    terminate: async () => undefined,
-  }),
+vi.mock('@/lib/ocr/model', () => ({
+  OCR_MODEL: { id: 'pp-ocrv6-small' },
+  ensureOcrModel: async () => undefined,
+}))
+vi.mock('@/lib/ocr/recognizer', () => ({
+  recognizeStoredImage: () => mocks.recognize(),
 }))
 
 function deferred() {
@@ -119,7 +136,9 @@ beforeEach(() => {
   mocks.files.clear()
   mocks.recognize.mockReset()
   mocks.recognize.mockResolvedValue({
-    data: { text: ' Receipt 123 ', confidence: 91 },
+    text: ' Receipt 123 ',
+    confidence: 91,
+    lines: 1,
   })
   mocks.session = null
   mocks.ocrEnabled = true
@@ -133,7 +152,7 @@ describe('on-demand OCR requests', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: ' Receipt 123 ', confidence: 91 } }
+      return { text: ' Receipt 123 ', confidence: 91, lines: 1 }
     })
 
     const responses = Promise.all(
@@ -161,7 +180,7 @@ describe('on-demand OCR requests', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: 'From upload', confidence: 80 } }
+      return { text: 'From upload', confidence: 80, lines: 1 }
     })
 
     await ocrQueue.add({
@@ -251,7 +270,7 @@ describe('on-demand OCR requests', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: 'text', confidence: 70 } }
+      return { text: 'text', confidence: 70, lines: 1 }
     })
     const ids = Array.from({ length: 12 }, (_, index) => `queued-${index}`)
     for (const id of ids) mocks.files.set(id, image(id))
@@ -280,7 +299,7 @@ describe('on-demand OCR requests', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: ' Slow receipt ', confidence: 77 } }
+      return { text: ' Slow receipt ', confidence: 77, lines: 1 }
     })
 
     let settled = false
@@ -338,7 +357,7 @@ describe('OCR admission and waiting limits', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: 'Together', confidence: 90 } }
+      return { text: 'Together', confidence: 90, lines: 1 }
     })
 
     const responses = Promise.all(
@@ -357,7 +376,7 @@ describe('OCR admission and waiting limits', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: 'text', confidence: 70 } }
+      return { text: 'text', confidence: 70, lines: 1 }
     })
     const free = async () => ({ refund: async () => undefined })
     // One running and nine queued leaves one queue place.
@@ -413,7 +432,7 @@ describe('OCR admission and waiting limits', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: 'Raced', confidence: 88 } }
+      return { text: 'Raced', confidence: 88, lines: 1 }
     })
     const refund = vi.fn(async () => undefined)
     const request = ocrQueue.request(
@@ -439,7 +458,7 @@ describe('OCR admission and waiting limits', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: 'Popular', confidence: 95 } }
+      return { text: 'Popular', confidence: 95, lines: 1 }
     })
 
     const responses = Array.from({ length: 40 }, (_, index) =>

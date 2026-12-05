@@ -82,6 +82,25 @@ export default {
         'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
         'radial-gradient':
           'radial-gradient(circle at center, var(--tw-gradient-stops))',
+        // Moving stripes on a progress bar while work runs.
+        stripes:
+          'linear-gradient(-45deg, rgb(255 255 255 / 0.22) 25%, transparent 25%, transparent 50%, rgb(255 255 255 / 0.22) 50%, rgb(255 255 255 / 0.22) 75%, transparent 75%)',
+      },
+      // Search indexing in Settings: a line sweeping over the picture being
+      // read, and stripes moving along a bar that is filling.
+      keyframes: {
+        scan: {
+          from: { transform: 'translateY(-100%)' },
+          to: { transform: 'translateY(100%)' },
+        },
+        stripes: {
+          from: { backgroundPosition: '0 0' },
+          to: { backgroundPosition: '1rem 0' },
+        },
+      },
+      animation: {
+        scan: 'scan 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite',
+        stripes: 'stripes 0.9s linear infinite',
       },
     },
   },

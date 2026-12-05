@@ -6,7 +6,6 @@ allowBuilds:
   oxc-resolver: true
   prisma: true
   sharp: true
-  tesseract.js: true
   unrs-resolver: true
 
 # addressing security advisories for transitive deps

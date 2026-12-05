@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   embedText: vi.fn(),
   ocr: vi.fn(),
   modelState: vi.fn(),
+  ocrModelState: vi.fn(),
 }))
 // The model and the bytes are stand-ins; the queue, claims, vectors and
 // counts are real.
@@ -37,6 +38,10 @@ vi.mock('@/lib/search/visual/model', async (original) => ({
   modelPresent: async () => true,
 }))
 vi.mock('@/lib/ocr', () => ({ ocrQueue: { request: mocks.ocr } }))
+vi.mock('@/lib/ocr/model', async (original) => ({
+  ...(await original<typeof import('@/lib/ocr/model')>()),
+  ocrModelState: mocks.ocrModelState,
+}))
 
 const WIDTH = 512
 const vector = (hot: number) => {
@@ -111,7 +116,9 @@ suite('visual search indexing against disposable PostgreSQL', () => {
   beforeEach(async () => {
     vi.resetAllMocks()
     mocks.modelState.mockResolvedValue({ status: 'ready' })
+    mocks.ocrModelState.mockResolvedValue({ status: 'ready' })
     store.forgetVectors()
+    await prisma.searchIndexActivity.deleteMany()
     await prisma.user.deleteMany()
     for (const id of [owner, other])
       await prisma.user.create({
@@ -131,11 +138,17 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     mocks.embed.mockImplementation(async (frames: Buffer[]) =>
       frames.map((_, index) => vector(index))
     )
-    // Recognition records its confidence, as the real OCR task does.
-    mocks.ocr.mockImplementation(async ({ fileId }) => {
+    // Recognition records its text and model, as the real OCR task does.
+    mocks.ocr.mockImplementation(async ({ fileId, onLines }) => {
+      onLines?.(2)
       await prisma.file.update({
         where: { id: fileId },
-        data: { isOcrProcessed: true, ocrConfidence: 80 },
+        data: {
+          isOcrProcessed: true,
+          ocrConfidence: 80,
+          ocrText: `first line of ${fileId}\nsecond line`,
+          ocrModel: 'pp-ocrv6-small',
+        },
       })
       return { status: 'done', result: { success: true } }
     })
@@ -155,7 +168,8 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     await indexer.clearQueue()
 
     await settings(false, true)
-    // Images whose text hasn't been read, SVG included as OCR always has.
+    // Images whose text the current model hasn't read, including text
+    // Tesseract read (photo-old); never SVG.
     expect(await indexer.queueExistingFiles()).toBe(3)
     await indexer.clearQueue()
 
@@ -166,7 +180,8 @@ suite('visual search indexing against disposable PostgreSQL', () => {
   it('indexes the newest first, records vectors, and reads missing text', async () => {
     await settings(true, true)
     await indexer.queueExistingFiles()
-    expect(await indexer.indexPendingFiles()).toBe(5)
+    // Not the SVG: neither kind reads it.
+    expect(await indexer.indexPendingFiles()).toBe(4)
     // Newest upload first.
     expect(mocks.frames.mock.calls.map(([file]) => file.path)).toEqual([
       'uploads/photo-new',
@@ -174,10 +189,10 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       'uploads/clip',
       'uploads/photo-old',
     ])
-    // Text only for images that have none: not photo-old, not the video.
+    // Text for images, Tesseract's included; not the SVG or the video.
     expect(mocks.ocr.mock.calls.map(([task]) => task.fileId).sort()).toEqual([
-      'drawing',
       'photo-new',
+      'photo-old',
       'theirs',
     ])
     const rows = await prisma.fileVisualIndex.findMany({
@@ -531,8 +546,8 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     await indexer.indexPendingFiles()
     expect(mocks.frames).not.toHaveBeenCalled()
     expect(mocks.ocr.mock.calls.map(([task]) => task.fileId).sort()).toEqual([
-      'drawing',
       'photo-new',
+      'photo-old',
       'theirs',
     ])
     // Files that need the model wait, without counting as failures.
@@ -557,5 +572,162 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       data: { searchIndexPendingAt: new Date() },
     })
     expect(await indexer.indexPendingFiles()).toBe(0)
+  })
+  it('counts text Tesseract read apart, and keeps it until it is read again', async () => {
+    await settings(false, true)
+    let status = await indexer.searchIndexStatus()
+    // The SVG isn't counted; photo-old's text came from Tesseract.
+    expect(status.ocr).toMatchObject({ files: 3, read: 0, older: 1 })
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-old' },
+        select: { ocrConfidence: true },
+      })
+    ).toEqual({ ocrConfidence: 90 })
+
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    status = await indexer.searchIndexStatus()
+    expect(status.ocr).toMatchObject({ files: 3, read: 3, older: 0 })
+    expect(await indexer.queueExistingFiles()).toBe(0)
+  })
+
+  it('reads text again without looking at indexed pictures again', async () => {
+    await settings(true, false)
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    expect(mocks.frames).toHaveBeenCalledTimes(4)
+    mocks.frames.mockClear()
+
+    // OCR turned on later: only the images' text is left to do.
+    await settings(true, true)
+    expect(await indexer.queueExistingFiles()).toBe(3)
+    await indexer.indexPendingFiles()
+    expect(mocks.frames).not.toHaveBeenCalled()
+    expect(mocks.ocr).toHaveBeenCalledTimes(3)
+  })
+
+  it('leaves out a process that stopped mid-file', async () => {
+    await settings(true, true)
+    const { searchIndexLive } = await import('@/lib/search/activity')
+    const options = {
+      ocrModel: 'pp-ocrv6-small',
+      visualModel: 'clip-vit-b32-int8',
+    }
+    const startedAt = new Date(Date.now() - 90_000)
+    await prisma.searchIndexActivity.createMany({
+      data: [
+        // Killed during an update: last confirmed 40 seconds ago.
+        {
+          worker: 'old:1',
+          fileId: 'photo-old',
+          stage: 'reading',
+          lines: 130,
+          startedAt,
+          updatedAt: new Date(Date.now() - 40_000),
+        },
+        {
+          worker: 'new:2',
+          fileId: 'photo-new',
+          stage: 'finding',
+          startedAt,
+          updatedAt: new Date(Date.now() - 5_000),
+        },
+      ],
+    })
+    const live = await searchIndexLive(everything, options)
+    expect(live.now.map(({ id }) => id)).toEqual(['photo-new'])
+  })
+
+  it('shows what indexing is doing and what it just finished', async () => {
+    await settings(true, true)
+    await indexer.queueExistingFiles()
+    const seen: { stage: string; lines: number | null }[] = []
+    mocks.frames.mockImplementation(async () => {
+      const row = await prisma.searchIndexActivity.findFirst()
+      if (row) seen.push({ stage: row.stage, lines: row.lines })
+      return [Buffer.alloc(1)]
+    })
+    const { searchIndexLive } = await import('@/lib/search/activity')
+    const options = {
+      ocrModel: 'pp-ocrv6-small',
+      visualModel: 'clip-vit-b32-int8',
+    }
+    await indexer.indexPendingFiles()
+    expect(seen[0]).toEqual({ stage: 'looking', lines: null })
+    // Nothing is shown as in progress once the queue is empty.
+    expect(await prisma.searchIndexActivity.count()).toBe(0)
+
+    const live = await searchIndexLive(everything, options)
+    expect(live.queued).toBe(0)
+    expect(live.now).toEqual([])
+    // Every file finished in the last few seconds.
+    expect(live.throughput).toHaveLength(24)
+    expect(live.throughput.at(-1)).toBe(4)
+    expect(live.perMinute).toBeGreaterThan(0)
+    expect(live.recent).toHaveLength(4)
+    const photo = live.recent.find(({ id }) => id === 'photo-new')
+    expect(photo).toMatchObject({
+      name: 'photo-new',
+      kind: 'image',
+      outcome: 'indexed',
+      frames: 1,
+      lines: 2,
+      account: { id: owner },
+    })
+    // Never what a file says, whoever asks.
+    expect(JSON.stringify(live)).not.toContain('first line')
+    // The video has no text of its own.
+    expect(live.recent.find(({ id }) => id === 'clip')).toMatchObject({
+      kind: 'video',
+      frames: 1,
+      lines: null,
+    })
+
+    // Without users.read and content.read: no names or accounts.
+    const counts = await searchIndexLive(
+      { accounts: false, files: false },
+      options
+    )
+    expect(
+      counts.recent.every(
+        (result) => result.name === null && result.account === null
+      )
+    ).toBe(true)
+  })
+
+  it('shows the file being read, with the lines found', async () => {
+    await settings(false, true)
+    await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date() },
+    })
+    const { searchIndexLive } = await import('@/lib/search/activity')
+    let during: Awaited<ReturnType<typeof searchIndexLive>> | null = null
+    mocks.ocr.mockImplementation(async ({ fileId, onLines }) => {
+      onLines?.(7)
+      // Recorded without waiting on it; give it a moment.
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      during = await searchIndexLive(everything, {
+        ocrModel: 'pp-ocrv6-small',
+        visualModel: 'clip-vit-b32-int8',
+      })
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { ocrModel: 'pp-ocrv6-small', ocrConfidence: 0, ocrText: '' },
+      })
+      return { status: 'done', result: { success: true } }
+    })
+    await indexer.indexPendingFiles()
+    expect(during!.now).toEqual([
+      expect.objectContaining({
+        id: 'photo-new',
+        name: 'photo-new',
+        stage: 'reading',
+        lines: 7,
+      }),
+    ])
+    expect(during!.queued).toBe(1)
   })
 })

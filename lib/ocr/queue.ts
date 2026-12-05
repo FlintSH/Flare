@@ -11,6 +11,11 @@ interface OCRTask {
   filePath: string
   fileId: string
   audit?: Omit<AuditContext, 'pending'>
+  /**
+   * Hears how many lines were found, before they are read. Only the request
+   * that queues the work hears it; ones that join it don't.
+   */
+  onLines?: (lines: number) => void
 }
 
 /** New on-demand recognitions that may be queued at once, per process. */

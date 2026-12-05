@@ -1,16 +1,19 @@
-import { createWorker } from 'tesseract.js'
-
 import { recordAudit } from '@/lib/audit'
 import { prisma } from '@/lib/database/prisma'
 import { loggers } from '@/lib/logger'
-import { getStorageProvider } from '@/lib/storage'
 import { applyPendingOcrTags } from '@/lib/tags/ocr'
 
+import { OCR_MODEL, ensureOcrModel } from './model'
 import type { OCRTask } from './queue'
+import { recognizeStoredImage } from './recognizer'
 
 const logger = loggers.ocr
 
-export async function processImageOCRTask({ filePath, fileId }: OCRTask) {
+export async function processImageOCRTask({
+  filePath,
+  fileId,
+  onLines,
+}: OCRTask) {
   const file = await prisma.file.findUnique({
     where: { id: fileId },
     select: { name: true, userId: true },
@@ -27,25 +30,18 @@ export async function processImageOCRTask({ filePath, fileId }: OCRTask) {
     details: { ownerId: file?.userId },
   })
   try {
-    const storageProvider = await getStorageProvider()
-    const stream = await storageProvider.getFileStream(filePath)
-
-    const chunks: Buffer[] = []
-    for await (const chunk of stream) {
-      chunks.push(Buffer.from(chunk))
-    }
-    const fileBuffer = Buffer.concat(chunks)
-
-    const worker = await createWorker()
-    const {
-      data: { text, confidence },
-    } = await worker.recognize(fileBuffer).finally(() => worker.terminate())
+    // The first image read on a new installation waits for the download.
+    await ensureOcrModel()
+    const read = await recognizeStoredImage(filePath, onLines)
+    const { confidence, lines } = read
+    const text = read.text.trim()
 
     await prisma.file.update({
       where: { id: fileId },
       data: {
-        ocrText: text.trim(),
+        ocrText: text,
         ocrConfidence: confidence,
+        ocrModel: OCR_MODEL.id,
         isOcrProcessed: true,
         ocrTagsPendingAt: new Date(),
       },
@@ -57,16 +53,17 @@ export async function processImageOCRTask({ filePath, fileId }: OCRTask) {
     await recordAudit({
       ...target,
       action: 'ocr.completed',
-      details: { confidence, textLength: text.trim().length },
+      details: { confidence, textLength: text.length, model: OCR_MODEL.id },
     })
 
     logger.info('OCR processing completed', {
       filePath,
       fileId,
       confidence,
-      textLength: text.trim().length,
+      lines,
+      textLength: text.length,
     })
-    return { success: true, text: text.trim(), confidence }
+    return { success: true, text, confidence }
   } catch (error) {
     await recordAudit({
       ...target,
@@ -78,13 +75,11 @@ export async function processImageOCRTask({ filePath, fileId }: OCRTask) {
       fileId,
     })
 
-    await prisma.file.update({
-      where: { id: fileId },
-      data: {
-        isOcrProcessed: true,
-        ocrText: null,
-        ocrConfidence: null,
-      },
+    // Text read earlier, by an older model, stays until a new reading
+    // replaces it.
+    await prisma.file.updateMany({
+      where: { id: fileId, ocrConfidence: null },
+      data: { isOcrProcessed: true, ocrText: null },
     })
 
     return {

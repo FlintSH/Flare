@@ -68,7 +68,7 @@ AGENTS.md
 prisma/*.db
 prisma/*.db-journal
 
-# Tesseract files
+# Left by Tesseract, which OCR used before PP-OCRv6
 eng.traineddata
 
 
