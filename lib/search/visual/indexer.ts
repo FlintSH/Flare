@@ -177,8 +177,10 @@ async function readText(
   for (let wait = 0; wait < OCR_WAITS && outcome.status === 'pending'; wait++) {
     if (wait > 0) {
       if (!(await keep())) return { later: LEASE_MS }
-      // It may have finished while the claims were renewed.
-      if (await readByCurrentModel(file.id)) return 'done'
+      // It may have finished while the claims were renewed, or its request
+      // been dropped.
+      const now = await textRequest(file.id)
+      if (now !== 'asked') return now
     }
     // A second request joins the reading the first one started.
     outcome = await ocrQueue.request(
@@ -205,10 +207,6 @@ async function readText(
   const error = result.error ?? 'OCR could not read the image'
   if (result.unreadable) return { unreadable: error }
   throw new Error(error)
-}
-
-async function readByCurrentModel(id: string) {
-  return (await textRequest(id)) === 'done'
 }
 
 /**

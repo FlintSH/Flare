@@ -914,6 +914,30 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     ).toBe(1)
   })
 
+  it('stops waiting on a reading whose request was dropped', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    mocks.ocr.mockImplementationOnce(async ({ fileId }) => {
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { ocrQueued: false },
+      })
+      return { status: 'pending' }
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).toHaveBeenCalledTimes(1)
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { searchIndexPendingAt: true, searchIndexedAt: true },
+      })
+    ).toEqual({ searchIndexPendingAt: null, searchIndexedAt: null })
+  })
+
   it('reads no text a request was dropped for, though OCR is back on', async () => {
     await settings(true, true)
     await indexer.queueExistingFiles()
