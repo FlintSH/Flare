@@ -584,12 +584,6 @@ function ArchiveHeader({
           <p className="text-xs text-muted-foreground" aria-live="polite">
             {summaryText(state, listing, indexing, folderCount, source.kind)}
           </p>
-          {/* Wider screens explain this in the empty preview panel. */}
-          {listing && (
-            <p className="text-pretty text-xs text-muted-foreground md:hidden">
-              Open a file to preview it or download it on its own.
-            </p>
-          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {owner && (

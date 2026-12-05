@@ -153,9 +153,7 @@ describe('account data export in the browser', () => {
     expect(link.download).toBe('flare-data-export-1767225600000.zip')
     expect(link.click).toHaveBeenCalledOnce()
     expect(harness.toast).toHaveBeenCalledWith({
-      title: 'Success',
-      description: 'Your data has been exported successfully',
-      variant: 'default',
+      title: 'Data exported',
     })
     expect(events.closed).toBe(true)
     expect(render()).toMatchObject({ isExporting: false, progress: 0 })
@@ -185,7 +183,7 @@ describe('account data export in the browser', () => {
 
     expect(FakeEventSource.opened).toHaveLength(1)
     expect(harness.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Success' })
+      expect.objectContaining({ title: 'Data exported' })
     )
     await vi.waitFor(
       () => expect(URL.revokeObjectURL).toHaveBeenCalled(),
@@ -203,7 +201,7 @@ describe('account data export in the browser', () => {
     await running
 
     expect(harness.toast).toHaveBeenCalledWith({
-      title: 'Error',
+      title: 'Couldn’t export data',
       description: 'No data received from server',
       variant: 'destructive',
     })
@@ -222,7 +220,7 @@ describe('account data export in the browser', () => {
     expect(FakeEventSource.opened).toHaveLength(0)
     // Earlier builds said "Export failed with status: 403".
     expect(harness.toast).toHaveBeenCalledWith({
-      title: 'Error',
+      title: 'Couldn’t export data',
       description: 'Permission denied',
       variant: 'destructive',
     })
@@ -237,8 +235,8 @@ describe('account data export in the browser', () => {
     await render().handleExport()
 
     expect(harness.toast).toHaveBeenCalledWith({
-      title: 'Error',
-      description: 'Failed to export data',
+      title: 'Couldn’t export data',
+      description: 'Please try again.',
       variant: 'destructive',
     })
   })

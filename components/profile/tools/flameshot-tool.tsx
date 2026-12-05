@@ -49,8 +49,8 @@ export function FlameshotTool({
         'Run the downloaded script with Bash to capture and upload. Setup instructions are included in the script.',
     },
     failed: {
-      title: 'Error',
-      description: 'Failed to download Flameshot configuration',
+      title: 'Couldn’t download the Flameshot script',
+      description: 'Please try again.',
     },
   })
 
@@ -69,8 +69,7 @@ export function FlameshotTool({
         <DialogHeader>
           <DialogTitle>Flameshot upload script</DialogTitle>
           <DialogDescription>
-            Choose your Linux options. Your upload token is already included in
-            the script.
+            The script includes your upload token. Keep it private.
           </DialogDescription>
         </DialogHeader>
 
@@ -84,14 +83,7 @@ export function FlameshotTool({
             <DependencyNotice commands={flameshot.dependencies(values)} />
 
             <div className="space-y-4">
-              <div>
-                <h4 className="text-sm font-medium mb-1">
-                  Environment settings
-                </h4>
-                <p className="text-sm text-muted-foreground">
-                  Customize the script for your system configuration
-                </p>
-              </div>
+              <h4 className="text-sm font-medium">Environment settings</h4>
 
               <div className="rounded-lg border bg-card divide-y">
                 <FormField
@@ -101,7 +93,6 @@ export function FlameshotTool({
                     <SwitchOption
                       icon={<OptionLogo src="/wayland.svg" alt="Wayland" />}
                       label="Wayland clipboard support"
-                      description="Enable if you're using Wayland"
                       checked={field.value}
                       onCheckedChange={field.onChange}
                     />
@@ -115,7 +106,6 @@ export function FlameshotTool({
                     <SwitchOption
                       icon={<OptionLogo src="/hyprland.svg" alt="Hyprland" />}
                       label="Hyprland compatibility"
-                      description="Enable if you're using Hyprland"
                       checked={field.value}
                       onCheckedChange={field.onChange}
                     />
@@ -148,7 +138,7 @@ export function FlameshotTool({
   return (
     <ToolRow
       title="Flameshot"
-      description="Capture and upload on Linux only. Choose your environment options, then run the downloaded script with Bash."
+      description="Linux. Run the downloaded script with Bash."
       action={dialog}
     />
   )

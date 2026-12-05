@@ -15,8 +15,8 @@ export function BashTool({ profileId, compact, disabled }: UploaderToolProps) {
         'Run the downloaded script with Bash and a file path. No token editing needed.',
     },
     failed: {
-      title: 'Error',
-      description: 'Failed to download bash upload script',
+      title: 'Couldn’t download the upload script',
+      description: 'Please try again.',
     },
   })
 
@@ -41,11 +41,11 @@ export function BashTool({ profileId, compact, disabled }: UploaderToolProps) {
       title="Bash script"
       description={
         <>
-          Upload from your terminal. Run{' '}
+          Upload from a terminal. Run{' '}
           <code className="whitespace-nowrap rounded bg-muted px-1 py-0.5 text-xs">
             bash &lt;script.sh&gt; &lt;file&gt;
-          </code>{' '}
-          with your downloaded script and the file to upload.
+          </code>
+          .
         </>
       }
       action={button}

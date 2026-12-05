@@ -59,8 +59,7 @@ export function FileSettingsDialog({
         <DialogHeader>
           <DialogTitle>File settings</DialogTitle>
           <DialogDescription className="break-words">
-            Update visibility and password protection for{' '}
-            <span className="font-medium text-foreground">{file?.name}</span>.
+            {file?.name}
           </DialogDescription>
         </DialogHeader>
         {/* Mounted only while the dialog is open, so each opening starts

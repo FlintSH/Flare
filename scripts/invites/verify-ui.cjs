@@ -166,13 +166,14 @@ async function adminFlow(browser) {
   await expect(everyone).not.toBeChecked()
   await everyone.click()
   await expect(
-    page.getByText('You have unsaved instance settings')
+    page
+      .getByRole('status')
+      .filter({ has: page.getByRole('button', { name: 'Save settings' }) })
+      .getByText('Unsaved changes', { exact: true })
   ).toBeVisible()
   await pause(page)
   await page.getByRole('button', { name: 'Save settings' }).click()
-  await expect(
-    page.getByText('Your instance settings are saved.', { exact: true })
-  ).toBeVisible()
+  await expect(page.getByText('Settings saved', { exact: true })).toBeVisible()
   await expect(everyone).toBeChecked()
   await pause(page, 600)
   await shot(page, 'settings-invites', card)

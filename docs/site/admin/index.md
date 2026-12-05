@@ -21,7 +21,7 @@ Flare gives administrators control over who can join, how files are stored, what
 
 Settings lives at `/dashboard/settings`; Users at `/dashboard/users`; Roles at `/dashboard/roles`; Audit log at `/dashboard/audit`. Settings links can open a section directly, for example `/dashboard/settings?section=storage`. Older `section=about` links lead to General's instance information; `section=advanced` leads to Appearance's custom styles.
 
-On phones and narrow windows, use the labeled **Section** menu to see every Settings section. On desktop the section rail stays beside the form as you scroll. Switching sections keeps unfinished edits; sections with changes are marked **Unsaved changes** in the menu. This does not save or publish them.
+On phones and narrow windows, use the section menu at the top to see every Settings section. On desktop the section rail stays beside the form as you scroll. Switching sections keeps unfinished edits; sections with changes are marked **Unsaved changes** in the menu. This does not save or publish them.
 
 Choose **Documentation** in the **Settings** header to open the handbook in a new tab. The link stays available in every settings section, including on phones, so you can read a guide while keeping unsaved changes in the original tab.
 
@@ -43,9 +43,9 @@ Reading instance settings needs `settings.read`; changing General needs `setting
 
 The **Search** card holds two switches that decide what people can search for besides file names, and the progress of indexing existing files.
 
-#### Background image OCR
+#### Read text in images {#background-image-ocr}
 
-OCR extracts text from uploaded images so it can be searched and used by OCR-based tag rules. It is enabled by default. Disable **Background OCR processing** if you do not need it or want to reduce processing work on a small server.
+OCR extracts text from uploaded images so it can be searched and used by OCR-based tag rules. It is enabled by default. Turn off **Read text in images** if you do not need it or want to reduce processing work on a small server.
 
 OCR processing outcomes can be investigated in [Audit log](./audit); the audit details do not include extracted text. Changing this switch does not erase existing OCR text. Upload options can opt individual uploads out of OCR, and extracting text is asynchronous. A successful upload does not mean text recognition is already finished or that the image contains recognizable text.
 
@@ -90,7 +90,7 @@ Starting and stopping indexing needs `settings.general` and is recorded in the [
 
 The dashboard shows credits as a compact footer line; public pages retain their footer panel. **Show credits footer** controls the instance's Flare credit footer. Share pages can inherit that choice or explicitly show/hide their footer through the appearance studio; shared folders, file password pages, and the not-found page follow the share pages. The studio's footer text is a separate design field.
 
-### Instance information
+### Version
 
 View the installed version and release channel. Official rolling images include a commit identity and check for newer rolling releases. A custom image needs the corresponding build metadata to show it accurately. Update notices are informational; deploy a new image through your hosting system to upgrade.
 

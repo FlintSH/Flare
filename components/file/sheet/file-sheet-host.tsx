@@ -169,7 +169,7 @@ export function FileSheetHost() {
         >
           <SheetTitle className="text-base">Couldn’t open it</SheetTitle>
           <SheetDescription>
-            Flare didn’t answer. Check your connection and try again.
+            The server didn’t answer. Check your connection and try again.
           </SheetDescription>
           <Button
             variant="outline"

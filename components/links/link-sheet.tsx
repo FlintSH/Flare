@@ -142,7 +142,7 @@ export function LinkSheet({
               {missing
                 ? 'It may have been deleted.'
                 : failed
-                  ? 'Flare didn’t answer. Check your connection and try again.'
+                  ? 'The server didn’t answer. Check your connection and try again.'
                   : ' '}
             </SheetDescription>
             {failed && !missing && (
@@ -301,7 +301,7 @@ function LinkSheetBody({
     try {
       await apiRequest(`/api/urls/${link.id}`, {
         method: 'DELETE',
-        fallback: 'The link couldn’t be deleted.',
+        fallback: 'Your link still works. Try again.',
       })
       window.dispatchEvent(new Event(LINKS_CHANGED))
       toast({ title: 'Link deleted' })
@@ -310,8 +310,11 @@ function LinkSheetBody({
       running.current = false
       setBusy(false)
       toast({
-        title: 'Could not delete the link',
-        description: failureMessage(failure),
+        title: 'Couldn’t delete the link',
+        description:
+          failure instanceof RefusedRequest
+            ? failure.message
+            : 'Couldn’t confirm the delete. Refresh your links to check.',
         variant: 'destructive',
       })
     }

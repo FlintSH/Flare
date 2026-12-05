@@ -77,14 +77,14 @@ If your account default expires uploads after one day, leaving a profile's expir
 
 Server limits, file restrictions, and quotas apply regardless of profiles. A profile does not raise your allowed file size or storage quota.
 
-## Account upload defaults
+## Upload defaults {#account-upload-defaults}
 
-Under **Profile → Uploads → Account upload defaults**, you can set:
+Under **Profile → Uploads → Upload defaults**, you can set the values every upload starts from. A profile field left on **Inherit** uses the value here, so these apply to profile uploads too unless the profile sets its own:
 
 - **Vanity URL:** use a memorable path in place of the account's generated ID.
 - **Randomize file URLs:** choose random names for future uploads unless a profile overrides it.
-- **When files expire:** choose delete or set private as the default expiry action.
-- **Default expiration:** disabled, one hour, one day, one week, or one month.
+- **Expire after:** never, one hour, one day, one week, or one month.
+- **When a file expires:** delete it or set it to private.
 
 The vanity path is account-wide and is separate from profiles. Changing or clearing it can stop older vanity links from resolving. Generated account-ID file paths remain a separate way to resolve the files. The links shown after an upload use the vanity path. **Copy link** in the library and on a file's page copies the account-ID path, which keeps working when you change or clear the vanity path.
 
@@ -92,7 +92,7 @@ The vanity path is account-wide and is separate from profiles. Changing or clear
 
 On a saved profile, use **Use this profile in your tools** to download a configuration or script for ShareX, Bash, Flameshot, Spectacle, or iTake. The file includes your account upload token and selects that profile automatically. ShareX and Bash download at once. Flameshot, Spectacle, and iTake open the same setup dialog as the general [screenshot tools](./screenshot-tools), so you can choose Wayland support, a screen recording, or any other option for the profile. The buttons appear only when your role has both `files.upload` and `tokens.manage`, like the general tools.
 
-Downloads from the general **Screenshot tools and scripts** section use your account's default behavior instead. This is useful if you want changing your default profile to change how those tools upload.
+Downloads from the general **Screenshot tools** section use your account's default behavior instead. This is useful if you want changing your default profile to change how those tools upload.
 
 For custom integrations, a [named API token](../api/authentication) can be bound to a profile. A bound token cannot select another profile or override its upload settings. Deleting that profile makes uploads with the bound token fail until the integration is reconfigured.
 

@@ -180,9 +180,7 @@ export function UserContentDialog({
         >
           <DialogHeader className="shrink-0">
             <DialogTitle>{user?.name}&apos;s content</DialogTitle>
-            <DialogDescription>
-              View and manage this user&apos;s files and shortened URLs.
-            </DialogDescription>
+            <DialogDescription>{user?.email}</DialogDescription>
           </DialogHeader>
 
           {/* The tables scroll under the title, with a fade while more
@@ -194,7 +192,7 @@ export function UserContentDialog({
                   Files ({files.pagination?.total || 0})
                 </TabsTrigger>
                 <TabsTrigger value="urls">
-                  URLs ({urls.pagination?.total || 0})
+                  Links ({urls.pagination?.total || 0})
                 </TabsTrigger>
               </TabsList>
 
@@ -238,13 +236,12 @@ export function UserContentDialog({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete file</AlertDialogTitle>
+            <AlertDialogTitle>Delete this file?</AlertDialogTitle>
             <AlertDialogDescription className="break-words">
-              Are you sure you want to delete{' '}
               <span className="font-medium text-foreground">
                 {selectedFile?.name}
-              </span>
-              ? This action cannot be undone.
+              </span>{' '}
+              will be permanently deleted and its link will stop working.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -397,7 +394,11 @@ function UserFilesTab({
             role="status"
             className="grid h-28 place-items-center px-4 text-center text-sm text-muted-foreground"
           >
-            {files.loading ? 'Loading files…' : 'No files match this view.'}
+            {files.loading
+              ? 'Loading files…'
+              : filters.search || filters.visibility || filters.type
+                ? 'No files match this view.'
+                : 'No files yet.'}
           </p>
         )}
       </div>
@@ -540,8 +541,10 @@ function UserUrlsTab({
         >
           <TableHeader className="sr-only bg-muted/30 sm:not-sr-only sm:table-header-group">
             <TableRow>
-              <TableHead className="pl-4 sm:w-40">Short URL</TableHead>
-              <TableHead className="hidden sm:table-cell">Target URL</TableHead>
+              <TableHead className="pl-4 sm:w-40">Short link</TableHead>
+              <TableHead className="hidden sm:table-cell">
+                Destination
+              </TableHead>
               <TableHead className="hidden w-20 text-right sm:table-cell">
                 Clicks
               </TableHead>
@@ -570,7 +573,11 @@ function UserUrlsTab({
             role="status"
             className="grid h-28 place-items-center px-4 text-center text-sm text-muted-foreground"
           >
-            {urls.loading ? 'Loading links…' : 'No links match this view.'}
+            {urls.loading
+              ? 'Loading links…'
+              : urls.search
+                ? 'No links match this search.'
+                : 'No links yet.'}
           </p>
         )}
       </div>

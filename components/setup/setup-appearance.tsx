@@ -22,13 +22,7 @@ import {
 import { SetupOption } from '@/components/shared/setup-option'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup } from '@/components/ui/radio-group'
@@ -199,13 +193,7 @@ export function SetupAppearance({
   return (
     <form onSubmit={publish} className="space-y-6">
       <Card className="overflow-hidden">
-        <CardHeader>
-          <CardTitle>Your name. Your style.</CardTitle>
-          <CardDescription>
-            A few personal touches to make this space feel like yours.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
+        <CardContent className="space-y-6 pt-4 sm:pt-6">
           {error && (
             <LoadErrorAlert
               error={error}
@@ -240,11 +228,7 @@ export function SetupAppearance({
                 showCurrent={settings.published.theme.enabled}
                 locked={locked}
               />
-              <AppearancePreview
-                document={document}
-                name={name}
-                tagline={tagline}
-              />
+              <AppearancePreview document={document} name={name} />
             </div>
           )}
         </CardContent>
@@ -304,12 +288,11 @@ function AppearanceFields({
           id={`${id}-tagline`}
           value={tagline}
           onChange={(event) => onTaglineChange(event.target.value)}
-          placeholder="A home for everything worth sharing."
           maxLength={180}
           disabled={locked}
         />
         <p className="text-xs text-muted-foreground">
-          A short introduction, if you want one.
+          The description in search results and some link previews.
         </p>
       </div>
       <div className="space-y-3">
@@ -356,7 +339,6 @@ function AppearanceFields({
                 </span>
               }
               title={option.name}
-              description={option.description}
             />
           ))}
         </RadioGroup>
@@ -368,11 +350,9 @@ function AppearanceFields({
 function AppearancePreview({
   document,
   name,
-  tagline,
 }: {
   document: AppearanceDocument
   name: string
-  tagline: string
 }) {
   return (
     <div className="min-w-0 space-y-3 lg:sticky lg:top-6">
@@ -408,14 +388,6 @@ function AppearancePreview({
               {name.trim() || 'Flare'}
             </span>
           </div>
-          <div className="space-y-2">
-            <p className="text-xl font-semibold tracking-tight">
-              Good things belong here.
-            </p>
-            <p className="min-h-8 break-words text-xs leading-relaxed text-muted-foreground">
-              {tagline.trim() || 'A home for everything worth sharing.'}
-            </p>
-          </div>
           <div className="rounded-lg border bg-card p-3">
             <div className="flex h-24 items-center justify-center rounded-md bg-primary/10 text-primary">
               <ImageIcon className="h-9 w-9" strokeWidth={1.25} />
@@ -433,8 +405,8 @@ function AppearancePreview({
         </div>
       </div>
       <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
-        Try a look here. It goes live when you save and continue. Logos, share
-        pages, and every detail can be customized later.
+        Nothing is published until you save and continue. Logos and share pages
+        are in Settings → Appearance.
       </p>
     </div>
   )

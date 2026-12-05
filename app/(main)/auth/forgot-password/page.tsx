@@ -1,10 +1,7 @@
 import Link from 'next/link'
 
-import { Info } from 'lucide-react'
-
 import { AuthShell } from '@/components/auth/auth-shell'
 import { ForgotPasswordForm } from '@/components/email/auth-forms'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 
 import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
@@ -32,15 +29,9 @@ export default async function ForgotPasswordPage() {
     return (
       <AuthShell
         title="Forgot your password?"
-        description="Ask your administrator for help signing in."
+        description="This instance can’t send reset emails. Ask your administrator for help signing in."
       >
-        <Alert variant="info" role="status">
-          <Info aria-hidden="true" />
-          <AlertDescription>
-            Email password recovery isn’t enabled on this instance.
-          </AlertDescription>
-        </Alert>
-        <Button asChild className="mt-6 h-11 w-full">
+        <Button asChild className="h-11 w-full">
           <Link href={LOCAL_SIGN_IN_PATH}>Back to sign in</Link>
         </Button>
       </AuthShell>
@@ -49,7 +40,7 @@ export default async function ForgotPasswordPage() {
   return (
     <AuthShell
       title="Forgot your password?"
-      description="Enter your account email and we will send a reset link if recovery is available for it."
+      description="Enter your account email to request a reset link."
     >
       <ForgotPasswordForm recoveryEnabled={recoveryEnabled} />
     </AuthShell>

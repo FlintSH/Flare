@@ -28,7 +28,7 @@ A value the form can't accept, or a draft that can't be enabled as it is, such a
 
 Certificate verification stays enabled. For a private relay with a custom certificate authority, supply the CA in advanced SMTP settings or through `FLARE_EMAIL_SMTP_CA_FILE`.
 
-Saved SMTP passwords are write-only in the settings view. Leaving the password input empty preserves the existing password; the explicit clear action removes it. Keep the active encryption key stable across deployments.
+Some providers, such as Gmail and Microsoft 365 with two-step sign-in, need an app password instead of the account password. Saved SMTP passwords are write-only in the settings view. Leaving the password input empty preserves the existing password; the explicit clear action removes it. Keep the active encryption key stable across deployments.
 
 Saved email settings, including the access policy, apply from the next request without a restart, on every replica. Values set through the environment change only when the app is recreated; see [environment-managed configuration](#environment-managed-configuration).
 

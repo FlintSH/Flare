@@ -212,8 +212,8 @@ function ConnectAgent({
         <DialogTitle>Connect an agent</DialogTitle>
         <DialogDescription>
           {withToken
-            ? 'Flare creates a token for the agent and shows the steps for your client.'
-            : 'Add Flare to your client, then sign in through your browser.'}
+            ? 'Creates a token for the agent and shows the steps for your client.'
+            : 'Add this server to your client, then sign in through your browser.'}
         </DialogDescription>
       </DialogHeader>
       <form onSubmit={create} className="flex min-h-0 flex-1 flex-col">
@@ -330,7 +330,7 @@ function CreatedSteps({
             : `Connect ${created.client.label}`}
         </DialogTitle>
         <DialogDescription>
-          The token is shown only this once. Copy what you need before you close
+          The token won’t be shown again. Copy what you need before you close
           this.
         </DialogDescription>
       </DialogHeader>

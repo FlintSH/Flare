@@ -8,7 +8,7 @@ import { allows } from '@/lib/permissions/actions'
 import { savedOutcome } from '@/lib/uploads/choices'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import { uploadTray } from '@/lib/uploads/tray'
-import { cn } from '@/lib/utils'
+import { cn, formatBytes } from '@/lib/utils'
 
 import { useFolders } from '@/hooks/use-folders'
 import { useFreshDefaults } from '@/hooks/use-fresh-defaults'
@@ -92,8 +92,8 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
       })
       if (tooLarge.length > 0) {
         toast({
-          title: 'Files too large',
-          description: `${tooLarge.length} file(s) exceed the maximum size limit`,
+          title: `${tooLarge.length} ${tooLarge.length === 1 ? 'file' : 'files'} over ${formatBytes(maxSize)}`,
+          description: 'Those weren’t uploaded.',
           variant: 'destructive',
         })
       }

@@ -37,7 +37,7 @@ import { cn } from '@/lib/utils'
 
 const disabledLink = 'disabled:cursor-not-allowed disabled:opacity-50'
 
-const FAILED = 'An error occurred. Please try again.'
+const FAILED = 'Couldn’t sign in. Try again.'
 
 type Loading = 'password' | 'passkey' | 'oidc' | null
 
@@ -376,7 +376,6 @@ function PasskeyRecoveryFields({ busy }: { busy: boolean }) {
           disabled={busy}
           data-sensitive="true"
           className="h-11 font-mono"
-          placeholder="Enter an unused code"
         />
       </div>
     </>
@@ -400,7 +399,7 @@ function TwoFactorFields({
         <p className="text-sm leading-relaxed text-muted-foreground">
           {useRecoveryCode
             ? 'Enter one of the recovery codes you saved when you enabled two-factor authentication. Each code works once.'
-            : 'Open your authenticator app and enter the six-digit code for Flare.'}
+            : 'Enter the six-digit code from your authenticator app.'}
         </p>
       </div>
       <div className="space-y-2">
@@ -412,9 +411,7 @@ function TwoFactorFields({
           id="login-code"
           name="code"
           inputMode={useRecoveryCode ? 'text' : 'numeric'}
-          placeholder={
-            useRecoveryCode ? 'Enter your recovery code' : TOTP_PLACEHOLDER
-          }
+          placeholder={useRecoveryCode ? undefined : TOTP_PLACEHOLDER}
           autoComplete="one-time-code"
           autoCapitalize="none"
           spellCheck={false}
@@ -472,7 +469,6 @@ function PasswordFields({
           id="password"
           name="password"
           type="password"
-          placeholder="Enter your password"
           required
           disabled={busy}
           className="h-11 bg-background/50 focus:bg-background transition-colors"

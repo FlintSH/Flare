@@ -144,7 +144,7 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
   const revokeFailed = (error: unknown) => {
     if (lifetime.current.signal.aborted) return
     toast({
-      title: 'Unable to revoke session',
+      title: 'Couldn’t revoke session',
       description: error instanceof Error ? error.message : 'Please try again.',
       variant: 'destructive',
     })
@@ -162,7 +162,7 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
       target === 'all'
         ? '/api/profile/sessions'
         : `/api/profile/sessions/${encodeURIComponent(target.id)}`,
-      { method: 'DELETE', signal, fallback: activityFailed }
+      { method: 'DELETE', signal, fallback: 'Please try again.' }
     )
     setPending(null)
     if (result.signedOut) {
@@ -173,7 +173,6 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
     if (signal.aborted) return
     toast({
       title: 'Session revoked',
-      description: 'That browser must sign in again to continue.',
     })
   }
   async function revoke() {
@@ -224,9 +223,6 @@ function SessionsCard({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5">
             <CardTitle>Active sessions</CardTitle>
-            <CardDescription>
-              See where you are signed in and end access to a browser.
-            </CardDescription>
           </div>
           <Button
             variant="outline"
@@ -317,10 +313,9 @@ function SessionsCard({
         ))}
         <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="max-w-lg text-xs text-muted-foreground">
-            Sessions expire {BROWSER_SESSION_DAYS} days after sign-in. Browser
-            and IP details come from the request; they may be shared or
-            inaccurate. Revocation takes effect on the next request and does not
-            revoke API tokens.
+            Sessions expire {BROWSER_SESSION_DAYS} days after sign-in. Revoking
+            sessions doesn’t affect API tokens. Browser and IP details may be
+            inaccurate.
           </p>
           <Button
             variant="destructive"
@@ -364,8 +359,7 @@ function LoginHistoryCard({
           <div className="space-y-1.5">
             <CardTitle>Login history</CardTitle>
             <CardDescription>
-              Your successful and failed sign-in attempts from the last{' '}
-              {LOGIN_HISTORY_DAYS} days.
+              Sign-in attempts from the last {LOGIN_HISTORY_DAYS} days.
             </CardDescription>
           </div>
           <div className="w-full space-y-1 sm:w-44">
@@ -448,10 +442,8 @@ function LoginHistoryCard({
           </Button>
         )}
         <p className="text-xs text-muted-foreground">
-          History starts when this feature is installed. A failed attempt means
-          someone tried to sign in to your account; it does not prove they had
-          your password. Provider-side SSO failures and attempts blocked by rate
-          limits may not appear.
+          A failed attempt means someone tried to sign in to your account; it
+          does not prove they had your password.
         </p>
       </CardContent>
     </Card>

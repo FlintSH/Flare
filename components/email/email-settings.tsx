@@ -314,13 +314,15 @@ function Toggle({
   kit: FormKit
   path: string
   label: string
-  hint: string
+  hint?: string
 }) {
   return (
     <div className="flex items-center justify-between gap-4">
       <div className="min-w-0 flex-1 space-y-0.5">
         <Label htmlFor={`${kit.id}-${path}`}>{label}</Label>
-        <p className="text-pretty text-sm text-muted-foreground">{hint}</p>
+        {hint && (
+          <p className="text-pretty text-sm text-muted-foreground">{hint}</p>
+        )}
         <FieldNote kit={kit} path={path} />
       </div>
       <Switch
@@ -534,7 +536,7 @@ export function EmailSettings({
         })
       )
     } catch {
-      setError('Unable to refresh the affected-user count. Please try again.')
+      setError('Couldn’t refresh the affected-user count.')
       setImpact(null)
     }
   }
@@ -758,17 +760,13 @@ function FeaturesCard({
   const activePreset = presetFor(config)
   return (
     <Card>
-      <CardHeader>
-        {/* Settings already heads this section "Email". */}
-        <CardTitle>
-          {setup ? 'Add email to your instance' : 'Email delivery'}
-        </CardTitle>
-        <CardDescription>
-          Connect your own mail provider for account recovery and email
-          verification. You choose which features to enable.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-5">
+      {/* Setup heads the step with what email is for. */}
+      {setup ? null : (
+        <CardHeader>
+          <CardTitle>Email delivery</CardTitle>
+        </CardHeader>
+      )}
+      <CardContent className={setup ? 'space-y-5 pt-4 sm:pt-6' : 'space-y-5'}>
         {setup && (
           // The option cards every setup step uses. Choosing one turns
           // email on with that policy; neither is chosen while email is off.
@@ -784,7 +782,7 @@ function FeaturesCard({
               value="recovery"
               selected={activePreset === 'recovery'}
               title="Password recovery only"
-              description="Let people reset a forgotten password. Verifying an address stays optional."
+              description="Verifying an address stays optional."
             />
             <SetupOption
               id={`${id}-preset-verify`}
@@ -799,12 +797,15 @@ function FeaturesCard({
           kit={kit}
           path="enabled"
           label="Enable email"
-          hint="Email is optional. Enabling delivery does not automatically require anyone to verify their address."
+          hint={
+            !setup && config.verification.mode === 'off'
+              ? 'Turning it on doesn’t ask anyone to verify their address.'
+              : undefined
+          }
         />
         {!config.enabled && (
           <p className="text-pretty text-sm text-muted-foreground">
-            Email is off. Users can continue signing in as before. Settings
-            below can be prepared and tested before enabling email.
+            You can fill in and test the settings below before turning email on.
           </p>
         )}
         {setup && config.enabled && (
@@ -844,11 +845,7 @@ function ProviderCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Connect your mail provider</CardTitle>
-        <CardDescription>
-          Use the SMTP details supplied by your email provider or your own mail
-          server.
-        </CardDescription>
+        <CardTitle>Mail provider</CardTitle>
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">
@@ -905,7 +902,7 @@ function ProviderCard({
               hint={
                 passwordConfigured
                   ? 'A password is saved. Leave blank to keep it.'
-                  : 'Use the password or application password provided by your mail service.'
+                  : 'Some providers need an app password here.'
               }
             />
           </div>
@@ -1002,8 +999,7 @@ function AccountFeaturesCard({
       <CardHeader>
         <CardTitle>Account features</CardTitle>
         <CardDescription>
-          Configure recovery and verification separately. Existing accounts keep
-          access unless you explicitly include them.
+          Existing accounts keep access unless you include them.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -1011,7 +1007,7 @@ function AccountFeaturesCard({
           kit={kit}
           path="recovery.enabled"
           label="Email password recovery"
-          hint="Let users who have confirmed their address reset a local password. Existing users first confirm their password and enroll their address from their profile."
+          hint="Only for accounts with a confirmed address. Existing users confirm theirs from their profile."
         />
         <Choice
           kit={kit}
@@ -1019,11 +1015,10 @@ function AccountFeaturesCard({
           label="Require email verification"
           options={[
             ['off', 'Off'],
-            ['optional', 'Optional — users may verify'],
+            ['optional', 'Optional'],
             ['new_users', 'Required for new users only'],
             ['all_users', 'Required for all users'],
           ]}
-          hint="An exemption preserves access without claiming that an address has been verified."
         />
         {config.verification.mode === 'new_users' && (
           <p className="text-pretty text-sm text-muted-foreground">
@@ -1090,7 +1085,6 @@ function AccountFeaturesCard({
           kit={kit}
           path="changes.requireOldEmail"
           label="Confirm email changes from the old address"
-          hint="Require approval from the current address as well as confirmation of the new one."
         />
       </CardContent>
     </Card>
@@ -1132,6 +1126,7 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
                 ['inherit', 'Follow the instance verification policy'],
                 ['exempt', 'Exempt from required verification'],
               ]}
+              hint="Exempt keeps their access without marking the address verified."
             />
           </div>
           <Toggle
@@ -1144,7 +1139,7 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
             kit={kit}
             path="recovery.rotateUploadToken"
             label="Rotate upload tokens after a password reset"
-            hint="Invalidates upload tool credentials as well as existing sessions. Users will need to reconfigure their upload tools."
+            hint="People set up their upload tools again. Named API tokens keep working."
           />
         </section>
         <section className="space-y-4">
@@ -1250,8 +1245,7 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
         <section className="space-y-4">
           <h3 className="font-medium">Email appearance</h3>
           <p className="text-pretty text-sm text-muted-foreground">
-            Customize the built-in templates. Text is escaped automatically, and
-            security links are supplied by Flare.
+            Text is escaped, and Flare adds the security links.
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field

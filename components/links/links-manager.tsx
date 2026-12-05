@@ -195,7 +195,7 @@ export function LinksManager() {
       toast({ title: 'Link copied' })
     } else
       toast({
-        title: 'Could not copy the link',
+        title: 'Couldn’t copy the link',
         description: 'Press and hold or right-click the link to copy it.',
         variant: 'destructive',
       })
@@ -897,11 +897,11 @@ function DeleteLinkDialog({
       onDeleted(link)
     } catch (failure) {
       toast({
-        title: 'Could not delete the link',
+        title: 'Couldn’t delete the link',
         description:
           failure instanceof RefusedRequest
             ? failure.message
-            : 'Your link still works. Try again.',
+            : 'Couldn’t confirm the delete. Refresh your links to check.',
         variant: 'destructive',
       })
     }
@@ -920,8 +920,8 @@ function DeleteLinkDialog({
             <span className="break-all font-mono text-foreground">
               {link && shortLinkUrl(link.shortCode, origin)}
             </span>{' '}
-            will stop working, and anyone on this Flare can then use its ending
-            for a link of their own.
+            will stop working, and anyone on this instance can then use its
+            ending for a link of their own.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

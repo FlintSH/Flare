@@ -1,21 +1,14 @@
 'use client'
 
-import {
-  FormEvent,
-  type ReactNode,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { FormEvent, useState, useSyncExternalStore } from 'react'
 
 import Link from 'next/link'
 
 import {
   AlertCircle,
-  ArrowUpRight,
   Bot,
   Check,
   Copy,
-  Info,
   RefreshCw,
   Send,
   SlidersHorizontal,
@@ -110,48 +103,6 @@ const deliveryTone = (status: string) =>
     : status === 'delivered'
       ? 'success'
       : 'neutral'
-// Text links, underlined like the other links on the profile tabs.
-const tipLinkClassName =
-  'inline-flex items-center gap-1 rounded-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
-
-/**
- * A pointer to another tab. Tips sit between the cards, so they take the
- * card surface and its 24px inner edges; the info icon and the text link
- * mark them as guidance rather than content. Both tips on this tab use it.
- */
-function Tip({
-  title,
-  children,
-  action,
-}: {
-  title?: string
-  children: ReactNode
-  action: ReactNode
-}) {
-  return (
-    <Card className="flex gap-3 p-6 text-sm">
-      <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden="true" />
-      <div className="flex min-w-0 flex-1 flex-col gap-x-6 gap-y-2 sm:flex-row sm:items-start sm:justify-between">
-        {/* The lead line is in the text colour; a description under a
-            title is muted, like a card description. */}
-        <div className="min-w-0 space-y-1">
-          {title && <h2 className="font-medium">{title}</h2>}
-          <p
-            className={
-              title
-                ? 'max-w-xl text-pretty text-muted-foreground'
-                : 'text-pretty'
-            }
-          >
-            {children}
-          </p>
-        </div>
-        <div className="shrink-0">{action}</div>
-      </div>
-    </Card>
-  )
-}
-
 type Run = (command: Record<string, unknown>, message: string) => void
 
 const unchanging = () => () => {}
@@ -283,9 +234,6 @@ export function IntegrationsPanel({
       }
     >
       {!embedded && <PanelHeading />}
-      {allows(user, 'uploaderTools') && (
-        <SetupToolTip onSetupTool={onSetupTool} />
-      )}
       {error && !form && <ErrorAlert error={error} />}
       {notice && (
         <p role="status" className="text-sm text-muted-foreground">
@@ -347,6 +295,8 @@ export function IntegrationsPanel({
             onLifetimeChange={setLifetime}
             onSubmit={createToken}
             onRun={runCommand}
+            setupTools={allows(user, 'uploaderTools')}
+            onSetupTool={onSetupTool}
           />
         </PermissionGate>
         <PermissionGate permission="webhooks.manage">
@@ -373,22 +323,6 @@ export function IntegrationsPanel({
           onRun={runCommand}
         />
       </PermissionGate>
-      {/* A tip, not an empty slot: dashed outlines mean empty or drop
-          targets. */}
-      <Tip
-        action={
-          <Link
-            href="/dashboard/profile?section=uploads"
-            className={tipLinkClassName}
-          >
-            Explore workflows
-            <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
-        }
-      >
-        Pair your connection with an upload profile to make every upload feel
-        automatic.
-      </Tip>
     </div>
   )
 }
@@ -408,6 +342,8 @@ function TokensCard({
   onLifetimeChange,
   onSubmit,
   onRun,
+  setupTools,
+  onSetupTool,
 }: {
   data?: Snapshot
   can: Can
@@ -424,6 +360,9 @@ function TokensCard({
   onLifetimeChange: (lifetime: string) => void
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
   onRun: Run
+  /** Whether the empty list points to the screenshot tools. */
+  setupTools: boolean
+  onSetupTool?: () => void
 }) {
   return (
     <Dialog
@@ -436,7 +375,7 @@ function TokensCard({
       <Card id="api-tokens" className="min-w-0 scroll-mt-28">
         <ActionCardHeader
           title="API tokens"
-          description="Optional keys for custom apps and scripts that need specific permissions, an expiration date, or separate revocation."
+          description="For your own apps and scripts. Each token has its own permissions, expiry and revocation."
         >
           {/* Peer card actions share the outline style. */}
           <AddTrigger disabled={busy}>New token</AddTrigger>
@@ -446,8 +385,7 @@ function TokensCard({
             <DialogHeader>
               <DialogTitle>New API token</DialogTitle>
               <DialogDescription>
-                Choose the actions your custom app can perform and when its
-                token expires.
+                The token is shown once, after you create it.
               </DialogDescription>
             </DialogHeader>
             {error && <ErrorAlert error={error} />}
@@ -474,7 +412,21 @@ function TokensCard({
             )}
             {data?.tokens.length === 0 && (
               <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-                No API tokens yet. Built-in tool downloads work without one.
+                No API tokens yet.
+                {setupTools && (
+                  <>
+                    {' '}
+                    Screenshot tools don&rsquo;t need one.{' '}
+                    <Link
+                      href="/dashboard/profile?section=uploads#upload-tools"
+                      onNavigate={onSetupTool}
+                      className="font-medium text-primary underline underline-offset-4"
+                    >
+                      Set them up in Uploads
+                    </Link>
+                    .
+                  </>
+                )}
               </p>
             )}
             {data?.tokens.map((token) => (
@@ -525,7 +477,7 @@ function WebhooksCard({
       <Card id="webhooks" className="min-w-0 scroll-mt-28">
         <ActionCardHeader
           title="Webhooks"
-          description="Tell your other tools when a file is ready. Connect automations, notifications, and your own services."
+          description="Notify your service when an upload is ready."
         >
           <AddTrigger disabled={busy}>Add webhook</AddTrigger>
         </ActionCardHeader>
@@ -534,8 +486,7 @@ function WebhooksCard({
             <DialogHeader>
               <DialogTitle>Add webhook</DialogTitle>
               <DialogDescription>
-                Connect a receiver to get signed metadata when your files are
-                ready.
+                The signing secret is shown once, after you connect.
               </DialogDescription>
             </DialogHeader>
             {error && <ErrorAlert error={error} />}
@@ -553,7 +504,7 @@ function WebhooksCard({
             )}
             {data?.webhooks.length === 0 && (
               <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-                Connect a receiver to start automating your uploads.
+                No webhooks yet.
               </p>
             )}
             {data?.webhooks.map((hook) => (
@@ -571,40 +522,8 @@ function WebhooksCard({
   )
 }
 
-function SetupToolTip({ onSetupTool }: { onSetupTool?: () => void }) {
-  return (
-    <Tip
-      title="Setting up a screenshot tool?"
-      action={
-        <Link
-          href="/dashboard/profile?section=uploads#upload-tools"
-          onNavigate={onSetupTool}
-          className={tipLinkClassName}
-        >
-          Set up a tool
-          <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-        </Link>
-      }
-    >
-      ShareX, iTake, Flameshot, Spectacle, and Bash have ready-to-use downloads
-      with your upload token included. No API key setup needed.
-    </Tip>
-  )
-}
-
 function PanelHeading() {
-  return (
-    <div>
-      <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-primary">
-        Your workflow, connected
-      </p>
-      <h1 className="text-3xl font-bold tracking-tight">Integrations</h1>
-      <p className="mt-2 max-w-2xl text-muted-foreground">
-        Connect your favorite tools to Flare. Give each connection the access it
-        needs and keep uploads moving your way.
-      </p>
-    </div>
-  )
+  return <h1 className="text-3xl font-bold tracking-tight">Integrations</h1>
 }
 
 function ErrorAlert({ error }: { error: string }) {
@@ -634,10 +553,7 @@ function SecretNotice({
         Save your{' '}
         {secret.kind === 'token' ? 'API token' : 'webhook signing secret'}
       </h2>
-      <p className="text-sm text-muted-foreground">
-        This is the only time it will be shown. Copy it into your tool before
-        closing this message.
-      </p>
+      <p className="text-sm text-muted-foreground">It won’t be shown again.</p>
       <div className="flex flex-wrap gap-2">
         <code className="min-w-0 flex-1 break-all rounded-lg bg-background p-3 text-sm">
           {secret.value}
@@ -717,7 +633,7 @@ function NewTokenForm({
           ))}
         </NativeSelect>
         <p className="text-xs text-muted-foreground">
-          Bind an uploader to a profile to keep its upload defaults consistent.
+          Uploads with this token use the profile’s settings.
         </p>
       </div>
       <div className="space-y-2">
@@ -880,8 +796,7 @@ function NewWebhookForm({
           maxLength={WEBHOOK_URL_MAX_LENGTH}
         />
         <p className="text-xs text-muted-foreground">
-          Your receiver gets signed file metadata when your uploads finish. File
-          contents and passwords are never included.
+          File contents and passwords are never sent.
         </p>
       </div>
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

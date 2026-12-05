@@ -308,9 +308,7 @@ export function RoleManager() {
   return (
     <div className="mx-auto max-w-7xl space-y-7">
       <PageHeader
-        eyebrow="Your community"
         title="Roles"
-        description="Give people the access they need. Combine roles to build a workspace that works for everyone."
         actions={
           <Button
             onClick={() => requestSelection('new')}
@@ -502,12 +500,12 @@ function RoleList({
       <div className="border-t border-border/60 px-3.5 pt-6 text-xs leading-relaxed text-muted-foreground">
         <ShieldCheck className="mb-3 h-5 w-5" aria-hidden="true" />
         <p>
-          Everyone is the baseline. Other roles add permissions; switching a
-          permission off never removes access granted by another role.
+          Roles only add permissions. Switching one off doesn&apos;t remove it
+          if Everyone or another role grants it.
         </p>
         <p className="mt-3">
-          Higher positions can manage lower roles. Only administrators can grant
-          access beyond their own permissions.
+          Higher positions manage lower ones. Only administrators can grant more
+          than they have.
         </p>
       </div>
     </aside>
@@ -641,7 +639,7 @@ function RoleDetails({
               )}
             >
               {positionProblem ??
-                'Higher numbers rank above lower numbers. Roles at the same position cannot manage one another.'}
+                'Higher numbers rank higher. Roles at the same position can’t manage one another.'}
             </p>
           </div>
         )}
@@ -671,7 +669,7 @@ function PermissionsHeader({
           <p className="mt-1 text-xs text-muted-foreground">
             {administrator
               ? 'All permissions, including permissions added in the future.'
-              : `${grantedCount} explicitly granted in this role`}
+              : `${grantedCount} granted by this role`}
           </p>
         </div>
         <div className="relative w-full sm:w-64">

@@ -96,8 +96,7 @@ export default async function SharedFolderPage({
                   {folder.name}
                 </h1>
                 <p className="text-balance text-sm text-muted-foreground">
-                  {folder.total} {folder.total === 1 ? 'file' : 'files'} · Open
-                  a file to preview or download it.
+                  {folder.total} {folder.total === 1 ? 'file' : 'files'}
                 </p>
               </div>
             </div>
@@ -196,9 +195,6 @@ export default async function SharedFolderPage({
                   aria-hidden="true"
                 />
                 <h2 className="font-medium">No shared files yet</h2>
-                <p className="mx-auto mt-2 max-w-sm text-sm text-muted-foreground">
-                  Files will appear here when they’re ready to share.
-                </p>
               </div>
             )}
             {folder.pageCount > 1 && (

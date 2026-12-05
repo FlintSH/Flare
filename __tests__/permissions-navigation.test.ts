@@ -88,7 +88,7 @@ describe('permission-aware dashboard navigation', () => {
       dashboardNavigation({ permissions }).admin.find(
         (item) => item.label === 'Users'
       )?.hint
-    expect(hint(['users.read'])).toBe('Accounts on this instance')
+    expect(hint(['users.read'])).toBe('Accounts')
     expect(hint(['users.read', 'invites.create'])).toBe(
       'Accounts and invite links'
     )

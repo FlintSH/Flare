@@ -29,8 +29,6 @@ import { Card } from '@/components/ui/card'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
@@ -147,8 +145,6 @@ export function FileCard({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuLabel>Manage file</DropdownMenuLabel>
-              <DropdownMenuSeparator />
               <FileActionMenuItems offered={offered} label={menuLabel} />
             </DropdownMenuContent>
           </DropdownMenu>

@@ -137,8 +137,8 @@ export function MoveFilesDialog({
             {files.length === 1 ? 'Move file' : `Move ${files.length} files`}
           </DialogTitle>
           <DialogDescription className="break-words">
-            <MoveDescription files={files} /> Links, tags, and file privacy stay
-            the same.
+            <MoveDescription files={files} />
+            Links, tags, and file privacy stay the same.
           </DialogDescription>
         </DialogHeader>
         <Input
@@ -221,19 +221,14 @@ export function MoveFilesDialog({
 function movedToast(count: number, path: string | null) {
   return {
     title: count === 1 ? 'File moved' : `${count} files moved`,
-    description: path
-      ? `Moved to ${path}.`
-      : 'You can find these files in Unfiled.',
+    description: path ? `Moved to ${path}.` : 'Moved to Unfiled.',
   }
 }
 
 function MoveDescription({ files }: { files: FileType[] }) {
-  if (files.length !== 1) return 'Choose a folder for your selected files.'
+  if (files.length !== 1) return null
   return (
-    <>
-      Choose a folder for{' '}
-      <span className="font-medium text-foreground">{files[0].name}</span>.
-    </>
+    <span className="block font-medium text-foreground">{files[0].name}</span>
   )
 }
 

@@ -306,7 +306,7 @@ export function PasteForm({
       toast({ title: 'Link copied' })
     } else
       toast({
-        title: 'Could not copy the link',
+        title: 'Couldn’t copy the link',
         description: 'Select the link and copy it yourself.',
         variant: 'destructive',
       })

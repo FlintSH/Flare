@@ -16,13 +16,7 @@ import {
 import { MetaLine } from '@/components/shared/meta-line'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -117,10 +111,21 @@ function actionDescription(
     case 'add-passkey':
       return 'Give your passkey a name you will recognize, then follow your browser’s instructions.'
     case 'remove-passkey':
-      return `“${selectedPasskey?.name}” will no longer sign in to Flare. This does not delete it from your device or password manager.`
+      return `“${selectedPasskey?.name}” will no longer sign you in. This does not delete it from your device or password manager.`
     default:
       return 'Choose a name that helps you recognize this device or password manager.'
   }
+}
+
+/** Renaming needs no explanation on screen: the field says it. */
+function descriptionClass(
+  action: Action | null,
+  codes: string[] | null,
+  complete: boolean
+): string | undefined {
+  return action === 'rename-passkey' && !codes && !complete
+    ? 'sr-only'
+    : undefined
 }
 
 function dialogTitle(
@@ -448,9 +453,6 @@ function AccountSignInSecurity() {
     <Card id="sign-in-security" className="scroll-mt-28 outline-none">
       <CardHeader>
         <CardTitle>Sign-in security</CardTitle>
-        <CardDescription>
-          Add another layer of protection, or sign in with a passkey.
-        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         {isPending && (
@@ -505,7 +507,9 @@ function AccountSignInSecurity() {
             <DialogTitle>
               {dialogTitle(action, codes, passkeyCodes, complete)}
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription
+              className={descriptionClass(action, codes, complete)}
+            >
               {dialogDescription(
                 action,
                 codes,
@@ -642,10 +646,6 @@ function AuthenticatorEnabled({
         {status.recoveryCodesRemaining} recovery{' '}
         {status.recoveryCodesRemaining === 1 ? 'code' : 'codes'} remaining
       </div>
-      <p className="text-sm text-muted-foreground">
-        Keep recovery codes somewhere safe in case you lose access to your
-        authenticator.
-      </p>
       {status.recoveryCodesRemaining <= 2 && (
         <p className="text-sm text-destructive">
           {status.recoveryCodesRemaining === 0
@@ -716,7 +716,7 @@ function PasskeysSection({
         </ul>
       ) : (
         <div className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-          No passkeys yet. Add one from a device or password manager you trust.
+          No passkeys yet.
         </div>
       )}
       <Button
@@ -981,7 +981,6 @@ function ActionForm({
             status={status}
             busy={busy}
             requirePasskey={action === 'require-passkey'}
-            showHint={action !== 'setup'}
             onBusyChange={onBusyChange}
             onConfirmed={onConfirmed}
           />
@@ -1031,7 +1030,7 @@ function TotpSetupFields({ setup, busy }: { setup: Setup; busy: boolean }) {
               src={setup.qr}
               width={224}
               height={224}
-              alt="QR code for adding Flare to your authenticator app"
+              alt="QR code for your authenticator app"
               className="h-auto max-w-full"
               data-sensitive="true"
             />

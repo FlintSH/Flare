@@ -170,7 +170,7 @@ function SheetPlaceholder({
         {status === 'missing'
           ? 'It may have been deleted, or it belongs to another account.'
           : status === 'failed'
-            ? 'Flare didn’t answer. Check your connection and try again.'
+            ? 'The server didn’t answer. Check your connection and try again.'
             : ' '}
       </SheetDescription>
       {status === 'failed' && (
@@ -1064,8 +1064,6 @@ function ExpiryRow({
           }}
           initialDate={expires}
           initialAction={then as never}
-          title="Choose when it expires"
-          description="Pick a date and time, and what happens then."
         />
       )}
     </>

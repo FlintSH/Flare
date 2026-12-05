@@ -182,7 +182,7 @@ describe('the administration through MCP switch', () => {
     fireEvent.click(administration()!)
     await save()
     expect(toast).toHaveBeenCalledWith({
-      title: 'Settings could not be saved',
+      title: 'Couldn’t save settings',
       description: 'You do not have permission to change these settings.',
       variant: 'destructive',
     })

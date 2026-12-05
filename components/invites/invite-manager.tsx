@@ -197,14 +197,13 @@ function InviteWorkspace({
         setRevoking(null)
         toast({
           title: 'Invite revoked',
-          description: 'The link no longer works. Existing accounts are kept.',
         })
         await list.refetch()
       })
       .catch((error: unknown) => {
         if (!active()) return
         toast({
-          title: 'Could not revoke the invite',
+          title: 'Couldn’t revoke the invite',
           description:
             error instanceof Error ? error.message : 'Please try again.',
           variant: 'destructive',
@@ -224,7 +223,7 @@ function InviteWorkspace({
       toast({ title: 'Invite link copied' })
     } catch {
       toast({
-        title: 'Could not copy the link',
+        title: 'Couldn’t copy the link',
         description: 'Your browser blocked clipboard access.',
         variant: 'destructive',
       })
@@ -237,7 +236,6 @@ function InviteWorkspace({
           description below it, actions at the top right (after the
           description on phones), and 24px to the content. */}
       <InviteHeader
-        context={context}
         canCreate={!!policy?.canCreate}
         atLimit={atLimit}
         fetching={list.isFetching}
@@ -397,7 +395,11 @@ function CreateInviteDialog({
     >
       {/* The form keeps its actions in view while the fields scroll; the
           short result view scrolls as a whole, like other dialogs. */}
-      <DialogContent className={created ? undefined : formDialogClassName}>
+      {/* Only the result view has a description. */}
+      <DialogContent
+        className={created ? undefined : formDialogClassName}
+        {...(created ? {} : { 'aria-describedby': undefined })}
+      >
         {created ? (
           <CreatedInvite
             created={created}
@@ -442,14 +444,12 @@ function CreateInviteDialog({
 }
 
 function InviteHeader({
-  context,
   canCreate,
   atLimit,
   fetching,
   onCreate,
   onRefresh,
 }: {
-  context: 'profile' | 'users'
   canCreate: boolean
   atLimit: boolean
   fetching: boolean
@@ -460,7 +460,7 @@ function InviteHeader({
     <div className="flex flex-col gap-3 pb-1 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 space-y-1.5">
         <h2 className="font-semibold leading-none tracking-tight">
-          {context === 'profile' ? 'Invite people' : 'Invite links'}
+          Invite links
         </h2>
         <CardDescription className="max-w-xl">
           Anyone with an active link can create an account, even while
@@ -595,13 +595,13 @@ function EmptyInvites({
       <p className="text-sm font-medium">
         {status === 'ended' ? 'No ended invites' : 'No invites yet'}
       </p>
-      <p className="mt-1 text-sm text-muted-foreground">
-        {status === 'ended'
-          ? 'Used, expired, and revoked invites appear here.'
-          : canCreate
-            ? 'Create a link and send it to someone you want to join.'
+      {(status === 'ended' || !canCreate) && (
+        <p className="mt-1 text-sm text-muted-foreground">
+          {status === 'ended'
+            ? 'Used, expired, and revoked invites appear here.'
             : 'Invites people create will appear here.'}
-      </p>
+        </p>
+      )}
     </div>
   )
 }
@@ -848,8 +848,7 @@ function CreatedInvite({
       <DialogHeader>
         <DialogTitle>Your invite link is ready</DialogTitle>
         <DialogDescription>
-          Send it to the person you want to invite. You can copy it again from
-          your invite list while it is active.
+          You can copy it again from the invite list while it’s active.
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-3">
@@ -962,10 +961,6 @@ function InviteForm({
     <>
       <DialogHeader className="shrink-0">
         <DialogTitle>Create an invite link</DialogTitle>
-        <DialogDescription>
-          The link lets someone create an account on this instance, even while
-          registration is closed.
-        </DialogDescription>
       </DialogHeader>
       <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
         <div ref={scrollFadeRef} className={formDialogBodyClassName}>

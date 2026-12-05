@@ -159,7 +159,7 @@ export function EmbedPreview({
   return (
     <section className="space-y-4" aria-label="Embed preview">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <h3 className="text-sm font-medium">Embed preview</h3>
+        <h3 className="text-sm font-medium">Preview</h3>
         <div role="group" aria-label="Sample file" className="flex gap-1">
           {SAMPLE_KINDS.map((option) => (
             <Button

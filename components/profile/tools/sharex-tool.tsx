@@ -19,8 +19,8 @@ export function ShareXTool({
         'Open the downloaded .sxcu file in ShareX and confirm the import.',
     },
     failed: {
-      title: 'Error',
-      description: 'Failed to download ShareX configuration',
+      title: 'Couldn’t download the ShareX configuration',
+      description: 'Please try again.',
     },
   })
 
@@ -43,7 +43,7 @@ export function ShareXTool({
   return (
     <ToolRow
       title="ShareX"
-      description="Screenshots and file sharing on Windows. Open the downloaded .sxcu file in ShareX and confirm the import."
+      description="Windows. Open the downloaded .sxcu file to import it into ShareX."
       action={button}
     />
   )
