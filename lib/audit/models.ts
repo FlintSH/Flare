@@ -226,6 +226,7 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
   VideoFrame: null,
   // Derived from the file's bytes; the file's own events cover it.
   FileVisualIndex: null,
+  SearchIndexFailure: null,
   // Short-lived transfer URLs; the request that makes or uses one is audited.
   AgentTransfer: null,
   // Agent sign-in. A registration is recorded by the request that made it,

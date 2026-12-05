@@ -8,7 +8,10 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 
 import { apiRequest } from '@/lib/client/request'
-import type { SearchIndexStatus } from '@/lib/search/visual/indexer'
+import type {
+  SearchIndexAccount,
+  SearchIndexStatus,
+} from '@/lib/search/visual/indexer'
 
 import { useToast } from '@/hooks/use-toast'
 
@@ -66,6 +69,96 @@ function Meter({
   )
 }
 
+function accountName(account: { name: string | null; email: string | null }) {
+  return account.name || account.email || 'Unnamed account'
+}
+
+/** Which accounts' files are waiting or failed. */
+function Accounts({
+  accounts,
+  total,
+}: {
+  accounts: SearchIndexAccount[]
+  total: number
+}) {
+  return (
+    <div className="space-y-1.5">
+      <h4 className="text-sm font-medium">By account</h4>
+      <ul className="divide-y rounded-md border text-sm">
+        {accounts.map((account) => (
+          <li
+            key={account.id}
+            className="flex items-baseline justify-between gap-4 px-3 py-2"
+          >
+            <span className="min-w-0 truncate">
+              {accountName(account)}
+              {account.name && account.email && (
+                <span className="text-muted-foreground"> {account.email}</span>
+              )}
+            </span>
+            <span className="shrink-0 tabular-nums text-muted-foreground">
+              {[
+                account.waiting > 0 && `${count(account.waiting)} waiting`,
+                account.failed > 0 && `${count(account.failed)} failed`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {total > accounts.length && (
+        <p className="text-sm text-muted-foreground">
+          and {count(total - accounts.length)} more accounts
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** The latest files that failed, with the reason. */
+function Failures({ status }: { status: SearchIndexStatus }) {
+  const { failures, failed, maxAttempts } = status
+  return (
+    <div className="space-y-1.5">
+      <h4 className="text-sm font-medium">
+        {failed > 0
+          ? `${count(failed)} ${failed === 1 ? 'file' : 'files'} could not be indexed`
+          : 'Recent failures'}
+      </h4>
+      <ul className="divide-y rounded-md border text-sm">
+        {failures.map((failure) => (
+          <li key={failure.fileId} className="space-y-0.5 px-3 py-2">
+            <div className="flex items-baseline justify-between gap-4">
+              <span className="min-w-0 truncate font-medium">
+                {failure.fileName}
+              </span>
+              {failure.account && (
+                <span className="min-w-0 shrink truncate text-muted-foreground">
+                  {accountName(failure.account)}
+                </span>
+              )}
+            </div>
+            <p className="break-words text-muted-foreground">
+              {failure.retrying &&
+                (failure.attempts > 0
+                  ? `Will try again, ${failure.attempts} of ${maxAttempts} tries failed: `
+                  : 'Queued again. Last time: ')}
+              {failure.error}
+            </p>
+          </li>
+        ))}
+      </ul>
+      {failed > 0 && (
+        <p className="text-pretty text-sm text-muted-foreground">
+          <strong className="font-medium">Index existing files</strong> tries
+          these again.
+        </p>
+      )}
+    </div>
+  )
+}
+
 /**
  * Progress of search indexing across the instance, and the action that
  * indexes files uploaded before a kind of search was turned on. It reads the
@@ -99,7 +192,7 @@ export function SearchIndexing({
   })
 
   if (!status) return null
-  const { visualSearch, ocr, queued } = status
+  const { visualSearch, ocr, queued, failures, accounts } = status
   if (!visualSearch.enabled && !ocr.enabled) return null
 
   const missing =
@@ -148,7 +241,7 @@ export function SearchIndexing({
         {visualSearch.enabled && (
           <Meter
             label="Images and videos"
-            done={visualSearch.indexed + visualSearch.unreadable}
+            done={visualSearch.indexed}
             total={visualSearch.files}
           />
         )}
@@ -184,6 +277,21 @@ export function SearchIndexing({
           </Button>
         )}
       </div>
+      {queued > 0 && accounts.length > 0 && (
+        <Accounts accounts={accounts} total={status.accountCount} />
+      )}
+      {failures.length > 0 ? (
+        <Failures status={status} />
+      ) : (
+        status.failed > 0 && (
+          <p className="text-pretty text-sm text-muted-foreground">
+            {count(status.failed)} {status.failed === 1 ? 'file' : 'files'}{' '}
+            could not be indexed.{' '}
+            <strong className="font-medium">Index existing files</strong> tries
+            them again.
+          </p>
+        )
+      )}
     </div>
   )
 }

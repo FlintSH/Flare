@@ -169,11 +169,11 @@ Check the **Search** card in **Settings → General**:
 
 - **The model could not be downloaded.** The card shows the error, and the log has `Visual search model is unavailable` at `warn` from the `visual-search` component. Flare needs to reach `huggingface.co` over HTTPS once; it tries again within 15 minutes. Without internet access, put the model's files in a directory and set [`FLARE_VISUAL_SEARCH_MODEL_DIR`](./configuration#core-environment-variables). A download that doesn't match its checksum is deleted and never used.
 - **Older files aren't counted as indexed.** Files uploaded before visual search was on are indexed only after **Index existing files**. Watch the count rise; new uploads are indexed within about 15 seconds.
-- **Videos aren't read.** Visual search takes stills from videos with ffmpeg, as [video thumbnails](#video-thumbnails-are-missing) do. Without ffmpeg, videos are counted as done with nothing to read. Install ffmpeg, then choose **Index existing files**: files with nothing read are tried again.
+- **Files are listed as could not be indexed.** Each one has its reason. Visual search takes stills from videos with ffmpeg, as [video thumbnails](#video-thumbnails-are-missing) do, so without ffmpeg videos fail with `No frames could be taken from the video`. Storage errors show as `The file could not be read from storage` and are tried 5 times over about 2.5 hours. Fix the cause, then choose **Index existing files**: every failed file is tried again. See [Index existing files](../admin/#index-existing-files).
 - **Searches still match only names.** Short queries (under three characters) and ones that look like file names or codes, such as `IMG_4102`, are not matched visually. Describe what the picture shows in English words.
 - **A search waits a second or two.** That is the model starting after 5 idle minutes. If it takes more than 8 seconds, the search answers with name and text matches only and the model keeps starting for the next one.
 
-The model process logs nothing on success. If it exits, the next search or indexing run starts it again; an indexing failure leaves the file queued and logs `Search indexing failed for a file; it will be retried`.
+The model process logs nothing on success. If it exits, the next search or indexing run starts it again. An indexing failure logs `Search indexing failed for a file` with the file ID, which try it was, and the underlying error.
 
 ## OCR, expiration, or delivery jobs seem delayed
 

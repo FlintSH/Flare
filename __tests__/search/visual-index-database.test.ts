@@ -51,6 +51,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
   let search: typeof import('@/lib/search/visual/search')
   let config: typeof import('@/lib/config')
   const owner = 'visual-owner'
+  const everything = { accounts: true, files: true }
   const other = 'visual-other'
 
   async function settings(visualSearch: boolean, ocr: boolean) {
@@ -215,10 +216,132 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       'photo-old',
       'theirs',
     ])
-    expect((await indexer.searchIndexStatus()).visualSearch.unreadable).toBe(1)
+    const status = await indexer.searchIndexStatus(everything)
+    expect(status.visualSearch.unreadable).toBe(1)
+    // Settings says which files failed, whose they are, and why.
+    expect(status.failed).toBe(1)
+    expect(
+      status.failures
+        .map((failure) => [
+          failure.fileId,
+          failure.account?.id,
+          failure.error,
+          failure.retrying,
+        ])
+        .sort()
+    ).toEqual([
+      ['clip', owner, 'Nothing to read in the file', false],
+      ['photo-new', owner, 'model crashed', true],
+      ['photo-old', owner, 'model crashed', true],
+      ['theirs', other, 'model crashed', true],
+    ])
     // Indexing existing files again tries the video again; the images are
     // still waiting.
     expect(await indexer.queueExistingFiles()).toBe(1)
+  })
+
+  it('backs off, gives up after five tries, and starts over when asked', async () => {
+    await settings(true, false)
+    mocks.embed.mockRejectedValue(new Error('model crashed'))
+    await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
+    const waitUntil = async () =>
+      (
+        await prisma.file.findUniqueOrThrow({
+          where: { id: 'photo-new' },
+          select: { searchIndexPendingAt: true },
+        })
+      ).searchIndexPendingAt
+    const failure = () =>
+      prisma.searchIndexFailure.findUnique({ where: { fileId: 'photo-new' } })
+    const delays: number[] = []
+    for (let run = 1; run <= 5; run++) {
+      const started = Date.now()
+      expect(await indexer.indexPendingFiles()).toBe(1)
+      const next = await waitUntil()
+      if (next) {
+        delays.push(Math.round((next.getTime() - started) / 60_000))
+        // Due now, as if the wait had passed.
+        await prisma.file.update({
+          where: { id: 'photo-new' },
+          data: { searchIndexPendingAt: new Date() },
+        })
+      }
+      expect(await failure()).toMatchObject({ attempts: run })
+    }
+    // Each try waits longer; the fifth failure is the last.
+    expect(delays).toEqual([15, 30, 45, 60])
+    expect(await waitUntil()).toBeNull()
+    expect((await failure())?.gaveUpAt).not.toBeNull()
+    expect(await indexer.indexPendingFiles()).toBe(0)
+
+    // Index existing files gives it a full round again, and a success
+    // clears the record.
+    await indexer.queueExistingFiles()
+    expect(await failure()).toMatchObject({ attempts: 0, gaveUpAt: null })
+    mocks.embed.mockImplementation(async (frames: Buffer[]) =>
+      frames.map((_, index) => vector(index))
+    )
+    await indexer.indexPendingFiles()
+    expect(await failure()).toBeNull()
+  })
+
+  it('tries again when storage is away, rather than calling the file unreadable', async () => {
+    await settings(true, false)
+    const { StorageUnavailable } = await import('@/lib/search/visual/frames')
+    mocks.frames.mockRejectedValue(new StorageUnavailable(new Error('timeout')))
+    await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({
+      attempts: 1,
+      gaveUpAt: null,
+      error: 'The file could not be read from storage',
+    })
+    expect(await prisma.fileVisualIndex.count()).toBe(0)
+  })
+
+  it('lists the accounts whose files are waiting or failed', async () => {
+    await settings(true, false)
+    await indexer.queueExistingFiles()
+    let status = await indexer.searchIndexStatus(everything)
+    expect(
+      status.accounts.map(({ id, waiting, failed }) => [id, waiting, failed])
+    ).toEqual([
+      [owner, 3, 0],
+      [other, 1, 0],
+    ])
+    expect(status.accountCount).toBe(2)
+
+    // Theirs can't be read; the owner's files index.
+    mocks.frames.mockImplementation(async ({ path }) =>
+      path === 'uploads/theirs' ? [] : [Buffer.alloc(1)]
+    )
+    await indexer.indexPendingFiles()
+    status = await indexer.searchIndexStatus(everything)
+    expect(
+      status.accounts.map(({ id, waiting, failed }) => [id, waiting, failed])
+    ).toEqual([[other, 0, 1]])
+    expect(status.queued).toBe(0)
+
+    // A settings reader who can't see accounts or their files gets counts.
+    const counts = await indexer.searchIndexStatus()
+    expect(counts).toMatchObject({
+      failed: 1,
+      accountCount: 1,
+      accounts: [],
+      failures: [],
+    })
+    // Files without accounts.
+    const files = await indexer.searchIndexStatus({
+      accounts: false,
+      files: true,
+    })
+    expect(
+      files.failures.map(({ fileName, account }) => [fileName, account])
+    ).toEqual([['theirs', null]])
   })
 
   it('scores only the account’s own files, and sees new and deleted ones', async () => {

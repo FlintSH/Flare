@@ -7,7 +7,7 @@ import { ocrQueue } from '@/lib/ocr'
 import { startIntervalWorker } from '@/lib/runtime/interval-worker'
 
 import { embedFrames } from './embedder'
-import { framesFor, visuallyIndexable } from './frames'
+import { StorageUnavailable, framesFor, visuallyIndexable } from './frames'
 import {
   VISUAL_MODEL,
   VISUAL_MODEL_BYTES,
@@ -28,6 +28,14 @@ const BATCH = 16
 const LEASE_MS = 15 * 60 * 1000
 /** How long reading one image's text may hold up indexing. */
 const OCR_WAIT_MS = 2 * 60 * 1000
+/**
+ * Failed runs before the worker stops trying a file. Each waits longer
+ * (15, 30, 45 and 60 minutes), so an outage of a few hours is ridden out;
+ * after that the file waits for Index existing files.
+ */
+const MAX_ATTEMPTS = 5
+/** Failure reasons are cut to this, for Settings. */
+const ERROR_LENGTH = 300
 
 type Claimed = {
   id: string
@@ -36,6 +44,8 @@ type Claimed = {
   userId: string
   ocrConfidence: number | null
   uploadedAt: Date
+  /** Failed runs so far, when the file has failed before. */
+  attempts: number | null
 }
 
 /**
@@ -52,7 +62,9 @@ async function claim(limit: number): Promise<Claimed[]> {
       LIMIT ${limit}
       FOR UPDATE SKIP LOCKED
     )
-    RETURNING id, path, "mimeType", "userId", "ocrConfidence", "uploadedAt"
+    RETURNING id, path, "mimeType", "userId", "ocrConfidence", "uploadedAt",
+      (SELECT s.attempts FROM "SearchIndexFailure" s WHERE s."fileId" = "File".id)
+        AS attempts
   `)
   // RETURNING keeps no order of its own.
   return claimed.sort(
@@ -61,15 +73,32 @@ async function claim(limit: number): Promise<Claimed[]> {
   )
 }
 
-async function indexVisually(file: Claimed) {
+function message(error: unknown) {
+  return (error instanceof Error ? error.message : String(error)).slice(
+    0,
+    ERROR_LENGTH
+  )
+}
+
+/**
+ * Records a file's vectors. Returns why there was nothing to read, when
+ * there wasn't; that isn't retried, as the same bytes give the same answer.
+ */
+async function indexVisually(file: Claimed): Promise<string | null> {
   let frames: Buffer[] = []
+  let unreadable: string | null = null
   try {
     frames = await framesFor(file)
+    if (!frames.length) unreadable = 'Nothing to read in the file'
   } catch (error) {
-    // Unreadable or missing bytes, or no ffmpeg: recorded as nothing to read.
+    // Storage that's away is tried again, like a model failure.
+    if (error instanceof StorageUnavailable) throw error
+    // Unreadable bytes or no ffmpeg: recorded as nothing to read, with the
+    // reason.
+    unreadable = message(error)
     logger.debug('Visual search could not read a file', {
       fileId: file.id,
-      error: error instanceof Error ? error.message : String(error),
+      error: unreadable,
     })
   }
   // Model failures are thrown: the file is tried again on a later run.
@@ -86,6 +115,7 @@ async function indexVisually(file: Claimed) {
     create: { fileId: file.id, ...data },
     update: data,
   })
+  return unreadable
 }
 
 /**
@@ -121,12 +151,43 @@ async function stillQueued(id: string) {
   )
 }
 
-async function release(id: string, retry: boolean) {
+/**
+ * Takes the file off the queue, or puts it back for a later try, and keeps
+ * its failure record in step: gone when it worked, counted when it didn't.
+ */
+async function release(
+  file: Claimed,
+  outcome: { ok: true } | { ok: false; error: string; retry: boolean }
+) {
+  if (outcome.ok) {
+    await prisma.file.updateMany({
+      where: { id: file.id },
+      data: { searchIndexPendingAt: null },
+    })
+    if (file.attempts !== null)
+      await prisma.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
+    return
+  }
+  const attempts = (file.attempts ?? 0) + 1
+  const retry = outcome.retry && attempts < MAX_ATTEMPTS
   await prisma.file.updateMany({
-    where: { id },
+    where: { id: file.id },
     data: {
-      searchIndexPendingAt: retry ? new Date(Date.now() + LEASE_MS) : null,
+      searchIndexPendingAt: retry
+        ? new Date(Date.now() + LEASE_MS * attempts)
+        : null,
     },
+  })
+  const record = {
+    userId: file.userId,
+    attempts,
+    error: outcome.error,
+    gaveUpAt: retry ? null : new Date(),
+  }
+  await prisma.searchIndexFailure.upsert({
+    where: { fileId: file.id },
+    create: { fileId: file.id, ...record },
+    update: record,
   })
 }
 
@@ -151,25 +212,30 @@ export async function indexPendingFiles(): Promise<number> {
   const files = await claim(BATCH)
   for (const file of files) {
     if (!(await stillQueued(file.id))) continue
-    let retry = false
+    let outcome: Parameters<typeof release>[1] = { ok: true }
     try {
+      let unreadable: string | null = null
       if (can.visual && visuallyIndexable(file.mimeType))
-        await indexVisually(file)
+        unreadable = await indexVisually(file)
       if (
         can.ocr &&
         file.mimeType.startsWith('image/') &&
         file.ocrConfidence === null
       )
         await readText(file)
+      if (unreadable) outcome = { ok: false, error: unreadable, retry: false }
     } catch (error) {
-      retry = true
-      logger.warn('Search indexing failed for a file; it will be retried', {
+      outcome = { ok: false, error: message(error), retry: true }
+      logger.warn('Search indexing failed for a file', {
         fileId: file.id,
-        error: error instanceof Error ? error.message : String(error),
+        attempt: (file.attempts ?? 0) + 1,
+        error: outcome.error,
+        ...(error instanceof Error &&
+          error.cause !== undefined && { cause: message(error.cause) }),
       })
     }
     try {
-      await release(file.id, retry)
+      await release(file, outcome)
     } catch {
       // The claim runs out and the file is taken again.
     }
@@ -220,11 +286,20 @@ export async function queueExistingFiles(): Promise<number> {
     parts.push(Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`)
   if (config.settings.general.ocr.enabled) parts.push(UNREAD_IMAGES)
   if (!parts.length) return 0
-  return prisma.$executeRaw(Prisma.sql`
+  const queued = await prisma.$executeRaw(Prisma.sql`
     UPDATE "File" f SET "searchIndexPendingAt" = ${new Date()}
     WHERE f."searchIndexPendingAt" IS NULL
       AND (${Prisma.join(parts, ' OR ')})
   `)
+  // Files the worker gave up on get a full round of tries again. Their
+  // reason stays until one works.
+  await prisma.$executeRaw(Prisma.sql`
+    UPDATE "SearchIndexFailure" s SET attempts = 0, "gaveUpAt" = NULL
+    FROM "File" f
+    WHERE f.id = s."fileId" AND s."gaveUpAt" IS NOT NULL
+      AND f."searchIndexPendingAt" IS NOT NULL
+  `)
+  return queued
 }
 
 /** Takes every file off the queue. Files being indexed right now finish. */
@@ -270,14 +345,65 @@ export interface SearchIndexStatus {
   }
   /** Files waiting, or being indexed now. */
   queued: number
+  /** Files the worker stopped trying, or found nothing to read in. */
+  failed: number
+  /**
+   * Accounts with files waiting or failed, most waiting first. Empty unless
+   * the viewer may see accounts.
+   */
+  accounts: SearchIndexAccount[]
+  /** All such accounts, of which `accounts` lists the first. */
+  accountCount: number
+  /**
+   * The latest failures, newest first. Empty unless the viewer may see
+   * other accounts' files.
+   */
+  failures: SearchIndexFailureView[]
+  /** Failed runs before the worker stops trying a file. */
+  maxAttempts: number
 }
+
+export interface SearchIndexAccount {
+  id: string
+  name: string | null
+  email: string | null
+  waiting: number
+  failed: number
+}
+
+export interface SearchIndexFailureView {
+  fileId: string
+  fileName: string
+  /** Null unless the viewer may see accounts. */
+  account: { id: string; name: string | null; email: string | null } | null
+  error: string
+  attempts: number
+  /** When it last failed. */
+  at: string
+  /** Whether the worker will try it again on its own. */
+  retrying: boolean
+}
+
+/** Accounts and failures listed in Settings, at most. */
+const LISTED = 10
 
 /**
  * What Settings shows about indexing. A few counts over the files table.
  * With visual search on and no model yet, starts its download rather than
  * leave it to the worker's next poll.
  */
-export async function searchIndexStatus(): Promise<SearchIndexStatus> {
+/**
+ * What the viewer may see beyond counts: accounts' names and emails, and
+ * other accounts' file names. Settings readers see the counts either way.
+ */
+export interface SearchIndexViewer {
+  accounts: boolean
+  files: boolean
+}
+
+export async function searchIndexStatus(
+  viewer: SearchIndexViewer = { accounts: false, files: false }
+): Promise<SearchIndexStatus> {
   const config = await getConfig()
   if (config.settings.general.visualSearch.enabled) await runnable()
   const [counts] = await prisma.$queryRaw<
@@ -303,6 +429,57 @@ export async function searchIndexStatus(): Promise<SearchIndexStatus> {
     LEFT JOIN "FileVisualIndex" v
       ON v."fileId" = f.id AND v.model = ${VISUAL_MODEL.id}
   `)
+  const [accounts, [accountCount], failures, failed] = await Promise.all([
+    !viewer.accounts
+      ? []
+      : prisma.$queryRaw<
+          {
+            id: string
+            name: string | null
+            email: string | null
+            waiting: bigint
+            failed: bigint
+          }[]
+        >(Prisma.sql`
+      SELECT u.id, u.name, u.email, w.waiting, w.failed FROM (
+        SELECT f."userId",
+          count(*) FILTER (WHERE f."searchIndexPendingAt" IS NOT NULL) AS waiting,
+          count(s."fileId") FILTER (WHERE s."gaveUpAt" IS NOT NULL) AS failed
+        FROM "File" f
+        LEFT JOIN "SearchIndexFailure" s ON s."fileId" = f.id
+        WHERE f."searchIndexPendingAt" IS NOT NULL OR s."gaveUpAt" IS NOT NULL
+        GROUP BY f."userId"
+      ) w JOIN "User" u ON u.id = w."userId"
+      ORDER BY w.waiting DESC, w.failed DESC, u.id
+      LIMIT ${LISTED}
+    `),
+    prisma.$queryRaw<{ count: bigint }[]>(Prisma.sql`
+      SELECT count(DISTINCT f."userId") AS count
+      FROM "File" f
+      LEFT JOIN "SearchIndexFailure" s ON s."fileId" = f.id
+      WHERE f."searchIndexPendingAt" IS NOT NULL OR s."gaveUpAt" IS NOT NULL
+    `),
+    !viewer.files
+      ? []
+      : prisma.searchIndexFailure.findMany({
+          orderBy: { updatedAt: 'desc' },
+          take: LISTED,
+          select: {
+            fileId: true,
+            error: true,
+            attempts: true,
+            gaveUpAt: true,
+            updatedAt: true,
+            file: {
+              select: {
+                name: true,
+                user: { select: { id: true, name: true, email: true } },
+              },
+            },
+          },
+        }),
+    prisma.searchIndexFailure.count({ where: { gaveUpAt: { not: null } } }),
+  ])
   return {
     visualSearch: {
       enabled: config.settings.general.visualSearch.enabled,
@@ -319,5 +496,22 @@ export async function searchIndexStatus(): Promise<SearchIndexStatus> {
       read: Number(counts.read),
     },
     queued: Number(counts.queued),
+    failed,
+    accounts: accounts.map((account) => ({
+      ...account,
+      waiting: Number(account.waiting),
+      failed: Number(account.failed),
+    })),
+    accountCount: Number(accountCount.count),
+    maxAttempts: MAX_ATTEMPTS,
+    failures: failures.map((failure) => ({
+      fileId: failure.fileId,
+      fileName: failure.file.name,
+      account: viewer.accounts ? failure.file.user : null,
+      error: failure.error,
+      attempts: failure.attempts,
+      at: failure.updatedAt.toISOString(),
+      retrying: failure.gaveUpAt === null,
+    })),
   }
 }

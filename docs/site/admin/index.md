@@ -71,9 +71,20 @@ Turning visual search off stops new indexing and searches by what files show at 
 
 #### Index existing files
 
-Below the switches, **Existing files** shows how many images and videos visual search has read, and how many images OCR has read, for every account on the instance. **Index existing files** queues every file that an enabled switch hasn't read yet. Flare indexes them in the background, newest uploads first, one at a time, and the counts update while it works. Files already queued keep their place, so choosing it again is safe. While files wait, the button becomes **Stop**, which takes the waiting files off the queue; choose **Index existing files** again to continue later.
+Below the switches, **Existing files** shows how many images and videos visual search has indexed, and how many images OCR has read, for every account on the instance. **Index existing files** queues every file that an enabled switch hasn't read yet. Flare indexes them in the background, newest uploads first, one at a time, and the counts update while it works. Files already queued keep their place, so choosing it again is safe. While files wait, the button becomes **Stop**, which takes the waiting files off the queue; the file being read finishes, and nothing after it starts. Choose **Index existing files** again to continue later.
 
-The queue is kept in the database, so a restart or a new version continues where it stopped. Text reading through OCR is slower than visual search, about 1 to 3 seconds an image, so with both switches on, a large library takes longer. A file that can't be read, such as a damaged video, is counted as done; the next **Index existing files** tries it again. Starting and stopping indexing needs `settings.general` and is recorded in the [Audit log](./audit) as `search_index.queued` or `search_index.cleared`, with the number of files.
+While files wait, **By account** lists the accounts they belong to, most waiting first, with how many of each account's files are waiting and how many failed. It shows ten accounts and counts the rest.
+
+The queue is kept in the database, so a restart or a new version continues where it stopped: a file that was being read when the process stopped is picked up again within 15 minutes. Text reading through OCR is slower than visual search, about 1 to 3 seconds an image, so with both switches on, a large library takes longer.
+
+When a file can't be indexed, the card lists it under **N files could not be indexed** with its account and the reason, ten at a time, newest first:
+
+- **The file can't be read**, such as an image whose contents aren't JPEG, PNG, WebP, AVIF, GIF or TIFF, an image larger than 64 MB, a damaged image, or a video ffmpeg takes no frames from. The same bytes give the same answer, so Flare doesn't try again on its own.
+- **Something else failed**, such as storage not answering, the model process crashing, or the OCR queue being full. Flare tries the file again after 15, 30, 45 and 60 minutes; the list shows it as **Will try again** meanwhile. After 5 failed tries it stops and lists it as failed.
+
+**Index existing files** queues every failed file again with a fresh 5 tries, so after fixing the cause (installing ffmpeg, bringing storage back, replacing a damaged file) choose it once. A failure is removed from the list when the file indexes, and when the file is deleted. The server log has each failure as `Search indexing failed for a file` at `warn` from the `visual-search` component, with the file ID, the try, and the underlying error.
+
+Starting and stopping indexing needs `settings.general` and is recorded in the [Audit log](./audit) as `search_index.queued` or `search_index.cleared`, with the number of files. Seeing the progress and the number of failed files needs `settings.read`. **By account** also needs `users.read`, and the failed files' names need `content.read`, the permissions for seeing other accounts and their files elsewhere in Flare; without them the card shows the counts only.
 
 ### Credits
 

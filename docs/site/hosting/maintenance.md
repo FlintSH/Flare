@@ -105,14 +105,14 @@ Test sign-in, upload, download, and any integrations you depend on after the upd
 
 Builds after 3.1.0 can find images and videos by what they show. **It is off after the upgrade**, and search works exactly as before until someone with `settings.general` turns on [visual search](/admin/#visual-search) in **Settings → General**.
 
-- **Database.** The official image applies one migration, `20261204000000_visual_search`: it adds an empty `FileVisualIndex` table and a nullable `searchIndexPendingAt` column with an index on `File`. No rows change, and nothing is queued. Source deployments run `npx prisma migrate deploy` before starting the updated app.
+- **Database.** The official image applies one migration, `20261204000000_visual_search`: it adds empty `FileVisualIndex` and `SearchIndexFailure` tables and a nullable `searchIndexPendingAt` column with an index on `File`. No rows change, and nothing is queued. Source deployments run `npx prisma migrate deploy` before starting the updated app.
 - **Saved settings.** `general.visualSearch.enabled` starts as `false` without a configuration migration.
 - **Image size.** The image gains the ONNX runtime for its own platform, about 47 MB on amd64 and 25 MB on arm64. The model is not in the image: it downloads (156 MB) only when visual search is turned on, into `uploads/.models`, so it survives later updates on the uploads volume. Offline servers set [`FLARE_VISUAL_SEARCH_MODEL_DIR`](./configuration#core-environment-variables).
 - **Existing files.** Nothing is indexed until an administrator chooses [**Index existing files**](/admin/#index-existing-files). The same button reads text in images uploaded while OCR was off, which earlier versions never did.
 - **Background work.** Each process gains a [search indexing worker](#background-workers) that checks every 15 seconds for queued files and does nothing while none are queued.
 - **Backups.** The vectors are in the database, about 0.5 KB an image. `uploads/.models` can be left out of backups; Flare downloads it again.
 
-Rollback: an older image ignores the new table, column and setting. Drop `FileVisualIndex` and `File.searchIndexPendingAt` afterwards if you want them gone, and delete `uploads/.models`.
+Rollback: an older image ignores the new table, column and setting. Drop `FileVisualIndex`, `SearchIndexFailure` and `File.searchIndexPendingAt` afterwards if you want them gone, and delete `uploads/.models`.
 
 ### MCP server
 
