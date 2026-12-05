@@ -605,11 +605,10 @@ async function handBack(ids: string[], held: Date) {
 /**
  * Drops the waiting work of a switch that is off, on its own timer, so a
  * batch that takes long, such as one waiting on a slow image, doesn't hold
- * it up. Takes the settings lock only while a switch is off.
+ * it up.
  */
 export async function dropWorkOfSwitchesOff() {
-  const { ocr, visualSearch } = (await getConfig()).settings.general
-  if (!ocr.enabled || !visualSearch.enabled) await dropSwitchedOff()
+  await dropSwitchedOff()
 }
 
 export function startSearchIndexWorker() {
@@ -709,24 +708,44 @@ export async function queueExistingFiles(): Promise<number> {
  * is left alone. Returns which switches are on.
  */
 async function dropSwitchedOff() {
-  return prisma.$transaction(async (tx) => {
-    await lockSettings(tx)
-    const { ocr, visualSearch } = (await readConfig(tx)).settings.general
-    const on = { ocr: ocr.enabled, visual: visualSearch.enabled }
-    if (on.ocr && on.visual) return on
-    const asked = on.ocr ? Prisma.sql`f."ocrQueued"` : Prisma.sql`false`
-    const picture = on.visual
-      ? Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`
-      : Prisma.sql`false`
-    await tx.$executeRaw(Prisma.sql`
-      UPDATE "File" f SET "ocrQueued" = ${asked},
-        "searchIndexPendingAt" = CASE WHEN ${asked} OR ${picture}
-          THEN f."searchIndexPendingAt" END
-      WHERE (f."ocrQueued" AND NOT ${asked})
-        OR (f."searchIndexPendingAt" IS NOT NULL AND NOT (${asked} OR ${picture}))
-    `)
-    return on
-  })
+  // Most instances keep a switch off: look before taking the lock, which
+  // is then taken only when there's something to drop.
+  const { ocr, visualSearch } = (await getConfig()).settings.general
+  const seen = { ocr: ocr.enabled, visual: visualSearch.enabled }
+  if (seen.ocr && seen.visual) return seen
+  const [{ any }] = await prisma.$queryRaw<{ any: boolean }[]>(
+    Prisma.sql`SELECT EXISTS (SELECT 1 FROM "File" f WHERE ${dropped(seen).where}) AS any`
+  )
+  if (!any) return seen
+  return prisma.$transaction(
+    async (tx) => {
+      await lockSettings(tx)
+      const { ocr, visualSearch } = (await readConfig(tx)).settings.general
+      const on = { ocr: ocr.enabled, visual: visualSearch.enabled }
+      if (on.ocr && on.visual) return on
+      const { asked, picture, where } = dropped(on)
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE "File" f SET "ocrQueued" = ${asked},
+          "searchIndexPendingAt" = CASE WHEN ${asked} OR ${picture}
+            THEN f."searchIndexPendingAt" END
+        WHERE ${where}
+      `)
+      return on
+    },
+    // A large queue takes a while to drop.
+    { maxWait: 10_000, timeout: 60_000 }
+  )
+}
+
+/** What dropping a switched-off kind's work keeps, and the rows it changes. */
+function dropped(on: { ocr: boolean; visual: boolean }) {
+  const asked = on.ocr ? Prisma.sql`f."ocrQueued"` : Prisma.sql`false`
+  const picture = on.visual
+    ? Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`
+    : Prisma.sql`false`
+  const where = Prisma.sql`((f."ocrQueued" AND NOT ${asked})
+    OR (f."searchIndexPendingAt" IS NOT NULL AND NOT (${asked} OR ${picture})))`
+  return { asked, picture, where }
 }
 
 /** Takes every file off the queue. Files being indexed right now finish. */
