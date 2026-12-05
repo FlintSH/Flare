@@ -151,7 +151,7 @@ export interface LiveWork extends LiveFile {
 
 export interface LiveResult extends LiveFile {
   at: string
-  outcome: 'indexed' | 'retrying' | 'failed'
+  outcome: 'indexed' | 'retrying' | 'paused' | 'failed'
   /** Frames visual search took from it, when it has vectors. */
   frames: number | null
   /** Lines of text, when the current OCR model read it. Never the text. */
@@ -214,6 +214,7 @@ export async function searchIndexLive(
         lines: number | null
         gaveUpAt: Date | null
         hasFailure: boolean
+        queued: boolean
       }[]
     >(Prisma.sql`
       SELECT f.id, f.name, f."mimeType", f."userId", f."searchIndexedAt" AS at,
@@ -221,7 +222,8 @@ export async function searchIndexLive(
         CASE WHEN coalesce(f."ocrText", '') = '' THEN 0
           ELSE length(f."ocrText") - length(replace(f."ocrText", E'\\n', '')) + 1
         END AS lines,
-        s."gaveUpAt", s."fileId" IS NOT NULL AS "hasFailure"
+        s."gaveUpAt", s."fileId" IS NOT NULL AS "hasFailure",
+        f."searchIndexPendingAt" IS NOT NULL AS queued
       FROM "File" f
       LEFT JOIN "FileVisualIndex" v
         ON v."fileId" = f.id AND v.model = ${options.visualModel}
@@ -322,7 +324,9 @@ export async function searchIndexLive(
           ? 'indexed'
           : file.gaveUpAt
             ? 'failed'
-            : 'retrying',
+            : file.queued
+              ? 'retrying'
+              : 'paused',
         frames: file.frames,
         lines: current ? Number(file.lines) : null,
       }

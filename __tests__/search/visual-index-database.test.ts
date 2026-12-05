@@ -624,6 +624,55 @@ suite('visual search indexing against disposable PostgreSQL', () => {
         })
       ).searchIndexPendingAt
     ).not.toBeNull()
+    // Just finished shows it as one to be tried again.
+    const { searchIndexLive } = await import('@/lib/search/activity')
+    const options = {
+      ocrModel: 'pp-ocrv6-small',
+      visualModel: 'clip-vit-b32-int8',
+    }
+    const live = await searchIndexLive(everything, options)
+    expect(live.recent.find(({ id }) => id === 'photo-new')).toMatchObject({
+      outcome: 'retrying',
+    })
+
+    // Pause takes it off the queue: paused, not to be tried again.
+    await indexer.clearQueue()
+    expect(
+      (await searchIndexLive(everything, options)).recent.find(
+        ({ id }) => id === 'photo-new'
+      )
+    ).toMatchObject({ outcome: 'paused' })
+    expect(
+      (await indexer.searchIndexStatus(everything)).failures.find(
+        ({ fileId }) => fileId === 'photo-new'
+      )
+    ).toMatchObject({ retrying: false, paused: true })
+
+    // Queued again, its text reads this time: the record goes, though
+    // visual search still waits.
+    await indexer.queueExistingFiles()
+    mocks.ocr.mockReset()
+    mocks.ocr.mockResolvedValue({ status: 'done', result: { success: true } })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toBeNull()
+  })
+
+  it('doesn’t read text an upload read while the run looked at the picture', async () => {
+    await settings(true, true)
+    await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
+    mocks.frames.mockImplementationOnce(async () => {
+      await prisma.file.update({
+        where: { id: 'photo-new' },
+        data: { ocrModel: 'pp-ocrv6-small', ocrConfidence: 90, ocrText: 'a' },
+      })
+      return [Buffer.alloc(1)]
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).not.toHaveBeenCalled()
   })
 
   it('gives up on an image text can’t decode, without waiting for visual search', async () => {

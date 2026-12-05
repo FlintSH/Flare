@@ -140,6 +140,7 @@ function Failures({ status }: { status: SearchIndexStatus }) {
                 (failure.attempts > 0
                   ? `Will try again, ${failure.attempts} of ${maxAttempts} tries failed: `
                   : 'Queued again. Last time: ')}
+              {failure.paused && 'Paused. Last time: '}
               {failure.error}
             </p>
           </li>

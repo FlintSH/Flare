@@ -174,6 +174,8 @@ async function readText(
   file: Claimed,
   keep: () => Promise<boolean>
 ): Promise<'done' | { later: number } | { unreadable: string }> {
+  // Upload processing or Extract text may have read it since the claim.
+  if (await readByCurrentModel(file.id)) return 'done'
   let outcome: Awaited<ReturnType<typeof ocrQueue.request>> = {
     status: 'pending',
   }
@@ -275,8 +277,12 @@ async function release(
       where: { id: file.id, searchIndexPendingAt: held },
       data: {
         searchIndexPendingAt: next,
-        // A file waiting for a model isn't finished with.
-        ...(outcome.ok !== 'later' && { searchIndexedAt: new Date() }),
+        // A file waiting for a model isn't finished with; one whose other
+        // part failed meanwhile shows under Just finished as to be tried
+        // again.
+        ...((outcome.ok !== 'later' || outcome.error) && {
+          searchIndexedAt: new Date(),
+        }),
         // Done asking for its text once this run read it or gave up on it.
         ...((text.done || (text.failed && outcome.ok === false && !retry)) && {
           ocrQueued: false,
@@ -306,7 +312,11 @@ async function release(
           create: { fileId: file.id, ...record },
           update: record,
         })
-      }
+      } else if (file.attempts !== null)
+        // What failed before worked this time.
+        await tx.searchIndexFailure.deleteMany({
+          where: { fileId: file.id, gaveUpAt: null },
+        })
       return
     }
     if (outcome.ok) {
@@ -657,6 +667,8 @@ export interface SearchIndexFailureView {
   at: string
   /** Whether the worker will try it again on its own. */
   retrying: boolean
+  /** Not given up on, but taken off the queue by Pause. */
+  paused: boolean
 }
 
 /** Accounts and failures listed in Settings, at most. */
@@ -754,6 +766,7 @@ export async function searchIndexStatus(
             file: {
               select: {
                 name: true,
+                searchIndexPendingAt: true,
                 user: { select: { id: true, name: true, email: true } },
               },
             },
@@ -796,7 +809,10 @@ export async function searchIndexStatus(
       error: failure.error,
       attempts: failure.attempts,
       at: failure.updatedAt.toISOString(),
-      retrying: failure.gaveUpAt === null,
+      retrying:
+        failure.gaveUpAt === null && failure.file.searchIndexPendingAt !== null,
+      paused:
+        failure.gaveUpAt === null && failure.file.searchIndexPendingAt === null,
     })),
   }
 }

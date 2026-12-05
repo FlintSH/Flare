@@ -156,6 +156,7 @@ export function NowIndexing({ work }: { work: LiveWork[] }) {
 function resultSummary(result: LiveResult) {
   // The reason stays in the server log: it can name paths and internals.
   if (result.outcome === 'retrying') return 'Will try again'
+  if (result.outcome === 'paused') return 'Paused'
   if (result.outcome === 'failed') return 'Could not be indexed'
   const parts: string[] = []
   if (result.lines !== null)
