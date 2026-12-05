@@ -6,7 +6,8 @@ import { FastForward, Loader2, Pause, Play, Rewind } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-import { MuteButton, SpeedButton, mediaButtonClassName } from './media-buttons'
+import { mediaButtonClassName } from './media-button-style'
+import { MuteButton, SpeedButton } from './media-buttons'
 import { MediaSlider } from './media-slider'
 import {
   SEEK_JUMP,

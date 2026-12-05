@@ -42,9 +42,8 @@ export function ProfileDeleteAccount() {
       await signOut()
     } catch (cause) {
       failed(cause)
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
 
   return (

@@ -74,35 +74,36 @@ type LoadState =
   | { status: 'ready'; listing: ArchiveListing }
   | { status: 'error'; message: string; retryable: boolean }
 
+function IssueIcon({ issue }: { issue: NonNullable<ArchiveRow['issue']> }) {
+  const className = 'h-4 w-4 shrink-0 text-muted-foreground'
+  if (issue === 'encrypted') return <Lock className={className} aria-hidden />
+  if (issue === 'link') return <Link2 className={className} aria-hidden />
+  return <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden />
+}
+
+function FileKindIcon({ path }: { path: string }) {
+  const className = 'h-4 w-4 shrink-0 text-muted-foreground'
+  if (detectArchiveFormat(path))
+    return <FileArchive className={className} aria-hidden />
+  switch (archivePreviewKind(path)?.type) {
+    case 'image':
+      return <FileImage className={className} aria-hidden />
+    case 'video':
+      return <FileVideo className={className} aria-hidden />
+    case 'audio':
+      return <FileAudio className={className} aria-hidden />
+    case 'text':
+      return <FileText className={className} aria-hidden />
+    default:
+      return <File className={className} aria-hidden />
+  }
+}
+
 function RowIcon({ row }: { row: ArchiveRow }) {
-  const className = 'h-4 w-4 shrink-0'
   if (row.type === 'directory')
-    return <Folder className={cn(className, 'text-primary')} aria-hidden />
-  if (row.issue === 'encrypted')
-    return (
-      <Lock className={cn(className, 'text-muted-foreground')} aria-hidden />
-    )
-  if (row.issue === 'link')
-    return (
-      <Link2 className={cn(className, 'text-muted-foreground')} aria-hidden />
-    )
-  if (row.issue)
-    return (
-      <AlertTriangle className={cn(className, 'text-warning')} aria-hidden />
-    )
-  const kind = archivePreviewKind(row.path)?.type
-  const Icon = detectArchiveFormat(row.path)
-    ? FileArchive
-    : kind === 'image'
-      ? FileImage
-      : kind === 'video'
-        ? FileVideo
-        : kind === 'audio'
-          ? FileAudio
-          : kind === 'text'
-            ? FileText
-            : File
-  return <Icon className={cn(className, 'text-muted-foreground')} aria-hidden />
+    return <Folder className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+  if (row.issue) return <IssueIcon issue={row.issue} />
+  return <FileKindIcon path={row.path} />
 }
 
 function truncationNotice(listing: ArchiveListing) {
@@ -135,35 +136,264 @@ export function ArchiveBrowserContent({
   onExtract?: (manifest: ArchiveManifest) => void
   active?: boolean
 }) {
-  const unsupported =
-    format === null ||
-    (format === undefined &&
-      file.mimeType !== undefined &&
-      !detectArchiveFormat(file.name, file.mimeType))
+  const unsupported = isUnsupported(format, file)
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [directory, setDirectory] = useState('')
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<ArchiveRow | null>(null)
   // A snapshot, so entries arriving during a read can't shift the viewer.
-  const [gallery, setGallery] = useState<{
-    images: (ArchiveRow & { position: number })[]
-    index: number
-  } | null>(null)
+  const [gallery, setGallery] = useState<Gallery | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
   const sourceKind = source.kind
   const password = source.kind === 'share' ? source.password : undefined
 
-  useEffect(() => {
-    if (unsupported) return
-    const controller = new AbortController()
+  function resetBrowser() {
     setState({ status: 'loading' })
     setSelected(null)
     setDirectory('')
     setSearch('')
+  }
+
+  // Another archive (or password) starts over, before the new read begins.
+  const [loadedFor, setLoadedFor] = useState({
+    id: file.id,
+    sourceKind,
+    password,
+  })
+  const loadKey = { id: file.id, sourceKind, password }
+  if (!sameLoad(loadedFor, loadKey)) {
+    setLoadedFor(loadKey)
+    resetBrowser()
+  }
+
+  useArchiveLoad(file.id, source, attempt, unsupported, setState)
+
+  useUnlockRenewal(
+    file.id,
+    password,
+    state.status === 'ready' ? state.listing.entries.length : null
+  )
+
+  const entries = useMemo(() => loadedEntries(state), [state])
+  const tree = useMemo(() => buildArchiveTree(entries), [entries])
+  const rows = useMemo(
+    () => visibleRows(tree, search, directory),
+    [tree, directory, search]
+  )
+  const images = useMemo(() => previewableImages(rows), [rows])
+
+  function openDirectory(path: string) {
+    setDirectory(path)
+    setSearch('')
+    setSelected(null)
+    scrollRef.current?.scrollTo({ top: 0 })
+  }
+
+  function choose(row: ArchiveRow) {
+    if (row.type === 'directory') return openDirectory(row.path)
+    setSelected(row)
+    requestAnimationFrame(() => revealBelowFold(previewRef.current))
+  }
+
+  const listing = state.status === 'ready' ? state.listing : null
+  const indexing = state.status === 'indexing' ? state.update.progress : null
+  const selectedEntry = asPreviewable(selected)
+
+  if (unsupported)
+    return (
+      <PreviewPlaceholder
+        icon={FileArchive}
+        title="Flare can’t open this kind of archive"
+        description="ZIP, TAR, TAR.GZ (TGZ), and GZIP archives can be browsed here. RAR and 7z archives can still be downloaded and opened on your device."
+      />
+    )
+
+  return (
+    <div className="min-w-0 space-y-5">
+      <ArchiveHeader
+        file={file}
+        source={source}
+        state={state}
+        listing={listing}
+        indexing={indexing}
+        folderCount={tree.folderCount}
+        onExtract={onExtract}
+      />
+      {state.status === 'error' ? (
+        <ArchiveLoadError
+          message={state.message}
+          retryable={state.retryable}
+          onRetry={() => {
+            resetBrowser()
+            setAttempt((value) => value + 1)
+          }}
+        />
+      ) : !listing && !indexing ? (
+        <ArchiveReading busy={state.status === 'busy'} />
+      ) : (
+        <>
+          {indexing && <IndexingProgress progress={indexing} />}
+          <TruncationNotice listing={listing} />
+          <ArchiveSearch search={search} onSearchChange={setSearch} />
+          <ArchiveBreadcrumbs
+            directory={directory}
+            search={search}
+            resultCount={rows.length}
+            onOpen={openDirectory}
+          />
+          <div className="grid min-w-0 items-start gap-4 md:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+            <ArchiveRowsPane
+              scrollRef={scrollRef}
+              rows={rows}
+              selectedPath={selected?.path}
+              search={search}
+              onChoose={choose}
+              emptyMessage={emptyRowsMessage(search, !!indexing, directory)}
+            />
+            <EntryPreviewPanel
+              panelRef={previewRef}
+              file={file}
+              source={source}
+              entry={active ? selectedEntry : null}
+              onExpandImage={(entry) => setGallery(galleryFor(images, entry))}
+            />
+          </div>
+        </>
+      )}
+      {gallery && (
+        <ArchiveGallery
+          file={file}
+          source={source}
+          gallery={gallery}
+          onIndexChange={(index) => {
+            setGallery({ ...gallery, index })
+            setSelected(gallery.images[index])
+          }}
+          onClose={() => setGallery(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+type PreviewableEntry = ArchiveRow & { position: number }
+
+/** On a phone the preview sits below the list; bring it into view. */
+function revealBelowFold(preview: HTMLElement | null) {
+  if (preview && preview.getBoundingClientRect().top > window.innerHeight)
+    preview.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+}
+type Gallery = { images: PreviewableEntry[]; index: number }
+
+/** A search or folder change can hide the selected image. */
+function galleryFor(images: PreviewableEntry[], entry: PreviewableEntry) {
+  const index = images.findIndex((image) => image.path === entry.path)
+  return index >= 0 ? { images, index } : { images: [entry], index: 0 }
+}
+
+function ArchiveGallery({
+  file,
+  source,
+  gallery,
+  onIndexChange,
+  onClose,
+}: {
+  file: ArchiveFileRef
+  source: ArchiveSource
+  gallery: Gallery
+  onIndexChange: (index: number) => void
+  onClose: () => void
+}) {
+  return (
+    <ImageLightbox
+      images={gallery.images.map((image) => ({
+        id: `${image.position}`,
+        name: archiveEntryName(image.path),
+        subtitle: image.path,
+        src: archiveEntryHref(file.id, source, image.position, {
+          inline: true,
+        }),
+        downloadUrl: archiveEntryHref(file.id, source, image.position),
+      }))}
+      index={gallery.index}
+      onIndexChange={onIndexChange}
+      onClose={onClose}
+    />
+  )
+}
+
+function ArchiveRowsPane({
+  scrollRef,
+  rows,
+  selectedPath,
+  search,
+  onChoose,
+  emptyMessage,
+}: {
+  scrollRef: React.RefObject<HTMLDivElement | null>
+  rows: ArchiveRow[]
+  selectedPath: string | undefined
+  search: string
+  onChoose: (row: ArchiveRow) => void
+  emptyMessage: string
+}) {
+  return (
+    <div
+      ref={scrollRef}
+      className="max-h-72 min-w-0 overflow-y-auto rounded-xl border md:max-h-[26rem]"
+    >
+      {rows.length ? (
+        <ArchiveRowList
+          rows={rows}
+          scrollRef={scrollRef}
+          selectedPath={selectedPath}
+          search={search}
+          onChoose={onChoose}
+        />
+      ) : (
+        <p className="p-6 text-center text-sm text-muted-foreground">
+          {emptyMessage}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function isUnsupported(
+  format: ArchiveFormat | null | undefined,
+  file: ArchiveFileRef
+) {
+  if (format === null) return true
+  if (format !== undefined || file.mimeType === undefined) return false
+  return !detectArchiveFormat(file.name, file.mimeType)
+}
+
+function sameLoad(
+  a: { id: string; sourceKind: string; password?: string },
+  b: { id: string; sourceKind: string; password?: string }
+) {
+  return (
+    a.id === b.id && a.sourceKind === b.sourceKind && a.password === b.password
+  )
+}
+
+/** Reads the listing, streaming progress while the server indexes it. */
+function useArchiveLoad(
+  fileId: string,
+  source: ArchiveSource,
+  attempt: number,
+  unsupported: boolean,
+  setState: (state: LoadState) => void
+) {
+  const sourceKind = source.kind
+  const password = source.kind === 'share' ? source.password : undefined
+  useEffect(() => {
+    if (unsupported) return
+    const controller = new AbortController()
     loadArchiveListing(
-      file.id,
+      fileId,
       sourceKind === 'share'
         ? { kind: 'share', password }
         : OWNER_ARCHIVE_SOURCE,
@@ -190,65 +420,391 @@ export function ArchiveBrowserContent({
         })
       })
     return () => controller.abort()
-  }, [file.id, sourceKind, password, attempt, unsupported])
+  }, [fileId, sourceKind, password, attempt, unsupported, setState])
+}
 
-  const listed = state.status === 'ready' ? state.listing.entries.length : null
+function visibleRows(
+  tree: ReturnType<typeof buildArchiveTree>,
+  search: string,
+  directory: string
+) {
+  return search.trim()
+    ? searchArchiveRows(tree, search)
+    : archiveFolderRows(tree, directory)
+}
+
+function asPreviewable(row: ArchiveRow | null) {
+  return row?.position !== undefined ? (row as PreviewableEntry) : null
+}
+
+function loadedEntries(state: LoadState): ArchiveEntry[] {
+  if (state.status === 'ready') return state.listing.entries
+  if (state.status === 'indexing') return state.update.entries
+  return []
+}
+
+function previewableImages(rows: ArchiveRow[]) {
+  return rows.filter(
+    (row) =>
+      row.type === 'file' &&
+      !row.issue &&
+      row.position !== undefined &&
+      archivePreviewKind(row.path)?.type === 'image'
+  ) as PreviewableEntry[]
+}
+
+/** Protected previews use a short-lived unlock cookie; renew it while open. */
+function useUnlockRenewal(
+  fileId: string,
+  password: string | undefined,
+  listed: number | null
+) {
   useEffect(() => {
-    if (sourceKind !== 'share' || !password || listed === null) return
-    // Protected previews use a short-lived unlock cookie; renew it while open.
+    if (!password || listed === null) return
     const timer = setInterval(() => {
       const request = archiveListingRequest(
-        file.id,
+        fileId,
         { kind: 'share', password },
         { after: listed }
       )
       void sendRequest(request.url, { body: request.body }).catch(() => {})
     }, UNLOCK_RENEW_MS)
     return () => clearInterval(timer)
-  }, [file.id, sourceKind, password, listed])
+  }, [fileId, password, listed])
+}
 
-  const entries = useMemo<ArchiveEntry[]>(
-    () =>
-      state.status === 'ready'
-        ? state.listing.entries
-        : state.status === 'indexing'
-          ? state.update.entries
-          : [],
-    [state]
+function ArchiveReading({ busy }: { busy: boolean }) {
+  return (
+    <div
+      role="status"
+      className="flex min-h-56 items-center justify-center gap-3 text-sm text-muted-foreground md:min-h-64"
+    >
+      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+      {busy ? 'Waiting to read the archive…' : 'Reading archive…'}
+    </div>
   )
-  const tree = useMemo(() => buildArchiveTree(entries), [entries])
-  const rows = useMemo(
-    () =>
-      search.trim()
-        ? searchArchiveRows(tree, search)
-        : archiveFolderRows(tree, directory),
-    [tree, directory, search]
-  )
-  const images = useMemo(
-    () =>
-      rows.filter(
-        (row) =>
-          row.type === 'file' &&
-          !row.issue &&
-          row.position !== undefined &&
-          archivePreviewKind(row.path)?.type === 'image'
-      ) as (ArchiveRow & { position: number })[],
-    [rows]
-  )
+}
 
+function EntryPreviewPanel({
+  panelRef,
+  file,
+  source,
+  entry,
+  onExpandImage,
+}: {
+  panelRef: React.RefObject<HTMLDivElement | null>
+  file: ArchiveFileRef
+  source: ArchiveSource
+  entry: PreviewableEntry | null
+  onExpandImage: (entry: PreviewableEntry) => void
+}) {
+  return (
+    <div
+      ref={panelRef}
+      // On phones an empty preview cell would add a gap before the
+      // actions; it appears once a file is chosen.
+      className={cn('min-w-0', !entry && 'hidden md:block')}
+    >
+      {entry ? (
+        <ArchiveEntryPreview
+          key={entry.path}
+          file={file}
+          source={source}
+          entry={entry}
+          onExpandImage={() => onExpandImage(entry)}
+        />
+      ) : (
+        <PreviewPlaceholder
+          icon={File}
+          title="Choose a file to preview or download it"
+          description="Images, video, audio, and text open here without extracting the archive."
+          className="hidden min-h-40 md:flex"
+        />
+      )}
+    </div>
+  )
+}
+
+function emptyRowsMessage(
+  search: string,
+  indexing: boolean,
+  directory: string
+) {
+  if (search) return 'No entries match your search.'
+  if (indexing) return 'Looking for files…'
+  if (directory) return 'This folder is empty.'
+  return 'This archive is empty.'
+}
+
+function summaryText(
+  state: LoadState,
+  listing: ArchiveListing | null,
+  indexing: IndexingProgressValue | null,
+  folderCount: number,
+  sourceKind: ArchiveSource['kind']
+) {
+  if (listing)
+    return `${listing.format.toUpperCase()} · ${count(listing.fileCount, 'file')} · ${count(folderCount, 'folder')} · ${formatBytes(listing.totalBytes)} unpacked`
+  if (indexing)
+    return `Reading ${indexing.format.toUpperCase()}… ${count(indexing.entriesFound, 'entry').replace('entrys', 'entries')} found`
+  if (state.status === 'busy')
+    return 'Flare is busy reading other archives. Trying again shortly…'
+  if (sourceKind === 'share') return 'Loading file and folder details.'
+  return 'Preview entries without adding them to your account.'
+}
+
+type IndexingProgressValue = Extract<
+  LoadState,
+  { status: 'indexing' }
+>['update']['progress']
+
+function ArchiveHeader({
+  file,
+  source,
+  state,
+  listing,
+  indexing,
+  folderCount,
+  onExtract,
+}: {
+  file: ArchiveFileRef
+  source: ArchiveSource
+  state: LoadState
+  listing: ArchiveListing | null
+  indexing: IndexingProgressValue | null
+  folderCount: number
+  onExtract?: (manifest: ArchiveManifest) => void
+}) {
+  const owner = source.kind === 'owner'
+  const extract = owner ? onExtract : undefined
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <p className="text-xs text-muted-foreground" aria-live="polite">
+            {summaryText(state, listing, indexing, folderCount, source.kind)}
+          </p>
+          {/* Wider screens explain this in the empty preview panel. */}
+          {listing && (
+            <p className="text-pretty text-xs text-muted-foreground md:hidden">
+              Open a file to preview it or download it on its own.
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {owner && (
+            <Button variant="outline" size="sm" asChild>
+              <a href={fileIdUrls(file.id).download} download={file.name}>
+                <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
+                Download archive
+              </a>
+            </Button>
+          )}
+          {extract && (
+            <Button
+              size="sm"
+              disabled={
+                !listing?.entries.length || !listing.extraction.available
+              }
+              onClick={() => listing && extract(listing)}
+            >
+              <FolderOpen className="h-4 w-4" aria-hidden="true" />
+              Extract all
+            </Button>
+          )}
+        </div>
+      </div>
+      {extract && listing && !listing.extraction.available && (
+        <p className="-mt-3 text-xs leading-relaxed text-muted-foreground">
+          {listing.extraction.reason}
+        </p>
+      )}
+    </>
+  )
+}
+
+function ArchiveLoadError({
+  message,
+  retryable,
+  onRetry,
+}: {
+  message: string
+  retryable: boolean
+  onRetry: () => void
+}) {
+  return (
+    <Alert variant="destructive">
+      <AlertTriangle aria-hidden="true" />
+      <AlertTitle className="break-words leading-snug">{message}</AlertTitle>
+      <AlertDescription>
+        <p>
+          Flare can browse ZIP, TAR, TAR.GZ (TGZ), and GZIP archives. If this
+          file was cut off during upload, upload it again. Otherwise, download
+          it to open it on your device.
+        </p>
+        {retryable && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-3"
+            onClick={onRetry}
+          >
+            Retry
+          </Button>
+        )}
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+function IndexingProgress({ progress }: { progress: IndexingProgressValue }) {
+  return (
+    <div className="space-y-2" role="status">
+      <Progress
+        value={
+          progress.archiveBytes
+            ? (progress.bytesRead / progress.archiveBytes) * 100
+            : 0
+        }
+        aria-label="Archive reading progress"
+        className="h-1.5"
+      />
+      <p className="text-xs text-muted-foreground">
+        {progress.archiveBytes
+          ? `${formatBytes(progress.bytesRead)} of ${formatBytes(progress.archiveBytes)} read. You can open files that have already been found.`
+          : 'Waiting to start reading. You can open files as they are found.'}
+      </p>
+    </div>
+  )
+}
+
+function TruncationNotice({ listing }: { listing: ArchiveListing | null }) {
+  const notice = listing && truncationNotice(listing)
+  if (!notice) return null
+  return (
+    <Alert variant="warning" role="status">
+      <AlertTriangle aria-hidden="true" />
+      <AlertDescription>{notice}</AlertDescription>
+    </Alert>
+  )
+}
+
+function ArchiveSearch({
+  search,
+  onSearchChange,
+}: {
+  search: string
+  onSearchChange: (search: string) => void
+}) {
+  return (
+    <div className="relative">
+      <Search
+        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+        aria-hidden="true"
+      />
+      <Input
+        value={search}
+        onChange={(event) => onSearchChange(event.target.value)}
+        aria-label="Search archive"
+        placeholder="Search archive"
+        className="pl-9 pr-10"
+      />
+      {search && (
+        <button
+          type="button"
+          aria-label="Clear archive search"
+          onClick={() => onSearchChange('')}
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  )
+}
+
+function ArchiveBreadcrumbs({
+  directory,
+  search,
+  resultCount,
+  onOpen,
+}: {
+  directory: string
+  search: string
+  resultCount: number
+  onOpen: (path: string) => void
+}) {
+  const crumbs = directory
+    .split('/')
+    .filter(Boolean)
+    .map((name, index, parts) => ({
+      name,
+      path: parts.slice(0, index + 1).join('/'),
+    }))
+  return (
+    // The negative margin lines the first label up with the column.
+    <nav
+      aria-label="Archive location"
+      className="-ml-1 flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground"
+    >
+      <button
+        type="button"
+        className="rounded px-1 py-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => onOpen('')}
+      >
+        Archive root
+      </button>
+      {crumbs.map((crumb) => (
+        <span
+          key={crumb.path}
+          className="inline-flex min-w-0 items-center gap-1"
+        >
+          <ChevronRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <button
+            type="button"
+            className="min-w-0 break-words rounded px-1 py-1 text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => onOpen(crumb.path)}
+          >
+            {crumb.name}
+          </button>
+        </span>
+      ))}
+      {search && (
+        <span className="ml-auto py-1">
+          {count(resultCount, 'search result')} across archive
+        </span>
+      )}
+    </nav>
+  )
+}
+
+const ROW_KEYS: Record<string, (current: number, last: number) => number> = {
+  ArrowDown: (current, last) => Math.min(last, current + 1),
+  ArrowUp: (current) => Math.max(0, current - 1),
+  Home: () => 0,
+  End: (_, last) => last,
+}
+
+function ArchiveRowList({
+  rows,
+  scrollRef,
+  selectedPath,
+  search,
+  onChoose,
+}: {
+  rows: ArchiveRow[]
+  scrollRef: React.RefObject<HTMLDivElement | null>
+  selectedPath: string | undefined
+  search: string
+  onChoose: (row: ArchiveRow) => void
+}) {
+  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual returns a mutable instance the compiler can't memoize; only this list opts out
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 8,
   })
-
-  function openDirectory(path: string) {
-    setDirectory(path)
-    setSearch('')
-    setSelected(null)
-    scrollRef.current?.scrollTo({ top: 0 })
-  }
 
   /** Scroll a row into view, then focus it once the list has rendered it. */
   function focusRow(index: number, frames = 3) {
@@ -262,373 +818,105 @@ export function ArchiveBrowserContent({
     })
   }
 
-  function choose(row: ArchiveRow) {
-    if (row.type === 'directory') return openDirectory(row.path)
-    setSelected(row)
-    // On a phone the preview sits below the list; bring it into view.
-    requestAnimationFrame(() => {
-      const preview = previewRef.current
-      if (preview && preview.getBoundingClientRect().top > window.innerHeight)
-        preview.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-    })
-  }
-
   function moveFocus(event: React.KeyboardEvent) {
     const current = Number(
       (event.target as HTMLElement).closest<HTMLElement>('[data-row]')?.dataset
         .row ?? -1
     )
     const last = rows.length - 1
-    const next =
-      event.key === 'ArrowDown'
-        ? Math.min(last, current + 1)
-        : event.key === 'ArrowUp'
-          ? Math.max(0, current - 1)
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? last
-              : null
-    if (next === null || last < 0) return
+    const step = ROW_KEYS[event.key]
+    if (!step || last < 0) return
     event.preventDefault()
-    focusRow(next)
+    focusRow(step(current, last))
   }
 
-  const listing = state.status === 'ready' ? state.listing : null
-  const indexing = state.status === 'indexing' ? state.update.progress : null
-  const notice = listing && truncationNotice(listing)
-  const selectedEntry =
-    selected?.position !== undefined
-      ? (selected as ArchiveRow & { position: number })
-      : null
-
-  if (unsupported)
-    return (
-      <PreviewPlaceholder
-        icon={FileArchive}
-        title="Flare can’t open this kind of archive"
-        description="ZIP, TAR, TAR.GZ (TGZ), and GZIP archives can be browsed here. RAR and 7z archives can still be downloaded and opened on your device."
-      />
-    )
-
   return (
-    <div className="min-w-0 space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <p className="text-xs text-muted-foreground" aria-live="polite">
-            {listing
-              ? `${listing.format.toUpperCase()} · ${count(listing.fileCount, 'file')} · ${count(tree.folderCount, 'folder')} · ${formatBytes(listing.totalBytes)} unpacked`
-              : indexing
-                ? `Reading ${indexing.format.toUpperCase()}… ${count(indexing.entriesFound, 'entry').replace('entrys', 'entries')} found`
-                : state.status === 'busy'
-                  ? 'Flare is busy reading other archives. Trying again shortly…'
-                  : source.kind === 'share'
-                    ? 'Loading file and folder details.'
-                    : 'Preview entries without adding them to your account.'}
-          </p>
-          {/* Wider screens explain this in the empty preview panel. */}
-          {listing && (
-            <p className="text-pretty text-xs text-muted-foreground md:hidden">
-              Open a file to preview it or download it on its own.
-            </p>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {source.kind === 'owner' && (
-            <Button variant="outline" size="sm" asChild>
-              <a href={fileIdUrls(file.id).download} download={file.name}>
-                <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
-                Download archive
-              </a>
-            </Button>
-          )}
-          {source.kind === 'owner' && onExtract && (
-            <Button
-              size="sm"
-              disabled={
-                !listing?.entries.length || !listing.extraction.available
-              }
-              onClick={() => listing && onExtract(listing)}
-            >
-              <FolderOpen className="h-4 w-4" aria-hidden="true" />
-              Extract all
-            </Button>
-          )}
-        </div>
-      </div>
-      {source.kind === 'owner' &&
-        onExtract &&
-        listing &&
-        !listing.extraction.available && (
-          <p className="-mt-3 text-xs leading-relaxed text-muted-foreground">
-            {listing.extraction.reason}
-          </p>
-        )}
-      {state.status === 'error' ? (
-        <Alert variant="destructive">
-          <AlertTriangle aria-hidden="true" />
-          <AlertTitle className="break-words leading-snug">
-            {state.message}
-          </AlertTitle>
-          <AlertDescription>
-            <p>
-              Flare can browse ZIP, TAR, TAR.GZ (TGZ), and GZIP archives. If
-              this file was cut off during upload, upload it again. Otherwise,
-              download it to open it on your device.
-            </p>
-            {state.retryable && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-3"
-                onClick={() => setAttempt((value) => value + 1)}
-              >
-                Retry
-              </Button>
-            )}
-          </AlertDescription>
-        </Alert>
-      ) : !listing && !indexing ? (
-        <div
-          role="status"
-          className="flex min-h-56 items-center justify-center gap-3 text-sm text-muted-foreground md:min-h-64"
-        >
-          <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-          {state.status === 'busy'
-            ? 'Waiting to read the archive…'
-            : 'Reading archive…'}
-        </div>
-      ) : (
-        <>
-          {indexing && (
-            <div className="space-y-2" role="status">
-              <Progress
-                value={
-                  indexing.archiveBytes
-                    ? (indexing.bytesRead / indexing.archiveBytes) * 100
-                    : 0
-                }
-                aria-label="Archive reading progress"
-                className="h-1.5"
-              />
-              <p className="text-xs text-muted-foreground">
-                {indexing.archiveBytes
-                  ? `${formatBytes(indexing.bytesRead)} of ${formatBytes(indexing.archiveBytes)} read. You can open files that have already been found.`
-                  : 'Waiting to start reading. You can open files as they are found.'}
-              </p>
-            </div>
-          )}
-          {notice && (
-            <Alert variant="warning" role="status">
-              <AlertTriangle aria-hidden="true" />
-              <AlertDescription>{notice}</AlertDescription>
-            </Alert>
-          )}
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              aria-label="Search archive"
-              placeholder="Search archive"
-              className="pl-9 pr-10"
-            />
-            {search && (
-              <button
-                type="button"
-                aria-label="Clear archive search"
-                onClick={() => setSearch('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-          {/* The negative margin lines the first label up with the column. */}
-          <nav
-            aria-label="Archive location"
-            className="-ml-1 flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground"
+    <ul
+      aria-label="Archive entries"
+      className="relative w-full"
+      style={{ height: virtualizer.getTotalSize() }}
+      onKeyDown={moveFocus}
+    >
+      {virtualizer.getVirtualItems().map((item) => {
+        const row = rows[item.index]
+        return (
+          <li
+            key={`${row.type}:${row.path}`}
+            aria-setsize={rows.length}
+            aria-posinset={item.index + 1}
+            className="absolute left-0 top-0 w-full"
+            style={{
+              height: ROW_HEIGHT,
+              transform: `translateY(${item.start}px)`,
+            }}
           >
-            <button
-              type="button"
-              className="rounded px-1 py-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={() => openDirectory('')}
-            >
-              Archive root
-            </button>
-            {directory
-              .split('/')
-              .filter(Boolean)
-              .map((name, index, parts) => (
-                <span
-                  key={index}
-                  className="inline-flex min-w-0 items-center gap-1"
-                >
-                  <ChevronRight
-                    className="h-3 w-3 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <button
-                    type="button"
-                    className="min-w-0 break-words rounded px-1 py-1 text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    onClick={() =>
-                      openDirectory(parts.slice(0, index + 1).join('/'))
-                    }
-                  >
-                    {name}
-                  </button>
-                </span>
-              ))}
-            {search && (
-              <span className="ml-auto py-1">
-                {count(rows.length, 'search result')} across archive
-              </span>
-            )}
-          </nav>
-          <div className="grid min-w-0 items-start gap-4 md:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-            <div
-              ref={scrollRef}
-              className="max-h-72 min-w-0 overflow-y-auto rounded-xl border md:max-h-[26rem]"
-            >
-              {rows.length ? (
-                <ul
-                  aria-label="Archive entries"
-                  className="relative w-full"
-                  style={{ height: virtualizer.getTotalSize() }}
-                  onKeyDown={moveFocus}
-                >
-                  {virtualizer.getVirtualItems().map((item) => {
-                    const row = rows[item.index]
-                    const name = archiveEntryName(row.path)
-                    const parent = row.path.includes('/')
-                      ? row.path.slice(0, row.path.lastIndexOf('/'))
-                      : ''
-                    const isSelected =
-                      row.type === 'file' && selected?.path === row.path
-                    return (
-                      <li
-                        key={`${row.type}:${row.path}`}
-                        aria-setsize={rows.length}
-                        aria-posinset={item.index + 1}
-                        className="absolute left-0 top-0 w-full"
-                        style={{
-                          height: ROW_HEIGHT,
-                          transform: `translateY(${item.start}px)`,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          data-row={item.index}
-                          title={row.path}
-                          aria-label={`${row.type === 'directory' ? 'Open folder' : 'Preview'} ${row.path}${row.issue ? ' (unavailable)' : ''}`}
-                          aria-pressed={
-                            row.type === 'file' ? isSelected : undefined
-                          }
-                          onClick={() => choose(row)}
-                          className={cn(
-                            'flex h-full w-full items-center gap-3 px-4 text-left text-sm transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-                            item.index < rows.length - 1 && 'border-b',
-                            isSelected && 'bg-primary/10',
-                            row.issue && 'text-muted-foreground'
-                          )}
-                        >
-                          <RowIcon row={row} />
-                          <span className="min-w-0 flex-1 truncate">
-                            {name}
-                            {search && parent && (
-                              <span className="ml-2 text-xs text-muted-foreground">
-                                {parent}
-                              </span>
-                            )}
-                          </span>
-                          {row.type === 'directory' ? (
-                            <ChevronRight
-                              className="h-4 w-4 shrink-0 text-muted-foreground"
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <span className="shrink-0 text-xs text-muted-foreground">
-                              {formatBytes(row.size)}
-                            </span>
-                          )}
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-              ) : (
-                <p className="p-6 text-center text-sm text-muted-foreground">
-                  {search
-                    ? 'No entries match your search.'
-                    : indexing
-                      ? 'Looking for files…'
-                      : directory
-                        ? 'This folder is empty.'
-                        : 'This archive is empty.'}
-                </p>
-              )}
-            </div>
-            <div
-              ref={previewRef}
-              // On phones an empty preview cell would add a gap before the
-              // actions; it appears once a file is chosen.
-              className={cn(
-                'min-w-0',
-                !(selectedEntry && active) && 'hidden md:block'
-              )}
-            >
-              {selectedEntry && active ? (
-                <ArchiveEntryPreview
-                  key={selectedEntry.path}
-                  file={file}
-                  source={source}
-                  entry={selectedEntry}
-                  onExpandImage={() => {
-                    const index = images.findIndex(
-                      (image) => image.path === selectedEntry.path
-                    )
-                    // A search or folder change can hide the selected image.
-                    setGallery(
-                      index >= 0
-                        ? { images, index }
-                        : { images: [selectedEntry], index: 0 }
-                    )
-                  }}
-                />
-              ) : (
-                <PreviewPlaceholder
-                  icon={File}
-                  title="Choose a file to preview or download it"
-                  description="Images, video, audio, and text open here without extracting the archive."
-                  className="hidden min-h-40 md:flex"
-                />
-              )}
-            </div>
-          </div>
-        </>
+            <ArchiveRowButton
+              row={row}
+              index={item.index}
+              last={item.index === rows.length - 1}
+              selected={row.type === 'file' && selectedPath === row.path}
+              search={search}
+              onChoose={onChoose}
+            />
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function ArchiveRowButton({
+  row,
+  index,
+  last,
+  selected,
+  search,
+  onChoose,
+}: {
+  row: ArchiveRow
+  index: number
+  last: boolean
+  selected: boolean
+  search: string
+  onChoose: (row: ArchiveRow) => void
+}) {
+  const name = archiveEntryName(row.path)
+  const parent = row.path.includes('/')
+    ? row.path.slice(0, row.path.lastIndexOf('/'))
+    : ''
+  const directory = row.type === 'directory'
+  return (
+    <button
+      type="button"
+      data-row={index}
+      title={row.path}
+      aria-label={`${directory ? 'Open folder' : 'Preview'} ${row.path}${row.issue ? ' (unavailable)' : ''}`}
+      aria-pressed={directory ? undefined : selected}
+      onClick={() => onChoose(row)}
+      className={cn(
+        'flex h-full w-full items-center gap-3 px-4 text-left text-sm transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+        !last && 'border-b',
+        selected && 'bg-primary/10',
+        row.issue && 'text-muted-foreground'
       )}
-      {gallery && (
-        <ImageLightbox
-          images={gallery.images.map((image) => ({
-            id: `${image.position}`,
-            name: archiveEntryName(image.path),
-            subtitle: image.path,
-            src: archiveEntryHref(file.id, source, image.position, {
-              inline: true,
-            }),
-            downloadUrl: archiveEntryHref(file.id, source, image.position),
-          }))}
-          index={gallery.index}
-          onIndexChange={(index) => {
-            setGallery({ ...gallery, index })
-            setSelected(gallery.images[index])
-          }}
-          onClose={() => setGallery(null)}
+    >
+      <RowIcon row={row} />
+      <span className="min-w-0 flex-1 truncate">
+        {name}
+        {search && parent && (
+          <span className="ml-2 text-xs text-muted-foreground">{parent}</span>
+        )}
+      </span>
+      {directory ? (
+        <ChevronRight
+          className="h-4 w-4 shrink-0 text-muted-foreground"
+          aria-hidden="true"
         />
+      ) : (
+        <span className="shrink-0 text-xs text-muted-foreground">
+          {formatBytes(row.size)}
+        </span>
       )}
-    </div>
+    </button>
   )
 }

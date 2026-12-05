@@ -46,8 +46,8 @@ export function useFileTimeline(
     filters.limit,
     refreshKey,
   ])
+  // Set when each result's effect starts; cleared when it ends.
   const currentKey = useRef<string | null>(resultKey)
-  currentKey.current = resultKey
   const timeline = scope && result?.key === resultKey ? result.data : null
   const error = !!scope && errorKey === resultKey
 
@@ -63,8 +63,6 @@ export function useFileTimeline(
     cachedPages.clear()
     failedPages.clear()
     requiredKeys.current.clear()
-    setResult(null)
-    setErrorKey(null)
     const params = new URLSearchParams(query)
     params.set('groupBy', grouping)
     params.set('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone)
@@ -97,6 +95,9 @@ export function useFileTimeline(
       cachedPages.clear()
       failedPages.clear()
       requiredKeys.current.clear()
+      // The next result starts empty, even if it has this one's key again.
+      setResult(null)
+      setErrorKey(null)
     }
   }, [query, grouping, refreshKey, resultKey, scope])
 

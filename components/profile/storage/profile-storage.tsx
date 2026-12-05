@@ -8,6 +8,25 @@ import { Progress } from '@/components/ui/progress'
 
 import { cn } from '@/lib/utils'
 
+type Level = 'critical' | 'low' | 'ok'
+
+const BAR: Record<Level, string> = {
+  critical: '[&>div]:bg-destructive-fill',
+  low: '[&>div]:bg-warning',
+  ok: '[&>div]:bg-primary',
+}
+const TEXT: Record<Level, string> = {
+  critical: 'text-destructive',
+  low: 'text-warning',
+  ok: 'text-muted-foreground',
+}
+
+function usageLevel(percentage: number): Level {
+  if (percentage > 90) return 'critical'
+  if (percentage > 75) return 'low'
+  return 'ok'
+}
+
 export function ProfileStorage({
   quotasEnabled,
   formattedQuota,
@@ -20,70 +39,11 @@ export function ProfileStorage({
     <div className="space-y-4">
       <div className="space-y-4">
         {quotasEnabled ? (
-          <>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex flex-col">
-                  <span className="text-lg font-medium">{formattedUsed}</span>
-                  <span className="text-sm text-muted-foreground">
-                    Used space
-                  </span>
-                </div>
-                <div className="flex flex-col text-right">
-                  <span className="text-lg font-medium">{formattedQuota}</span>
-                  <span className="text-sm text-muted-foreground">
-                    Total space
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <Progress
-                  value={Math.min(100, Math.max(0, usagePercentage))}
-                  aria-label="Storage used"
-                  className={cn(
-                    'h-3',
-                    usagePercentage > 90
-                      ? '[&>div]:bg-destructive-fill'
-                      : usagePercentage > 75
-                        ? '[&>div]:bg-warning'
-                        : '[&>div]:bg-primary'
-                  )}
-                />
-                <div className="flex items-center justify-between mt-1.5">
-                  {usagePercentage > 75 && (
-                    <div
-                      className={cn(
-                        'flex items-center gap-2 text-sm',
-                        usagePercentage > 90
-                          ? 'text-destructive'
-                          : 'text-warning'
-                      )}
-                    >
-                      <Icons.alertCircle className="h-4 w-4" />
-                      <span>
-                        {usagePercentage > 90
-                          ? 'Storage space is critically low'
-                          : 'Storage space is getting low'}
-                      </span>
-                    </div>
-                  )}
-                  <span
-                    className={cn(
-                      'text-sm font-medium',
-                      usagePercentage > 90
-                        ? 'text-destructive'
-                        : usagePercentage > 75
-                          ? 'text-warning'
-                          : 'text-muted-foreground'
-                    )}
-                  >
-                    {usagePercentage.toFixed(1)}% used
-                  </span>
-                </div>
-              </div>
-            </div>
-          </>
+          <QuotaUsage
+            formattedQuota={formattedQuota}
+            formattedUsed={formattedUsed}
+            usagePercentage={usagePercentage}
+          />
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-muted/30 p-4">
             <div className="flex flex-col">
@@ -117,6 +77,54 @@ export function ProfileStorage({
               aria-hidden="true"
             />
           </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function QuotaUsage({
+  formattedQuota,
+  formattedUsed,
+  usagePercentage,
+}: Pick<
+  ProfileStorageProps,
+  'formattedQuota' | 'formattedUsed' | 'usagePercentage'
+>) {
+  const level = usageLevel(usagePercentage)
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <div className="flex flex-col">
+          <span className="text-lg font-medium">{formattedUsed}</span>
+          <span className="text-sm text-muted-foreground">Used space</span>
+        </div>
+        <div className="flex flex-col text-right">
+          <span className="text-lg font-medium">{formattedQuota}</span>
+          <span className="text-sm text-muted-foreground">Total space</span>
+        </div>
+      </div>
+
+      <div>
+        <Progress
+          value={Math.min(100, Math.max(0, usagePercentage))}
+          aria-label="Storage used"
+          className={cn('h-3', BAR[level])}
+        />
+        <div className="flex items-center justify-between mt-1.5">
+          {level !== 'ok' && (
+            <div className={cn('flex items-center gap-2 text-sm', TEXT[level])}>
+              <Icons.alertCircle className="h-4 w-4" />
+              <span>
+                {level === 'critical'
+                  ? 'Storage space is critically low'
+                  : 'Storage space is getting low'}
+              </span>
+            </div>
+          )}
+          <span className={cn('text-sm font-medium', TEXT[level])}>
+            {usagePercentage.toFixed(1)}% used
+          </span>
         </div>
       </div>
     </div>

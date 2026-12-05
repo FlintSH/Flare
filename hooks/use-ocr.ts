@@ -109,13 +109,16 @@ export function useOcr(url: string | undefined) {
     const { signal } = lifetime.current
     if (!url || signal.aborted) return
     setLoading(true)
-    const state = await requestOcr(url, signal).then(ocrDialogState, () =>
-      ocrDialogState(null)
-    )
-    if (signal.aborted) return
-    setResult(state)
-    setOpen(true)
-    setLoading(false)
+    await requestOcr(url, signal)
+      .then(ocrDialogState, () => ocrDialogState(null))
+      .then((state) => {
+        if (signal.aborted) return
+        setResult(state)
+        setOpen(true)
+      })
+      .finally(() => {
+        if (!signal.aborted) setLoading(false)
+      })
   }
 
   return {

@@ -4,7 +4,7 @@ import { useState } from 'react'
 
 import { Monitor, Moon, SlidersHorizontal, Sun } from 'lucide-react'
 
-import { PERSONAL_APPEARANCE } from '@/components/customization/appearance-provider'
+import { PERSONAL_APPEARANCE } from '@/components/customization/personal-appearance'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -51,9 +51,8 @@ export function PersonalAppearanceSettings({
           ? cause.message
           : 'Preferences could not be saved.'
       )
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
 
   return (

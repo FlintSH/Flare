@@ -29,24 +29,30 @@ export function VideoViewer({
   src?: string
   poster?: string
 }) {
-  const [looked, setLooked] = useState<{ url?: string; error?: string }>({})
-  const direct = src ? { url: src } : looked
+  // Kept with the address it answers, so a new lookup starts out loading.
+  const [answer, setAnswer] = useState<{
+    lookupUrl: string
+    url?: string
+    error?: string
+  }>()
+  const looked = answer?.lookupUrl === lookupUrl ? answer : {}
+  const direct: { url?: string; error?: string } = src ? { url: src } : looked
   const [failedUrl, setFailedUrl] = useState<string>()
 
   useEffect(() => {
     if (src) return
     const controller = new AbortController()
-    setLooked({})
     apiRequest<{ url?: string }>(lookupUrl, {
       signal: controller.signal,
       fallback: LOOKUP_FAILED,
     }).then(
       ({ url }) => {
-        if (!controller.signal.aborted) setLooked({ url })
+        if (!controller.signal.aborted) setAnswer({ lookupUrl, url })
       },
       (error: unknown) => {
         if (!controller.signal.aborted)
-          setLooked({
+          setAnswer({
+            lookupUrl,
             error:
               error instanceof RefusedRequest ? error.message : LOOKUP_FAILED,
           })

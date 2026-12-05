@@ -253,9 +253,10 @@ function refuseManaged(
   const { managedFields } = resolveEmailConfig(saved, process.env, {
     decryptPassword: false,
   })
+  const envManaged = new Set(managedFields)
   const managed = changes
     .map(([path]) => path)
-    .filter((path) => managedFields.includes(path))
+    .filter((path) => envManaged.has(path))
   if (managed.length)
     throw new ToolError(
       `Nothing was saved: ${managed

@@ -21,8 +21,10 @@ const api = routes('/api/files/[id]', {
 
 export const PATCH = api(async (request, { params }: Context) => {
   const { user } = await requireSession(request, 'files.share')
-  const { id } = await params
-  const settings = await readJson(request, fileSettingsSchema)
+  const [{ id }, settings] = await Promise.all([
+    params,
+    readJson(request, fileSettingsSchema),
+  ])
   return updateFileSettings({ as: 'owner', userId: user.id }, id, settings)
 })
 

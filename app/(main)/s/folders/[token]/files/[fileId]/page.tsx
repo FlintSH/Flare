@@ -3,12 +3,12 @@ import { notFound, redirect } from 'next/navigation'
 
 import { Lock } from 'lucide-react'
 
+import { FilePasswordForm } from '@/components/auth/file-password-form'
 import {
   FILE_PASSWORD_DESCRIPTION,
   FILE_PASSWORD_TITLE,
-  FilePasswordForm,
   filePasswordProblem,
-} from '@/components/auth/file-password-form'
+} from '@/components/auth/file-password-problem'
 import { PublicState } from '@/components/auth/public-state'
 import { Footer } from '@/components/layout/footer'
 

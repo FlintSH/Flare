@@ -25,7 +25,9 @@ export const PUT = api(async (request) => {
   const user = await requireAccount(request)
 
   const body = await readJson(request, UpdateProfileSchema)
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- a refused body answers before the account is read
   const account = await accountToEdit(user.id)
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- a missing account answers 404 before the email settings are read
   const emailConfig = await getEmailConfig()
   const emailChanged = Boolean(body.email && body.email !== account.email)
   const security =

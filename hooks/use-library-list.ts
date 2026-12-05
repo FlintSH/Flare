@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef } from 'react'
 
 import { useQueryClient } from '@tanstack/react-query'
 
@@ -20,8 +20,12 @@ export function useLibraryList<T>(name: LibraryList, path: string) {
   const lifetime = useRequestLifetime()
   const scope = useSessionScope()
   const query = useAccountQuery<T[]>(name, path)
-  const currentScope = useRef(scope?.key)
-  currentScope.current = scope?.key
+  const scopeKey = scope?.key
+  const currentScope = useRef(scopeKey)
+  // Updated once a render commits, before any action can run.
+  useLayoutEffect(() => {
+    currentScope.current = scopeKey
+  }, [scopeKey])
   const live = useCallback(
     () =>
       !!scope &&

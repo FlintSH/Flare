@@ -1,6 +1,6 @@
 'use client'
 
-import { type FormEvent, type ReactNode, useId, useState } from 'react'
+import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
 
 import * as RadioGroupPrimitive from '@radix-ui/react-radio-group'
 import { AlertCircle, ChevronDown, ExternalLink, Info } from 'lucide-react'
@@ -48,7 +48,8 @@ import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 import { usePermissions } from '@/hooks/use-permissions'
 
 import { CopyButton } from './copy-button'
-import { AgentScopes, offeredScopes, useAgentScopes } from './scope-picker'
+import { offeredScopes } from './scope-catalog'
+import { AgentScopes, useAgentScopes } from './scope-picker'
 import { DEFAULT_TOKEN_LIFETIME, allowedLifetime, tokenExpiry } from './shared'
 import { TokenLifetime } from './token-lifetime'
 
@@ -57,6 +58,32 @@ const CREATE_FAILED = 'Could not create the token.'
 /** A token named "Other" would say nothing in the token list. */
 const tokenName = (client: { id: string; label: string }) =>
   client.id === 'other' ? 'Agent' : client.label
+
+/** Creates a token with Agent access; returns the token, shown only once. */
+async function createAgentToken({
+  name,
+  scopes,
+  lifetime,
+}: {
+  name: string
+  scopes: readonly string[]
+  lifetime: string
+}) {
+  const result = await apiRequest<{ secret?: string }>('/api/integrations', {
+    body: {
+      action: 'create-token',
+      name,
+      scopes: [MCP_SCOPE, ...scopes],
+      expiresAt: tokenExpiry(
+        Number(allowedLifetime(lifetime, holdsAdminScope(scopes)))
+      ),
+    },
+    fallback: CREATE_FAILED,
+    whole: true,
+  })
+  if (!result.secret) throw new Error(CREATE_FAILED)
+  return result.secret
+}
 
 const TOKEN_CLIENTS: readonly AgentClient[] = AGENT_CLIENTS.filter(
   (client) => client.method === 'token'
@@ -88,10 +115,10 @@ export function ConnectAgentDialog({
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   // The token is shown once, so a stray click outside must not close it.
-  const [holdsSecret, setHoldsSecret] = useState(false)
+  const holdsSecret = useRef(false)
   function change(next: boolean) {
     if (busy) return
-    if (!next) setHoldsSecret(false)
+    if (!next) holdsSecret.current = false
     setOpen(next)
   }
   return (
@@ -102,7 +129,7 @@ export function ConnectAgentDialog({
         // A little wider than a form dialog: commands read better unbroken.
         className={cn(formDialogClassName, 'sm:max-w-xl')}
         onInteractOutside={(event) => {
-          if (holdsSecret) event.preventDefault()
+          if (holdsSecret.current) event.preventDefault()
         }}
       >
         {/* Mounted with the dialog, so every opening starts from the defaults. */}
@@ -112,7 +139,7 @@ export function ConnectAgentDialog({
           busy={busy}
           onBusyChange={setBusy}
           onCreated={() => {
-            setHoldsSecret(true)
+            holdsSecret.current = true
             onCreated()
           }}
           onClose={() => change(false)}
@@ -162,58 +189,21 @@ function ConnectAgent({
     onBusyChange(true)
     setError('')
     try {
-      const result = await apiRequest<{ secret?: string }>(
-        '/api/integrations',
-        {
-          body: {
-            action: 'create-token',
-            name,
-            scopes: [MCP_SCOPE, ...picker.scopes],
-            expiresAt: tokenExpiry(
-              Number(allowedLifetime(lifetime, holdsAdminScope(picker.scopes)))
-            ),
-          },
-          fallback: CREATE_FAILED,
-          whole: true,
-        }
-      )
-      if (!result.secret) throw new Error(CREATE_FAILED)
-      setCreated({ client, token: result.secret })
+      const token = await createAgentToken({
+        name,
+        scopes: picker.scopes,
+        lifetime,
+      })
+      setCreated({ client, token })
       onCreated()
     } catch (error) {
       setError(error instanceof Error ? error.message : CREATE_FAILED)
-    } finally {
-      onBusyChange(false)
     }
+    onBusyChange(false)
   }
 
   if (created)
-    return (
-      <>
-        <DialogHeader className="shrink-0">
-          <DialogTitle>
-            {created.client.id === 'other'
-              ? 'Connect your client'
-              : `Connect ${created.client.label}`}
-          </DialogTitle>
-          <DialogDescription>
-            The token is shown only this once. Copy what you need before you
-            close this.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div ref={scrollFadeRef} className={formDialogBodyClassName}>
-            <SetupSteps
-              setup={created.client.setup(url, created.token)}
-              token={created.token}
-            />
-          </div>
-          <DialogFooter className={formDialogFooterClassName}>
-            <Button onClick={onClose}>Done</Button>
-          </DialogFooter>
-        </div>
-      </>
-    )
+    return <CreatedSteps created={created} url={url} onClose={onClose} />
 
   const blocked = withToken ? null : outOfReach(client, url)
   return (
@@ -300,50 +290,115 @@ function ConnectAgent({
           )}
         </div>
         {withToken ? (
-          <DialogFooter
-            className={cn(formDialogFooterClassName, 'sm:justify-between')}
-          >
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => {
-                setWithToken(false)
-                setError('')
-              }}
-            >
-              Back
-            </Button>
-            <Button
-              type="submit"
-              disabled={busy || !name.trim() || picker.incomplete}
-            >
-              {busy ? 'Creating…' : 'Create token'}
-            </Button>
-          </DialogFooter>
+          <TokenFooter
+            busy={busy}
+            canCreate={!!name.trim() && !picker.incomplete}
+            onBack={() => {
+              setWithToken(false)
+              setError('')
+            }}
+          />
         ) : (
-          <DialogFooter
-            className={cn(
-              formDialogFooterClassName,
-              client.method === 'token' && 'sm:justify-between'
-            )}
-          >
-            {client.method === 'token' && (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setWithToken(true)}
-              >
-                Use a token instead
-              </Button>
-            )}
-            <Button type="button" onClick={onClose}>
-              {blocked ? 'Close' : 'Done'}
-            </Button>
-          </DialogFooter>
+          <SignInFooter
+            tokenOffered={client.method === 'token'}
+            blocked={!!blocked}
+            onUseToken={() => setWithToken(true)}
+            onClose={onClose}
+          />
         )}
       </form>
     </>
+  )
+}
+
+/** The steps for a client, with the token just created filled in. */
+function CreatedSteps({
+  created,
+  url,
+  onClose,
+}: {
+  created: { client: TokenClient; token: string }
+  url: string
+  onClose: () => void
+}) {
+  return (
+    <>
+      <DialogHeader className="shrink-0">
+        <DialogTitle>
+          {created.client.id === 'other'
+            ? 'Connect your client'
+            : `Connect ${created.client.label}`}
+        </DialogTitle>
+        <DialogDescription>
+          The token is shown only this once. Copy what you need before you close
+          this.
+        </DialogDescription>
+      </DialogHeader>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div ref={scrollFadeRef} className={formDialogBodyClassName}>
+          <SetupSteps
+            setup={created.client.setup(url, created.token)}
+            token={created.token}
+          />
+        </div>
+        <DialogFooter className={formDialogFooterClassName}>
+          <Button onClick={onClose}>Done</Button>
+        </DialogFooter>
+      </div>
+    </>
+  )
+}
+
+function TokenFooter({
+  busy,
+  canCreate,
+  onBack,
+}: {
+  busy: boolean
+  canCreate: boolean
+  onBack: () => void
+}) {
+  return (
+    <DialogFooter
+      className={cn(formDialogFooterClassName, 'sm:justify-between')}
+    >
+      <Button type="button" variant="ghost" disabled={busy} onClick={onBack}>
+        Back
+      </Button>
+      <Button type="submit" disabled={busy || !canCreate}>
+        {busy ? 'Creating…' : 'Create token'}
+      </Button>
+    </DialogFooter>
+  )
+}
+
+function SignInFooter({
+  tokenOffered,
+  blocked,
+  onUseToken,
+  onClose,
+}: {
+  tokenOffered: boolean
+  blocked: boolean
+  onUseToken: () => void
+  onClose: () => void
+}) {
+  return (
+    <DialogFooter
+      className={cn(
+        formDialogFooterClassName,
+        tokenOffered && 'sm:justify-between'
+      )}
+    >
+      {tokenOffered && (
+        <Button type="button" variant="ghost" onClick={onUseToken}>
+          Use a token instead
+        </Button>
+      )}
+      <Button type="button" onClick={onClose}>
+        {blocked ? 'Close' : 'Done'}
+      </Button>
+    </DialogFooter>
   )
 }
 
@@ -364,6 +419,16 @@ function Prose({ text }: { text: string }) {
       part
     )
   )
+}
+
+/** A command's words and the spaces between, each with where it starts. */
+function words(code: string) {
+  let at = 0
+  return code.split(/(\s+)/).map((part, index) => {
+    const word = { part, at, space: index % 2 === 1 }
+    at += part.length
+    return word
+  })
 }
 
 /** One thing to copy: a command, a file's contents, or a single value. */
@@ -408,12 +473,12 @@ function Snippet({
               line, such as the token, breaks inside. */}
           {file
             ? snippet.code
-            : snippet.code.split(/(\s+)/).map((part, index) =>
-                index % 2 ? (
+            : words(snippet.code).map(({ part, at, space }) =>
+                space ? (
                   part
                 ) : (
                   <span
-                    key={index}
+                    key={at}
                     className="inline-block max-w-full [overflow-wrap:anywhere]"
                   >
                     {part}

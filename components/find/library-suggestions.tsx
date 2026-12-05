@@ -6,7 +6,8 @@ import type { LibraryFilters } from '@/lib/library/contract'
 import type { Narrowing } from '@/lib/library/narrowing'
 import type { InstanceFeatures } from '@/lib/navigation/places'
 
-import { FindList, optionId, useChoice } from './find-list'
+import { optionId, useChoice } from './find-choice'
+import { FindList } from './find-list'
 import { useFind } from './use-find'
 
 /** What the list tells the library's field about itself. */
@@ -88,7 +89,10 @@ export function LibrarySuggestions({
       if (active?.copy) void find.copy(active.copy)
     },
   }))
+  // The field above owns the combobox's aria state, but this list loads on
+  // demand with its own search, so it reports what it shows once committed.
   useEffect(
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent, react-doctor/no-pass-live-state-to-parent, react-doctor/no-prop-callback-in-effect -- the list is a lazily loaded chunk; lifting useFind into the field would load it eagerly
     () => onState({ expanded, active: activeId }),
     [onState, expanded, activeId]
   )

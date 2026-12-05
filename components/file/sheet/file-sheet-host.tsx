@@ -92,19 +92,22 @@ export function FileSheetHost() {
   )
   // The sheet's code comes on first use; if it can't, the sheet says so
   // and can try again, rather than leaving its address with nothing shown.
-  const [codeFailed, setCodeFailed] = useState(false)
+  // The failure belongs to the sheet and attempt it was for: another sheet,
+  // or Try again, starts without it.
   const [attempt, setAttempt] = useState(0)
+  const loading = `${id ?? ''}|${linkId ?? ''}|${attempt}`
+  const [failedFor, setFailedFor] = useState<string | null>(null)
+  const codeFailed = failedFor === loading
   useEffect(() => {
-    if (!id && !linkId) return setCodeFailed(false)
+    if (!id && !linkId) return
     let live = true
-    setCodeFailed(false)
     ;(id ? FileSheet : LinkSheet)
       .ready()
-      .catch(() => live && setCodeFailed(true))
+      .catch(() => live && setFailedFor(loading))
     return () => {
       live = false
     }
-  }, [id, linkId, attempt])
+  }, [id, linkId, loading])
   // A sheet opened here sits on top of the page it opened from, so closing
   // it goes back to that page: Back afterwards doesn't reopen it. One opened
   // from its address (a reload, a pasted link) has nothing under it to go

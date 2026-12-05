@@ -53,59 +53,19 @@ export function UserEmailControls({ userId }: { userId: string }) {
           ? error.message
           : 'Unable to update email policy.'
       )
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
   if (!enabled) return null
   return (
     <div className="space-y-3 rounded-lg border p-4">
       <h3 className="font-medium text-sm">Email verification</h3>
       {status ? (
-        <>
-          <p className="text-sm text-muted-foreground">
-            {status.verified ? 'Address verified.' : 'Address not verified.'}{' '}
-            {status.exempt
-              ? 'Exempt from required verification.'
-              : status.required
-                ? 'Verification is required.'
-                : 'Following the instance policy.'}
-          </p>
-          {status.pendingEmail && (
-            <p className="text-sm break-all">
-              Pending change: {status.pendingEmail}
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void action(status.exempt ? 'require' : 'exempt')}
-            >
-              {status.exempt
-                ? 'Follow instance policy'
-                : 'Exempt from requirement'}
-            </Button>
-            {status.canResend && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() => void action('resend')}
-              >
-                Send verification
-              </Button>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Exempting an account preserves access without verifying its address.
-            Users with older, unconfirmed addresses must enroll from their own
-            profile before using email recovery.
-          </p>
-        </>
+        <EmailStatusControls
+          status={status}
+          busy={busy}
+          onAction={(value) => void action(value)}
+        />
       ) : (
         !error && (
           <p className="text-sm text-muted-foreground">Loading email status…</p>
@@ -120,5 +80,60 @@ export function UserEmailControls({ userId }: { userId: string }) {
         {message && <p className="text-sm">{message}</p>}
       </div>
     </div>
+  )
+}
+
+function EmailStatusControls({
+  status,
+  busy,
+  onAction,
+}: {
+  status: UserEmailStatus
+  busy: boolean
+  onAction: (value: 'exempt' | 'require' | 'resend') => void
+}) {
+  return (
+    <>
+      <p className="text-sm text-muted-foreground">
+        {status.verified ? 'Address verified.' : 'Address not verified.'}{' '}
+        {status.exempt
+          ? 'Exempt from required verification.'
+          : status.required
+            ? 'Verification is required.'
+            : 'Following the instance policy.'}
+      </p>
+      {status.pendingEmail && (
+        <p className="text-sm break-all">
+          Pending change: {status.pendingEmail}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => onAction(status.exempt ? 'require' : 'exempt')}
+        >
+          {status.exempt ? 'Follow instance policy' : 'Exempt from requirement'}
+        </Button>
+        {status.canResend && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => onAction('resend')}
+          >
+            Send verification
+          </Button>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Exempting an account preserves access without verifying its address.
+        Users with older, unconfirmed addresses must enroll from their own
+        profile before using email recovery.
+      </p>
+    </>
   )
 }

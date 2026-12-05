@@ -18,6 +18,7 @@ export const POST = api(async (request) => {
       password: accountPasswordSchema,
     })
   )
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- a refused body never reads (or transitions) the email settings
   const config = await getEmailConfig()
   await limitEmailRequest(request, config)
   await resetPassword(token, password, config)

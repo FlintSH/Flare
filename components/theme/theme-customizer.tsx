@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { ChevronDown } from 'lucide-react'
 
@@ -120,12 +120,19 @@ function swatchLabelColor(hue: number, saturation: number, lightness: number) {
   return onWhite >= onDark ? '#ffffff' : '#020817'
 }
 
+/** The hue a palette is built on, read from its background. */
+function hueOf(colors: Partial<ColorConfig> | undefined) {
+  if (!colors) return undefined
+  const hue = parseFloat(colors.background?.split(' ')[0] || '222.2')
+  return isNaN(hue) ? undefined : hue
+}
+
 function SimpleThemeCustomizer({
   onColorChange,
   initialColors,
   livePreview = true,
 }: ThemeCustomizerProps) {
-  const [baseHue, setBaseHue] = useState(222.2)
+  const [baseHue, setBaseHue] = useState(() => hueOf(initialColors) ?? 222.2)
   // Text typed into a value field, kept apart from the saved colors so the
   // stored HSL form never replaces it mid-edit. `left` marks a draft whose
   // field has lost focus, so errors wait until someone finishes typing.
@@ -134,8 +141,8 @@ function SimpleThemeCustomizer({
   >({})
   // Set while this component's own change comes back as initialColors. Any
   // other new palette, such as Discard, replaces text still being edited.
-  const ownChange = useRef(false)
-  const [colors, setColors] = useState<ColorConfig>({
+  const [ownChange, setOwnChange] = useState(false)
+  const [colors, setColors] = useState<ColorConfig>(() => ({
     background: '',
     foreground: '',
     card: '',
@@ -155,22 +162,24 @@ function SimpleThemeCustomizer({
     border: '',
     input: '',
     ring: '',
-  })
+    ...initialColors,
+  }))
 
-  useEffect(() => {
+  // A new palette from the parent replaces the one shown.
+  const [shownColors, setShownColors] = useState(initialColors)
+  if (initialColors !== shownColors) {
+    setShownColors(initialColors)
     if (initialColors) {
-      const hue = parseFloat(initialColors.background?.split(' ')[0] || '222.2')
-      if (!isNaN(hue)) {
-        setBaseHue(hue)
-      }
+      const hue = hueOf(initialColors)
+      if (hue !== undefined) setBaseHue(hue)
       setColors((colors) => ({
         ...colors,
         ...initialColors,
       }))
-      if (ownChange.current) ownChange.current = false
+      if (ownChange) setOwnChange(false)
       else setDrafts({})
     }
-  }, [initialColors])
+  }
 
   const handleHueChange = (newHue: number) => {
     setBaseHue(newHue)
@@ -192,7 +201,7 @@ function SimpleThemeCustomizer({
       })
 
     setDrafts({})
-    ownChange.current = true
+    setOwnChange(true)
     onColorChange(newColors)
   }
 
@@ -205,7 +214,7 @@ function SimpleThemeCustomizer({
     setBaseHue(222.2)
     setColors(DEFAULT_COLORS)
     setDrafts({})
-    ownChange.current = true
+    setOwnChange(true)
     onColorChange(DEFAULT_COLORS)
   }
 
@@ -218,12 +227,16 @@ function SimpleThemeCustomizer({
     const cssKey = key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)
     if (livePreview)
       document.documentElement.style.setProperty(`--${cssKey}`, cssValue)
-    ownChange.current = true
+    setOwnChange(true)
     onColorChange({ [key]: cssValue })
   }
 
   const clearDraft = (key: keyof ColorConfig) =>
-    setDrafts(({ [key]: _draft, ...rest }) => rest)
+    setDrafts((prev) => {
+      const rest = { ...prev }
+      delete rest[key]
+      return rest
+    })
 
   const handlePickerChange = (key: keyof ColorConfig, value: string) => {
     clearDraft(key)

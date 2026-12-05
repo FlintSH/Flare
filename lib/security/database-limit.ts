@@ -20,10 +20,12 @@ export async function consumeLimit(
   seconds: number
 ) {
   const digest = createHash('sha256').update(key).digest('hex')
+  // react-doctor-disable-next-line react-doctor/raw-sql-injection-risk -- the table name is a fixed LimitTable literal, never input
+  const tableName = Prisma.raw(`"${table}"`)
   const [bucket] = await prisma.$queryRaw<
     Array<{ count: number; resetsIn: number }>
   >`
-    INSERT INTO ${Prisma.raw(`"${table}"`)} AS bucket ("key", "count", "resetAt")
+    INSERT INTO ${tableName} AS bucket ("key", "count", "resetAt")
     VALUES (${digest}, 1, NOW() + ${seconds} * INTERVAL '1 second')
     ON CONFLICT ("key") DO UPDATE SET
       "count" = CASE WHEN bucket."resetAt" <= NOW() THEN 1 ELSE bucket."count" + 1 END,

@@ -118,6 +118,7 @@ async function clearSchedules(tx: Prisma.TransactionClient, fileId: string) {
   })
   // A poller still owns claimed jobs. Completing them lets one waiting for the
   // owner's lock observe the cancellation without a missing-row race.
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- both writes run on one transaction client, which runs one query at a time
   const processing = await tx.event.updateMany({
     where: { ...where, status: 'PROCESSING' },
     data: { status: 'COMPLETED', processedAt: new Date() },
@@ -202,6 +203,7 @@ export async function cancelFileExpiration(
   return prisma.$transaction(async (tx) => {
     await lockUserRow(tx, userId)
     const file = await ownedFile(tx, userId, fileId)
+    // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- ownership is checked before the schedules are cleared
     const count = await clearSchedules(tx, fileId)
     const options = jsonObject(file.uploadOptions)
     await tx.file.updateMany({

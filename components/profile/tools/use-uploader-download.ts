@@ -18,6 +18,21 @@ interface Notice {
   description: string
 }
 
+/** Fetches a client's file and saves it; throws the server's refusal. */
+async function saveClientFile<Id extends UploaderClientId>(
+  id: Id,
+  options: UploaderOptions<Id>,
+  profileId: string | undefined,
+  fallback: string
+) {
+  const response = await fetch(...uploaderClientRequest(id, options, profileId))
+  if (!response.ok) throw await refusal(response, fallback)
+  await saveResponseAsFile(
+    response,
+    `flare-${uploaderClients[id].fileName(options)}`
+  )
+}
+
 /**
  * Downloads a client's file and saves it under the server's filename. The
  * tool's own notices announce the result; a failure shows the server's reason
@@ -34,29 +49,32 @@ export function useUploaderDownload<Id extends UploaderClientId>(
   async function download(options: UploaderOptions<Id>, profileId?: string) {
     const client = uploaderClients[id]
     setIsLoading(true)
-    try {
-      const response = await fetch(
-        ...uploaderClientRequest(id, options, profileId)
+    const saved = await saveClientFile(
+      id,
+      options,
+      profileId,
+      notices.failed.description
+    )
+      .then(
+        () => {
+          toast(notices.ready)
+          return true
+        },
+        (error: unknown) => {
+          console.error(`${client.label} download failed:`, error)
+          toast({
+            title: notices.failed.title,
+            description:
+              error instanceof RefusedRequest
+                ? error.message
+                : notices.failed.description,
+            variant: 'destructive',
+          })
+          return false
+        }
       )
-      if (!response.ok)
-        throw await refusal(response, notices.failed.description)
-      await saveResponseAsFile(response, `flare-${client.fileName(options)}`)
-      toast(notices.ready)
-      return true
-    } catch (error) {
-      console.error(`${client.label} download failed:`, error)
-      toast({
-        title: notices.failed.title,
-        description:
-          error instanceof RefusedRequest
-            ? error.message
-            : notices.failed.description,
-        variant: 'destructive',
-      })
-      return false
-    } finally {
-      setIsLoading(false)
-    }
+      .finally(() => setIsLoading(false))
+    return saved
   }
 
   return { download, isLoading }

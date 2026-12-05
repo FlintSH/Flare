@@ -26,7 +26,7 @@ import { Label } from '@/components/ui/label'
 import { ProfilePicker } from '@/components/upload-profiles/profile-picker'
 
 import { type ArchiveManifest, archiveBasename } from '@/lib/archives/shared'
-import { RefusedRequest, apiRequest } from '@/lib/client/request'
+import { apiRequest } from '@/lib/client/request'
 import { folderPath } from '@/lib/folders/navigation'
 import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/schema'
 import { libraryHref } from '@/lib/library/contract'
@@ -40,12 +40,23 @@ import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 
 import { ArchiveDestination } from './archive-destination'
 import {
+  archiveDestinationUnavailable,
+  archiveProfileReady,
+  isStaleArchiveProfile,
+} from './archive-form-state'
+import {
   ARCHIVE_REQUEST_FAILED,
   type ArchiveFileRef,
   type ArchiveProfileSnapshot,
   archiveErrorMessage,
   archiveProfileRequest,
 } from './archive-utils'
+
+type ExtractResult = {
+  folderId: string
+  fileCount: number
+  totalBytes: number
+}
 
 export function ArchiveExtractForm({
   file,
@@ -77,110 +88,67 @@ export function ArchiveExtractForm({
   const [profileSnapshot, setProfileSnapshot] =
     useState<ArchiveProfileSnapshot | null>(null)
   const [profileRefreshKey, setProfileRefreshKey] = useState(0)
-  const profileReady =
-    !profileId ||
-    (profileSnapshot?.id === profileId && !!profileSnapshot.effectiveRevision)
+  const profileReady = archiveProfileReady(profileId, profileSnapshot)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState<{
-    folderId: string
-    fileCount: number
-    totalBytes: number
-  } | null>(null)
-  const destinationUnavailable =
-    !!folderId &&
-    (loading ||
-      foldersError ||
-      !folders.some((folder) => folder.id === folderId))
+  const [result, setResult] = useState<ExtractResult | null>(null)
+  const destinationUnavailable = archiveDestinationUnavailable(folderId, {
+    loading,
+    error: foldersError,
+    items: folders,
+  })
   const allowed = allows(user, 'extractArchive')
+
+  const ready = !busy && allowed && profileReady && !destinationUnavailable
+  const canSubmit = ready && !!name.trim() && !!manifest.entries.length
 
   async function extract(event: React.FormEvent) {
     event.preventDefault()
     const { signal } = lifetime.current
-    if (
-      signal.aborted ||
-      busy ||
-      !profileReady ||
-      !allowed ||
-      destinationUnavailable
-    )
-      return
+    if (signal.aborted || !ready) return
     setBusy(true)
     onBusyChange(true)
     setError('')
     try {
-      const next = await apiRequest<{
-        folderId: string
-        fileCount: number
-        totalBytes: number
-      }>(`/api/files/${encodeURIComponent(file.id)}/archive/extract`, {
-        body: {
-          folderId,
-          name: name.trim(),
-          ...archiveProfileRequest(profileId, profileSnapshot),
-        },
-        signal,
-        fallback: ARCHIVE_REQUEST_FAILED,
-      })
-      if (signal.aborted) return
-      void changed()
-      setResult(next)
-    } catch (cause) {
-      if (signal.aborted) return
-      setError(archiveErrorMessage(cause))
-      if (
-        profileId &&
-        cause instanceof RefusedRequest &&
-        cause.status === 409
-      ) {
-        setProfileSnapshot(null)
-        setProfileRefreshKey((value) => value + 1)
-      }
-      void reload()
-    } finally {
+      const next = await apiRequest<ExtractResult>(
+        `/api/files/${encodeURIComponent(file.id)}/archive/extract`,
+        {
+          body: {
+            folderId,
+            name: name.trim(),
+            ...archiveProfileRequest(profileId, profileSnapshot),
+          },
+          signal,
+          fallback: ARCHIVE_REQUEST_FAILED,
+        }
+      )
       if (!signal.aborted) {
-        setBusy(false)
-        onBusyChange(false)
+        void changed()
+        setResult(next)
       }
+    } catch (cause) {
+      if (!signal.aborted) {
+        setError(archiveErrorMessage(cause))
+        if (isStaleArchiveProfile(profileId, cause)) {
+          setProfileSnapshot(null)
+          setProfileRefreshKey((value) => value + 1)
+        }
+        void reload()
+      }
+    }
+    if (!signal.aborted) {
+      setBusy(false)
+      onBusyChange(false)
     }
   }
 
   if (result)
     return (
-      <>
-        <DialogHeader>
-          <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary sm:mx-0">
-            <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
-          </span>
-          <DialogTitle>Archive extracted</DialogTitle>
-          <DialogDescription>
-            {result.fileCount}{' '}
-            {result.fileCount === 1 ? 'file is' : 'files are'} ready in your new
-            folder. The original archive is unchanged.
-          </DialogDescription>
-        </DialogHeader>
-        <p className="rounded-xl border bg-muted/30 p-4 text-sm">
-          {formatBytes(result.totalBytes)} saved
-          {profileId
-            ? ' using your selected upload profile'
-            : ' as private files'}
-          , with the archive’s folder structure preserved.
-        </p>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
-            Done
-          </Button>
-          <Button asChild>
-            <Link
-              href={libraryHref({ folder: result.folderId })}
-              onClick={onClose}
-            >
-              <FolderOpen className="mr-2 h-4 w-4" aria-hidden="true" />
-              Open folder
-            </Link>
-          </Button>
-        </DialogFooter>
-      </>
+      <ExtractDone
+        result={result}
+        withProfile={!!profileId}
+        onClose={onClose}
+      />
     )
 
   return (
@@ -248,22 +216,7 @@ export function ArchiveExtractForm({
         </div>
         {/* Outside the scrolling fields, so they show wherever the fields
             are scrolled to. */}
-        {(error || busy) && (
-          <div className="mr-1 mt-4 shrink-0 space-y-3">
-            {error && (
-              <Alert variant="destructive">
-                <AlertCircle aria-hidden="true" />
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-            {busy && (
-              <p role="status" className="text-sm text-muted-foreground">
-                Extracting files… This can take up to two minutes. Keep this
-                dialog open.
-              </p>
-            )}
-          </div>
-        )}
+        <ExtractStatus error={error} busy={busy} />
         {/* A margin, not padding, so the divider ends with the fields above
             it (the body keeps a 4px gutter on the right). */}
         <DialogFooter className="mr-1 mt-4 shrink-0 border-t pt-4">
@@ -276,17 +229,7 @@ export function ArchiveExtractForm({
             <ArrowLeft className="mr-2 h-4 w-4" aria-hidden="true" />
             Back to archive
           </Button>
-          <Button
-            type="submit"
-            disabled={
-              busy ||
-              !allowed ||
-              !profileReady ||
-              destinationUnavailable ||
-              !name.trim() ||
-              !manifest.entries.length
-            }
-          >
+          <Button type="submit" disabled={!canSubmit}>
             {busy && (
               <Loader2
                 className="mr-2 h-4 w-4 animate-spin"
@@ -298,5 +241,71 @@ export function ArchiveExtractForm({
         </DialogFooter>
       </form>
     </>
+  )
+}
+
+function ExtractDone({
+  result,
+  withProfile,
+  onClose,
+}: {
+  result: ExtractResult
+  withProfile: boolean
+  onClose: () => void
+}) {
+  return (
+    <>
+      <DialogHeader>
+        <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary sm:mx-0">
+          <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
+        </span>
+        <DialogTitle>Archive extracted</DialogTitle>
+        <DialogDescription>
+          {result.fileCount} {result.fileCount === 1 ? 'file is' : 'files are'}{' '}
+          ready in your new folder. The original archive is unchanged.
+        </DialogDescription>
+      </DialogHeader>
+      <p className="rounded-xl border bg-muted/30 p-4 text-sm">
+        {formatBytes(result.totalBytes)} saved
+        {withProfile
+          ? ' using your selected upload profile'
+          : ' as private files'}
+        , with the archive’s folder structure preserved.
+      </p>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose}>
+          Done
+        </Button>
+        <Button asChild>
+          <Link
+            href={libraryHref({ folder: result.folderId })}
+            onClick={onClose}
+          >
+            <FolderOpen className="mr-2 h-4 w-4" aria-hidden="true" />
+            Open folder
+          </Link>
+        </Button>
+      </DialogFooter>
+    </>
+  )
+}
+
+function ExtractStatus({ error, busy }: { error: string; busy: boolean }) {
+  if (!error && !busy) return null
+  return (
+    <div className="mr-1 mt-4 shrink-0 space-y-3">
+      {error && (
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden="true" />
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      {busy && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Extracting files… This can take up to two minutes. Keep this dialog
+          open.
+        </p>
+      )}
+    </div>
   )
 }

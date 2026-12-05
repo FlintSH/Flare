@@ -62,12 +62,11 @@ export function canGrantPermissions(
   actor: Access | null | undefined,
   permissions: readonly string[]
 ): boolean {
+  const held = new Set<string>(actor?.permissions)
   return (
     hasPermission(actor, 'administrator') ||
     permissions.every(
-      (permission) =>
-        permission !== 'administrator' &&
-        Boolean(actor?.permissions.includes(permission as Permission))
+      (permission) => permission !== 'administrator' && held.has(permission)
     )
   )
 }

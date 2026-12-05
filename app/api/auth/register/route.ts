@@ -44,6 +44,7 @@ export const POST = api(async (request) => {
   if (limited) return limited
 
   const config = await getConfig()
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the settings are read before the body, so a settings failure answers before a 413
   const json = await readJson(request).catch((error: unknown) => {
     // Unreadable JSON is answered after the registration check below.
     if (error instanceof HttpError && error.status === 413) throw error

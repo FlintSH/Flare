@@ -1,3 +1,5 @@
+import { Suspense } from 'react'
+
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 
@@ -73,15 +75,17 @@ export default async function LoginPage({
           errorCode={params.error}
         />
       ) : (
-        <LoginForm
-          registrationsEnabled={registrationsEnabled}
-          disabledMessage={
-            config.settings.general.registrations.disabledMessage
-          }
-          oidcEnabled={oidcConfigured}
-          oidcButtonText={oidc.buttonText}
-          recoveryEnabled={recoveryEnabled}
-        />
+        <Suspense>
+          <LoginForm
+            registrationsEnabled={registrationsEnabled}
+            disabledMessage={
+              config.settings.general.registrations.disabledMessage
+            }
+            oidcEnabled={oidcConfigured}
+            oidcButtonText={oidc.buttonText}
+            recoveryEnabled={recoveryEnabled}
+          />
+        </Suspense>
       )}
     </AuthShell>
   )

@@ -1,6 +1,14 @@
 'use client'
 
-import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type PointerEvent,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import * as Dialog from '@radix-ui/react-dialog'
 import {
@@ -11,6 +19,7 @@ import {
   ImageOff,
   Link,
   Loader2,
+  type LucideIcon,
   Minus,
   Plus,
   X,
@@ -61,8 +70,8 @@ export function ImageLightbox({
   onIndexChange,
   onClose,
   fallbackFocusRef,
-  hasPrevious = index > 0,
-  hasNext = index < images.length - 1,
+  hasPrevious: hasPreviousProp,
+  hasNext: hasNextProp,
   onPrevious,
   onNext,
   navigationPending = false,
@@ -70,11 +79,17 @@ export function ImageLightbox({
   canCopyLink = false,
 }: ImageLightboxProps) {
   const { toast } = useToast()
-  const [opener] = useState(() =>
-    document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null
-  )
+  const hasPrevious = hasPreviousProp ?? index > 0
+  const hasNext = hasNextProp ?? index < images.length - 1
+  // What had focus when the viewer opened, read before the dialog (which
+  // portals in on a later render) moves focus into itself.
+  const opener = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+  }, [])
   useEffect(() => {
     // The page keeps a stable scrollbar gutter. A full-screen viewer must
     // also cover that space; Radix locks body scrolling, but not the root.
@@ -120,8 +135,8 @@ export function ImageLightbox({
           className="fixed inset-0 z-50 flex h-[100dvh] w-screen flex-col bg-zinc-950 text-white outline-none"
           onCloseAutoFocus={(event) => {
             event.preventDefault()
-            const target = opener?.isConnected
-              ? opener
+            const target = opener.current?.isConnected
+              ? opener.current
               : fallbackFocusRef?.current
             target?.focus({ preventScroll: true })
           }}
@@ -240,6 +255,181 @@ export function ImageLightbox({
   )
 }
 
+const PAN_KEYS: Record<string, { left: number; top: number }> = {
+  ArrowLeft: { left: -80, top: 0 },
+  ArrowRight: { left: 80, top: 0 },
+  ArrowUp: { left: 0, top: -80 },
+  ArrowDown: { left: 0, top: 80 },
+}
+
+/** Shift and an arrow pan; +, - and 0 zoom, while the image is showing. */
+function useStageKeys({
+  viewport,
+  active,
+  changeZoom,
+  fitZoom,
+}: {
+  viewport: RefObject<HTMLDivElement | null>
+  active: boolean
+  changeZoom: (direction: number) => void
+  fitZoom: () => void
+}) {
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || !active) return
+    const pan = PAN_KEYS[event.key]
+    if (event.shiftKey && pan) {
+      event.preventDefault()
+      viewport.current?.scrollBy(pan)
+      return
+    }
+    if (event.key === '+' || event.key === '=') {
+      event.preventDefault()
+      changeZoom(1)
+    }
+    if (event.key === '-') {
+      event.preventDefault()
+      changeZoom(-1)
+    }
+    if (event.key === '0') {
+      event.preventDefault()
+      fitZoom()
+    }
+  })
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onKeyDown(event)
+    document.addEventListener('keydown', listener)
+    return () => document.removeEventListener('keydown', listener)
+  }, [])
+}
+
+/** The viewport's inner size, kept current as it resizes. */
+function useViewportSize(viewport: RefObject<HTMLDivElement | null>) {
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  useEffect(() => {
+    const element = viewport.current
+    if (!element) return
+    const observer = new ResizeObserver(() =>
+      setSize({ width: element.clientWidth, height: element.clientHeight })
+    )
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [viewport])
+  return size
+}
+
+/**
+ * Dragging with a mouse pans a zoomed image; a horizontal swipe on a touch
+ * screen browses when there is nothing to pan.
+ */
+function usePanGesture({
+  canPan,
+  previous,
+  next,
+}: {
+  canPan: boolean
+  previous: () => void
+  next: () => void
+}) {
+  const gesture = useRef<{
+    x: number
+    y: number
+    left: number
+    top: number
+    pan: boolean
+  } | null>(null)
+  return {
+    onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return
+      const element = event.currentTarget
+      gesture.current = {
+        x: event.clientX,
+        y: event.clientY,
+        left: element.scrollLeft,
+        top: element.scrollTop,
+        pan: canPan && event.pointerType === 'mouse',
+      }
+      element.setPointerCapture(event.pointerId)
+    },
+    onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+      const start = gesture.current
+      if (!start?.pan) return
+      event.currentTarget.scrollLeft = start.left - (event.clientX - start.x)
+      event.currentTarget.scrollTop = start.top - (event.clientY - start.y)
+    },
+    onPointerUp: (event: PointerEvent<HTMLDivElement>) => {
+      const start = gesture.current
+      gesture.current = null
+      if (!start || canPan || event.pointerType === 'mouse') return
+      const dx = event.clientX - start.x
+      const dy = event.clientY - start.y
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        if (dx < 0) next()
+        else previous()
+      }
+    },
+    onPointerCancel: () => {
+      gesture.current = null
+    },
+  }
+}
+
+/**
+ * The image's scale: fitted to the viewport until a zoom is chosen, which
+ * stays between a quarter (or the fit, if smaller) and four times.
+ */
+function useZoom(
+  natural: { width: number; height: number },
+  size: { width: number; height: number }
+) {
+  const [zoom, setZoom] = useState<number | null>(null)
+  const ready = natural.width > 0
+  const fit =
+    ready && size.width > 0
+      ? Math.min(1, size.width / natural.width, size.height / natural.height)
+      : 1
+  const scale = zoom ?? fit
+  const canPan =
+    ready &&
+    (natural.width * scale > size.width + 1 ||
+      natural.height * scale > size.height + 1)
+  const changeZoom = (direction: number) =>
+    setZoom(
+      Math.max(
+        Math.min(fit, 0.25),
+        Math.min(4, scale * (direction > 0 ? 1.5 : 1 / 1.5))
+      )
+    )
+  return { zoom, setZoom, fit, scale, canPan, changeZoom }
+}
+
+function StepButton({
+  onClick,
+  disabled,
+  label,
+  title,
+  icon: Icon,
+}: {
+  onClick: () => void
+  disabled: boolean
+  label: string
+  title: string
+  icon: LucideIcon
+}) {
+  return (
+    <button
+      type="button"
+      className={cn(controlClass, 'border border-white/10')}
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={title}
+    >
+      <Icon className="h-5 w-5" />
+    </button>
+  )
+}
+
 function ImageStage({
   image,
   previous,
@@ -256,86 +446,21 @@ function ImageStage({
   navigationPending: boolean
 }) {
   const viewport = useRef<HTMLDivElement>(null)
-  const gesture = useRef<{
-    x: number
-    y: number
-    left: number
-    top: number
-    pan: boolean
-  } | null>(null)
-  const [size, setSize] = useState({ width: 0, height: 0 })
   const [natural, setNatural] = useState({ width: 0, height: 0 })
-  const [zoom, setZoom] = useState<number | null>(null)
   const [failed, setFailed] = useState(false)
   const [tone, setTone] = useState<CheckerTone>(null)
   const ready = natural.width > 0
-  const fit =
-    ready && size.width > 0
-      ? Math.min(1, size.width / natural.width, size.height / natural.height)
-      : 1
-  const scale = zoom ?? fit
-  const canPan =
-    ready &&
-    (natural.width * scale > size.width + 1 ||
-      natural.height * scale > size.height + 1)
-  const changeZoom = useCallback(
-    (direction: number) =>
-      setZoom(
-        Math.max(
-          Math.min(fit, 0.25),
-          Math.min(4, scale * (direction > 0 ? 1.5 : 1 / 1.5))
-        )
-      ),
-    [fit, scale]
+  const { zoom, setZoom, fit, scale, canPan, changeZoom } = useZoom(
+    natural,
+    useViewportSize(viewport)
   )
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.altKey || event.ctrlKey || event.metaKey || !ready || failed)
-        return
-      if (
-        event.shiftKey &&
-        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)
-      ) {
-        event.preventDefault()
-        viewport.current?.scrollBy({
-          left:
-            event.key === 'ArrowLeft'
-              ? -80
-              : event.key === 'ArrowRight'
-                ? 80
-                : 0,
-          top:
-            event.key === 'ArrowUp' ? -80 : event.key === 'ArrowDown' ? 80 : 0,
-        })
-        return
-      }
-      if (event.key === '+' || event.key === '=') {
-        event.preventDefault()
-        changeZoom(1)
-      }
-      if (event.key === '-') {
-        event.preventDefault()
-        changeZoom(-1)
-      }
-      if (event.key === '0') {
-        event.preventDefault()
-        setZoom(null)
-      }
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [changeZoom, ready, failed])
-
-  useEffect(() => {
-    const element = viewport.current
-    if (!element) return
-    const observer = new ResizeObserver(() =>
-      setSize({ width: element.clientWidth, height: element.clientHeight })
-    )
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
+  useStageKeys({
+    viewport,
+    active: ready && !failed,
+    changeZoom,
+    fitZoom: () => setZoom(null),
+  })
+  const pan = usePanGesture({ canPan, previous, next })
 
   useEffect(() => {
     const element = viewport.current
@@ -344,6 +469,10 @@ function ImageStage({
       element.scrollTop = (element.scrollHeight - element.clientHeight) / 2
     }
   }, [scale])
+
+  const drawn = ready
+    ? { width: natural.width * scale, height: natural.height * scale }
+    : undefined
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -358,53 +487,10 @@ function ImageStage({
           onDoubleClick={() => {
             if (ready) setZoom(zoom === null ? 1 : null)
           }}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return
-            const element = event.currentTarget
-            gesture.current = {
-              x: event.clientX,
-              y: event.clientY,
-              left: element.scrollLeft,
-              top: element.scrollTop,
-              pan: canPan && event.pointerType === 'mouse',
-            }
-            element.setPointerCapture(event.pointerId)
-          }}
-          onPointerMove={(event) => {
-            const start = gesture.current
-            if (!start?.pan) return
-            event.currentTarget.scrollLeft =
-              start.left - (event.clientX - start.x)
-            event.currentTarget.scrollTop =
-              start.top - (event.clientY - start.y)
-          }}
-          onPointerUp={(event) => {
-            const start = gesture.current
-            gesture.current = null
-            if (!start || canPan || event.pointerType === 'mouse') return
-            const dx = event.clientX - start.x
-            const dy = event.clientY - start.y
-            if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-              if (dx < 0) next()
-              else previous()
-            }
-          }}
-          onPointerCancel={() => {
-            gesture.current = null
-          }}
+          {...pan}
         >
           {!failed && (
-            <div
-              className="flex min-h-full min-w-full"
-              style={
-                ready
-                  ? {
-                      width: natural.width * scale,
-                      height: natural.height * scale,
-                    }
-                  : undefined
-              }
-            >
+            <div className="flex min-h-full min-w-full" style={drawn}>
               <img
                 src={image.src}
                 alt={image.name}
@@ -422,8 +508,8 @@ function ImageStage({
                   'm-auto block max-w-none shrink-0 select-none'
                 )}
                 style={{
-                  width: ready ? natural.width * scale : undefined,
-                  height: ready ? natural.height * scale : undefined,
+                  width: drawn?.width,
+                  height: drawn?.height,
                   visibility: ready ? 'visible' : 'hidden',
                 }}
               />
@@ -431,117 +517,203 @@ function ImageStage({
           )}
         </div>
         {(!ready || navigationPending || failed) && (
-          <div
-            className={cn(
-              'pointer-events-none absolute inset-0 flex items-center justify-center',
-              navigationPending && 'bg-zinc-950/40'
-            )}
-            role="status"
-          >
-            {failed ? (
-              <div className="px-6 text-center text-white/60">
-                <ImageOff className="mx-auto mb-3 h-8 w-8" />
-                <p className="text-sm">This image couldn’t be displayed.</p>
-                <p className="mt-1 text-xs">
-                  {image.downloadUrl
-                    ? 'Try downloading the original file.'
-                    : 'Close the viewer and try again.'}
-                </p>
-              </div>
-            ) : (
-              <>
-                <Loader2 className="h-6 w-6 animate-spin text-white/60" />
-                <span className="sr-only">Loading image…</span>
-              </>
-            )}
-          </div>
+          <StageStatus
+            failed={failed}
+            navigationPending={navigationPending}
+            canDownload={Boolean(image.downloadUrl)}
+          />
         )}
       </div>
-      <footer className="flex shrink-0 items-center justify-center gap-2 px-2 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:gap-6">
-        {(hasPrevious || hasNext) && (
-          <button
-            type="button"
-            className={cn(controlClass, 'border border-white/10')}
-            onClick={previous}
-            disabled={!hasPrevious || navigationPending}
-            aria-label="Previous image"
-            title="Previous image (←)"
-          >
-            <ChevronLeft className="h-5 w-5" />
-          </button>
-        )}
-        <div
-          className="flex items-center rounded-full border border-white/10 bg-white/5 p-1"
-          role="group"
-          aria-label="Image zoom"
-        >
-          <button
-            type="button"
-            className={controlClass}
-            onClick={() => changeZoom(-1)}
-            disabled={!ready || failed || scale <= Math.min(fit, 0.25)}
-            aria-label="Zoom out"
-            title="Zoom out (−)"
-          >
-            <Minus className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            className={cn(
-              controlClass,
-              'px-3 text-xs',
-              zoom === null && 'bg-white/10 text-white'
-            )}
-            onClick={() => setZoom(null)}
-            disabled={!ready || failed}
-            aria-label="Fit image"
-            aria-pressed={zoom === null}
-            title="Fit image (0)"
-          >
-            Fit
-          </button>
-          <button
-            type="button"
-            className={cn(
-              controlClass,
-              'px-3 text-xs tabular-nums',
-              zoom === 1 && 'bg-white/10 text-white'
-            )}
-            onClick={() => setZoom(1)}
-            disabled={!ready || failed}
-            aria-label="Actual size"
-            aria-pressed={zoom === 1}
-            title="Actual size"
-          >
-            100%
-          </button>
-          <button
-            type="button"
-            className={controlClass}
-            onClick={() => changeZoom(1)}
-            disabled={!ready || failed || scale >= 4}
-            aria-label="Zoom in"
-            title="Zoom in (+)"
-          >
-            <Plus className="h-4 w-4" />
-          </button>
+      <StageFooter
+        previous={previous}
+        next={next}
+        hasPrevious={hasPrevious}
+        hasNext={hasNext}
+        navigationPending={navigationPending}
+        ready={ready}
+        failed={failed}
+        zoom={zoom}
+        fit={fit}
+        scale={scale}
+        changeZoom={changeZoom}
+        setZoom={setZoom}
+      />
+    </div>
+  )
+}
+
+function StageFooter({
+  previous,
+  next,
+  hasPrevious,
+  hasNext,
+  navigationPending,
+  ready,
+  failed,
+  zoom,
+  fit,
+  scale,
+  changeZoom,
+  setZoom,
+}: {
+  previous: () => void
+  next: () => void
+  hasPrevious: boolean
+  hasNext: boolean
+  navigationPending: boolean
+  ready: boolean
+  failed: boolean
+  zoom: number | null
+  fit: number
+  scale: number
+  changeZoom: (direction: number) => void
+  setZoom: (zoom: number | null) => void
+}) {
+  return (
+    <footer className="flex shrink-0 items-center justify-center gap-2 px-2 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:gap-6">
+      {(hasPrevious || hasNext) && (
+        <StepButton
+          onClick={previous}
+          disabled={!hasPrevious || navigationPending}
+          label="Previous image"
+          title="Previous image (←)"
+          icon={ChevronLeft}
+        />
+      )}
+      <ZoomControls
+        usable={ready && !failed}
+        zoom={zoom}
+        canZoomOut={scale > Math.min(fit, 0.25)}
+        canZoomIn={scale < 4}
+        changeZoom={changeZoom}
+        setZoom={setZoom}
+      />
+      {(hasPrevious || hasNext) && (
+        <StepButton
+          onClick={next}
+          disabled={!hasNext || navigationPending}
+          label="Next image"
+          title="Next image (→)"
+          icon={ChevronRight}
+        />
+      )}
+      <span className="sr-only" role="status">
+        {ready ? `Zoom ${Math.round(scale * 100)}%` : ''}
+      </span>
+    </footer>
+  )
+}
+
+/** Covers the stage while the image loads, the next one is on its way, or it failed. */
+function StageStatus({
+  failed,
+  navigationPending,
+  canDownload,
+}: {
+  failed: boolean
+  navigationPending: boolean
+  canDownload: boolean
+}) {
+  return (
+    <div
+      className={cn(
+        'pointer-events-none absolute inset-0 flex items-center justify-center',
+        navigationPending && 'bg-zinc-950/40'
+      )}
+      role="status"
+    >
+      {failed ? (
+        <div className="px-6 text-center text-white/60">
+          <ImageOff className="mx-auto mb-3 h-8 w-8" />
+          <p className="text-sm">This image couldn’t be displayed.</p>
+          <p className="mt-1 text-xs">
+            {canDownload
+              ? 'Try downloading the original file.'
+              : 'Close the viewer and try again.'}
+          </p>
         </div>
-        {(hasPrevious || hasNext) && (
-          <button
-            type="button"
-            className={cn(controlClass, 'border border-white/10')}
-            onClick={next}
-            disabled={!hasNext || navigationPending}
-            aria-label="Next image"
-            title="Next image (→)"
-          >
-            <ChevronRight className="h-5 w-5" />
-          </button>
+      ) : (
+        <>
+          <Loader2 className="h-6 w-6 animate-spin text-white/60" />
+          <span className="sr-only">Loading image…</span>
+        </>
+      )}
+    </div>
+  )
+}
+
+function ZoomControls({
+  usable,
+  zoom,
+  canZoomOut,
+  canZoomIn,
+  changeZoom,
+  setZoom,
+}: {
+  /** The image has loaded and can be zoomed. */
+  usable: boolean
+  zoom: number | null
+  canZoomOut: boolean
+  canZoomIn: boolean
+  changeZoom: (direction: number) => void
+  setZoom: (zoom: number | null) => void
+}) {
+  return (
+    <div
+      className="flex items-center rounded-full border border-white/10 bg-white/5 p-1"
+      role="group"
+      aria-label="Image zoom"
+    >
+      <button
+        type="button"
+        className={controlClass}
+        onClick={() => changeZoom(-1)}
+        disabled={!usable || !canZoomOut}
+        aria-label="Zoom out"
+        title="Zoom out (−)"
+      >
+        <Minus className="h-4 w-4" />
+      </button>
+      <button
+        type="button"
+        className={cn(
+          controlClass,
+          'px-3 text-xs',
+          zoom === null && 'bg-white/10 text-white'
         )}
-        <span className="sr-only" role="status">
-          {ready ? `Zoom ${Math.round(scale * 100)}%` : ''}
-        </span>
-      </footer>
+        onClick={() => setZoom(null)}
+        disabled={!usable}
+        aria-label="Fit image"
+        aria-pressed={zoom === null}
+        title="Fit image (0)"
+      >
+        Fit
+      </button>
+      <button
+        type="button"
+        className={cn(
+          controlClass,
+          'px-3 text-xs tabular-nums',
+          zoom === 1 && 'bg-white/10 text-white'
+        )}
+        onClick={() => setZoom(1)}
+        disabled={!usable}
+        aria-label="Actual size"
+        aria-pressed={zoom === 1}
+        title="Actual size"
+      >
+        100%
+      </button>
+      <button
+        type="button"
+        className={controlClass}
+        onClick={() => changeZoom(1)}
+        disabled={!usable || !canZoomIn}
+        aria-label="Zoom in"
+        title="Zoom in (+)"
+      >
+        <Plus className="h-4 w-4" />
+      </button>
     </div>
   )
 }

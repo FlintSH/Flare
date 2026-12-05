@@ -5,7 +5,7 @@ import {
   loadPreviewText,
   looksBinary,
 } from '@/components/file/viewer/preview-text'
-import { parseTable } from '@/components/file/viewer/viewers/csv-viewer'
+import { parseTable } from '@/components/file/viewer/viewers/parse-table'
 
 // The preview limit the handbook states (guide/sharing.md).
 const MIB = 1024 * 1024

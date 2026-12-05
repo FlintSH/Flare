@@ -8,21 +8,19 @@ import {
 } from '@/lib/users/account-policy'
 import { urlIdSchema, vanityIdSchema } from '@/lib/users/public-id'
 
-export const UserSchema = z
-  .object({
-    id: z.string().optional(),
-    name: accountNameSchema,
-    email: accountEmailSchema,
-    password: accountPasswordSchema.optional(),
-    roleIds: z.array(z.string().min(1).max(128)).max(100).optional(),
-    urlId: urlIdSchema.optional(),
-    // Empty form fields clear the vanity URL; omitted fields leave it unchanged.
-    vanityId: vanityIdSchema
-      .or(z.literal('').transform(() => null))
-      .nullable()
-      .optional(),
-  })
-  .strict()
+export const UserSchema = z.strictObject({
+  id: z.string().optional(),
+  name: accountNameSchema,
+  email: accountEmailSchema,
+  password: accountPasswordSchema.optional(),
+  roleIds: z.array(z.string().min(1).max(128)).max(100).optional(),
+  urlId: urlIdSchema.optional(),
+  // Empty form fields clear the vanity URL; omitted fields leave it unchanged.
+  vanityId: vanityIdSchema
+    .or(z.literal('').transform(() => null))
+    .nullable()
+    .optional(),
+})
 
 export interface UserResponse {
   id: string

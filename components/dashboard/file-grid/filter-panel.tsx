@@ -115,6 +115,336 @@ function Section({
 const quietButtonClassName =
   'inline-flex items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
+function TypeSection({
+  filters,
+  fileTypes,
+  onNarrow,
+}: {
+  filters: LibraryFilters
+  fileTypes: readonly string[]
+  onNarrow: (changes: Narrowing) => void
+}) {
+  const kinds = useRef(new Map<string, HTMLButtonElement>())
+  const groups = typeGroups(fileTypes)
+  const chosenTypes = new Set(filters.types)
+  const chosen = (types: readonly string[]) =>
+    types.filter((type) => chosenTypes.has(type)).length
+  // The kinds with a line of their types under them.
+  const lines = groups.filter(
+    ({ types }) => types.length > 1 && chosen(types) > 0
+  )
+  const toggleTypes = (types: readonly string[]) => {
+    const removing = new Set(types)
+    onNarrow({
+      types:
+        chosen(types) === types.length
+          ? filters.types.filter((type) => !removing.has(type))
+          : [...new Set([...filters.types, ...types])],
+    })
+  }
+  // An account with no files has no types to choose from.
+  if (!groups.length) return null
+  return (
+    <Section title="Type">
+      {groups.map(({ group, types }) => {
+        const some = chosen(types)
+        return (
+          <Choice
+            key={group}
+            ref={(button) => {
+              if (button) kinds.current.set(group, button)
+              else kinds.current.delete(group)
+            }}
+            pressed={some === types.length ? true : some ? 'mixed' : false}
+            onClick={() => toggleTypes(types)}
+            title={types.length === 1 ? types[0] : undefined}
+          >
+            {group}
+          </Choice>
+        )
+      })}
+      {/* A chosen kind lists its types under it, to come down to some
+                of them: PNG, not every image. While it's the whole kind,
+                they're all in the results and none is the one chosen. */}
+      {lines.map(({ group, types }) => {
+        const some = chosen(types)
+        const whole = some === types.length
+        return (
+          <div
+            key={group}
+            role="group"
+            aria-label={`${group.replace(/s$/, '')} types`}
+            className="flex w-full flex-wrap items-center gap-1.5 border-l border-border pl-2.5"
+          >
+            {types.map((type) => {
+              const on = !whole && chosenTypes.has(type)
+              return (
+                <Choice
+                  key={type}
+                  small
+                  pressed={on}
+                  covered={whole}
+                  onClick={() => {
+                    // From the whole kind, a type is that type alone.
+                    if (whole)
+                      return onNarrow({
+                        types: withType(filters.types, type, types),
+                      })
+                    toggleTypes([type])
+                    // Its line goes with the last of them: the keys
+                    // go back to the kind.
+                    if (on && some === 1) kinds.current.get(group)?.focus()
+                  }}
+                  title={type}
+                >
+                  {fileTypeLabel(type)}
+                </Choice>
+              )
+            })}
+          </div>
+        )
+      })}
+    </Section>
+  )
+}
+
+function VisibilitySection({
+  filters,
+  onNarrow,
+}: {
+  filters: LibraryFilters
+  onNarrow: (changes: Narrowing) => void
+}) {
+  return (
+    <Section title="Visibility">
+      {VISIBILITY_FILTERS.map(({ value, label }) => (
+        <Choice
+          key={value}
+          pressed={filters.visibility.includes(value)}
+          onClick={() =>
+            onNarrow({
+              visibility: filters.visibility.includes(value)
+                ? filters.visibility.filter((entry) => entry !== value)
+                : [...filters.visibility, value],
+            })
+          }
+        >
+          {label}
+        </Choice>
+      ))}
+    </Section>
+  )
+}
+
+function TagSection({
+  filters,
+  onNarrow,
+  onManageTags,
+  allTags,
+  onShowAll,
+}: {
+  filters: LibraryFilters
+  onNarrow: (changes: Narrowing) => void
+  onManageTags: () => void
+  allTags: boolean
+  onShowAll: () => void
+}) {
+  // "Show all" leaves once the rest are shown: the keys go to the first tag
+  // it revealed.
+  const [revealed, setRevealed] = useState<string>()
+  const firstRevealed = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    firstRevealed.current?.focus()
+  }, [revealed])
+  const { tags, loading: tagsLoading, error: tagsError, reload } = useTags()
+  const { can } = usePermissions()
+  // The chosen tag is always among the ones shown.
+  const shownTags = allTags
+    ? tags
+    : tags.filter((tag, index) => index < TAGS_SHOWN || tag.id === filters.tag)
+  // With no tags yet, the section is its way to make one.
+  if (!tagsLoading && !tagsError && !tags.length && !can('tags.manage'))
+    return null
+  return (
+    <Section
+      title="Tag"
+      action={
+        <PermissionGate permission="tags.manage">
+          <button
+            type="button"
+            onClick={onManageTags}
+            className={quietButtonClassName}
+          >
+            <Settings2 className="h-3 w-3" aria-hidden="true" />
+            {tags.length ? 'Manage tags' : 'Create a tag'}
+          </button>
+        </PermissionGate>
+      }
+    >
+      {shownTags.map((tag) => (
+        <Choice
+          key={tag.id}
+          ref={tag.id === revealed ? firstRevealed : undefined}
+          pressed={filters.tag === tag.id}
+          onClick={() =>
+            onNarrow({
+              tag: filters.tag === tag.id ? null : tag.id,
+            })
+          }
+          title={`${tag.name} · ${tag.fileCount} ${tag.fileCount === 1 ? 'file' : 'files'}`}
+        >
+          {tag.name}
+        </Choice>
+      ))}
+      {tags.length > 0 && (
+        <Choice
+          pressed={filters.tag === UNTAGGED}
+          onClick={() =>
+            onNarrow({
+              tag: filters.tag === UNTAGGED ? null : UNTAGGED,
+            })
+          }
+        >
+          Untagged
+        </Choice>
+      )}
+      {tags.length > shownTags.length && (
+        <button
+          type="button"
+          onClick={() => {
+            const shown = new Set(shownTags)
+            setRevealed(tags.find((tag) => !shown.has(tag))?.id)
+            onShowAll()
+          }}
+          className={cn(quietButtonClassName, 'h-8 px-1')}
+        >
+          Show all {tags.length}
+        </button>
+      )}
+      {tagsLoading && (
+        <p className="text-sm text-muted-foreground" role="status">
+          Loading tags…
+        </p>
+      )}
+      {tagsError && (
+        <button
+          type="button"
+          className={cn(quietButtonClassName, 'h-8 underline')}
+          onClick={() => void reload()}
+        >
+          Retry loading tags
+        </button>
+      )}
+    </Section>
+  )
+}
+
+function DateSection({
+  filters,
+  tokens,
+  onNarrow,
+  calendar,
+  onCalendarChange,
+}: {
+  filters: LibraryFilters
+  tokens: readonly FilterToken[]
+  onNarrow: (changes: Narrowing, replace?: boolean) => void
+  calendar: boolean
+  onCalendarChange: (open: boolean) => void
+}) {
+  // The calendar opens at the end of the panel, which may be below its edge.
+  const reveal = useCallback((calendar: HTMLDivElement | null) => {
+    calendar?.scrollIntoView({ block: 'nearest' })
+  }, [])
+  const now = new Date()
+  const preset = activePreset(filters, now)
+  const dated = Boolean(filters.dateFrom || filters.dateTo)
+  // Dates picked on the calendar, as the field's token names them.
+  const picked =
+    dated && !preset
+      ? tokens.find((token) => token.kind === 'date')?.label
+      : undefined
+  const range = dated
+    ? {
+        from: filters.dateFrom ? new Date(filters.dateFrom) : undefined,
+        to: filters.dateTo ? new Date(filters.dateTo) : undefined,
+      }
+    : undefined
+  return (
+    <Section title="Uploaded">
+      {DATE_PRESETS.map((choice) => (
+        <Choice
+          key={choice.id}
+          pressed={preset?.id === choice.id}
+          onClick={() => {
+            onCalendarChange(false)
+            onNarrow(
+              preset?.id === choice.id
+                ? { dateFrom: null, dateTo: null }
+                : presetRange(choice, now)
+            )
+          }}
+        >
+          {choice.label}
+        </Choice>
+      ))}
+      {/* The calendar is fetched on first use and shown once it is
+                here, so the panel never grows in two steps. */}
+      <button
+        type="button"
+        data-flare-control=""
+        aria-expanded={calendar}
+        aria-label={picked && `Choose dates, ${picked}`}
+        onPointerEnter={Calendar.preload}
+        onFocus={Calendar.preload}
+        onClick={() =>
+          calendar
+            ? onCalendarChange(false)
+            : Calendar.show(() => onCalendarChange(true))
+        }
+        className={cn(
+          'inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border px-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none',
+          picked
+            ? 'border-primary bg-primary/10 font-medium text-foreground'
+            : 'border-border/70 text-muted-foreground hover:bg-accent hover:text-foreground'
+        )}
+      >
+        <span className="truncate">{picked ?? 'Choose dates'}</span>
+        <ChevronDown
+          aria-hidden="true"
+          className={cn(
+            'h-3 w-3 shrink-0 transition-transform motion-reduce:transition-none',
+            calendar && 'rotate-180'
+          )}
+        />
+      </button>
+      {calendar && (
+        <div
+          ref={reveal}
+          className="flex w-full justify-center border-t border-border/50 pt-2"
+        >
+          <Calendar
+            mode="range"
+            defaultMonth={range?.from}
+            selected={range}
+            onSelect={(next) =>
+              onNarrow(
+                {
+                  dateFrom: next?.from?.toISOString() ?? null,
+                  dateTo: next?.to ? endOfDay(next.to).toISOString() : null,
+                },
+                // A range is one step back, not one for each end.
+                Boolean(range?.from && !range.to)
+              )
+            }
+            numberOfMonths={1}
+          />
+        </div>
+      )}
+    </Section>
+  )
+}
+
 /**
  * Every way to narrow the library besides words, in one panel that opens
  * under the search field. A choice made here shows in the field as a token;
@@ -144,18 +474,8 @@ export function FilterPanel({
   anchor: RefObject<HTMLElement | null>
 }) {
   const panel = useRef<HTMLDivElement>(null)
-  const kinds = useRef(new Map<string, HTMLButtonElement>())
   const [calendar, setCalendar] = useState(false)
   const [allTags, setAllTags] = useState(false)
-  // "Show all" leaves once the rest are shown: the keys go to the first tag
-  // it revealed.
-  const [revealed, setRevealed] = useState<string>()
-  const firstRevealed = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    firstRevealed.current?.focus()
-  }, [revealed])
-  const { tags, loading: tagsLoading, error: tagsError, reload } = useTags()
-  const { can } = usePermissions()
   const count = tokens.length
   const active = count > 0
   // Whether the panel has more below what shows: on a short screen its edge
@@ -175,48 +495,11 @@ export function FilterPanel({
       area.removeEventListener('scroll', measure)
     }
   }, [])
-  // The calendar opens at the end of the panel, which may be below its edge.
-  const reveal = useCallback((calendar: HTMLDivElement | null) => {
-    calendar?.scrollIntoView({ block: 'nearest' })
-  }, [])
   /** Opens or closes the panel, which starts short every time. */
   const show = (next: boolean) => {
     setCalendar(false)
     onOpenChange(next)
   }
-  const groups = typeGroups(fileTypes)
-  const chosen = (types: readonly string[]) =>
-    types.filter((type) => filters.types.includes(type)).length
-  // The kinds with a line of their types under them.
-  const lines = groups.filter(
-    ({ types }) => types.length > 1 && chosen(types) > 0
-  )
-  const toggleTypes = (types: readonly string[]) =>
-    onNarrow({
-      types:
-        chosen(types) === types.length
-          ? filters.types.filter((type) => !types.includes(type))
-          : [...new Set([...filters.types, ...types])],
-    })
-  const now = new Date()
-  const preset = activePreset(filters, now)
-  const dated = Boolean(filters.dateFrom || filters.dateTo)
-  // Dates picked on the calendar, as the field's token names them.
-  const picked =
-    dated && !preset
-      ? tokens.find((token) => token.kind === 'date')?.label
-      : undefined
-  const range = dated
-    ? {
-        from: filters.dateFrom ? new Date(filters.dateFrom) : undefined,
-        to: filters.dateTo ? new Date(filters.dateTo) : undefined,
-      }
-    : undefined
-
-  // The chosen tag is always among the ones shown.
-  const shownTags = allTags
-    ? tags
-    : tags.filter((tag, index) => index < TAGS_SHOWN || tag.id === filters.tag)
 
   return (
     <Popover open={open} onOpenChange={show}>
@@ -261,247 +544,29 @@ export function FilterPanel({
         >
           <div>
             <div className="space-y-4 p-4">
-              {/* An account with no files has no types to choose from. */}
-              {groups.length > 0 && (
-                <Section title="Type">
-                  {groups.map(({ group, types }) => {
-                    const some = chosen(types)
-                    return (
-                      <Choice
-                        key={group}
-                        ref={(button) => {
-                          if (button) kinds.current.set(group, button)
-                          else kinds.current.delete(group)
-                        }}
-                        pressed={
-                          some === types.length ? true : some ? 'mixed' : false
-                        }
-                        onClick={() => toggleTypes(types)}
-                        title={types.length === 1 ? types[0] : undefined}
-                      >
-                        {group}
-                      </Choice>
-                    )
-                  })}
-                  {/* A chosen kind lists its types under it, to come down to some
-                of them: PNG, not every image. While it's the whole kind,
-                they're all in the results and none is the one chosen. */}
-                  {lines.map(({ group, types }) => {
-                    const some = chosen(types)
-                    const whole = some === types.length
-                    return (
-                      <div
-                        key={group}
-                        role="group"
-                        aria-label={`${group.replace(/s$/, '')} types`}
-                        className="flex w-full flex-wrap items-center gap-1.5 border-l border-border pl-2.5"
-                      >
-                        {types.map((type) => {
-                          const on = !whole && filters.types.includes(type)
-                          return (
-                            <Choice
-                              key={type}
-                              small
-                              pressed={on}
-                              covered={whole}
-                              onClick={() => {
-                                // From the whole kind, a type is that type alone.
-                                if (whole)
-                                  return onNarrow({
-                                    types: withType(filters.types, type, types),
-                                  })
-                                toggleTypes([type])
-                                // Its line goes with the last of them: the keys
-                                // go back to the kind.
-                                if (on && some === 1)
-                                  kinds.current.get(group)?.focus()
-                              }}
-                              title={type}
-                            >
-                              {fileTypeLabel(type)}
-                            </Choice>
-                          )
-                        })}
-                      </div>
-                    )
-                  })}
-                </Section>
-              )}
-
-              <Section title="Visibility">
-                {VISIBILITY_FILTERS.map(({ value, label }) => (
-                  <Choice
-                    key={value}
-                    pressed={filters.visibility.includes(value)}
-                    onClick={() =>
-                      onNarrow({
-                        visibility: filters.visibility.includes(value)
-                          ? filters.visibility.filter(
-                              (entry) => entry !== value
-                            )
-                          : [...filters.visibility, value],
-                      })
-                    }
-                  >
-                    {label}
-                  </Choice>
-                ))}
-              </Section>
-
-              {/* With no tags yet, the section is its way to make one. */}
-              {(tagsLoading ||
-                tagsError ||
-                tags.length > 0 ||
-                can('tags.manage')) && (
-                <Section
-                  title="Tag"
-                  action={
-                    <PermissionGate permission="tags.manage">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          show(false)
-                          onManageTags()
-                        }}
-                        className={quietButtonClassName}
-                      >
-                        <Settings2 className="h-3 w-3" aria-hidden="true" />
-                        {tags.length ? 'Manage tags' : 'Create a tag'}
-                      </button>
-                    </PermissionGate>
-                  }
-                >
-                  {shownTags.map((tag) => (
-                    <Choice
-                      key={tag.id}
-                      ref={tag.id === revealed ? firstRevealed : undefined}
-                      pressed={filters.tag === tag.id}
-                      onClick={() =>
-                        onNarrow({
-                          tag: filters.tag === tag.id ? null : tag.id,
-                        })
-                      }
-                      title={`${tag.name} · ${tag.fileCount} ${tag.fileCount === 1 ? 'file' : 'files'}`}
-                    >
-                      {tag.name}
-                    </Choice>
-                  ))}
-                  {tags.length > 0 && (
-                    <Choice
-                      pressed={filters.tag === UNTAGGED}
-                      onClick={() =>
-                        onNarrow({
-                          tag: filters.tag === UNTAGGED ? null : UNTAGGED,
-                        })
-                      }
-                    >
-                      Untagged
-                    </Choice>
-                  )}
-                  {tags.length > shownTags.length && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRevealed(
-                          tags.find((tag) => !shownTags.includes(tag))?.id
-                        )
-                        setAllTags(true)
-                      }}
-                      className={cn(quietButtonClassName, 'h-8 px-1')}
-                    >
-                      Show all {tags.length}
-                    </button>
-                  )}
-                  {tagsLoading && (
-                    <p className="text-sm text-muted-foreground" role="status">
-                      Loading tags…
-                    </p>
-                  )}
-                  {tagsError && (
-                    <button
-                      type="button"
-                      className={cn(quietButtonClassName, 'h-8 underline')}
-                      onClick={() => void reload()}
-                    >
-                      Retry loading tags
-                    </button>
-                  )}
-                </Section>
-              )}
-
-              <Section title="Uploaded">
-                {DATE_PRESETS.map((choice) => (
-                  <Choice
-                    key={choice.id}
-                    pressed={preset?.id === choice.id}
-                    onClick={() => {
-                      setCalendar(false)
-                      onNarrow(
-                        preset?.id === choice.id
-                          ? { dateFrom: null, dateTo: null }
-                          : presetRange(choice, now)
-                      )
-                    }}
-                  >
-                    {choice.label}
-                  </Choice>
-                ))}
-                {/* The calendar is fetched on first use and shown once it is
-                here, so the panel never grows in two steps. */}
-                <button
-                  type="button"
-                  data-flare-control=""
-                  aria-expanded={calendar}
-                  aria-label={picked && `Choose dates, ${picked}`}
-                  onPointerEnter={Calendar.preload}
-                  onFocus={Calendar.preload}
-                  onClick={() =>
-                    calendar
-                      ? setCalendar(false)
-                      : Calendar.show(() => setCalendar(true))
-                  }
-                  className={cn(
-                    'inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border px-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none',
-                    picked
-                      ? 'border-primary bg-primary/10 font-medium text-foreground'
-                      : 'border-border/70 text-muted-foreground hover:bg-accent hover:text-foreground'
-                  )}
-                >
-                  <span className="truncate">{picked ?? 'Choose dates'}</span>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className={cn(
-                      'h-3 w-3 shrink-0 transition-transform motion-reduce:transition-none',
-                      calendar && 'rotate-180'
-                    )}
-                  />
-                </button>
-                {calendar && (
-                  <div
-                    ref={reveal}
-                    className="flex w-full justify-center border-t border-border/50 pt-2"
-                  >
-                    <Calendar
-                      mode="range"
-                      defaultMonth={range?.from}
-                      selected={range}
-                      onSelect={(next) =>
-                        onNarrow(
-                          {
-                            dateFrom: next?.from?.toISOString() ?? null,
-                            dateTo: next?.to
-                              ? endOfDay(next.to).toISOString()
-                              : null,
-                          },
-                          // A range is one step back, not one for each end.
-                          Boolean(range?.from && !range.to)
-                        )
-                      }
-                      numberOfMonths={1}
-                    />
-                  </div>
-                )}
-              </Section>
+              <TypeSection
+                filters={filters}
+                fileTypes={fileTypes}
+                onNarrow={onNarrow}
+              />
+              <VisibilitySection filters={filters} onNarrow={onNarrow} />
+              <TagSection
+                filters={filters}
+                onNarrow={onNarrow}
+                onManageTags={() => {
+                  show(false)
+                  onManageTags()
+                }}
+                allTags={allTags}
+                onShowAll={() => setAllTags(true)}
+              />
+              <DateSection
+                filters={filters}
+                tokens={tokens}
+                onNarrow={onNarrow}
+                calendar={calendar}
+                onCalendarChange={setCalendar}
+              />
             </div>
             {/* At the end of the panel, not pinned under it: a pinned bar
                 reads as the panel's end while there is more to scroll to. */}

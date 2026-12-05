@@ -3,11 +3,11 @@ import { type ReactNode, createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
+import { FileSettingsDialog } from '@/components/dashboard/file-settings-dialog'
 import {
-  FileSettingsDialog,
   fileSettingsChanges,
   fileSettingsForm,
-} from '@/components/dashboard/user-list'
+} from '@/components/dashboard/user-list-utils'
 
 import { type AccountFile, fileSettingsSchema } from '@/lib/files/manage'
 

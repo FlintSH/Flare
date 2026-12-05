@@ -325,11 +325,14 @@ export async function decideConsent(
 
   if (!hasPermission(user, 'tokens.manage'))
     throw new AccessError(403, 'Your role does not allow connecting agents.')
-  const scopes = SIGN_IN_SCOPES.filter((scope) => input.scopes.includes(scope))
+  const asked = new Set<string>(input.scopes)
+  const scopes = SIGN_IN_SCOPES.filter((scope) => asked.has(scope))
   // Anything outside what the client asked for, and anything a sign-in never
   // grants: the marker for named tokens, or a scope that does not exist.
+  const ceiling = new Set<string>(consent.scopeCeiling)
+  const grantable = new Set<string>(scopes)
   const beyond = input.scopes.filter(
-    (scope) => !consent.scopeCeiling.includes(scope) || !scopes.includes(scope)
+    (scope) => !ceiling.has(scope) || !grantable.has(scope)
   )
   if (beyond.length)
     throw refused(

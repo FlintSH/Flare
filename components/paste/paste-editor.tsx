@@ -1,11 +1,6 @@
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 
-import CodeMirror, {
-  EditorView,
-  type Extension,
-  Prec,
-  keymap,
-} from '@uiw/react-codemirror'
+import CodeMirror, { EditorView, type Extension } from '@uiw/react-codemirror'
 import { useTheme } from 'next-themes'
 
 import {
@@ -27,6 +22,29 @@ const EDITOR_SIZE = EditorView.theme({
     '.cm-content, .cm-gutter': { minHeight: '14rem' },
   },
 })
+
+/**
+ * Ctrl+Enter, or ⌘+Enter on Apple devices: CodeMirror's Mod-Enter, which
+ * its default keymap would turn into a blank line.
+ */
+function isModEnter(event: React.KeyboardEvent) {
+  if (event.key !== 'Enter' || event.altKey || event.shiftKey) return false
+  const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
+  return apple
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey
+}
+
+const noWatch = () => () => {}
+
+/** A mouse or trackpad: a phone's keyboard waits for a tap instead. */
+function useFinePointer() {
+  return useSyncExternalStore(
+    noWatch,
+    () => window.matchMedia('(pointer: fine)').matches,
+    () => false
+  )
+}
 
 /**
  * The paste's text, in the share page's own code view so it looks as it
@@ -51,31 +69,16 @@ export function PasteEditor({
   describedBy: string
   label?: string
 }) {
-  const submit = useRef(onSubmit)
-  useLayoutEffect(() => {
-    submit.current = onSubmit
-  })
   const grammar = useCodeGrammar(language)
   const { resolvedTheme } = useTheme()
   const dark = resolvedTheme !== 'light'
+  const finePointer = useFinePointer()
   const extensions = useMemo(
     (): Extension[] => [
       // Typing never waits for a grammar; colours arrive when it does.
       grammar ?? NO_GRAMMAR,
       codeViewerTheme(dark),
       EDITOR_SIZE,
-      // Ahead of the default keymap, which inserts a blank line on Mod-Enter.
-      Prec.highest(
-        keymap.of([
-          {
-            key: 'Mod-Enter',
-            run: () => {
-              submit.current()
-              return true
-            },
-          },
-        ])
-      ),
       EditorView.contentAttributes.of({
         'aria-label': label,
         'aria-describedby': describedBy,
@@ -95,7 +98,7 @@ export function PasteEditor({
       theme="none"
       placeholder="Paste or type here"
       // People arrive to paste; a phone's keyboard waits for a tap.
-      autoFocus={!disabled && window.matchMedia('(pointer: fine)').matches}
+      autoFocus={!disabled && finePointer}
       basicSetup={{
         lineNumbers: true,
         foldGutter: false,
@@ -103,6 +106,13 @@ export function PasteEditor({
         highlightActiveLineGutter: false,
         autocompletion: false,
         searchKeymap: false,
+      }}
+      // Caught before the editor sees it, so it submits instead.
+      onKeyDownCapture={(event) => {
+        if (!isModEnter(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        onSubmit()
       }}
       className="font-mono text-[13px] sm:text-sm"
     />

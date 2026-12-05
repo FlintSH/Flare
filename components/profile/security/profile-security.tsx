@@ -49,6 +49,44 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
   }
   const signOut = useSignOut({ onError: (error) => changeFailed(error, true) })
 
+  /** Changes the password; `stage` records once the change has reached the server. */
+  async function changePassword(stage: { mutationStarted: boolean }) {
+    const proof = {
+      currentPassword: currentPasswordRef.current?.value,
+      securityCode: securityCodeRef.current?.value || undefined,
+    }
+    const requirement = await checkProfileProof(
+      refreshSecurity,
+      'password',
+      proof
+    )
+    if (requirement) {
+      setProofNotice(requirement)
+      return
+    }
+    stage.mutationStarted = true
+    await updateProfile(
+      { ...proof, newPassword: newPasswordRef.current?.value },
+      'Failed to update password'
+    )
+
+    onUpdate()
+
+    toast({
+      title: 'Success',
+      description: security?.passkeyRequired
+        ? 'Password updated. Sign in again with a passkey or a dedicated passkey recovery code.'
+        : 'Password updated. Sign in again with your new password.',
+    })
+
+    if (currentPasswordRef.current) currentPasswordRef.current.value = ''
+    if (newPasswordRef.current) newPasswordRef.current.value = ''
+    if (confirmPasswordRef.current) confirmPasswordRef.current.value = ''
+    if (securityCodeRef.current) securityCodeRef.current.value = ''
+    setHasInput(false)
+    await signOut()
+  }
+
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault()
     if (newPasswordRef.current?.value !== confirmPasswordRef.current?.value) {
@@ -62,47 +100,13 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
 
     setIsLoading(true)
     setProofNotice(null)
-    let mutationStarted = false
+    const stage = { mutationStarted: false }
     try {
-      const proof = {
-        currentPassword: currentPasswordRef.current?.value,
-        securityCode: securityCodeRef.current?.value || undefined,
-      }
-      const requirement = await checkProfileProof(
-        refreshSecurity,
-        'password',
-        proof
-      )
-      if (requirement) {
-        setProofNotice(requirement)
-        return
-      }
-      mutationStarted = true
-      await updateProfile(
-        { ...proof, newPassword: newPasswordRef.current?.value },
-        'Failed to update password'
-      )
-
-      onUpdate()
-
-      toast({
-        title: 'Success',
-        description: security?.passkeyRequired
-          ? 'Password updated. Sign in again with a passkey or a dedicated passkey recovery code.'
-          : 'Password updated. Sign in again with your new password.',
-      })
-
-      if (currentPasswordRef.current) currentPasswordRef.current.value = ''
-      if (newPasswordRef.current) newPasswordRef.current.value = ''
-      if (confirmPasswordRef.current) confirmPasswordRef.current.value = ''
-      if (securityCodeRef.current) securityCodeRef.current.value = ''
-      setHasInput(false)
-      await signOut()
+      await changePassword(stage)
     } catch (error) {
-      changeFailed(error, mutationStarted)
-    } finally {
-      setIsLoading(false)
+      changeFailed(error, stage.mutationStarted)
     }
+    setIsLoading(false)
   }
 
   return (

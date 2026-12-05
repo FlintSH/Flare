@@ -159,6 +159,66 @@ function Failures({ status }: { status: SearchIndexStatus }) {
   )
 }
 
+// Follows indexing and downloads while they run.
+function refetchInterval(current: SearchIndexStatus | undefined) {
+  if (!current) return false
+  const active =
+    current.queued > 0 ||
+    (current.visualSearch.enabled &&
+      current.visualSearch.model.status !== 'ready')
+  return active ? 3000 : false
+}
+
+function actionTitle(method: 'POST' | 'DELETE', queued: number | undefined) {
+  if (method === 'DELETE') return 'Indexing stopped'
+  return queued
+    ? `${count(queued)} files queued for indexing`
+    : 'Every file is already indexed'
+}
+
+function IndexControls({
+  queued,
+  disabled,
+  nothingMissing,
+  onAct,
+}: {
+  queued: number
+  disabled: boolean
+  nothingMissing: boolean
+  onAct: (method: 'POST' | 'DELETE') => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      {queued > 0 ? (
+        <>
+          <p className="text-sm text-muted-foreground" role="status">
+            {count(queued)} waiting
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            onClick={() => onAct('DELETE')}
+          >
+            Stop
+          </Button>
+        </>
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled || nothingMissing}
+          onClick={() => onAct('POST')}
+        >
+          Index existing files
+        </Button>
+      )}
+    </div>
+  )
+}
+
 /**
  * Progress of search indexing across the instance, and the action that
  * indexes files uploaded before a kind of search was turned on. It reads the
@@ -180,15 +240,7 @@ export function SearchIndexing({
     queryKey: STATUS_KEY,
     queryFn: () => apiRequest<SearchIndexStatus>('/api/settings/search-index'),
     // Follows indexing and downloads while they run.
-    refetchInterval: (query) => {
-      const current = query.state.data
-      if (!current) return false
-      const active =
-        current.queued > 0 ||
-        (current.visualSearch.enabled &&
-          current.visualSearch.model.status !== 'ready')
-      return active ? 3000 : false
-    },
+    refetchInterval: (query) => refetchInterval(query.state.data),
   })
 
   if (!status) return null
@@ -208,23 +260,15 @@ export function SearchIndexing({
         status: SearchIndexStatus
       }>('/api/settings/search-index', { method })
       queryClient.setQueryData(STATUS_KEY, answer.status)
-      toast({
-        title:
-          method === 'POST'
-            ? answer.queued
-              ? `${count(answer.queued)} files queued for indexing`
-              : 'Every file is already indexed'
-            : 'Indexing stopped',
-      })
+      toast({ title: actionTitle(method, answer.queued) })
     } catch (error) {
       toast({
         title: 'Could not change indexing',
         description: error instanceof Error ? error.message : undefined,
         variant: 'destructive',
       })
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
 
   return (
@@ -249,34 +293,12 @@ export function SearchIndexing({
           <Meter label="Text in images" done={ocr.read} total={ocr.files} />
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-3">
-        {queued > 0 ? (
-          <>
-            <p className="text-sm text-muted-foreground" role="status">
-              {count(queued)} waiting
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!canManage || busy}
-              onClick={() => act('DELETE')}
-            >
-              Stop
-            </Button>
-          </>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!canManage || busy || missing <= 0}
-            onClick={() => act('POST')}
-          >
-            Index existing files
-          </Button>
-        )}
-      </div>
+      <IndexControls
+        queued={queued}
+        disabled={!canManage || busy}
+        nothingMissing={missing <= 0}
+        onAct={(method) => void act(method)}
+      />
       {queued > 0 && accounts.length > 0 && (
         <Accounts accounts={accounts} total={status.accountCount} />
       )}

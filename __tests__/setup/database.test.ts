@@ -212,6 +212,7 @@ suite('setup contracts against disposable PostgreSQL', () => {
     saved.settings.general.storage.provider = 'local'
     await prisma.config.update({
       where: { key: 'flare_config' },
+      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
       data: { value: JSON.parse(JSON.stringify(saved)) },
     })
     expect((await storage.getStorageProvider()).kind).toBe('local')
@@ -229,6 +230,7 @@ suite('setup contracts against disposable PostgreSQL', () => {
     await prisma.config.create({
       data: {
         key: 'flare_config',
+        // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
         value: JSON.parse(JSON.stringify(saved)),
       },
     })

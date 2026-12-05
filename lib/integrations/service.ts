@@ -63,54 +63,45 @@ export class IntegrationError extends HttpError {
 }
 
 const name = z.string().trim().min(1).max(CONNECTION_NAME_MAX_LENGTH)
-const createTokenCommand = z
-  .object({
-    action: z.literal('create-token'),
-    name,
-    scopes: z.array(z.enum(API_SCOPES)).min(1).max(API_SCOPES.length),
-    profileId: z.string().min(1).nullable().optional(),
-    expiresAt: z.string().datetime().nullable().optional(),
-  })
-  .strict()
-const createWebhookCommand = z
-  .object({
-    action: z.literal('create-webhook'),
-    name,
-    url: z.string().max(WEBHOOK_URL_MAX_LENGTH),
-  })
-  .strict()
-const updateAgentCommand = z
-  .object({
-    action: z.literal('update-agent'),
-    id: z.string().min(1),
-    scopes: z.array(z.enum(API_SCOPES)).min(1).max(API_SCOPES.length),
-  })
-  .strict()
+const createTokenCommand = z.strictObject({
+  action: z.literal('create-token'),
+  name,
+  scopes: z.array(z.enum(API_SCOPES)).min(1).max(API_SCOPES.length),
+  profileId: z.string().min(1).nullable().optional(),
+  expiresAt: z.string().datetime().nullable().optional(),
+})
+const createWebhookCommand = z.strictObject({
+  action: z.literal('create-webhook'),
+  name,
+  url: z.string().max(WEBHOOK_URL_MAX_LENGTH),
+})
+const updateAgentCommand = z.strictObject({
+  action: z.literal('update-agent'),
+  id: z.string().min(1),
+  scopes: z.array(z.enum(API_SCOPES)).min(1).max(API_SCOPES.length),
+})
 const integrationCommand = z.discriminatedUnion('action', [
   createTokenCommand,
-  z
-    .object({ action: z.literal('revoke-token'), id: z.string().min(1) })
-    .strict(),
+  z.strictObject({ action: z.literal('revoke-token'), id: z.string().min(1) }),
   createWebhookCommand,
-  z
-    .object({
-      action: z.literal('toggle-webhook'),
-      id: z.string().min(1),
-      enabled: z.boolean(),
-    })
-    .strict(),
-  z
-    .object({ action: z.literal('delete-webhook'), id: z.string().min(1) })
-    .strict(),
-  z
-    .object({ action: z.literal('test-webhook'), id: z.string().min(1) })
-    .strict(),
-  z
-    .object({ action: z.literal('retry-delivery'), id: z.string().min(1) })
-    .strict(),
-  z
-    .object({ action: z.literal('disconnect-agent'), id: z.string().min(1) })
-    .strict(),
+  z.strictObject({
+    action: z.literal('toggle-webhook'),
+    id: z.string().min(1),
+    enabled: z.boolean(),
+  }),
+  z.strictObject({
+    action: z.literal('delete-webhook'),
+    id: z.string().min(1),
+  }),
+  z.strictObject({ action: z.literal('test-webhook'), id: z.string().min(1) }),
+  z.strictObject({
+    action: z.literal('retry-delivery'),
+    id: z.string().min(1),
+  }),
+  z.strictObject({
+    action: z.literal('disconnect-agent'),
+    id: z.string().min(1),
+  }),
   updateAgentCommand,
 ])
 
@@ -597,8 +588,9 @@ async function updateAgent(
       select: { scopes: true },
     })
     if (!current) throw new IntegrationError(AGENT_GONE)
+    const held = new Set(current.scopes)
     const added = [...new Set(input.scopes)].filter(
-      (scope) => isAdminScope(scope) && !current.scopes.includes(scope)
+      (scope) => isAdminScope(scope) && !held.has(scope)
     )
     if (added.length)
       throw new IntegrationError(

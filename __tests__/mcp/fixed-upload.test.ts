@@ -500,6 +500,7 @@ describe('an upload URL made earlier', () => {
     const row = mocks.tx.agentTransfer.create.mock.calls[0][0].data
     expect(row.kind).toBe('upload')
     // As the database gives the JSON back.
+    // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- mirrors the JSON the database gives back
     return JSON.parse(JSON.stringify(row.options))
   }
 

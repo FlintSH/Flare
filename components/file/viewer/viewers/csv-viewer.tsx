@@ -1,7 +1,6 @@
 import { useMemo } from 'react'
 
 import { Sheet } from 'lucide-react'
-import Papa from 'papaparse'
 
 import { cn } from '@/lib/utils'
 
@@ -12,24 +11,12 @@ import {
 } from '../components/loading-state'
 import { PreviewPlaceholder } from '../components/preview-placeholder'
 import { usePreviewText } from '../preview-text'
+import { parseTable } from './parse-table'
 
 const failedSpreadsheet = () => 'This spreadsheet couldn’t be loaded.'
 
 const count = (value: number, noun: string) =>
   `${value.toLocaleString('en-US')} ${noun}${value === 1 ? '' : 's'}`
-
-/**
- * A CSV or TSV file's rows. A tab-separated file names its delimiter; a
- * guess would take the commas inside its cells for the delimiter. A CSV's is
- * detected, so semicolon-separated files read too.
- */
-export function parseTable(text: string, delimiter?: '\t'): string[][] {
-  return Papa.parse<string[]>(text, {
-    header: false,
-    skipEmptyLines: true,
-    delimiter: delimiter ?? '',
-  }).data
-}
 
 /** A table row's height and a typical row's size, for the loading state. */
 const ROW_HEIGHT = 37
@@ -74,6 +61,11 @@ export function CsvViewer({
     )
 
   const columns = csvData.reduce((most, row) => Math.max(most, row.length), 0)
+  // A read-only table never reorders, so a row's line is its identity.
+  const rows = csvData.slice(1).map((cells, index) => ({
+    line: index + 1,
+    cells,
+  }))
 
   return (
     <div
@@ -100,12 +92,12 @@ export function CsvViewer({
             </tr>
           </thead>
           <tbody>
-            {csvData.slice(1).map((row, index) => (
+            {rows.map((row) => (
               <tr
-                key={index}
+                key={row.line}
                 className="border-b border-border/60 last:border-0 even:bg-muted/20 hover:bg-muted/40"
               >
-                {row.map((cell, column) => (
+                {row.cells.map((cell, column) => (
                   <td
                     key={column}
                     className="border-r border-border/60 px-3 py-2 align-top last:border-r-0"

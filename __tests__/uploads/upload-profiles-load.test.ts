@@ -33,6 +33,7 @@ let client: QueryClient
 let seen: ReturnType<typeof useUploadProfiles>
 
 function Probe() {
+  // eslint-disable-next-line react-hooks/globals -- a test probe records what the hook returned in one static render
   seen = useUploadProfiles()
   return null
 }

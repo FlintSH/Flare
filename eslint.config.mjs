@@ -13,14 +13,7 @@ const eslintConfig = [
           "argsIgnorePattern": "^_",
           "varsIgnorePattern": "^_"
         }
-      ],
-      // eslint-config-next 16 brings the React Compiler rules from
-      // eslint-plugin-react-hooks 7. Code written before them breaks these,
-      // and fixing that means changing the components involved. Turn each
-      // rule on in the change that fixes its findings.
-      "react-hooks/incompatible-library": "off",
-      "react-hooks/refs": "off",
-      "react-hooks/set-state-in-effect": "off"
+      ]
     }
   }
 ];

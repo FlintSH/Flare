@@ -1,22 +1,13 @@
 'use client'
 
-import { Plus } from 'lucide-react'
-
-import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-} from '@/components/ui/card'
-import { DialogTrigger } from '@/components/ui/dialog'
+import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+import { ActionCardHeader, AddTrigger } from './action-card-header'
 import { ConnectAgentDialog } from './connect-agent-dialog'
 import { type AgentConnection, ConnectedAgents } from './connected-agents'
 import { CopyButton } from './copy-button'
-import { cardHeaderRow, cardTitle } from './shared'
 
 /**
  * Where agents connect, the way to connect one, and the agents that signed
@@ -52,25 +43,12 @@ export function AgentsCard({
       onCreated={onConnected}
     >
       <Card id="agents" className="min-w-0 scroll-mt-28">
-        <CardHeader className={cardHeaderRow}>
-          <div className="min-w-0 space-y-1.5">
-            <h2 className={cardTitle}>Agents</h2>
-            <CardDescription>
-              Let an AI agent such as Claude Code, Cursor or Codex work with
-              your files.
-            </CardDescription>
-          </div>
-          <DialogTrigger asChild>
-            <Button
-              variant="outline"
-              className="shrink-0 self-start"
-              disabled={disabled}
-            >
-              <Plus />
-              Connect an agent
-            </Button>
-          </DialogTrigger>
-        </CardHeader>
+        <ActionCardHeader
+          title="Agents"
+          description="Let an AI agent such as Claude Code, Cursor or Codex work with your files."
+        >
+          <AddTrigger disabled={disabled}>Connect an agent</AddTrigger>
+        </ActionCardHeader>
         <CardContent className="space-y-5">
           <div className="space-y-2">
             <Label htmlFor="agents-server-url">Server URL</Label>

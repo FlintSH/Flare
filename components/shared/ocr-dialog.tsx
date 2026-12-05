@@ -116,7 +116,7 @@ export function OcrDialog({
                     <span className="text-sm font-medium">Confidence:</span>
                     <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted dark:bg-border">
                       <div
-                        className="h-full bg-primary transition-all duration-500"
+                        className="h-full bg-primary transition-[width] duration-500"
                         style={{ width: `${confidence}%` }}
                       />
                     </div>

@@ -603,8 +603,9 @@ export function missingNeeds(
   needs: ToolNeeds,
   subject: ToolSubject
 ): MissingNeeds {
+  const held = new Set(subject.scopes)
   const missing: MissingNeeds = {
-    scopes: needs.scopes.filter((scope) => !subject.scopes.includes(scope)),
+    scopes: needs.scopes.filter((scope) => !held.has(scope)),
     permissions: needs.permissions.filter(
       (permission) => !subject.can(permission)
     ),

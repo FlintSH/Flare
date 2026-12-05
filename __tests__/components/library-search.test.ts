@@ -89,6 +89,7 @@ function Library({
   return createElement(
     'div',
     null,
+    // eslint-disable-next-line react-hooks/refs -- createElement hands the ref object through as a prop, as JSX would; nothing reads .current here
     createElement(SearchField, {
       boxRef: box,
       filters,
@@ -100,6 +101,7 @@ function Library({
       onNarrow: narrow,
       onListed,
       placeholder,
+      // eslint-disable-next-line react-hooks/refs -- createElement hands the ref object through as a prop, as JSX would; nothing reads .current here
       children: createElement(FilterPanel, {
         open: filtering,
         onOpenChange: setFiltering,

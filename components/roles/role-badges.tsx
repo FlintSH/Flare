@@ -51,6 +51,7 @@ export function RoleChecklist<Role extends RoleChip>({
   isDisabled?: (role: Role) => boolean
 }) {
   if (!roles.length) return null
+  const selectedIds = new Set(selected)
   return (
     <div className="max-h-48 divide-y overflow-y-auto rounded-xl border">
       {roles.map((role) => (
@@ -60,7 +61,7 @@ export function RoleChecklist<Role extends RoleChip>({
         >
           <input
             type="checkbox"
-            checked={selected.includes(role.id)}
+            checked={selectedIds.has(role.id)}
             disabled={isDisabled?.(role)}
             onChange={(event) =>
               onChange(

@@ -1,3 +1,5 @@
+import { Suspense } from 'react'
+
 import { redirect } from 'next/navigation'
 
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
@@ -47,16 +49,18 @@ export default async function UploadPage({
         actionsBesideTitle
         title={<span id="upload-heading">Upload</span>}
       />
-      <UploadForm
-        maxSize={maxUploadBytes(config)}
-        saved={saved}
-        folder={folder}
-        tips={
-          !hidden.includes('upload') && (tips.createProfile || tips.tools)
-            ? tips
-            : null
-        }
-      />
+      <Suspense>
+        <UploadForm
+          maxSize={maxUploadBytes(config)}
+          saved={saved}
+          folder={folder}
+          tips={
+            !hidden.includes('upload') && (tips.createProfile || tips.tools)
+              ? tips
+              : null
+          }
+        />
+      </Suspense>
     </section>
   )
 }

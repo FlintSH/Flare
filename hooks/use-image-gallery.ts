@@ -41,10 +41,8 @@ export function useImageGallery(
     setGallery(null)
   }, [])
 
-  useEffect(() => {
-    close()
-    return () => request.current?.abort()
-  }, [filters, close])
+  // New filters close the viewer: its images may no longer match them.
+  useEffect(() => close, [filters, close])
 
   const open = useCallback(
     (file: FileType) => {
@@ -83,52 +81,54 @@ export function useImageGallery(
       const controller = new AbortController()
       request.current = controller
       setNavigationPending(true)
-      try {
-        const next = await adjacentImagePage({
-          filters,
-          anchorId: gallery.files[gallery.index].id,
-          direction,
-          signal: controller.signal,
-        })
-        if (controller.signal.aborted) return
-        if (!next) {
-          close()
-          toast({
-            title: 'This image is no longer in these results',
-            description: 'Choose another image from your files.',
+      await adjacentImagePage({
+        filters,
+        anchorId: gallery.files[gallery.index].id,
+        direction,
+        signal: controller.signal,
+      })
+        .then((next) => {
+          if (controller.signal.aborted) return
+          if (!next) {
+            close()
+            toast({
+              title: 'This image is no longer in these results',
+              description: 'Choose another image from your files.',
+            })
+            return
+          }
+          // An empty window means we reached an end. Keep the active image,
+          // but discard its outdated neighbors and use its fresh image offset.
+          const images = next.files.length
+            ? next.files
+            : [gallery.files[gallery.index]]
+          setGallery({
+            files: images,
+            pagination: next.pagination,
+            index: direction === 1 ? 0 : images.length - 1,
+            atStart: next.pagination.offset === 0,
+            atEnd:
+              next.pagination.offset + images.length >= next.pagination.total,
+            // Capture the request's starting revision: a refresh that overlaps
+            // this request must still re-anchor the next navigation.
+            refreshKey,
+            libraryFiles: files,
           })
-          return
-        }
-        // An empty window means we reached an end. Keep the active image,
-        // but discard its outdated neighbors and use its fresh image offset.
-        const images = next.files.length
-          ? next.files
-          : [gallery.files[gallery.index]]
-        setGallery({
-          files: images,
-          pagination: next.pagination,
-          index: direction === 1 ? 0 : images.length - 1,
-          atStart: next.pagination.offset === 0,
-          atEnd:
-            next.pagination.offset + images.length >= next.pagination.total,
-          // Capture the request's starting revision: a refresh that overlaps
-          // this request must still re-anchor the next navigation.
-          refreshKey,
-          libraryFiles: files,
         })
-      } catch {
-        if (!controller.signal.aborted)
-          toast({
-            title: 'Couldn’t load the next image',
-            description: 'Check your connection and try again.',
-            variant: 'destructive',
-          })
-      } finally {
-        if (request.current === controller) {
-          request.current = null
-          setNavigationPending(false)
-        }
-      }
+        .catch(() => {
+          if (!controller.signal.aborted)
+            toast({
+              title: 'Couldn’t load the next image',
+              description: 'Check your connection and try again.',
+              variant: 'destructive',
+            })
+        })
+        .finally(() => {
+          if (request.current === controller) {
+            request.current = null
+            setNavigationPending(false)
+          }
+        })
     },
     [filters, gallery, navigationStale, refreshKey, files, close]
   )

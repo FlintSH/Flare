@@ -175,6 +175,7 @@ export function createUploadTray(send = uploadFile) {
         }
         show(0, measure(0))
         try {
+          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- files upload one at a time, in the order chosen
           const response = await send(
             file,
             options,
@@ -303,7 +304,8 @@ export function createUploadTray(send = uploadFile) {
           size: file.size,
           type: file.type,
           preview: file.type.startsWith('image/')
-            ? URL.createObjectURL(file)
+            ? // react-doctor-disable-next-line react-doctor/no-create-object-url-without-revoke -- drop() releases previews when files leave the tray
+              URL.createObjectURL(file)
             : undefined,
           status: 'held' in settings ? 'held' : 'waiting',
           reason: 'held' in settings ? settings.held : undefined,

@@ -18,7 +18,7 @@ export interface TagView {
 }
 
 export const tagInputSchema = z
-  .object({
+  .strictObject({
     name: tagNameSchema,
     ruleSource: z.enum(['filename', 'ocr']).nullable().default(null),
     ruleText: z
@@ -28,7 +28,6 @@ export const tagInputSchema = z
       .nullable()
       .default(null),
   })
-  .strict()
   .superRefine((input, context) => {
     if (input.ruleSource ? !input.ruleText : input.ruleText !== null) {
       context.addIssue({
@@ -39,13 +38,11 @@ export const tagInputSchema = z
     }
   })
 
-export const fileTagsInputSchema = z
-  .object({
-    fileIds: z.array(z.string().min(1).max(128)).min(1).max(BATCH_LIMIT),
-    tagId: z.string().min(1).max(128),
-    action: z.enum(['add', 'remove']),
-  })
-  .strict()
+export const fileTagsInputSchema = z.strictObject({
+  fileIds: z.array(z.string().min(1).max(128)).min(1).max(BATCH_LIMIT),
+  tagId: z.string().min(1).max(128),
+  action: z.enum(['add', 'remove']),
+})
 
 export type TagInput = z.infer<typeof tagInputSchema>
 export type RuleSource = 'filename' | 'ocr'

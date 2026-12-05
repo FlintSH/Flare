@@ -115,9 +115,8 @@ export function useFileActions(
         description: failure(error),
         variant: 'destructive',
       })
-    } finally {
-      if (!signal.aborted) setDeleting(false)
     }
+    if (!signal.aborted) setDeleting(false)
   }
 
   const isImage = file.mimeType.startsWith('image/')

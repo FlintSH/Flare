@@ -27,11 +27,10 @@ export const POST = api(async (request, { params }: Context) => {
     request,
     ADMIN_PERMISSIONS.manageUserEmail
   )
-  const { id } = await params
-  const { action } = await readJson(
-    request,
-    z.object({ action: z.enum(USER_EMAIL_ACTIONS) })
-  )
+  const [{ id }, { action }] = await Promise.all([
+    params,
+    readJson(request, z.object({ action: z.enum(USER_EMAIL_ACTIONS) })),
+  ])
   return userEmailAction(actor.id, id, action, (config, recipient) =>
     limitEmailRequest(request, config, recipient)
   )

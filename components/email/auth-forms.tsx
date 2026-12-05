@@ -85,9 +85,8 @@ export function ForgotPasswordForm({
           ? error.message
           : 'Unable to request a password reset.'
       )
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
   return (
     <div className="space-y-5">
@@ -168,9 +167,8 @@ export function ResetPasswordForm({ token }: { token: string }) {
           ? error.message
           : 'Unable to reset your password.'
       )
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
   return (
     <div className="space-y-5">
@@ -260,9 +258,8 @@ export function VerifyEmailForm({ token }: { token: string }) {
       setError(
         error instanceof Error ? error.message : 'Unable to confirm your email.'
       )
-    } finally {
-      setBusy(false)
     }
+    setBusy(false)
   }
   if (!token) return <VerificationStatus />
   return (

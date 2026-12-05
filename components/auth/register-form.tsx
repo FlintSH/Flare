@@ -20,6 +20,39 @@ import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-policy'
 
+/** Creates the account and signs in to it; returns what the server asks next. */
+async function registerAndSignIn(account: {
+  email: string
+  password: string
+  name: string
+  invite?: string
+}) {
+  const { nextAction } = await apiRequest<{ nextAction?: string }>(
+    '/api/auth/register',
+    { body: account, fallback: 'Failed to register' }
+  )
+
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- signing in needs the account the request above creates
+  const result = await signIn('credentials', {
+    email: account.email,
+    password: account.password,
+    redirect: false,
+  })
+
+  if (result?.error) {
+    throw new Error('Failed to sign in after registration')
+  }
+  return nextAction
+}
+
+function registerError(error: unknown) {
+  return error instanceof RefusedRequest && error.code?.startsWith('invite_')
+    ? `${error.message} Ask the person who invited you for a new link.`
+    : error instanceof Error
+      ? error.message
+      : 'Something went wrong'
+}
+
 export function RegisterForm({
   invite,
   inviteRoles = [],
@@ -62,38 +95,19 @@ export function RegisterForm({
     }
 
     try {
-      const { nextAction } = await apiRequest<{ nextAction?: string }>(
-        '/api/auth/register',
-        {
-          body: { email, password, name, ...(invite ? { invite } : {}) },
-          fallback: 'Failed to register',
-        }
-      )
-
-      const result = await signIn('credentials', {
+      const nextAction = await registerAndSignIn({
         email,
         password,
-        redirect: false,
+        name,
+        ...(invite ? { invite } : {}),
       })
-
-      if (result?.error) {
-        throw new Error('Failed to sign in after registration')
-      }
-
       router.push(
         nextAction === 'verify_email' ? '/auth/verify-email' : '/dashboard'
       )
     } catch (error) {
-      setError(
-        error instanceof RefusedRequest && error.code?.startsWith('invite_')
-          ? `${error.message} Ask the person who invited you for a new link.`
-          : error instanceof Error
-            ? error.message
-            : 'Something went wrong'
-      )
-    } finally {
-      setIsLoading(false)
+      setError(registerError(error))
     }
+    setIsLoading(false)
   }
 
   return (

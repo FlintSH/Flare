@@ -75,10 +75,10 @@ export function useMedia(ref: RefObject<HTMLMediaElement | null>) {
     if (!media) return
     const sync = () => setState(read(media))
     sync()
-    for (const event of STATE_EVENTS) media.addEventListener(event, sync)
-    return () => {
-      for (const event of STATE_EVENTS) media.removeEventListener(event, sync)
-    }
+    const listening = new AbortController()
+    for (const event of STATE_EVENTS)
+      media.addEventListener(event, sync, { signal: listening.signal })
+    return () => listening.abort()
   }, [ref])
 
   const toggle = useCallback(() => {
@@ -194,7 +194,9 @@ export function useMediaProgress(
     }
     sync()
     const events = ['timeupdate', 'seeking', 'seeked', 'progress', 'emptied']
-    for (const event of events) media.addEventListener(event, sync)
+    const listening = new AbortController()
+    for (const event of events)
+      media.addEventListener(event, sync, { signal: listening.signal })
     let frame = 0
     if (playing) {
       const tick = () => {
@@ -205,7 +207,7 @@ export function useMediaProgress(
     }
     return () => {
       cancelAnimationFrame(frame)
-      for (const event of events) media.removeEventListener(event, sync)
+      listening.abort()
     }
   }, [ref, playing])
 

@@ -247,6 +247,7 @@ class OCRQueue {
 
       let result: OCRResult
       try {
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- the queue worker runs one OCR task at a time per slot
         result = await auditContext.run(
           task.audit ?? { actorName: 'System' },
           () => processImageOCRTask(task)

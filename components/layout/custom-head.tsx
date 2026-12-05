@@ -13,6 +13,7 @@ function headNode({ tag, props, content }: HeadElement, key: number) {
   return createElement(tag, {
     ...props,
     key,
+    // react-doctor-disable-next-line react-doctor/dangerous-html-sink -- the instance's custom head code, which only administrators can set, is meant to run as written
     dangerouslySetInnerHTML: { __html: content },
   })
 }

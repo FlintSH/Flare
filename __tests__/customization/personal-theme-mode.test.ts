@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { personalThemeMode } from '@/components/customization/appearance-provider'
+import { personalThemeMode } from '@/components/customization/personal-appearance'
 
 import { personalAppearanceSchema } from '@/lib/customization/schema'
 

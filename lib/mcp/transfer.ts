@@ -183,13 +183,11 @@ export function modeOf(transfer: TransferRow): TransferMode | null {
  * `readArchiveEntry` takes it.
  */
 const entrySelector = z.union([
-  z
-    .object({
-      path: z.string().min(1).max(ARCHIVE_BROWSE_LIMITS.pathLength),
-    })
-    .strict(),
+  z.strictObject({
+    path: z.string().min(1).max(ARCHIVE_BROWSE_LIMITS.pathLength),
+  }),
   // As many digits as the entry route reads.
-  z.object({ position: z.number().int().min(0).max(999_999_999) }).strict(),
+  z.strictObject({ position: z.number().int().min(0).max(999_999_999) }),
 ])
 
 /**

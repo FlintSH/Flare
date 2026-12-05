@@ -4,7 +4,7 @@ import {
   canEditRole,
   maxRolePosition,
   rolePositionProblem,
-} from '@/components/roles/role-manager'
+} from '@/components/roles/role-editor'
 
 import type { Access } from '@/lib/permissions/policy'
 

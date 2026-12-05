@@ -52,11 +52,13 @@ const api = routes('/api/settings', {
 
 export const GET = api(async (request) => {
   // Anyone may read the public projection, so a refused account is no error.
-  const user = await requireAccount(request).catch((error: unknown) => {
-    if (error instanceof HttpError) return null
-    throw error
-  })
-  const config = await getConfig()
+  const [user, config] = await Promise.all([
+    requireAccount(request).catch((error: unknown) => {
+      if (error instanceof HttpError) return null
+      throw error
+    }),
+    getConfig(),
+  ])
   if (
     !user ||
     !hasPermission(user, 'settings.read') ||

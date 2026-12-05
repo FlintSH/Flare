@@ -14,29 +14,32 @@ export function useUploadToken(): UploadToken {
   const [showToken, setShowToken] = useState(false)
   const { toast } = useToast()
 
-  const handleLoadToken = useCallback(async () => {
+  // Loads the token; the flag is already up, from the start or from a reload.
+  const loadToken = useCallback(() => {
     const failed = 'Failed to fetch upload token'
-    setIsLoadingToken(true)
-    try {
-      const data = await apiRequest<{ uploadToken: string }>(TOKEN_PATH, {
-        fallback: failed,
+    return apiRequest<{ uploadToken: string }>(TOKEN_PATH, {
+      fallback: failed,
+    })
+      .then((data) => setUploadToken(data.uploadToken))
+      .catch((error: unknown) => {
+        console.error('Error fetching upload token:', error)
+        toast({
+          title: 'Error',
+          description: error instanceof RefusedRequest ? error.message : failed,
+          variant: 'destructive',
+        })
       })
-      setUploadToken(data.uploadToken)
-    } catch (error) {
-      console.error('Error fetching upload token:', error)
-      toast({
-        title: 'Error',
-        description: error instanceof RefusedRequest ? error.message : failed,
-        variant: 'destructive',
-      })
-    } finally {
-      setIsLoadingToken(false)
-    }
+      .finally(() => setIsLoadingToken(false))
   }, [toast])
 
   useEffect(() => {
-    void handleLoadToken()
-  }, [handleLoadToken])
+    void loadToken()
+  }, [loadToken])
+
+  const handleLoadToken = useCallback(async () => {
+    setIsLoadingToken(true)
+    await loadToken()
+  }, [loadToken])
 
   const handleRefreshToken = async () => {
     const failed = 'Failed to refresh upload token'
@@ -59,9 +62,8 @@ export function useUploadToken(): UploadToken {
         description: error instanceof RefusedRequest ? error.message : failed,
         variant: 'destructive',
       })
-    } finally {
-      setIsLoadingToken(false)
     }
+    setIsLoadingToken(false)
   }
 
   return {
