@@ -236,7 +236,12 @@ async function renew(ids: string[], held: Date, lease: Date) {
 type Outcome =
   | { ok: true }
   /** Visual search waits for its model; the file waits too, without failing. */
-  | { ok: 'later'; afterMs?: number }
+  | {
+      ok: 'later'
+      afterMs?: number
+      /** A part that failed meanwhile, shown as one to be tried again. */
+      error?: string
+    }
   | { ok: false; error: string; retry: boolean }
 
 /**
@@ -286,7 +291,24 @@ async function release(
         where: { id: file.id, ocrQueued: true, searchIndexPendingAt: null },
         data: { searchIndexPendingAt: new Date() },
       })
-    if (outcome.ok === 'later') return
+    if (outcome.ok === 'later') {
+      // Not counted as a try, which the waiting part would use up, but
+      // listed, so a failure behind a missing model isn't hidden.
+      if (outcome.error) {
+        const record = {
+          userId: file.userId,
+          attempts: file.attempts ?? 0,
+          error: outcome.error,
+          gaveUpAt: null,
+        }
+        await tx.searchIndexFailure.upsert({
+          where: { fileId: file.id },
+          create: { fileId: file.id, ...record },
+          update: record,
+        })
+      }
+      return
+    }
     if (outcome.ok) {
       if (file.attempts !== null)
         await tx.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
@@ -430,6 +452,9 @@ async function indexClaimed(
         else {
           textDone = true
           failed ??= { error: reading.unreadable, retry: false }
+          // Bytes the text reader can't decode, visual search can't either:
+          // waiting for its model gains nothing.
+          laterMs = null
         }
       } catch (error) {
         textFailed = true
@@ -439,7 +464,11 @@ async function indexClaimed(
     // failed part is tried again with it, without using up a try.
     const outcome: Outcome =
       laterMs !== null
-        ? { ok: 'later', afterMs: laterMs }
+        ? {
+            ok: 'later',
+            afterMs: laterMs,
+            ...(failed?.retry && { error: failed.error }),
+          }
         : failed
           ? { ok: false, ...failed }
           : { ok: true }

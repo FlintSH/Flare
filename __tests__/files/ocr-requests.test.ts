@@ -133,6 +133,8 @@ async function modules() {
 
 beforeEach(() => {
   vi.resetModules()
+  // A fresh queue: the module keeps one per process.
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for('flare.ocr.queue')]
   vi.useFakeTimers({ shouldAdvanceTime: true })
   vi.setSystemTime(new Date('2026-10-25T12:00:00.000Z'))
   mocks.files.clear()
@@ -233,7 +235,6 @@ describe('on-demand OCR requests', () => {
         success: false,
         error: 'Flare is getting ready to read images. Try again in a minute.',
       })
-      await Promise.resolve()
     }
     expect(mocks.recognize).not.toHaveBeenCalled()
     mocks.modelUsable.mockReturnValue(true)

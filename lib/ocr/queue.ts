@@ -191,10 +191,18 @@ class OCRQueue {
           return { work: queued }
         }
         const work = this.enqueue(task, true)
-        // Nothing was read while the model isn't there: the request is free.
-        if (charge)
-          void work.then((result) => result.waiting && charge.refund())
-        return { work }
+        if (!charge) return { work }
+        // Nothing was read while the model isn't there: the request is free,
+        // refunded before it is answered.
+        return {
+          work: work.then(async (result) => {
+            if (result.waiting)
+              await Promise.resolve()
+                .then(() => charge.refund())
+                .catch(() => {})
+            return result
+          }),
+        }
       } finally {
         this.reservedRequests--
         this.admissions.delete(task.fileId)
@@ -296,6 +304,13 @@ class OCRQueue {
   }
 }
 
-export const ocrQueue = new OCRQueue()
+// Route bundles and startup each load their own copy of this module; one
+// queue per process keeps reading to one image at a time and joins requests
+// for the same file across them.
+const queueKey = Symbol.for('flare.ocr.queue')
+const processState = globalThis as typeof globalThis & {
+  [queueKey]?: OCRQueue
+}
+export const ocrQueue = (processState[queueKey] ??= new OCRQueue())
 
 export type { OCRTask }

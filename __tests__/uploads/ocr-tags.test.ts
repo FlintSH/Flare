@@ -86,6 +86,8 @@ let file = newFile()
 
 beforeEach(async () => {
   vi.resetModules()
+  // A fresh queue: the module keeps one per process.
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for('flare.ocr.queue')]
   ;({ GET } = await import('@/app/api/files/[id]/ocr/route'))
   ;({ ocrQueue } = await import('@/lib/ocr'))
   ;({ processImageOCRTask } = await import('@/lib/ocr/processor'))

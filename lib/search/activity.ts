@@ -106,6 +106,14 @@ const SPANS = 24
 const PACE_MS = 3 * 60_000
 /** The pace is given once the files it is measured over span this long. */
 const MIN_PACE_MS = 10_000
+/**
+ * Files that left the queue done or given up on, for the pace: not one
+ * waiting, nor one to be tried again, Pause or not.
+ */
+const LEFT_QUEUE = Prisma.sql`"searchIndexPendingAt" IS NULL AND NOT EXISTS (
+  SELECT 1 FROM "SearchIndexFailure" s
+  WHERE s."fileId" = "File".id AND s."gaveUpAt" IS NULL
+)`
 /** Finished files are listed for this long. */
 const RECENT_MS = 10 * 60_000
 
@@ -229,7 +237,7 @@ export async function searchIndexLive(
         count(*) AS files
       FROM "File"
       WHERE "searchIndexedAt" > ${utc(new Date(now.getTime() - SPANS * SPAN_SECONDS * 1000))}
-        AND "searchIndexPendingAt" IS NULL
+        AND ${LEFT_QUEUE}
       GROUP BY 1
     `),
     prisma.$queryRaw<
@@ -240,7 +248,7 @@ export async function searchIndexLive(
           max("searchIndexedAt") AS last
         FROM "File"
         WHERE "searchIndexedAt" > ${utc(new Date(now.getTime() - PACE_MS))}
-          AND "searchIndexPendingAt" IS NULL
+          AND ${LEFT_QUEUE}
       `
     ),
   ])

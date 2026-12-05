@@ -132,16 +132,21 @@ async function read(id, image, detection) {
   return { text, confidence, lines: text ? text.split('\n').length : 0 }
 }
 
-process.on('message', async (message) => {
-  try {
-    const result = await read(message.id, message.image, message.detection)
-    process.send({ id: message.id, result })
-  } catch (error) {
-    process.send({
-      id: message.id,
-      error: error instanceof Error ? error.message : String(error),
-    })
-  }
+// One image at a time, in the order asked, whoever asks: two at once would
+// double the memory a reading takes.
+let turn = Promise.resolve()
+process.on('message', (message) => {
+  turn = turn.then(async () => {
+    try {
+      const result = await read(message.id, message.image, message.detection)
+      process.send({ id: message.id, result })
+    } catch (error) {
+      process.send({
+        id: message.id,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  })
 })
 
 // The server going away closes the channel; nothing is left to answer.
