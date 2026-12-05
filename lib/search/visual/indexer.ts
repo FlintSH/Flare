@@ -14,7 +14,10 @@ import {
   ocrModelState,
 } from '@/lib/ocr/model'
 import { textReadable } from '@/lib/ocr/readable'
-import { startIntervalWorker } from '@/lib/runtime/interval-worker'
+import {
+  type IntervalWorker,
+  startIntervalWorker,
+} from '@/lib/runtime/interval-worker'
 import { showActivity, showProgress } from '@/lib/search/activity'
 
 import { embedFrames } from './embedder'
@@ -264,6 +267,8 @@ async function release(
     failed: boolean
     /** Its text wasn't read this run, so a request still standing waits. */
     askable: boolean
+    /** Its picture wasn't looked at, and visual search, now on, wants it. */
+    pictureLeft: boolean
     /**
      * Nothing was done for it this run, as when a switch went off or its
      * request was dropped: it leaves the queue without counting as indexed,
@@ -352,6 +357,13 @@ async function release(
         where: { id: file.id, ocrQueued: true, searchIndexPendingAt: null },
         data: { searchIndexPendingAt: new Date() },
       })
+    // The same for its picture, when visual search was turned on and
+    // Index existing files asked while this run held it.
+    if (text.pictureLeft && !next)
+      await tx.file.updateMany({
+        where: { id: file.id, searchIndexPendingAt: null },
+        data: { searchIndexPendingAt: new Date() },
+      })
     if (outcome.ok === 'later') {
       // Not counted as a try, which the waiting part would use up, but
       // listed, so a failure behind a missing model isn't hidden. An earlier
@@ -433,8 +445,9 @@ export { textReadable }
 export async function indexPendingFiles(): Promise<number> {
   const can = await runnable()
   if (!can.ocr || !can.visual) {
-    // A switch turned on since it was read: the next run starts with it,
-    // rather than this one claiming files for work it would skip.
+    // A switch turned on since it was read: the next poll, within 15
+    // seconds, starts with it, rather than this one claiming files for work
+    // it would skip.
     const on = await dropSwitchedOff()
     if ((on.ocr && !can.ocr) || (on.visual && !can.visual)) return 0
   }
@@ -569,6 +582,11 @@ async function indexClaimed(
         : failed
           ? { ok: false, ...failed }
           : { ok: true }
+    const pictureLeft =
+      !visual &&
+      visuallyIndexable(file.mimeType) &&
+      !file.indexed &&
+      (await getConfig()).settings.general.visualSearch.enabled
     try {
       await release(
         file,
@@ -584,6 +602,7 @@ async function indexClaimed(
             !textDone &&
             textReadable(file.mimeType) &&
             file.ocrModel !== OCR_MODEL.id,
+          pictureLeft,
         },
         startedAt
       )
@@ -593,7 +612,6 @@ async function indexClaimed(
   }
 }
 
-/** Polls for waiting files; continues a backlog without pausing between batches. */
 /** Puts files this run still holds back in the queue, to be claimed now. */
 async function handBack(ids: string[], held: Date) {
   await prisma.file.updateMany({
@@ -611,8 +629,12 @@ export async function dropWorkOfSwitchesOff() {
   await dropSwitchedOff()
 }
 
-export function startSearchIndexWorker() {
-  startIntervalWorker({
+/**
+ * Polls for waiting files, continuing a backlog without pausing between
+ * batches, and drops the waiting work of a switch that is off.
+ */
+export function startSearchIndexWorker(): IntervalWorker {
+  const switches = startIntervalWorker({
     key: 'search-index-switches',
     everyMs: 15_000,
     firstRunAfterMs: 5_000,
@@ -620,7 +642,7 @@ export function startSearchIndexWorker() {
     failure: 'Could not drop indexing work for a switch that is off.',
     run: dropWorkOfSwitchesOff,
   })
-  return startIntervalWorker({
+  const indexing = startIntervalWorker({
     key: 'search-index',
     everyMs: 15_000,
     firstRunAfterMs: 5_000,
@@ -630,6 +652,12 @@ export function startSearchIndexWorker() {
       if ((await indexPendingFiles()) === BATCH) worker.runAgainIn(50)
     },
   })
+  return {
+    stop() {
+      switches.stop()
+      indexing.stop()
+    },
+  }
 }
 
 /** Image and video files visual search reads: not SVG. */

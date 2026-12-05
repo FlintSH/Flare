@@ -1116,6 +1116,43 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     expect(mocks.ocr).toHaveBeenCalledTimes(1)
   })
 
+  it('looks at a picture asked for while its text was being read', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    const read = mocks.ocr.getMockImplementation()!
+    mocks.ocr.mockImplementationOnce(async (task) => {
+      // Visual search turned on, and Index existing files, mid-read.
+      await settings(true, true)
+      await indexer.queueExistingFiles()
+      return read(task)
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      (
+        await prisma.file.findUniqueOrThrow({
+          where: { id: 'photo-new' },
+          select: { searchIndexPendingAt: true },
+        })
+      ).searchIndexPendingAt
+    ).not.toBeNull()
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date(0) },
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      mocks.frames.mock.calls.map(([file]) => file.id).includes('photo-new')
+    ).toBe(true)
+    // Its text, read already, isn't read again.
+    expect(
+      mocks.ocr.mock.calls.filter(([task]) => task.fileId === 'photo-new')
+    ).toHaveLength(1)
+  })
+
   it('drops a text request waiting to be tried again when OCR is off', async () => {
     await settings(false, false)
     await prisma.file.update({
