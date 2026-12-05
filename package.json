@@ -28,7 +28,8 @@
     "knip:deps": "knip --dependencies",
     "knip:files": "knip --files",
     "knip:prod": "knip --production",
-    "knip:fix": "knip --fix"
+    "knip:fix": "knip --fix",
+    "doctor": "npx react-doctor@latest"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1138.0",
