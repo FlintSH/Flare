@@ -5,6 +5,7 @@ import type { ZodError } from 'zod'
 import { auditRequest } from '@/lib/audit'
 import { type Logger, loggers } from '@/lib/logger'
 
+import { keepContentLength } from './content-length'
 import { type CorsKind, applyCors } from './cors'
 import { AccessError, HttpError, InvalidInput } from './errors'
 import { mediaType } from './request'
@@ -96,7 +97,9 @@ export function routes(template: string, contract: RouteContract) {
             mediaType(response) === 'application/json'
           )
             response.headers.set('Cache-Control', 'private, no-store')
-          return applyCors(request, response, settings.cors ?? 'token')
+          return keepContentLength(
+            applyCors(request, response, settings.cors ?? 'token')
+          )
         }
       )) as RouteHandler<Context>
   }
