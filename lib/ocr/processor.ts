@@ -1,4 +1,5 @@
 import { recordAudit } from '@/lib/audit'
+import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 import { Unreadable } from '@/lib/files/stored-image'
 import { loggers } from '@/lib/logger'
@@ -104,12 +105,18 @@ export async function processImageOCRTask({
 
 const NO_MODEL = 'The OCR model is not downloaded yet'
 
-/** Queues the file for the indexing worker, which reads it once the model is ready. */
+/**
+ * Queues the file for the indexing worker, which reads it once the model is
+ * ready. With background OCR off the worker reads no text, so the file
+ * isn't queued; whoever asked tries again.
+ */
 async function waitForModel(fileId: string): Promise<OCRResult> {
-  await prisma.file.updateMany({
-    where: { id: fileId, searchIndexPendingAt: null },
-    data: { searchIndexPendingAt: new Date() },
-  })
+  const config = await getConfig()
+  if (config.settings.general.ocr.enabled)
+    await prisma.file.updateMany({
+      where: { id: fileId, searchIndexPendingAt: null },
+      data: { searchIndexPendingAt: new Date() },
+    })
   return { success: false, error: NO_MODEL, waiting: true }
 }
 

@@ -7,6 +7,7 @@ import { processImageOCRTask } from '@/lib/ocr/processor'
 const mocks = vi.hoisted(() => ({
   modelUsable: vi.fn(() => true),
   ensure: vi.fn(),
+  ocrEnabled: true,
   findUnique: vi.fn(),
   update: vi.fn(),
   updateMany: vi.fn(),
@@ -23,6 +24,11 @@ vi.mock('@/lib/database/prisma', () => ({
       updateMany: mocks.updateMany,
     },
   },
+}))
+vi.mock('@/lib/config', () => ({
+  getConfig: async () => ({
+    settings: { general: { ocr: { enabled: mocks.ocrEnabled } } },
+  }),
 }))
 vi.mock('@/lib/storage', () => ({
   getStorageProvider: mocks.getStorageProvider,
@@ -73,6 +79,7 @@ beforeEach(() => {
   mocks.update.mockResolvedValue({ id: 'file-1' })
   mocks.modelUsable.mockReturnValue(true)
   mocks.ensure.mockResolvedValue(undefined)
+  mocks.ocrEnabled = true
 })
 
 describe('OCR audit lifecycle', () => {
@@ -92,6 +99,15 @@ describe('OCR audit lifecycle', () => {
       data: { searchIndexPendingAt: expect.any(Date) },
     })
     expect(recorded).toEqual([])
+  })
+
+  it('queues nothing with background OCR off, where no worker would read it', async () => {
+    mocks.ocrEnabled = false
+    mocks.modelUsable.mockReturnValue(false)
+    expect(
+      await processImageOCRTask({ fileId: 'file-1', filePath: 'a.png' })
+    ).toMatchObject({ success: false, waiting: true })
+    expect(mocks.updateMany).not.toHaveBeenCalled()
   })
 
   it('leaves the image unread and queued when the model download fails', async () => {

@@ -178,7 +178,11 @@ async function readText(
     status: 'pending',
   }
   for (let wait = 0; wait < OCR_WAITS && outcome.status === 'pending'; wait++) {
-    if (wait > 0 && !(await keep())) return { later: LEASE_MS }
+    if (wait > 0) {
+      if (!(await keep())) return { later: LEASE_MS }
+      // It may have finished while the claims were renewed.
+      if (await readByCurrentModel(file.id)) return 'done'
+    }
     // A second request joins the reading the first one started.
     outcome = await ocrQueue.request(
       {
@@ -199,9 +203,19 @@ async function readText(
     throw new Error(`OCR did not start (${outcome.status})`)
   const { result } = outcome
   if (result.success) return 'done'
+  // The model went away after this run checked it: the file waits for it.
+  if (result.waiting) return { later: LEASE_MS }
   const error = result.error ?? 'OCR could not read the image'
   if (result.unreadable) return { unreadable: error }
   throw new Error(error)
+}
+
+async function readByCurrentModel(id: string) {
+  const file = await prisma.file.findUnique({
+    where: { id },
+    select: { ocrModel: true },
+  })
+  return file?.ocrModel === OCR_MODEL.id
 }
 
 /**
@@ -237,8 +251,8 @@ async function release(
   text: {
     /** This run read its text, or found it can't be read. */
     done: boolean
-    /** This run tried to read its text. */
-    tried: boolean
+    /** Reading its text failed in this run. */
+    failed: boolean
     /** It wasn't to be read when claimed, but may have been asked for since. */
     askable: boolean
   }
@@ -259,7 +273,7 @@ async function release(
         // A file waiting for a model isn't finished with.
         ...(outcome.ok !== 'later' && { searchIndexedAt: new Date() }),
         // Done asking for its text once this run read it or gave up on it.
-        ...((text.done || (text.tried && outcome.ok === false && !retry)) && {
+        ...((text.done || (text.failed && outcome.ok === false && !retry)) && {
           ocrQueued: false,
         }),
       },
@@ -373,6 +387,7 @@ async function indexClaimed(
     let failed: { error: string; retry: boolean } | null = null
     let laterMs: number | null = null
     let textDone = false
+    let textFailed = false
     const fail = (error: unknown) => {
       failed = { error: message(error), retry: true }
       logger.warn('Search indexing failed for a file', {
@@ -416,12 +431,14 @@ async function indexClaimed(
           failed ??= { error: reading.unreadable, retry: false }
         }
       } catch (error) {
+        textFailed = true
         fail(error)
       }
     const failure = failed as { error: string; retry: boolean } | null
-    const outcome: Outcome = failure?.retry
-      ? { ok: false, ...failure }
-      : laterMs !== null
+    // Work still waiting keeps the file queued, whatever else happened: the
+    // failed part is tried again with it, without using up a try.
+    const outcome: Outcome =
+      laterMs !== null
         ? { ok: 'later', afterMs: laterMs }
         : failure
           ? { ok: false, ...failure }
@@ -429,7 +446,7 @@ async function indexClaimed(
     try {
       await release(file, held, outcome, {
         done: textDone,
-        tried: text && can.ocrReady,
+        failed: textFailed,
         askable:
           !text &&
           can.ocr &&

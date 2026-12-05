@@ -90,7 +90,7 @@ Below the switches, **Existing files** shows how far each enabled kind of search
 
 While files wait, the card shows the work as it happens:
 
-- **Indexing existing files**, with how many files are left, how many Flare finishes a minute, about how long the rest will take, and a small chart of the last four minutes.
+- **Indexing existing files**, with how many files are left, how many Flare finishes a minute (a file to be tried again doesn't count), about how long the rest will take, and a small chart of the last four minutes.
 - **The file being read now** in each Flare process, with its account, and the step it is on: **Looking at the picture** for visual search, then **Finding text** and **Found N lines**. A file that takes more than a few seconds shows how long it has taken. A process that stops mid-file, in a restart or an update, drops off within 30 seconds.
 - **The last few files finished**, with how many lines of text each had, how many stills of a video were indexed, or why it failed.
 - **By account**: the accounts the waiting files belong to, most waiting first, with how many of each account's files are waiting and how many failed. It shows ten accounts and counts the rest.
@@ -108,7 +108,7 @@ The queue is kept in the database, so a restart or a new version continues where
 When a file can't be indexed, the card lists it under **N files could not be indexed** with its account and the reason, ten at a time, newest first:
 
 - **The file can't be read**, such as an image whose contents aren't JPEG, PNG, WebP, AVIF, GIF or TIFF, an image larger than 64 MB, a damaged image, or a video ffmpeg takes no frames from. The same bytes give the same answer, so Flare doesn't try again on its own.
-- **Something else failed**, such as storage not answering or the model process crashing. Flare tries the file again after 15, 30, 45 and 60 minutes; **Just finished** shows it as **Will try again** meanwhile. After 5 failed tries it stops and lists it as failed. If looking at the picture fails, its text is still read, and the other way round.
+- **Something else failed**, such as storage not answering or the model process crashing. Flare tries the file again after 15, 30, 45 and 60 minutes; **Just finished** shows it as **Will try again** meanwhile. After 5 failed tries it stops and lists it as failed. If looking at the picture fails, its text is still read, and the other way round; while one part still waits, as for a model, the file stays queued without using up a try.
 
 A file whose text can't be read yet because every place for reading text is taken, as during a burst of uploads, or because the same image failed in the last 5 minutes, waits and is tried again without using up a try. **Just finished** shows **Will try again** or **Could not be indexed** without the reason, which can name paths on the server; the list of failed files and the server log have it.
 

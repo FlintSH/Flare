@@ -148,8 +148,6 @@ export interface LiveResult extends LiveFile {
   frames: number | null
   /** Lines of text, when the current OCR model read it. Never the text. */
   lines: number | null
-  /** Why it failed, for viewers who may see other accounts' files. */
-  error: string | null
 }
 
 export interface SearchIndexLive {
@@ -206,7 +204,6 @@ export async function searchIndexLive(
         frames: number | null
         ocrModel: string | null
         lines: number | null
-        error: string | null
         gaveUpAt: Date | null
         hasFailure: boolean
       }[]
@@ -216,7 +213,7 @@ export async function searchIndexLive(
         CASE WHEN coalesce(f."ocrText", '') = '' THEN 0
           ELSE length(f."ocrText") - length(replace(f."ocrText", E'\\n', '')) + 1
         END AS lines,
-        s.error, s."gaveUpAt", s."fileId" IS NOT NULL AS "hasFailure"
+        s."gaveUpAt", s."fileId" IS NOT NULL AS "hasFailure"
       FROM "File" f
       LEFT JOIN "FileVisualIndex" v
         ON v."fileId" = f.id AND v.model = ${options.visualModel}
@@ -232,6 +229,7 @@ export async function searchIndexLive(
         count(*) AS files
       FROM "File"
       WHERE "searchIndexedAt" > ${utc(new Date(now.getTime() - SPANS * SPAN_SECONDS * 1000))}
+        AND "searchIndexPendingAt" IS NULL
       GROUP BY 1
     `),
     prisma.$queryRaw<
@@ -242,6 +240,7 @@ export async function searchIndexLive(
           max("searchIndexedAt") AS last
         FROM "File"
         WHERE "searchIndexedAt" > ${utc(new Date(now.getTime() - PACE_MS))}
+          AND "searchIndexPendingAt" IS NULL
       `
     ),
   ])
@@ -318,7 +317,6 @@ export async function searchIndexLive(
             : 'retrying',
         frames: file.frames,
         lines: current ? Number(file.lines) : null,
-        error: viewer.files ? file.error : null,
       }
     }),
   }

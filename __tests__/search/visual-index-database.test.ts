@@ -574,6 +574,73 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     expect(await prisma.file.count({ where: { ocrQueued: true } })).toBe(0)
   })
 
+  it('keeps a file queued when its text waits, even after a failed last try', async () => {
+    await settings(true, true)
+    await indexer.queueExistingFiles()
+    await prisma.searchIndexFailure.create({
+      data: { fileId: 'photo-old', userId: owner, attempts: 4, error: 'x' },
+    })
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-old' } },
+      data: { searchIndexPendingAt: null },
+    })
+    mocks.embed.mockRejectedValue(new Error('model crashed'))
+    mocks.ocr.mockResolvedValue({ status: 'busy' })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-old' },
+        select: { searchIndexPendingAt: true, ocrQueued: true },
+      })
+    ).toMatchObject({ searchIndexPendingAt: expect.any(Date), ocrQueued: true })
+    // Not the fifth failure: the try isn't used up while text waits.
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-old' },
+      })
+    ).toMatchObject({ attempts: 4, gaveUpAt: null })
+  })
+
+  it('waits without failing when the model goes away mid-run', async () => {
+    await settings(false, true)
+    mocks.ocr.mockResolvedValue({
+      status: 'done',
+      result: { success: false, error: 'not yet', waiting: true },
+    })
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    expect(await prisma.searchIndexFailure.count()).toBe(0)
+    expect(
+      await prisma.file.count({
+        where: { searchIndexPendingAt: { gt: new Date() } },
+      })
+    ).toBe(3)
+  })
+
+  it('takes a reading that finished while the claims were renewed', async () => {
+    await settings(false, true)
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date() },
+    })
+    // The first wait times out; the reading lands before the next request.
+    mocks.ocr.mockImplementationOnce(async ({ fileId }) => {
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { ocrModel: 'pp-ocrv6-small', ocrConfidence: 80, ocrText: 'a' },
+      })
+      return { status: 'pending' }
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).toHaveBeenCalledOnce()
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { searchIndexPendingAt: true },
+      })
+    ).toEqual({ searchIndexPendingAt: null })
+  })
+
   it('reads text even when looking at the picture failed', async () => {
     await settings(true, true)
     mocks.embed.mockRejectedValue(new Error('model crashed'))
@@ -807,6 +874,21 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       visualModel: 'clip-vit-b32-int8',
     })
     expect(live.perMinute).toBeCloseTo(3, 1)
+
+    // A file to be tried again hasn't left the queue, so it isn't progress.
+    await prisma.file.update({
+      where: { id: 'clip' },
+      data: {
+        searchIndexedAt: new Date(now - 10_000),
+        searchIndexPendingAt: new Date(now + 60_000),
+      },
+    })
+    const again = await searchIndexLive(everything, {
+      ocrModel: 'pp-ocrv6-small',
+      visualModel: 'clip-vit-b32-int8',
+    })
+    expect(again.perMinute).toBeCloseTo(3, 1)
+    expect(again.throughput.reduce((sum, files) => sum + files, 0)).toBe(3)
   })
 
   it('leaves out a process that stopped mid-file', async () => {
@@ -908,7 +990,8 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     expect(again.recent.map(({ id }) => id)).toEqual(
       counts.recent.map(({ id }) => id)
     )
-    expect(counts.recent.every(({ error }) => error === null)).toBe(true)
+    // Reasons stay in the failures list, which needs content.read.
+    expect(counts.recent.every((file) => !('error' in file))).toBe(true)
   })
 
   it('shows the file being read, with the lines found', async () => {
