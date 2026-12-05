@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client'
 
 import { getConfig } from '@/lib/config'
+import { lockSettings } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { utc } from '@/lib/database/utc'
 import { loggers } from '@/lib/logger'
@@ -265,9 +266,11 @@ async function release(
     failed: boolean
     /** Its text wasn't read this run, so a request still standing waits. */
     askable: boolean
-    /** Its text was asked for, but OCR is off or the request was dropped. */
-    lapsed: boolean
-    /** Nothing was done for it this run, the picture included. */
+    /**
+     * Nothing was done for it this run, as when a switch went off or its
+     * request was dropped: it leaves the queue without counting as indexed,
+     * and its failure, if any, stays.
+     */
     idle: boolean
   },
   startedAt: Date
@@ -289,7 +292,7 @@ async function release(
         // did nothing isn't indexed; one whose other part failed meanwhile
         // shows under Just finished as to be tried again.
         ...((outcome.ok !== 'later' || outcome.error) &&
-          !(text.lapsed && text.idle) && {
+          !text.idle && {
             searchIndexedAt: new Date(),
           }),
         // Done asking for its text once this run read it or gave up on
@@ -305,7 +308,7 @@ async function release(
       // found stands, without queueing it again. Only while it is still
       // off the queue, and only over records older than this run: after
       // Index existing files, another run's word is newer.
-      if (outcome.ok === 'later' || (text.lapsed && text.idle)) return
+      if (outcome.ok === 'later' || text.idle) return
       const { count: off } = await tx.file.updateMany({
         where: {
           id: file.id,
@@ -374,7 +377,7 @@ async function release(
     if (outcome.ok) {
       // Everything that is on worked, so nothing tries the failed part
       // again: with OCR off, a failure reading text goes too.
-      if (file.attempts !== null)
+      if (file.attempts !== null && !text.idle)
         await tx.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
       return
     }
@@ -431,7 +434,7 @@ export { textReadable }
 /** One run: claims a batch and indexes it. Returns how many were claimed. */
 export async function indexPendingFiles(): Promise<number> {
   const can = await runnable()
-  if (!can.ocr) await lapseTextRequests(can.visual)
+  if (!can.ocr || !can.visual) await dropSwitchedOff()
   // Without a model there's nothing to do yet; queued files keep waiting.
   if (!can.visualReady && !can.ocrReady) return 0
   const held = leaseUntil()
@@ -452,19 +455,19 @@ async function indexClaimed(
   let held = claimed
   let can = ran
   for (const [index, file] of files.entries()) {
-    // OCR turned off since the run began, here or in another process: what
-    // was asked lapses now, and no more text is read. Read for each file,
-    // which takes far longer than the read.
-    if (can.ocr) {
+    // A switch turned off since the run began, here or in another process:
+    // its waiting work is dropped now, and this run does no more of it. Read
+    // for each file, which takes far longer than the read.
+    if (can.ocr || can.visual) {
       const { ocr, visualSearch } = (await getConfig()).settings.general
-      if (!ocr.enabled) {
+      if ((can.ocr && !ocr.enabled) || (can.visual && !visualSearch.enabled)) {
+        const on = await dropSwitchedOff()
         can = {
-          ...can,
-          ocr: false,
-          ocrReady: false,
-          ...(!visualSearch.enabled && { visual: false, visualReady: false }),
+          ocr: can.ocr && on.ocr,
+          ocrReady: can.ocrReady && on.ocr,
+          visual: can.visual && on.visual,
+          visualReady: can.visualReady && on.visual,
         }
-        await lapseTextRequests(can.visual)
       }
     }
     const lease = leaseUntil()
@@ -565,14 +568,6 @@ async function indexClaimed(
         {
           done: textDone,
           failed: textFailed,
-          // OCR is off, or the request was dropped before its reading.
-          lapsed:
-            dropped ||
-            (!can.ocr &&
-              file.ocrQueued &&
-              textReadable(file.mimeType) &&
-              file.ocrModel !== OCR_MODEL.id),
-          // Neither part ran: nothing to show as indexed.
           idle: !visual && (!text || dropped),
           // Its text wasn't read: a request standing when it's let go, made
           // since or never dropped, is the next run's.
@@ -671,20 +666,32 @@ export async function queueExistingFiles(): Promise<number> {
 }
 
 /**
- * OCR is off: every request to read text lapses, and files waiting only for
- * that leave the queue, as with Pause, without counting as indexed. Files
- * with a picture still to look at stay queued for it.
+ * Drops the waiting work of a switch that is off: every request to read text
+ * when OCR is off, and files left with nothing to do, which leave the queue
+ * as with Pause. Files with a picture to look at while visual search is on
+ * keep their place. Under the settings lock, and from the settings read
+ * under it, so a switch turned back on meanwhile, and work queued after it,
+ * is left alone. Returns which switches are on.
  */
-async function lapseTextRequests(visual: boolean) {
-  const picture = visual
-    ? Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`
-    : Prisma.sql`false`
-  await prisma.$executeRaw(Prisma.sql`
-    UPDATE "File" f SET "ocrQueued" = false,
-      "searchIndexPendingAt" = CASE WHEN ${picture}
-        THEN f."searchIndexPendingAt" END
-    WHERE f."ocrQueued"
-  `)
+async function dropSwitchedOff() {
+  return prisma.$transaction(async (tx) => {
+    await lockSettings(tx)
+    const { ocr, visualSearch } = (await getConfig()).settings.general
+    const on = { ocr: ocr.enabled, visual: visualSearch.enabled }
+    if (on.ocr && on.visual) return on
+    const asked = on.ocr ? Prisma.sql`f."ocrQueued"` : Prisma.sql`false`
+    const picture = on.visual
+      ? Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`
+      : Prisma.sql`false`
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "File" f SET "ocrQueued" = ${asked},
+        "searchIndexPendingAt" = CASE WHEN ${asked} OR ${picture}
+          THEN f."searchIndexPendingAt" END
+      WHERE (f."ocrQueued" AND NOT ${asked})
+        OR (f."searchIndexPendingAt" IS NOT NULL AND NOT (${asked} OR ${picture}))
+    `)
+    return on
+  })
 }
 
 /** Takes every file off the queue. Files being indexed right now finish. */

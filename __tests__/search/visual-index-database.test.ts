@@ -972,9 +972,12 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     ).toEqual({ ocrQueued: true, searchIndexPendingAt: expect.any(Date) })
   })
 
-  it('leaves nothing queued when both kinds are turned off mid-run', async () => {
+  it('leaves nothing queued or finished when both kinds go off mid-run', async () => {
     await settings(true, true)
     await indexer.queueExistingFiles()
+    await prisma.searchIndexFailure.create({
+      data: { fileId: 'clip', userId: owner, attempts: 1, error: 'x' },
+    })
     const read = mocks.ocr.getMockImplementation()!
     mocks.ocr.mockImplementationOnce(async (task) => {
       await settings(false, false)
@@ -989,6 +992,60 @@ suite('visual search indexing against disposable PostgreSQL', () => {
         },
       })
     ).toBe(0)
+    // The video was claimed but never looked at.
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'clip' },
+        select: { searchIndexedAt: true },
+      })
+    ).toEqual({ searchIndexedAt: null })
+    expect(
+      await prisma.searchIndexFailure.findUnique({ where: { fileId: 'clip' } })
+    ).toMatchObject({ error: 'x' })
+  })
+
+  it('stops looking at pictures when visual search alone goes off mid-run', async () => {
+    await settings(true, true)
+    await indexer.queueExistingFiles()
+    const read = mocks.ocr.getMockImplementation()!
+    mocks.ocr.mockImplementationOnce(async (task) => {
+      await settings(false, true)
+      return read(task)
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.frames).toHaveBeenCalledTimes(1)
+    // Text is still read for every image it was asked for.
+    expect(mocks.ocr.mock.calls.map(([task]) => task.fileId).sort()).toEqual([
+      'photo-new',
+      'photo-old',
+      'theirs',
+    ])
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'clip' },
+        select: { searchIndexPendingAt: true, searchIndexedAt: true },
+      })
+    ).toEqual({ searchIndexPendingAt: null, searchIndexedAt: null })
+  })
+
+  it('keeps text asked for when OCR comes back on before requests drop', async () => {
+    await settings(true, false)
+    await prisma.file.updateMany({ data: { searchIndexPendingAt: null } })
+    mocks.modelState.mockImplementationOnce(async () => {
+      // OCR back on, and Index existing files, after this run read OCR as
+      // off but before it dropped requests.
+      await settings(true, true)
+      await indexer.queueExistingFiles()
+      return { status: 'ready' }
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).not.toHaveBeenCalled()
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { ocrQueued: true, searchIndexPendingAt: true },
+      })
+    ).toEqual({ ocrQueued: true, searchIndexPendingAt: expect.any(Date) })
   })
 
   it('drops a text request waiting to be tried again when OCR is off', async () => {
