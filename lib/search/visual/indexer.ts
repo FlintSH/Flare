@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client'
 
-import { getConfig } from '@/lib/config'
+import { getConfig, readConfig } from '@/lib/config'
 import { lockSettings } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { utc } from '@/lib/database/utc'
@@ -432,7 +432,12 @@ export { textReadable }
 /** One run: claims a batch and indexes it. Returns how many were claimed. */
 export async function indexPendingFiles(): Promise<number> {
   const can = await runnable()
-  if (!can.ocr || !can.visual) await dropSwitchedOff()
+  if (!can.ocr || !can.visual) {
+    // A switch turned on since it was read: the next run starts with it,
+    // rather than this one claiming files for work it would skip.
+    const on = await dropSwitchedOff()
+    if ((on.ocr && !can.ocr) || (on.visual && !can.visual)) return 0
+  }
   // Without a model there's nothing to do yet; queued files keep waiting.
   if (!can.visualReady && !can.ocrReady) return 0
   const held = leaseUntil()
@@ -453,19 +458,25 @@ async function indexClaimed(
   let held = claimed
   let can = ran
   for (const [index, file] of files.entries()) {
-    // A switch turned off since the run began, here or in another process:
-    // its waiting work is dropped now, and this run does no more of it. Read
-    // for each file, which takes far longer than the read.
-    if (can.ocr || can.visual) {
-      const { ocr, visualSearch } = (await getConfig()).settings.general
-      if ((can.ocr && !ocr.enabled) || (can.visual && !visualSearch.enabled)) {
-        const on = await dropSwitchedOff()
-        can = {
-          ocr: can.ocr && on.ocr,
-          ocrReady: can.ocrReady && on.ocr,
-          visual: can.visual && on.visual,
-          visualReady: can.visualReady && on.visual,
-        }
+    // A switch changed since the run began, here or in another process.
+    // Turned off: its waiting work is dropped now, and this run does no more
+    // of it. Turned on: the rest of the batch goes back to the queue for a
+    // run that does that work. Read for each file, which takes far longer.
+    const { ocr, visualSearch } = (await getConfig()).settings.general
+    if (ocr.enabled !== can.ocr || visualSearch.enabled !== can.visual) {
+      const on = await dropSwitchedOff()
+      if ((on.ocr && !can.ocr) || (on.visual && !can.visual)) {
+        await handBack(
+          files.slice(index).map(({ id }) => id),
+          held
+        )
+        return
+      }
+      can = {
+        ocr: can.ocr && on.ocr,
+        ocrReady: can.ocrReady && on.ocr,
+        visual: can.visual && on.visual,
+        visualReady: can.visualReady && on.visual,
       }
     }
     const lease = leaseUntil()
@@ -583,7 +594,33 @@ async function indexClaimed(
 }
 
 /** Polls for waiting files; continues a backlog without pausing between batches. */
+/** Puts files this run still holds back in the queue, to be claimed now. */
+async function handBack(ids: string[], held: Date) {
+  await prisma.file.updateMany({
+    where: { id: { in: ids }, searchIndexPendingAt: held },
+    data: { searchIndexPendingAt: new Date() },
+  })
+}
+
+/**
+ * Drops the waiting work of a switch that is off, on its own timer, so a
+ * batch that takes long, such as one waiting on a slow image, doesn't hold
+ * it up. Takes the settings lock only while a switch is off.
+ */
+export async function dropWorkOfSwitchesOff() {
+  const { ocr, visualSearch } = (await getConfig()).settings.general
+  if (!ocr.enabled || !visualSearch.enabled) await dropSwitchedOff()
+}
+
 export function startSearchIndexWorker() {
+  startIntervalWorker({
+    key: 'search-index-switches',
+    everyMs: 15_000,
+    firstRunAfterMs: 5_000,
+    logger,
+    failure: 'Could not drop indexing work for a switch that is off.',
+    run: dropWorkOfSwitchesOff,
+  })
   return startIntervalWorker({
     key: 'search-index',
     everyMs: 15_000,
@@ -674,7 +711,7 @@ export async function queueExistingFiles(): Promise<number> {
 async function dropSwitchedOff() {
   return prisma.$transaction(async (tx) => {
     await lockSettings(tx)
-    const { ocr, visualSearch } = (await getConfig()).settings.general
+    const { ocr, visualSearch } = (await readConfig(tx)).settings.general
     const on = { ocr: ocr.enabled, visual: visualSearch.enabled }
     if (on.ocr && on.visual) return on
     const asked = on.ocr ? Prisma.sql`f."ocrQueued"` : Prisma.sql`false`

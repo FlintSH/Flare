@@ -99,6 +99,10 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       !url.pathname.endsWith('_test')
     )
       throw new Error('Use an explicitly named disposable local _test database')
+    // One connection, as small deployments run: work that holds a
+    // transaction and reads through another connection stalls here.
+    url.searchParams.set('connection_limit', '1')
+    url.searchParams.set('pool_timeout', '5')
     vi.stubEnv('DATABASE_URL', url.toString())
     prisma = (await import('@/lib/database/prisma')).prisma
     // Timestamp columns hold UTC; a session in another zone must not move
@@ -1070,6 +1074,46 @@ suite('visual search indexing against disposable PostgreSQL', () => {
         select: { ocrQueued: true, searchIndexPendingAt: true },
       })
     ).toEqual({ ocrQueued: true, searchIndexPendingAt: expect.any(Date) })
+  })
+
+  it('leaves a video for the next run when visual search comes back on', async () => {
+    await settings(false, true)
+    await prisma.file.updateMany({ data: { searchIndexPendingAt: null } })
+    mocks.ocrModelState.mockImplementationOnce(async () => {
+      // Visual search back on, and Index existing files, after this run
+      // read it as off.
+      await settings(true, true)
+      await indexer.queueExistingFiles()
+      return { status: 'ready' }
+    })
+    expect(await indexer.indexPendingFiles()).toBe(0)
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'clip' },
+        select: { searchIndexedAt: true },
+      })
+    ).toEqual({ searchIndexedAt: null })
+    await indexer.indexPendingFiles()
+    expect(
+      mocks.frames.mock.calls.map(([file]) => file.id).includes('clip')
+    ).toBe(true)
+  })
+
+  it('drops switched-off work while a batch waits on a slow reading', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    let left = -1
+    mocks.ocr.mockImplementationOnce(async ({ fileId }) => {
+      await settings(false, false)
+      await indexer.dropWorkOfSwitchesOff()
+      left = await prisma.file.count({
+        where: { id: { not: fileId }, searchIndexPendingAt: { not: null } },
+      })
+      return { status: 'pending' }
+    })
+    await indexer.indexPendingFiles()
+    expect(left).toBe(0)
+    expect(mocks.ocr).toHaveBeenCalledTimes(1)
   })
 
   it('drops a text request waiting to be tried again when OCR is off', async () => {
