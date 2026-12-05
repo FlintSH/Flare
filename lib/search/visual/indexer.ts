@@ -446,7 +446,7 @@ async function indexClaimed(
     const visual =
       can.visual && visuallyIndexable(file.mimeType) && !file.indexed
     // Text is read only when asked for: by Index existing files, or for an
-    // upload whose reading waited for the model. Not for every file that
+    // upload or Extract text whose reading waited for the model. Not for every file that
     // happens to be queued, such as one queued for visual search before
     // the upgrade.
     const text =
