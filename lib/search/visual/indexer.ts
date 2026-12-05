@@ -260,6 +260,8 @@ async function release(
     done: boolean
     /** Reading its text failed in this run. */
     failed: boolean
+    /** A part ran to the end, with nothing of this run's deferred or failed. */
+    finished: boolean
     /** It wasn't to be read when claimed, but may have been asked for since. */
     askable: boolean
   }
@@ -312,8 +314,9 @@ async function release(
           create: { fileId: file.id, ...record },
           update: record,
         })
-      } else if (file.attempts !== null)
-        // What failed before worked this time.
+      } else if (text.finished && file.attempts !== null)
+        // What failed before worked this time; a busy queue or a wait says
+        // nothing either way.
         await tx.searchIndexFailure.deleteMany({
           where: { fileId: file.id, gaveUpAt: null },
         })
@@ -420,6 +423,10 @@ async function indexClaimed(
     let laterMs: number | null = null
     let textDone = false
     let textFailed = false
+    // A part this run finished: only that says an earlier failure passed.
+    let finished = false
+    // Reading text that couldn't start or end this run.
+    let deferred = false
     const fail = (error: unknown) => {
       const failure = { error: message(error), retry: true }
       logger.warn('Search indexing failed for a file', {
@@ -437,6 +444,7 @@ async function indexClaimed(
         await showActivity({ fileId: file.id, stage: 'looking', startedAt })
         const unreadable = await indexVisually(file)
         if (unreadable) failed = { error: unreadable, retry: false }
+        else finished = true
       } catch (error) {
         failed = fail(error)
       }
@@ -456,10 +464,11 @@ async function indexClaimed(
           held = lease
           return kept.has(file.id)
         })
-        if (reading === 'done') textDone = true
-        else if ('later' in reading)
+        if (reading === 'done') textDone = finished = true
+        else if ('later' in reading) {
           laterMs = Math.min(laterMs ?? reading.later, reading.later)
-        else {
+          deferred = true
+        } else {
           textDone = true
           failed ??= { error: reading.unreadable, retry: false }
           // Bytes the text reader can't decode, visual search can't either:
@@ -485,6 +494,7 @@ async function indexClaimed(
     try {
       await release(file, held, outcome, {
         done: textDone,
+        finished: finished && !deferred,
         failed: textFailed,
         askable:
           !text &&

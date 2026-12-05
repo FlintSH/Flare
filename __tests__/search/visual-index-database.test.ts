@@ -705,6 +705,34 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     expect(mocks.ocr).toHaveBeenCalledOnce()
   })
 
+  it('keeps a failure’s tries while the next run only waits', async () => {
+    await settings(true, true)
+    // Its picture is indexed; its text failed once.
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date() },
+    })
+    mocks.ocr.mockRejectedValueOnce(new Error('storage away'))
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ attempts: 1 })
+    // The next run finds the OCR queue busy: nothing worked, nothing failed.
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date() },
+    })
+    mocks.ocr.mockResolvedValue({ status: 'busy' })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ attempts: 1, error: 'storage away' })
+  })
+
   it('waits without failing when the model goes away mid-run', async () => {
     await settings(false, true)
     mocks.ocr.mockResolvedValue({
