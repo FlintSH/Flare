@@ -1186,6 +1186,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     const { PrismaClient } = await import('@prisma/client')
     // A second connection, as another process dropping switched-off work.
     const other = new PrismaClient({ datasourceUrl: databaseUrl })
+    let run: Promise<number> | undefined
     try {
       await settings(false, true)
       await indexer.queueExistingFiles()
@@ -1194,7 +1195,7 @@ suite('visual search indexing against disposable PostgreSQL', () => {
         data: { searchIndexPendingAt: null },
       })
       await other.$executeRaw`SELECT pg_advisory_lock(721150092)`
-      const run = indexer.indexPendingFiles()
+      run = indexer.indexPendingFiles()
       // The release waits on the settings lock...
       let waiting = 0
       for (let i = 0; i < 200 && !waiting; i++) {
@@ -1220,7 +1221,9 @@ suite('visual search indexing against disposable PostgreSQL', () => {
         })
       ).toEqual({ ocrModel: 'pp-ocrv6-small', searchIndexPendingAt: null })
     } finally {
+      // The run finishes before the next test, whatever failed here.
       await other.$executeRaw`SELECT pg_advisory_unlock_all()`
+      await run?.catch(() => {})
       await other.$disconnect()
     }
   })
