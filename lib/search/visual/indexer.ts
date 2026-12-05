@@ -281,10 +281,9 @@ async function release(
       where: { id: file.id, searchIndexPendingAt: held },
       data: {
         searchIndexPendingAt: next,
-        // A file waiting for a model isn't finished with; one whose other
-        // part failed meanwhile shows under Just finished as to be tried
-        // again.
-        // A lapse that did nothing doesn't show as indexed.
+        // A file waiting for a model isn't finished with, and a lapse that
+        // did nothing isn't indexed; one whose other part failed meanwhile
+        // shows under Just finished as to be tried again.
         ...((outcome.ok !== 'later' || outcome.error) &&
           !(text.lapsed && text.idle) && {
             searchIndexedAt: new Date(),
@@ -558,9 +557,10 @@ async function indexClaimed(
             file.ocrQueued &&
             textReadable(file.mimeType) &&
             file.ocrModel !== OCR_MODEL.id,
+          // Neither part ran: nothing to show as indexed.
+          idle: !visual && !text,
           // Not asked when claimed, whatever the settings then: a request
           // since is this run's to pass on.
-          idle: !visual && !text,
           askable:
             !file.ocrQueued &&
             textReadable(file.mimeType) &&

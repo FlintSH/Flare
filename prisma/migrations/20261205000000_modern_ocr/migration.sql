@@ -25,3 +25,7 @@ CREATE TABLE "SearchIndexActivity" (
 
 -- CreateIndex
 CREATE INDEX "File_searchIndexedAt_idx" ON "File"("searchIndexedAt");
+
+-- Files whose text is asked for, which are few: with OCR off, every
+-- indexing run drops their requests.
+CREATE INDEX "File_ocrQueued_idx" ON "File"("id") WHERE "ocrQueued";

@@ -257,7 +257,7 @@ model File {
   ocrModel             String?
   /// Asks the indexing worker to read its text: set by indexing existing
   /// files, and for an upload that waited for the OCR model. Other queued
-  /// work leaves text alone.
+  /// work leaves text alone. A partial index in the migration finds these.
   ocrQueued            Boolean             @default(false)
   ocrTagsPendingAt     DateTime?
   /// Waiting for search indexing from this time; a future time is a claim
