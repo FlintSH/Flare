@@ -13,6 +13,7 @@ const generalPermissions: Record<string, Permission> = {
   registrations: 'settings.security',
   credits: 'settings.general',
   ocr: 'settings.general',
+  visualSearch: 'settings.general',
 }
 /**
  * The MCP server's fields each have their own permission: turning it on opens

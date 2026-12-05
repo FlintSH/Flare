@@ -7,6 +7,10 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/http/access', () => ({ requireAccount: mocks.requireAccount }))
+// Visual search is off in these tests; its own suites cover it.
+vi.mock('@/lib/search/visual/search', () => ({
+  visualMatchIds: async () => [],
+}))
 vi.mock('@/lib/database/prisma', () => ({ prisma: { file: mocks.file } }))
 vi.mock('@/lib/logger', () => ({ loggers: { files: { error: vi.fn() } } }))
 vi.mock('@/lib/config', () => ({ getConfig: vi.fn() }))

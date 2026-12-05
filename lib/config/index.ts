@@ -88,6 +88,12 @@ export const configSchema = z.object({
       ocr: z.object({
         enabled: z.boolean().default(true),
       }),
+      // Search by what images and videos show, with a model that runs inside
+      // Flare. Off until an administrator turns it on, which downloads the
+      // model; settings saved before it existed read as off.
+      visualSearch: z
+        .object({ enabled: z.boolean().default(false) })
+        .prefault({}),
       // The MCP server agents connect to. Off until an administrator turns it
       // on; while off, its routes answer as if they did not exist.
       // `administration` lets agents hold the scopes that act on the instance

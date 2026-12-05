@@ -37,4 +37,7 @@ export const ADMIN_PERMISSIONS = {
   /** Change the appearance studio draft, publish it, or restore it. */
   manageAppearance: ['appearance.manage'],
   readAuditLog: ['audit.read'],
+  /** See search indexing, queue existing files for it, or empty the queue. */
+  readSearchIndex: ['settings.read'],
+  manageSearchIndex: ['settings.general'],
 } as const satisfies Record<string, readonly Permission[]>

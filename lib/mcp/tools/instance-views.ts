@@ -28,6 +28,7 @@ export const SECTIONS = [
   'storage',
   'credits',
   'ocr',
+  'visual_search',
   'theme',
   'appearance',
   'email',
@@ -246,6 +247,11 @@ export const settingsSectionsSchema = z.object({
   ocr: z
     .object({ enabled: z.boolean().describe('Read text from images') })
     .optional(),
+  visual_search: z
+    .object({
+      enabled: z.boolean().describe('Find images and videos by what they show'),
+    })
+    .optional(),
   theme: themeSchema.optional(),
   appearance: appearanceStateSchema.optional(),
   email: emailSectionSchema.optional(),
@@ -436,8 +442,16 @@ export async function readSections(
 ): Promise<SettingsSections> {
   const raw = config.settings
   const { settings } = redactSettings(config)
-  const { registrations, storage, credits, ocr, oidc, setup, mcp } =
-    settings.general
+  const {
+    registrations,
+    storage,
+    credits,
+    ocr,
+    visualSearch,
+    oidc,
+    setup,
+    mcp,
+  } = settings.general
   const wanted = new Set(sections)
   const answer: SettingsSections = {}
   if (wanted.has('registrations'))
@@ -471,6 +485,8 @@ export async function readSections(
   if (wanted.has('credits'))
     answer.credits = { show_footer: credits.showFooter }
   if (wanted.has('ocr')) answer.ocr = { enabled: ocr.enabled }
+  if (wanted.has('visual_search'))
+    answer.visual_search = { enabled: visualSearch.enabled }
   if (wanted.has('theme'))
     answer.theme = {
       classic_theme: settings.appearance.theme,

@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '@/lib/library/contract'
+import { visualMatchIds } from '@/lib/search/visual/search'
 
 import { getFilesExpirationInfo } from './expiry'
 import {
@@ -42,7 +43,11 @@ export async function fileListPage(userId: string, query: URLSearchParams) {
   const offset = (page - 1) * limit
   if (!Number.isSafeInteger(offset))
     throw new HttpError(400, 'Page is too large')
-  const { where } = fileListFilters(userId, query)
+  const { where } = fileListFilters(
+    userId,
+    query,
+    await visualMatchIds(userId, query.get('search'))
+  )
 
   let resultPage
   if (galleryAnchor && galleryDirection) {

@@ -1,6 +1,8 @@
 allowBuilds:
   '@prisma/client': true
   '@prisma/engines': true
+  # Its install script only fetches GPU providers; the CPU runtime ships in the package.
+  onnxruntime-node: false
   oxc-resolver: true
   prisma: true
   sharp: true

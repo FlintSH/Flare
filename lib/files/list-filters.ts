@@ -22,8 +22,16 @@ function dateValue(value: string, name: string): Date {
   return date
 }
 
-/** Keep metadata pages and SQL timeline counts on exactly the same predicates. */
-export function fileListFilters(userId: string, params: URLSearchParams) {
+/**
+ * Keep metadata pages and SQL timeline counts on exactly the same predicates.
+ * `visualIds` are the files visual search found for `search`, which match it
+ * as well as names and image text do.
+ */
+export function fileListFilters(
+  userId: string,
+  params: URLSearchParams,
+  visualIds: readonly string[] = []
+) {
   const conditions: Prisma.FileWhereInput[] = []
   const sqlConditions: Prisma.Sql[] = [Prisma.sql`f."userId" = ${userId}`]
   const add = (where: Prisma.FileWhereInput, sql: Prisma.Sql) => {
@@ -85,9 +93,12 @@ export function fileListFilters(userId: string, params: URLSearchParams) {
         OR: [
           { name: { contains: search, mode: 'insensitive' } },
           { ocrText: { contains: search, mode: 'insensitive' } },
+          ...(visualIds.length ? [{ id: { in: [...visualIds] } }] : []),
         ],
       },
-      Prisma.sql`(f.name ILIKE ${`%${search}%`} OR f."ocrText" ILIKE ${`%${search}%`})`
+      visualIds.length
+        ? Prisma.sql`(f.name ILIKE ${`%${search}%`} OR f."ocrText" ILIKE ${`%${search}%`} OR f.id IN (${Prisma.join(visualIds)}))`
+        : Prisma.sql`(f.name ILIKE ${`%${search}%`} OR f."ocrText" ILIKE ${`%${search}%`})`
     )
 
   const types = params.get('types')?.split(',') || []

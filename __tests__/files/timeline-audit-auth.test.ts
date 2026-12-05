@@ -18,6 +18,10 @@ const mocks = vi.hoisted(() => ({
 // Keep the real requireAuth, permission resolver, token scope matcher, timeline
 // service and audit wrapper together. Only their external dependencies are fake.
 vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))
+// Visual search is off in these tests; its own suites cover it.
+vi.mock('@/lib/search/visual/search', () => ({
+  visualMatchIds: async () => [],
+}))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     user: mocks.user,

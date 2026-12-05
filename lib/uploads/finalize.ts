@@ -24,6 +24,7 @@ import { ocrQueue } from '@/lib/ocr'
 import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
+import { queueUpload } from '@/lib/search/visual/indexer'
 import { validateFileType } from '@/lib/security/file-validation'
 import type { StorageProvider } from '@/lib/storage'
 import { captureStorageTarget } from '@/lib/storage/targets'
@@ -284,7 +285,8 @@ export function enqueueUploadProcessing(file: {
 }) {
   // A video's frame is made now, while nobody waits for it, so the library
   // and link previews find it ready. It handles its own failures.
-  if (fileKind(file).kind === 'video') void videoPoster(file)
+  const { kind } = fileKind(file)
+  if (kind === 'video') void videoPoster(file)
   if (file.mimeType.startsWith('image/')) {
     void ocrQueue
       .add({ filePath: file.path, fileId: file.id })
@@ -292,6 +294,15 @@ export function enqueueUploadProcessing(file: {
         loggers.files.error('Background OCR failed', error as Error)
       )
   }
+  // The search index worker picks it up; a file missed here is queued again
+  // by indexing existing files from Settings.
+  if (kind !== 'image' && kind !== 'video') return
+  void queueUpload(file).catch((error) =>
+    loggers.files.warn('Could not queue an upload for visual search', {
+      fileId: file.id,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  )
 }
 
 /** Never remove a committed object because response serialization or cleanup failed. */
