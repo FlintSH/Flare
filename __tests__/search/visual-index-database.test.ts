@@ -972,6 +972,25 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     ).toEqual({ ocrQueued: true, searchIndexPendingAt: expect.any(Date) })
   })
 
+  it('leaves nothing queued when both kinds are turned off mid-run', async () => {
+    await settings(true, true)
+    await indexer.queueExistingFiles()
+    const read = mocks.ocr.getMockImplementation()!
+    mocks.ocr.mockImplementationOnce(async (task) => {
+      await settings(false, false)
+      return read(task)
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.frames).toHaveBeenCalledTimes(1)
+    expect(
+      await prisma.file.count({
+        where: {
+          OR: [{ ocrQueued: true }, { searchIndexPendingAt: { not: null } }],
+        },
+      })
+    ).toBe(0)
+  })
+
   it('drops a text request waiting to be tried again when OCR is off', async () => {
     await settings(false, false)
     await prisma.file.update({

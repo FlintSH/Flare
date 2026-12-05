@@ -455,9 +455,17 @@ async function indexClaimed(
     // OCR turned off since the run began, here or in another process: what
     // was asked lapses now, and no more text is read. Read for each file,
     // which takes far longer than the read.
-    if (can.ocr && !(await getConfig()).settings.general.ocr.enabled) {
-      can = { ...can, ocr: false, ocrReady: false }
-      await lapseTextRequests(can.visual)
+    if (can.ocr) {
+      const { ocr, visualSearch } = (await getConfig()).settings.general
+      if (!ocr.enabled) {
+        can = {
+          ...can,
+          ocr: false,
+          ocrReady: false,
+          ...(!visualSearch.enabled && { visual: false, visualReady: false }),
+        }
+        await lapseTextRequests(can.visual)
+      }
     }
     const lease = leaseUntil()
     const owned = await renew(
