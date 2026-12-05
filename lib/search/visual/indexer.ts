@@ -263,6 +263,8 @@ async function release(
     askable: boolean
     /** Its text was asked for, but OCR is off: the request lapses. */
     lapsed: boolean
+    /** Nothing was done for it this run, the picture included. */
+    idle: boolean
   },
   startedAt: Date
 ) {
@@ -282,9 +284,11 @@ async function release(
         // A file waiting for a model isn't finished with; one whose other
         // part failed meanwhile shows under Just finished as to be tried
         // again.
-        ...((outcome.ok !== 'later' || outcome.error) && {
-          searchIndexedAt: new Date(),
-        }),
+        // A lapse that did nothing doesn't show as indexed.
+        ...((outcome.ok !== 'later' || outcome.error) &&
+          !(text.lapsed && text.idle) && {
+            searchIndexedAt: new Date(),
+          }),
         // Done asking for its text once this run read it or gave up on
         // it, or OCR was turned off.
         ...((text.done ||
@@ -299,7 +303,7 @@ async function release(
       // found stands, without queueing it again. Only while it is still
       // off the queue, and only over records older than this run: after
       // Index existing files, another run's word is newer.
-      if (outcome.ok === 'later') return
+      if (outcome.ok === 'later' || (text.lapsed && text.idle)) return
       const { count: off } = await tx.file.updateMany({
         where: {
           id: file.id,
@@ -313,7 +317,7 @@ async function release(
         data: { searchIndexedAt: new Date() },
       })
       if (!off) return
-      if (outcome.ok === true)
+      if (outcome.ok === true && !text.lapsed)
         await tx.searchIndexFailure.deleteMany({
           where: { fileId: file.id, updatedAt: { lt: startedAt } },
         })
@@ -424,6 +428,7 @@ export { textReadable }
 /** One run: claims a batch and indexes it. Returns how many were claimed. */
 export async function indexPendingFiles(): Promise<number> {
   const can = await runnable()
+  if (!can.ocr) await lapseTextRequests(can.visual)
   // Without a model there's nothing to do yet; queued files keep waiting.
   if (!can.visualReady && !can.ocrReady) return 0
   const held = leaseUntil()
@@ -547,6 +552,7 @@ async function indexClaimed(
             file.ocrModel !== OCR_MODEL.id,
           // Not asked when claimed, whatever the settings then: a request
           // since is this run's to pass on.
+          idle: !visual && !text,
           askable:
             !file.ocrQueued &&
             textReadable(file.mimeType) &&
@@ -639,6 +645,24 @@ export async function queueExistingFiles(): Promise<number> {
     : [queue, retry]
   const [queued] = await prisma.$transaction(steps)
   return queued
+}
+
+/**
+ * OCR is off: requests to read text lapse, and files waiting only for that
+ * leave the queue without counting as indexed. Files a run holds lapse when
+ * it lets them go; files with a picture to look at lapse in their own run.
+ */
+async function lapseTextRequests(visual: boolean) {
+  const picture = visual
+    ? Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`
+    : Prisma.sql`false`
+  await prisma.$executeRaw(Prisma.sql`
+    UPDATE "File" f SET "ocrQueued" = false, "searchIndexPendingAt" = NULL
+    WHERE f."ocrQueued"
+      AND (f."searchIndexPendingAt" IS NULL
+        OR f."searchIndexPendingAt" <= ${utc(new Date())})
+      AND NOT ${picture}
+  `)
 }
 
 /** Takes every file off the queue. Files being indexed right now finish. */
