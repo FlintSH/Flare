@@ -1,16 +1,40 @@
-import { createWorker } from 'tesseract.js'
-
 import { recordAudit } from '@/lib/audit'
+import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
+import { utc } from '@/lib/database/utc'
+import { Unreadable } from '@/lib/files/stored-image'
 import { loggers } from '@/lib/logger'
-import { getStorageProvider } from '@/lib/storage'
 import { applyPendingOcrTags } from '@/lib/tags/ocr'
 
+import { OCR_MODEL, ensureOcrModel, ocrModelUsable } from './model'
 import type { OCRTask } from './queue'
+import { recognizeStoredImage } from './recognizer'
 
 const logger = loggers.ocr
 
-export async function processImageOCRTask({ filePath, fileId }: OCRTask) {
+export async function processImageOCRTask({
+  filePath,
+  fileId,
+  onLines,
+  byIndexer,
+}: OCRTask): Promise<OCRResult> {
+  // Not a reading of the image: the file stays unread, and waits in the
+  // indexing queue to be read once the model is there.
+  if (!(await ocrModelUsable())) {
+    await askWorker(fileId)
+    return { success: false, error: NO_MODEL, waiting: true }
+  }
+  try {
+    // The first image read on a new installation waits for the download.
+    await ensureOcrModel()
+  } catch (error) {
+    logger.warn('OCR model unavailable; the image waits for it', {
+      fileId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    await askWorker(fileId)
+    return { success: false, error: NO_MODEL, waiting: true }
+  }
   const file = await prisma.file.findUnique({
     where: { id: fileId },
     select: { name: true, userId: true },
@@ -27,25 +51,18 @@ export async function processImageOCRTask({ filePath, fileId }: OCRTask) {
     details: { ownerId: file?.userId },
   })
   try {
-    const storageProvider = await getStorageProvider()
-    const stream = await storageProvider.getFileStream(filePath)
-
-    const chunks: Buffer[] = []
-    for await (const chunk of stream) {
-      chunks.push(Buffer.from(chunk))
-    }
-    const fileBuffer = Buffer.concat(chunks)
-
-    const worker = await createWorker()
-    const {
-      data: { text, confidence },
-    } = await worker.recognize(fileBuffer).finally(() => worker.terminate())
+    const read = await recognizeStoredImage(filePath, onLines)
+    const { confidence, lines } = read
+    const text = read.text.trim()
 
     await prisma.file.update({
       where: { id: fileId },
       data: {
-        ocrText: text.trim(),
+        ocrText: text,
         ocrConfidence: confidence,
+        ocrModel: OCR_MODEL.id,
+        // A request to read it again is answered, however it was read.
+        ocrQueued: false,
         isOcrProcessed: true,
         ocrTagsPendingAt: new Date(),
       },
@@ -57,16 +74,17 @@ export async function processImageOCRTask({ filePath, fileId }: OCRTask) {
     await recordAudit({
       ...target,
       action: 'ocr.completed',
-      details: { confidence, textLength: text.trim().length },
+      details: { confidence, textLength: text.length, model: OCR_MODEL.id },
     })
 
     logger.info('OCR processing completed', {
       filePath,
       fileId,
       confidence,
-      textLength: text.trim().length,
+      lines,
+      textLength: text.length,
     })
-    return { success: true, text: text.trim(), confidence }
+    return { success: true, text, confidence }
   } catch (error) {
     await recordAudit({
       ...target,
@@ -78,19 +96,51 @@ export async function processImageOCRTask({ filePath, fileId }: OCRTask) {
       fileId,
     })
 
-    await prisma.file.update({
-      where: { id: fileId },
-      data: {
-        isOcrProcessed: true,
-        ocrText: null,
-        ocrConfidence: null,
-      },
+    // Text read earlier, by an older model, stays until a new reading
+    // replaces it.
+    await prisma.file.updateMany({
+      where: { id: fileId, ocrConfidence: null },
+      data: { isOcrProcessed: true, ocrText: null },
     })
+    // A reason that may pass, such as storage being away: the indexing
+    // worker tries it again. Its own readings it tries again itself.
+    if (!byIndexer && !(error instanceof Unreadable))
+      await askWorker(fileId).catch((queueError) =>
+        logger.warn('Could not queue a failed OCR reading again', {
+          fileId,
+          error:
+            queueError instanceof Error
+              ? queueError.message
+              : String(queueError),
+        })
+      )
 
     return {
       success: false,
       error: error instanceof Error ? error.message : 'OCR processing failed',
+      unreadable: error instanceof Unreadable,
     }
+  }
+}
+
+const NO_MODEL = 'The OCR model is not downloaded yet'
+
+/**
+ * Asks the indexing worker for the file's text, for a reading that waits for
+ * the model or failed for a reason that may pass. With background OCR off
+ * the worker reads no text, so the file isn't queued; whoever asked tries
+ * again.
+ */
+async function askWorker(fileId: string) {
+  const config = await getConfig()
+  if (config.settings.general.ocr.enabled) {
+    // Asks the worker for its text, as Index existing files does, in one
+    // write: a file already waiting keeps its place.
+    await prisma.$executeRaw`
+      UPDATE "File" SET "ocrQueued" = true,
+        "searchIndexPendingAt" = COALESCE("searchIndexPendingAt", ${utc(new Date())})
+      WHERE id = ${fileId}
+    `
   }
 }
 
@@ -99,4 +149,8 @@ export interface OCRResult {
   text?: string
   confidence?: number
   error?: string
+  /** The bytes can't be read as an image, so reading again won't help. */
+  unreadable?: boolean
+  /** Nothing was read: the model isn't there yet, and the file waits for it. */
+  waiting?: boolean
 }

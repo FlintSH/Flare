@@ -16,6 +16,7 @@ type FileRow = {
 }
 
 const mocks = vi.hoisted(() => ({
+  modelUsable: vi.fn(() => true),
   files: new Map<string, FileRow>(),
   recognize: vi.fn(),
   session: null as { user: { id: string } } | null,
@@ -24,6 +25,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
+    // Queues a file for the indexing worker while the model is missing.
+    $executeRaw: async () => 1,
     file: {
       findUnique: async ({ where }: { where: { id: string } }) => {
         const file = mocks.files.get(where.id)
@@ -40,6 +43,22 @@ vi.mock('@/lib/database/prisma', () => ({
         if (!file) throw new Error('missing file')
         Object.assign(file, data)
         return { ...file }
+      },
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: { id: string; ocrConfidence?: null }
+        data: Partial<FileRow>
+      }) => {
+        const file = mocks.files.get(where.id)
+        if (
+          !file ||
+          (where.ocrConfidence === null && file.ocrConfidence !== null)
+        )
+          return { count: 0 }
+        Object.assign(file, data)
+        return { count: 1 }
       },
     },
   },
@@ -65,11 +84,13 @@ vi.mock('@/lib/config', () => ({
     settings: { general: { ocr: { enabled: mocks.ocrEnabled } } },
   }),
 }))
-vi.mock('tesseract.js', () => ({
-  createWorker: async () => ({
-    recognize: mocks.recognize,
-    terminate: async () => undefined,
-  }),
+vi.mock('@/lib/ocr/model', () => ({
+  OCR_MODEL: { id: 'pp-ocrv6-small' },
+  ensureOcrModel: async () => undefined,
+  ocrModelUsable: async () => mocks.modelUsable(),
+}))
+vi.mock('@/lib/ocr/recognizer', () => ({
+  recognizeStoredImage: () => mocks.recognize(),
 }))
 
 function deferred() {
@@ -114,12 +135,16 @@ async function modules() {
 
 beforeEach(() => {
   vi.resetModules()
+  // A fresh queue: the module keeps one per process.
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for('flare.ocr.queue')]
   vi.useFakeTimers({ shouldAdvanceTime: true })
   vi.setSystemTime(new Date('2026-10-25T12:00:00.000Z'))
   mocks.files.clear()
   mocks.recognize.mockReset()
   mocks.recognize.mockResolvedValue({
-    data: { text: ' Receipt 123 ', confidence: 91 },
+    text: ' Receipt 123 ',
+    confidence: 91,
+    lines: 1,
   })
   mocks.session = null
   mocks.ocrEnabled = true
@@ -133,7 +158,7 @@ describe('on-demand OCR requests', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: ' Receipt 123 ', confidence: 91 } }
+      return { text: ' Receipt 123 ', confidence: 91, lines: 1 }
     })
 
     const responses = Promise.all(
@@ -161,7 +186,7 @@ describe('on-demand OCR requests', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: 'From upload', confidence: 80 } }
+      return { text: 'From upload', confidence: 80, lines: 1 }
     })
 
     await ocrQueue.add({
@@ -198,6 +223,26 @@ describe('on-demand OCR requests', () => {
     vi.setSystemTime(Date.now() + 5 * 60_000 + 1)
     await get('broken', '198.51.100.3')
     expect(mocks.recognize).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads an image as soon as the model is there, without a cool-down', async () => {
+    const { get } = await modules()
+    mocks.files.set('early', image('early'))
+    mocks.modelUsable.mockReturnValue(false)
+    // Asking while the model isn't there costs nothing toward the limit.
+    for (let ask = 0; ask < 21; ask++) {
+      const waiting = await get('early', '198.51.100.1')
+      expect(waiting.status).toBe(503)
+      expect(await waiting.json()).toMatchObject({
+        success: false,
+        error: 'Flare is getting ready to read images. Try again in a minute.',
+      })
+    }
+    expect(mocks.recognize).not.toHaveBeenCalled()
+    mocks.modelUsable.mockReturnValue(true)
+    const read = await get('early', '198.51.100.1')
+    expect(read.status).toBe(200)
+    expect(mocks.recognize).toHaveBeenCalledOnce()
   })
 
   it('limits how often one requester can start recognition, but not cached reads', async () => {
@@ -251,7 +296,7 @@ describe('on-demand OCR requests', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: 'text', confidence: 70 } }
+      return { text: 'text', confidence: 70, lines: 1 }
     })
     const ids = Array.from({ length: 12 }, (_, index) => `queued-${index}`)
     for (const id of ids) mocks.files.set(id, image(id))
@@ -280,7 +325,7 @@ describe('on-demand OCR requests', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: ' Slow receipt ', confidence: 77 } }
+      return { text: ' Slow receipt ', confidence: 77, lines: 1 }
     })
 
     let settled = false
@@ -338,7 +383,7 @@ describe('OCR admission and waiting limits', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: 'Together', confidence: 90 } }
+      return { text: 'Together', confidence: 90, lines: 1 }
     })
 
     const responses = Promise.all(
@@ -357,7 +402,7 @@ describe('OCR admission and waiting limits', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: 'text', confidence: 70 } }
+      return { text: 'text', confidence: 70, lines: 1 }
     })
     const free = async () => ({ refund: async () => undefined })
     // One running and nine queued leaves one queue place.
@@ -413,7 +458,7 @@ describe('OCR admission and waiting limits', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: 'Raced', confidence: 88 } }
+      return { text: 'Raced', confidence: 88, lines: 1 }
     })
     const refund = vi.fn(async () => undefined)
     const request = ocrQueue.request(
@@ -439,7 +484,7 @@ describe('OCR admission and waiting limits', () => {
     const gate = deferred()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
-      return { data: { text: 'Popular', confidence: 95 } }
+      return { text: 'Popular', confidence: 95, lines: 1 }
     })
 
     const responses = Array.from({ length: 40 }, (_, index) =>

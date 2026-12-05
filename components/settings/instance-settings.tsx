@@ -2404,7 +2404,9 @@ function EditablePanel({
           Read only. Your roles do not allow changing these settings.
         </p>
       )}
-      <fieldset disabled={!editable}>
+      {/* min-w-0: a fieldset is otherwise never narrower than its widest
+          line, which would push the page past a phone's screen. */}
+      <fieldset disabled={!editable} className="min-w-0">
         <div className="space-y-6">{children}</div>
       </fieldset>
     </PreferencesPanel>

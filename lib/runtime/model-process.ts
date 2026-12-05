@@ -1,0 +1,204 @@
+import { type ChildProcess, fork } from 'node:child_process'
+import { join } from 'node:path'
+
+import type { Logger } from '@/lib/logger'
+
+/**
+ * A model that runs in its own process, apart from the web server. The
+ * process starts when there is work, answers one message at a time per
+ * request ID, and stops after a few idle minutes, so the model's memory goes
+ * back to the system in between.
+ *
+ * The script receives `{ id, ...message }` and answers `{ id, result }` or
+ * `{ id, error }`, and may send `{ id, progress }` while it works. It sends
+ * `{ ready: true }` once it is listening.
+ */
+export interface ModelProcessOptions {
+  /** Shared by every copy of the module in one server process. */
+  key: string
+  /** For error messages: "Visual search embedder". */
+  name: string
+  /** The script, from the app's root. */
+  script: string[]
+  /** Arguments, read when the process starts. */
+  args: () => string[]
+  /** The process stops after this long without work. */
+  idleMs: number
+  /** One request may take this long, starting the process included. */
+  requestMs: number
+  logger: Pick<Logger, 'debug'>
+}
+
+type Pending = {
+  /** The process the request went to; only its exit fails the request. */
+  child: ChildProcess
+  resolve: (result: unknown) => void
+  reject: (error: Error) => void
+  progress?: (progress: unknown) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+type ProcessState = {
+  child: ChildProcess | null
+  ready: Promise<ChildProcess> | null
+  pending: Map<number, Pending>
+  nextId: number
+  idle: ReturnType<typeof setTimeout> | null
+}
+
+type Answer = {
+  ready?: boolean
+  id?: number
+  result?: unknown
+  progress?: unknown
+  error?: string
+}
+
+export function modelProcess(options: ModelProcessOptions) {
+  // Route bundles each load their own copy of this module; they share one
+  // process.
+  const stateKey = Symbol.for(options.key)
+  const processState = globalThis as typeof globalThis & {
+    [key: symbol]: ProcessState | undefined
+  }
+  const state: ProcessState = (processState[stateKey] ??= {
+    child: null,
+    ready: null,
+    pending: new Map(),
+    nextId: 1,
+    idle: null,
+  })
+
+  function failAll(child: ChildProcess, error: Error) {
+    for (const [id, pending] of state.pending) {
+      // A process stopped after a timeout can exit while its replacement
+      // already has work; that work isn't its to fail.
+      if (pending.child !== child) continue
+      clearTimeout(pending.timer)
+      pending.reject(error)
+      state.pending.delete(id)
+    }
+  }
+
+  function stop() {
+    if (state.idle) clearTimeout(state.idle)
+    state.idle = null
+    state.child?.kill()
+    state.child = null
+    state.ready = null
+  }
+
+  function scheduleIdleStop() {
+    if (state.idle) clearTimeout(state.idle)
+    state.idle = setTimeout(() => {
+      if (state.pending.size === 0) stop()
+      else scheduleIdleStop()
+    }, options.idleMs)
+    state.idle.unref()
+  }
+
+  function start(): Promise<ChildProcess> {
+    if (state.ready) return state.ready
+    state.ready = new Promise<ChildProcess>((resolve, reject) => {
+      const child = fork(
+        join(/* turbopackIgnore: true */ process.cwd(), ...options.script),
+        options.args(),
+        {
+          // Pixels travel as bytes, not JSON number lists.
+          serialization: 'advanced',
+          execArgv: [],
+          stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+        }
+      )
+      let errors = ''
+      // A process that never says it's ready is stopped, so the next
+      // request starts another instead of waiting on this one forever.
+      const startup = setTimeout(() => {
+        reject(new Error(`${options.name} did not start`))
+        child.kill('SIGKILL')
+      }, options.requestMs)
+      child.stderr?.on('data', (chunk: Buffer) => {
+        if (errors.length < 2000) errors += chunk.toString()
+      })
+      child.on('message', (message: Answer) => {
+        if (message.ready) {
+          clearTimeout(startup)
+          state.child = child
+          resolve(child)
+          return
+        }
+        const pending = message.id ? state.pending.get(message.id) : undefined
+        if (!pending || !message.id) return
+        if ('progress' in message) {
+          pending.progress?.(message.progress)
+          return
+        }
+        state.pending.delete(message.id)
+        clearTimeout(pending.timer)
+        if ('result' in message) pending.resolve(message.result)
+        else
+          pending.reject(new Error(message.error ?? `${options.name} failed`))
+      })
+      child.on('error', (error) => {
+        clearTimeout(startup)
+        reject(error)
+      })
+      child.on('exit', (code, signal) => {
+        clearTimeout(startup)
+        // One that exits before it is ready is cleared by the catch below.
+        if (state.child === child) {
+          state.child = null
+          state.ready = null
+        }
+        const error = new Error(
+          `${options.name} exited (${signal ?? code})${errors ? `: ${errors.trim().split('\n').pop()}` : ''}`
+        )
+        reject(error)
+        if (signal !== 'SIGTERM') options.logger.debug(error.message)
+        failAll(child, error)
+      })
+    })
+    // A failed start is tried again by the next request.
+    state.ready.catch(() => {
+      state.ready = null
+    })
+    return state.ready
+  }
+
+  /**
+   * Sends one message and waits for its answer. A request that runs past
+   * the limit stops the process, which may be stuck holding a core; the
+   * next request starts a fresh one.
+   */
+  async function request<T>(
+    message: Record<string, unknown>,
+    progress?: (progress: unknown) => void
+  ): Promise<T> {
+    const child = await start()
+    scheduleIdleStop()
+    const id = state.nextId++
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        state.pending.delete(id)
+        reject(new Error(`${options.name} took too long`))
+        if (state.child === child) stop()
+      }, options.requestMs)
+      state.pending.set(id, {
+        child,
+        resolve: resolve as (result: unknown) => void,
+        reject,
+        progress,
+        timer,
+      })
+      // A process that went away since it was started can't take messages.
+      child.send({ id, ...message }, (error) => {
+        if (!error || !state.pending.has(id)) return
+        state.pending.delete(id)
+        clearTimeout(timer)
+        reject(new Error(`${options.name} could not be reached`))
+      })
+    })
+  }
+
+  return { request }
+}

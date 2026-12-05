@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   embedText: vi.fn(),
   ocr: vi.fn(),
   modelState: vi.fn(),
+  ocrModelState: vi.fn(),
 }))
 // The model and the bytes are stand-ins; the queue, claims, vectors and
 // counts are real.
@@ -37,6 +38,10 @@ vi.mock('@/lib/search/visual/model', async (original) => ({
   modelPresent: async () => true,
 }))
 vi.mock('@/lib/ocr', () => ({ ocrQueue: { request: mocks.ocr } }))
+vi.mock('@/lib/ocr/model', async (original) => ({
+  ...(await original<typeof import('@/lib/ocr/model')>()),
+  ocrModelState: mocks.ocrModelState,
+}))
 
 const WIDTH = 512
 const vector = (hot: number) => {
@@ -94,6 +99,10 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       !url.pathname.endsWith('_test')
     )
       throw new Error('Use an explicitly named disposable local _test database')
+    // One connection, as small deployments run: work that holds a
+    // transaction and reads through another connection stalls here.
+    url.searchParams.set('connection_limit', '1')
+    url.searchParams.set('pool_timeout', '5')
     vi.stubEnv('DATABASE_URL', url.toString())
     prisma = (await import('@/lib/database/prisma')).prisma
     // Timestamp columns hold UTC; a session in another zone must not move
@@ -111,7 +120,9 @@ suite('visual search indexing against disposable PostgreSQL', () => {
   beforeEach(async () => {
     vi.resetAllMocks()
     mocks.modelState.mockResolvedValue({ status: 'ready' })
+    mocks.ocrModelState.mockResolvedValue({ status: 'ready' })
     store.forgetVectors()
+    await prisma.searchIndexActivity.deleteMany()
     await prisma.user.deleteMany()
     for (const id of [owner, other])
       await prisma.user.create({
@@ -131,11 +142,17 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     mocks.embed.mockImplementation(async (frames: Buffer[]) =>
       frames.map((_, index) => vector(index))
     )
-    // Recognition records its confidence, as the real OCR task does.
-    mocks.ocr.mockImplementation(async ({ fileId }) => {
+    // Recognition records its text and model, as the real OCR task does.
+    mocks.ocr.mockImplementation(async ({ fileId, onLines }) => {
+      onLines?.(2)
       await prisma.file.update({
         where: { id: fileId },
-        data: { isOcrProcessed: true, ocrConfidence: 80 },
+        data: {
+          isOcrProcessed: true,
+          ocrConfidence: 80,
+          ocrText: `first line of ${fileId}\nsecond line`,
+          ocrModel: 'pp-ocrv6-small',
+        },
       })
       return { status: 'done', result: { success: true } }
     })
@@ -155,7 +172,8 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     await indexer.clearQueue()
 
     await settings(false, true)
-    // Images whose text hasn't been read, SVG included as OCR always has.
+    // Images whose text the current model hasn't read, including text
+    // Tesseract read (photo-old); never SVG.
     expect(await indexer.queueExistingFiles()).toBe(3)
     await indexer.clearQueue()
 
@@ -166,7 +184,8 @@ suite('visual search indexing against disposable PostgreSQL', () => {
   it('indexes the newest first, records vectors, and reads missing text', async () => {
     await settings(true, true)
     await indexer.queueExistingFiles()
-    expect(await indexer.indexPendingFiles()).toBe(5)
+    // Not the SVG: neither kind reads it.
+    expect(await indexer.indexPendingFiles()).toBe(4)
     // Newest upload first.
     expect(mocks.frames.mock.calls.map(([file]) => file.path)).toEqual([
       'uploads/photo-new',
@@ -174,10 +193,10 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       'uploads/clip',
       'uploads/photo-old',
     ])
-    // Text only for images that have none: not photo-old, not the video.
+    // Text for images, Tesseract's included; not the SVG or the video.
     expect(mocks.ocr.mock.calls.map(([task]) => task.fileId).sort()).toEqual([
-      'drawing',
       'photo-new',
+      'photo-old',
       'theirs',
     ])
     const rows = await prisma.fileVisualIndex.findMany({
@@ -417,17 +436,38 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     mocks.ocr.mockResolvedValue({ status: 'busy' })
     await indexer.queueExistingFiles()
     await indexer.indexPendingFiles()
+    const waiting = await prisma.file.findMany({
+      where: { searchIndexPendingAt: { gt: new Date() } },
+      select: { searchIndexPendingAt: true },
+    })
+    expect(waiting).toHaveLength(3)
+    // Soon, and without using up a try: a busy server isn't the file's fault.
+    for (const { searchIndexPendingAt } of waiting)
+      expect(searchIndexPendingAt!.getTime()).toBeLessThan(Date.now() + 60_000)
+    expect(await prisma.searchIndexFailure.count()).toBe(0)
+
+    // Nor is an image that failed moments ago, as after its upload.
+    await indexer.clearQueue()
+    mocks.ocr.mockResolvedValue({
+      status: 'failed-recently',
+      retryAfterMs: 5 * 60_000,
+    })
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
     expect(
       await prisma.file.count({
-        where: { searchIndexPendingAt: { gt: new Date() } },
+        where: {
+          searchIndexPendingAt: { gt: new Date(Date.now() + 4 * 60_000) },
+        },
       })
     ).toBe(3)
+    expect(await prisma.searchIndexFailure.count()).toBe(0)
 
-    // Recognition that ran and failed is not retried by the worker.
+    // An image that can't be read is recorded as failed, not tried again.
     await indexer.clearQueue()
     mocks.ocr.mockResolvedValue({
       status: 'done',
-      result: { success: false, error: 'unreadable' },
+      result: { success: false, error: 'Not an image', unreadable: true },
     })
     await indexer.queueExistingFiles()
     await indexer.indexPendingFiles()
@@ -436,6 +476,1060 @@ suite('visual search indexing against disposable PostgreSQL', () => {
         where: { searchIndexPendingAt: { not: null } },
       })
     ).toBe(0)
+    expect(
+      await prisma.searchIndexFailure.count({
+        where: { gaveUpAt: { not: null } },
+      })
+    ).toBe(3)
+  })
+
+  it('tries reading again when it failed for a reason that may pass', async () => {
+    await settings(false, true)
+    mocks.ocr.mockResolvedValue({
+      status: 'done',
+      result: { success: false, error: 'The OCR model stopped' },
+    })
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    const failures = await prisma.searchIndexFailure.findMany()
+    expect(failures).toHaveLength(3)
+    expect(failures.every(({ gaveUpAt }) => gaveUpAt === null)).toBe(true)
+    expect(
+      await prisma.file.count({
+        where: { searchIndexPendingAt: { gt: new Date() } },
+      })
+    ).toBe(3)
+    // Tesseract's text stays while the new reading hasn't worked.
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-old' },
+        select: { ocrConfidence: true, ocrQueued: true },
+      })
+    ).toEqual({ ocrConfidence: 90, ocrQueued: true })
+  })
+
+  it('keeps a file queued, not finished, while its reading outlasts the wait', async () => {
+    await settings(false, true)
+    mocks.ocr.mockResolvedValue({ status: 'pending' })
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    // The run keeps waiting on the same reading, holding the file so no
+    // other process starts it again, then leaves it for a later run.
+    expect(
+      mocks.ocr.mock.calls.filter(([task]) => task.fileId === 'photo-new')
+    ).toHaveLength(5)
+    const files = await prisma.file.findMany({
+      where: { id: { in: ['photo-new', 'photo-old', 'theirs'] } },
+      select: { searchIndexPendingAt: true, searchIndexedAt: true },
+    })
+    for (const file of files) {
+      expect(file.searchIndexedAt).toBeNull()
+      expect(file.searchIndexPendingAt!.getTime()).toBeGreaterThan(Date.now())
+    }
+    expect(await prisma.searchIndexFailure.count()).toBe(0)
+  })
+
+  it('stops waiting on a reading once the file is taken off the queue', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    mocks.ocr.mockImplementation(async () => {
+      await indexer.clearQueue()
+      return { status: 'pending' }
+    })
+    await indexer.indexPendingFiles()
+    // One wait each for the first file; Stop leaves the rest unclaimed.
+    expect(mocks.ocr).toHaveBeenCalledOnce()
+    expect(
+      await prisma.file.count({
+        where: { searchIndexPendingAt: { not: null } },
+      })
+    ).toBe(0)
+  })
+
+  it('reads text asked for while a run held the file', async () => {
+    await settings(true, true)
+    await indexer.queueUpload({ id: 'photo-old', mimeType: 'image/png' })
+    // Index existing files is chosen while the run looks at the picture.
+    mocks.frames.mockImplementationOnce(async () => {
+      await indexer.queueExistingFiles()
+      return [Buffer.alloc(1)]
+    })
+    expect(await indexer.indexPendingFiles()).toBe(1)
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-old' },
+        select: { ocrQueued: true, ocrConfidence: true },
+      })
+    ).toMatchObject({ ocrQueued: true, ocrConfidence: 90 })
+    expect(
+      (
+        await prisma.file.findUniqueOrThrow({
+          where: { id: 'photo-old' },
+          select: { searchIndexPendingAt: true },
+        })
+      ).searchIndexPendingAt
+    ).not.toBeNull()
+    // The next run reads it.
+    mocks.ocr.mockClear()
+    while ((await indexer.indexPendingFiles()) > 0);
+    expect(mocks.ocr.mock.calls.map(([task]) => task.fileId)).toContain(
+      'photo-old'
+    )
+    expect(await prisma.file.count({ where: { ocrQueued: true } })).toBe(0)
+  })
+
+  it('keeps a file queued when its text waits, even after a failed last try', async () => {
+    await settings(true, true)
+    await indexer.queueExistingFiles()
+    await prisma.searchIndexFailure.create({
+      data: { fileId: 'photo-old', userId: owner, attempts: 4, error: 'x' },
+    })
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-old' } },
+      data: { searchIndexPendingAt: null },
+    })
+    mocks.embed.mockRejectedValue(new Error('model crashed'))
+    mocks.ocr.mockResolvedValue({ status: 'busy' })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-old' },
+        select: { searchIndexPendingAt: true, ocrQueued: true },
+      })
+    ).toMatchObject({ searchIndexPendingAt: expect.any(Date), ocrQueued: true })
+    // Not the fifth failure: the try isn't used up while text waits.
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-old' },
+      })
+    ).toMatchObject({ attempts: 4, gaveUpAt: null })
+  })
+
+  it('lists a failure that happens while the other part waits for its model', async () => {
+    await settings(true, true)
+    mocks.modelState.mockResolvedValue({ status: 'missing' })
+    mocks.ocr.mockRejectedValue(new Error('storage away'))
+    await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ attempts: 0, gaveUpAt: null, error: 'storage away' })
+    expect(
+      (
+        await prisma.file.findUniqueOrThrow({
+          where: { id: 'photo-new' },
+          select: { searchIndexPendingAt: true },
+        })
+      ).searchIndexPendingAt
+    ).not.toBeNull()
+    // Just finished shows it as one to be tried again.
+    const { searchIndexLive } = await import('@/lib/search/activity')
+    const options = {
+      ocrModel: 'pp-ocrv6-small',
+      visualModel: 'clip-vit-b32-int8',
+    }
+    const live = await searchIndexLive(everything, options)
+    expect(live.recent.find(({ id }) => id === 'photo-new')).toMatchObject({
+      outcome: 'retrying',
+    })
+
+    // Pause takes it off the queue: paused, not to be tried again.
+    await indexer.clearQueue()
+    expect(
+      (await searchIndexLive(everything, options)).recent.find(
+        ({ id }) => id === 'photo-new'
+      )
+    ).toMatchObject({ outcome: 'paused' })
+    expect(
+      (await indexer.searchIndexStatus(everything)).failures.find(
+        ({ fileId }) => fileId === 'photo-new'
+      )
+    ).toMatchObject({ retrying: false, paused: true })
+
+    // Queued again, its text reads this time while visual search still
+    // waits: the record stays until the whole file is done, since it
+    // doesn't say which part failed.
+    await indexer.queueExistingFiles()
+    mocks.ocr.mockReset()
+    mocks.ocr.mockImplementation(async ({ fileId }) => {
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { ocrModel: 'pp-ocrv6-small', ocrConfidence: 80, ocrText: 'a' },
+      })
+      return { status: 'done', result: { success: true } }
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ error: 'storage away' })
+
+    // The models swap: visual search is there, the text model isn't. Its
+    // picture is indexed, and with nothing left the record goes.
+    mocks.modelState.mockResolvedValue({ status: 'ready' })
+    mocks.ocrModelState.mockResolvedValue({ status: 'missing' })
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date() },
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toBeNull()
+  })
+
+  it('keeps a text failure while only the picture works, the text model away', async () => {
+    await settings(true, true)
+    // Text failed with visual search away.
+    mocks.modelState.mockResolvedValue({ status: 'missing' })
+    mocks.ocr.mockRejectedValue(new Error('storage away'))
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
+    })
+    await indexer.indexPendingFiles()
+    // Now the picture works but the text model is gone.
+    mocks.modelState.mockResolvedValue({ status: 'ready' })
+    mocks.ocrModelState.mockResolvedValue({ status: 'missing' })
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date() },
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.fileVisualIndex.count({ where: { fileId: 'photo-new' } })
+    ).toBe(1)
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ error: 'storage away' })
+    expect(
+      (
+        await prisma.file.findUniqueOrThrow({
+          where: { id: 'photo-new' },
+          select: { ocrQueued: true, searchIndexPendingAt: true },
+        })
+      ).ocrQueued
+    ).toBe(true)
+  })
+
+  it('passes on a request for text made while OCR was off when the run began', async () => {
+    await settings(true, false)
+    await indexer.queueUpload({ id: 'photo-old', mimeType: 'image/png' })
+    // OCR is turned on and Index existing files chosen mid-run.
+    mocks.frames.mockImplementationOnce(async () => {
+      await settings(true, true)
+      await indexer.queueExistingFiles()
+      return [Buffer.alloc(1)]
+    })
+    expect(await indexer.indexPendingFiles()).toBe(1)
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-old' },
+        select: { ocrQueued: true, searchIndexPendingAt: true },
+      })
+    ).toMatchObject({ ocrQueued: true, searchIndexPendingAt: expect.any(Date) })
+  })
+
+  it('leaves a newer run’s failure alone after Pause and a fresh start', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    mocks.ocr.mockImplementation(async ({ fileId }) => {
+      // Pause, then Index existing files, and another process fails it.
+      await indexer.clearQueue()
+      await indexer.queueExistingFiles()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      await prisma.searchIndexFailure.create({
+        data: { fileId, userId: owner, attempts: 1, error: 'newer' },
+      })
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { ocrModel: 'pp-ocrv6-small', ocrConfidence: 80, ocrText: 'a' },
+      })
+      return { status: 'done', result: { success: true } }
+    })
+    const claimed = await indexer.indexPendingFiles()
+    expect(claimed).toBeGreaterThan(0)
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ error: 'newer' })
+  })
+
+  it('leaves a newer run’s success alone when a stale run then fails', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    mocks.ocr.mockImplementation(async ({ fileId }) => {
+      // Pause, a fresh start, and another process reads it and finishes.
+      await indexer.clearQueue()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      await prisma.file.update({
+        where: { id: fileId },
+        data: {
+          ocrModel: 'pp-ocrv6-small',
+          ocrConfidence: 80,
+          ocrText: 'a',
+          searchIndexedAt: new Date(),
+        },
+      })
+      throw new Error('storage away')
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toBeNull()
+  })
+
+  it('records a failure Pause came during', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    mocks.ocr.mockImplementation(async () => {
+      await indexer.clearQueue()
+      return {
+        status: 'done',
+        result: { success: false, error: 'Not an image', unreadable: true },
+      }
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ error: 'Not an image', gaveUpAt: expect.any(Date) })
+  })
+
+  it('lets a request for text lapse when OCR is off, and finishes the file', async () => {
+    await settings(true, false)
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
+    })
+    await prisma.searchIndexFailure.create({
+      data: { fileId: 'photo-new', userId: owner, attempts: 1, error: 'x' },
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).not.toHaveBeenCalled()
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { ocrQueued: true, searchIndexPendingAt: true },
+      })
+    ).toEqual({ ocrQueued: false, searchIndexPendingAt: null })
+    // The picture worked and nothing reads the text while OCR is off.
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toBeNull()
+  })
+
+  it('drops text requests when OCR is off, with no model to run', async () => {
+    await settings(false, true)
+    expect(await indexer.queueExistingFiles()).toBeGreaterThan(0)
+    await settings(false, false)
+    expect(await indexer.indexPendingFiles()).toBe(0)
+    expect(
+      await prisma.file.count({
+        where: {
+          OR: [
+            { ocrQueued: true },
+            { searchIndexPendingAt: { not: null } },
+            { searchIndexedAt: { not: null } },
+          ],
+        },
+      })
+    ).toBe(0)
+    // Turned back on, nothing is read until Index existing files.
+    await settings(false, true)
+    expect(await indexer.indexPendingFiles()).toBe(0)
+    expect(mocks.ocr).not.toHaveBeenCalled()
+  })
+
+  it('doesn’t show a dropped text request as indexed', async () => {
+    await settings(true, false)
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    await prisma.file.updateMany({ data: { searchIndexedAt: null } })
+    await settings(true, true)
+    await indexer.queueExistingFiles()
+    await settings(true, false)
+    mocks.frames.mockClear()
+    await indexer.indexPendingFiles()
+    expect(mocks.frames).not.toHaveBeenCalled()
+    expect(mocks.ocr).not.toHaveBeenCalled()
+    expect(
+      await prisma.file.count({
+        where: {
+          OR: [
+            { ocrQueued: true },
+            { searchIndexPendingAt: { not: null } },
+            { searchIndexedAt: { not: null } },
+          ],
+        },
+      })
+    ).toBe(0)
+  })
+
+  it('stops reading text once OCR is turned off mid-run', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    const read = mocks.ocr.getMockImplementation()!
+    mocks.ocr.mockImplementationOnce(async (task) => {
+      await settings(false, false)
+      return read(task)
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).toHaveBeenCalledTimes(1)
+    expect(
+      await prisma.file.count({
+        where: {
+          OR: [{ ocrQueued: true }, { searchIndexPendingAt: { not: null } }],
+        },
+      })
+    ).toBe(0)
+    // Only the one read counts as indexed.
+    expect(
+      await prisma.file.count({ where: { searchIndexedAt: { not: null } } })
+    ).toBe(1)
+  })
+
+  it('stops waiting on a reading whose request was dropped', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    mocks.ocr.mockImplementationOnce(async ({ fileId }) => {
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { ocrQueued: false },
+      })
+      return { status: 'pending' }
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).toHaveBeenCalledTimes(1)
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { searchIndexPendingAt: true, searchIndexedAt: true },
+      })
+    ).toEqual({ searchIndexPendingAt: null, searchIndexedAt: null })
+  })
+
+  it('reads no text a request was dropped for, though OCR is back on', async () => {
+    await settings(true, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    const frames = mocks.frames.getMockImplementation()!
+    mocks.frames.mockImplementationOnce(async (file) => {
+      // Off and on again while the picture is read: another process drops
+      // the request, and the picture keeps this run's claim.
+      await settings(true, false)
+      await prisma.file.updateMany({ data: { ocrQueued: false } })
+      await settings(true, true)
+      return frames(file)
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).not.toHaveBeenCalled()
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { ocrQueued: true, searchIndexPendingAt: true },
+      })
+    ).toEqual({ ocrQueued: false, searchIndexPendingAt: null })
+  })
+
+  it('keeps a request made after OCR went off mid-run and came back', async () => {
+    await settings(true, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { notIn: ['photo-new', 'theirs'] } },
+      data: { searchIndexPendingAt: null },
+    })
+    const read = mocks.ocr.getMockImplementation()!
+    mocks.ocr.mockImplementationOnce(async (task) => {
+      await settings(true, false)
+      return read(task)
+    })
+    const frames = mocks.frames.getMockImplementation()!
+    mocks.frames.mockImplementation(async (file) => {
+      // The next file: OCR on again, and Index existing files asks for its
+      // text while this run, which saw OCR off, looks at its picture.
+      if (file.id === 'theirs') {
+        await settings(true, true)
+        await indexer.queueExistingFiles()
+      }
+      return frames(file)
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).toHaveBeenCalledTimes(1)
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'theirs' },
+        select: { ocrQueued: true, searchIndexPendingAt: true },
+      })
+    ).toEqual({ ocrQueued: true, searchIndexPendingAt: expect.any(Date) })
+  })
+
+  it('leaves nothing queued or finished when both kinds go off mid-run', async () => {
+    await settings(true, true)
+    await indexer.queueExistingFiles()
+    await prisma.searchIndexFailure.create({
+      data: { fileId: 'clip', userId: owner, attempts: 1, error: 'x' },
+    })
+    const read = mocks.ocr.getMockImplementation()!
+    mocks.ocr.mockImplementationOnce(async (task) => {
+      await settings(false, false)
+      return read(task)
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.frames).toHaveBeenCalledTimes(1)
+    expect(
+      await prisma.file.count({
+        where: {
+          OR: [{ ocrQueued: true }, { searchIndexPendingAt: { not: null } }],
+        },
+      })
+    ).toBe(0)
+    // The video was claimed but never looked at.
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'clip' },
+        select: { searchIndexedAt: true },
+      })
+    ).toEqual({ searchIndexedAt: null })
+    expect(
+      await prisma.searchIndexFailure.findUnique({ where: { fileId: 'clip' } })
+    ).toMatchObject({ error: 'x' })
+  })
+
+  it('stops looking at pictures when visual search alone goes off mid-run', async () => {
+    await settings(true, true)
+    await indexer.queueExistingFiles()
+    const read = mocks.ocr.getMockImplementation()!
+    mocks.ocr.mockImplementationOnce(async (task) => {
+      await settings(false, true)
+      return read(task)
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.frames).toHaveBeenCalledTimes(1)
+    // Text is still read for every image it was asked for.
+    expect(mocks.ocr.mock.calls.map(([task]) => task.fileId).sort()).toEqual([
+      'photo-new',
+      'photo-old',
+      'theirs',
+    ])
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'clip' },
+        select: { searchIndexPendingAt: true, searchIndexedAt: true },
+      })
+    ).toEqual({ searchIndexPendingAt: null, searchIndexedAt: null })
+  })
+
+  it('keeps text asked for when OCR comes back on before requests drop', async () => {
+    await settings(true, false)
+    await prisma.file.updateMany({ data: { searchIndexPendingAt: null } })
+    mocks.modelState.mockImplementationOnce(async () => {
+      // OCR back on, and Index existing files, after this run read OCR as
+      // off but before it dropped requests.
+      await settings(true, true)
+      await indexer.queueExistingFiles()
+      return { status: 'ready' }
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).not.toHaveBeenCalled()
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { ocrQueued: true, searchIndexPendingAt: true },
+      })
+    ).toEqual({ ocrQueued: true, searchIndexPendingAt: expect.any(Date) })
+  })
+
+  it('leaves a video for the next run when visual search comes back on', async () => {
+    await settings(false, true)
+    await prisma.file.updateMany({ data: { searchIndexPendingAt: null } })
+    mocks.ocrModelState.mockImplementationOnce(async () => {
+      // Visual search back on, and Index existing files, after this run
+      // read it as off.
+      await settings(true, true)
+      await indexer.queueExistingFiles()
+      return { status: 'ready' }
+    })
+    expect(await indexer.indexPendingFiles()).toBe(0)
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'clip' },
+        select: { searchIndexedAt: true },
+      })
+    ).toEqual({ searchIndexedAt: null })
+    await indexer.indexPendingFiles()
+    expect(
+      mocks.frames.mock.calls.map(([file]) => file.id).includes('clip')
+    ).toBe(true)
+  })
+
+  it('drops switched-off work while a batch waits on a slow reading', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    let left = -1
+    mocks.ocr.mockImplementationOnce(async ({ fileId }) => {
+      await settings(false, false)
+      await indexer.dropWorkOfSwitchesOff()
+      left = await prisma.file.count({
+        where: { id: { not: fileId }, searchIndexPendingAt: { not: null } },
+      })
+      return { status: 'pending' }
+    })
+    await indexer.indexPendingFiles()
+    expect(left).toBe(0)
+    expect(mocks.ocr).toHaveBeenCalledTimes(1)
+  })
+
+  it('looks at a picture once visual search comes on mid-read', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    const read = mocks.ocr.getMockImplementation()!
+    mocks.ocr.mockImplementationOnce(async (task) => {
+      // Visual search turned on mid-read.
+      await settings(true, true)
+      return read(task)
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      (
+        await prisma.file.findUniqueOrThrow({
+          where: { id: 'photo-new' },
+          select: { searchIndexPendingAt: true },
+        })
+      ).searchIndexPendingAt
+    ).not.toBeNull()
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date(0) },
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      mocks.frames.mock.calls.map(([file]) => file.id).includes('photo-new')
+    ).toBe(true)
+    // Its text, read already, isn't read again.
+    expect(
+      mocks.ocr.mock.calls.filter(([task]) => task.fileId === 'photo-new')
+    ).toHaveLength(1)
+  })
+
+  it('records no failure for text another process read meanwhile', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    mocks.ocr.mockImplementationOnce(async ({ fileId }) => {
+      // Another process's reading of the same image finishes first; this
+      // one then fails.
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { ocrModel: 'pp-ocrv6-small', ocrConfidence: 80, ocrText: 'a' },
+      })
+      throw new Error('storage away')
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toBeNull()
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { ocrQueued: true, searchIndexPendingAt: true },
+      })
+    ).toEqual({ ocrQueued: false, searchIndexPendingAt: null })
+  })
+
+  it('takes the settings lock before the file’s row when it may ask for a picture', async () => {
+    const { PrismaClient } = await import('@prisma/client')
+    // A second connection, as another process dropping switched-off work.
+    const other = new PrismaClient({ datasourceUrl: databaseUrl })
+    let run: Promise<number> | undefined
+    try {
+      await settings(false, true)
+      await indexer.queueExistingFiles()
+      await prisma.file.updateMany({
+        where: { id: { not: 'photo-new' } },
+        data: { searchIndexPendingAt: null },
+      })
+      await other.$executeRaw`SELECT pg_advisory_lock(721150092)`
+      run = indexer.indexPendingFiles()
+      // The release waits on the settings lock...
+      let waiting = 0
+      for (let i = 0; i < 200 && !waiting; i++) {
+        ;[{ waiting }] = await other.$queryRaw<{ waiting: number }[]>`
+          SELECT count(*)::int AS waiting FROM pg_locks
+          WHERE locktype = 'advisory' AND NOT granted
+            AND database = (
+              SELECT oid FROM pg_database WHERE datname = current_database()
+            )`
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+      expect(waiting).toBeGreaterThan(0)
+      // ...without holding the file's row, which the other side may need.
+      const free = await other.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "File" WHERE id = 'photo-new' FOR UPDATE NOWAIT`
+      expect(free).toHaveLength(1)
+      await other.$executeRaw`SELECT pg_advisory_unlock(721150092)`
+      await run
+      expect(
+        await prisma.file.findUniqueOrThrow({
+          where: { id: 'photo-new' },
+          select: { ocrModel: true, searchIndexPendingAt: true },
+        })
+      ).toEqual({ ocrModel: 'pp-ocrv6-small', searchIndexPendingAt: null })
+    } finally {
+      // The run finishes before the next test, whatever failed here.
+      await other.$executeRaw`SELECT pg_advisory_unlock_all()`
+      await run?.catch(() => {})
+      await other.$disconnect()
+    }
+  })
+
+  it('drops a text request waiting to be tried again when OCR is off', async () => {
+    await settings(false, false)
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: {
+        ocrQueued: true,
+        searchIndexPendingAt: new Date(Date.now() + 600_000),
+      },
+    })
+    await prisma.searchIndexFailure.create({
+      data: { fileId: 'photo-new', userId: owner, attempts: 1, error: 'x' },
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { ocrQueued: true, searchIndexPendingAt: true },
+      })
+    ).toEqual({ ocrQueued: false, searchIndexPendingAt: null })
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ error: 'x' })
+  })
+
+  it('keeps picture work but drops text requests while models are away', async () => {
+    await settings(true, true)
+    mocks.modelState.mockResolvedValue({ status: 'downloading' })
+    mocks.ocrModelState.mockResolvedValue({ status: 'downloading' })
+    await indexer.queueExistingFiles()
+    await settings(true, false)
+    expect(await indexer.indexPendingFiles()).toBe(0)
+    expect(await prisma.file.count({ where: { ocrQueued: true } })).toBe(0)
+    const waiting = await prisma.file.findMany({
+      where: { searchIndexPendingAt: { not: null } },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    })
+    expect(waiting.map(({ id }) => id)).toEqual([
+      'clip',
+      'photo-new',
+      'photo-old',
+      'theirs',
+    ])
+    // Back on, with the models there: pictures, but no text until asked.
+    mocks.modelState.mockResolvedValue({ status: 'ready' })
+    mocks.ocrModelState.mockResolvedValue({ status: 'ready' })
+    await settings(true, true)
+    await indexer.indexPendingFiles()
+    expect(mocks.frames).toHaveBeenCalledTimes(4)
+    expect(mocks.ocr).not.toHaveBeenCalled()
+  })
+
+  it('records a retry that worked though Pause came during it', async () => {
+    await settings(false, true)
+    await indexer.queueExistingFiles()
+    await prisma.file.updateMany({
+      where: { id: { not: 'photo-new' } },
+      data: { searchIndexPendingAt: null },
+    })
+    await prisma.searchIndexFailure.create({
+      data: { fileId: 'photo-new', userId: owner, attempts: 1, error: 'x' },
+    })
+    mocks.ocr.mockImplementation(async ({ fileId }) => {
+      await indexer.clearQueue()
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { ocrModel: 'pp-ocrv6-small', ocrConfidence: 80, ocrText: 'a' },
+      })
+      return { status: 'done', result: { success: true } }
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toBeNull()
+    const { searchIndexLive } = await import('@/lib/search/activity')
+    const live = await searchIndexLive(everything, {
+      ocrModel: 'pp-ocrv6-small',
+      visualModel: 'clip-vit-b32-int8',
+    })
+    expect(live.recent.find(({ id }) => id === 'photo-new')).toMatchObject({
+      outcome: 'indexed',
+    })
+    expect(
+      (
+        await prisma.file.findUniqueOrThrow({
+          where: { id: 'photo-new' },
+          select: { searchIndexPendingAt: true },
+        })
+      ).searchIndexPendingAt
+    ).toBeNull()
+  })
+
+  it('doesn’t read text an upload read while the run looked at the picture', async () => {
+    await settings(true, true)
+    await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
+    mocks.frames.mockImplementationOnce(async () => {
+      await prisma.file.update({
+        where: { id: 'photo-new' },
+        data: { ocrModel: 'pp-ocrv6-small', ocrConfidence: 90, ocrText: 'a' },
+      })
+      return [Buffer.alloc(1)]
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).not.toHaveBeenCalled()
+  })
+
+  it('gives up on an image text can’t decode, without waiting for visual search', async () => {
+    await settings(true, true)
+    mocks.modelState.mockResolvedValue({ status: 'missing' })
+    mocks.ocr.mockResolvedValue({
+      status: 'done',
+      result: { success: false, error: 'Not an image', unreadable: true },
+    })
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
+    })
+    await indexer.indexPendingFiles()
+    expect(
+      (
+        await prisma.file.findUniqueOrThrow({
+          where: { id: 'photo-new' },
+          select: { searchIndexPendingAt: true },
+        })
+      ).searchIndexPendingAt
+    ).toBeNull()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ gaveUpAt: expect.any(Date), error: 'Not an image' })
+    // Not read again while visual search is still away.
+    expect(await indexer.indexPendingFiles()).toBe(0)
+    expect(mocks.ocr).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a failure’s tries while the next run only waits', async () => {
+    await settings(true, true)
+    // Its picture is indexed; its text failed once.
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
+    })
+    mocks.ocr.mockRejectedValueOnce(new Error('storage away'))
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ attempts: 1 })
+    // The next run finds the OCR queue busy: nothing worked, nothing failed.
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date() },
+    })
+    mocks.ocr.mockResolvedValue({ status: 'busy' })
+    await indexer.indexPendingFiles()
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ attempts: 1, error: 'storage away' })
+  })
+
+  it('waits without failing when the model goes away mid-run', async () => {
+    await settings(false, true)
+    mocks.ocr.mockResolvedValue({
+      status: 'done',
+      result: { success: false, error: 'not yet', waiting: true },
+    })
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    expect(await prisma.searchIndexFailure.count()).toBe(0)
+    expect(
+      await prisma.file.count({
+        where: { searchIndexPendingAt: { gt: new Date() } },
+      })
+    ).toBe(3)
+  })
+
+  it('takes a reading that finished while the claims were renewed', async () => {
+    await settings(false, true)
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
+    })
+    // The first wait times out; the reading lands before the next request.
+    mocks.ocr.mockImplementationOnce(async ({ fileId }) => {
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { ocrModel: 'pp-ocrv6-small', ocrConfidence: 80, ocrText: 'a' },
+      })
+      return { status: 'pending' }
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr).toHaveBeenCalledOnce()
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { searchIndexPendingAt: true },
+      })
+    ).toEqual({ searchIndexPendingAt: null })
+  })
+
+  it('joins the reading it waited on instead of starting another', async () => {
+    await settings(false, true)
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
+    })
+    // The first wait times out, and the reading ends without text before
+    // the run joins it again.
+    mocks.ocr
+      .mockResolvedValueOnce({ status: 'pending' })
+      .mockResolvedValueOnce({ status: 'ended' })
+    await indexer.indexPendingFiles()
+    expect(
+      mocks.ocr.mock.calls.map(([, options]) => options?.joinOnly)
+    ).toEqual([false, true])
+    // It waits for a later run, without using up a try.
+    expect(
+      (
+        await prisma.file.findUniqueOrThrow({
+          where: { id: 'photo-new' },
+          select: { searchIndexPendingAt: true },
+        })
+      ).searchIndexPendingAt!.getTime()
+    ).toBeGreaterThan(Date.now())
+    expect(await prisma.searchIndexFailure.count()).toBe(0)
+  })
+
+  it('reads text even when looking at the picture failed', async () => {
+    await settings(true, true)
+    mocks.embed.mockRejectedValue(new Error('model crashed'))
+    await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { ocrQueued: true },
+    })
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr.mock.calls.map(([task]) => task.fileId)).toEqual([
+      'photo-new',
+    ])
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-new' },
+        select: { ocrModel: true },
+      })
+    ).toEqual({ ocrModel: 'pp-ocrv6-small' })
+    expect(
+      await prisma.searchIndexFailure.findUnique({
+        where: { fileId: 'photo-new' },
+      })
+    ).toMatchObject({ attempts: 1, gaveUpAt: null })
+  })
+
+  it('leaves text alone for files queued before the upgrade', async () => {
+    await settings(true, true)
+    // Queued for visual search by an older version: photo-old has
+    // Tesseract text, photo-new none.
+    await prisma.file.updateMany({
+      where: { id: { in: ['photo-old', 'photo-new'] } },
+      data: { searchIndexPendingAt: new Date() },
+    })
+    await indexer.indexPendingFiles()
+    // Visual search only: no text is read, not even for the image without
+    // any, until someone asks.
+    expect(mocks.ocr).not.toHaveBeenCalled()
+    expect(mocks.frames).toHaveBeenCalledTimes(2)
+
+    // Indexing existing files asks for it, also of a file already waiting.
+    await prisma.file.update({
+      where: { id: 'photo-old' },
+      data: { searchIndexPendingAt: new Date() },
+    })
+    mocks.ocr.mockClear()
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    expect(mocks.ocr.mock.calls.map(([task]) => task.fileId)).toContain(
+      'photo-old'
+    )
+    expect(await prisma.file.count({ where: { ocrQueued: true } })).toBe(0)
+  })
+
+  it('drops news of lines from a file the worker has left', async () => {
+    const { showActivity, showProgress } = await import('@/lib/search/activity')
+    const startedAt = new Date()
+    await showActivity({ fileId: 'photo-new', stage: 'finding', startedAt })
+    await showProgress('photo-old', 40)
+    expect(await prisma.searchIndexActivity.findFirst()).toMatchObject({
+      fileId: 'photo-new',
+      stage: 'finding',
+      lines: null,
+    })
+    await showActivity(null)
+    // Pause cleared the row; late news doesn't bring it back.
+    await showProgress('photo-new', 12)
+    expect(await prisma.searchIndexActivity.count()).toBe(0)
   })
 
   it('never lets a deleted file decide which live files match', async () => {
@@ -531,8 +1625,8 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     await indexer.indexPendingFiles()
     expect(mocks.frames).not.toHaveBeenCalled()
     expect(mocks.ocr.mock.calls.map(([task]) => task.fileId).sort()).toEqual([
-      'drawing',
       'photo-new',
+      'photo-old',
       'theirs',
     ])
     // Files that need the model wait, without counting as failures.
@@ -557,5 +1651,218 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       data: { searchIndexPendingAt: new Date() },
     })
     expect(await indexer.indexPendingFiles()).toBe(0)
+  })
+  it('counts text Tesseract read apart, and keeps it until it is read again', async () => {
+    await settings(false, true)
+    let status = await indexer.searchIndexStatus()
+    // The SVG isn't counted; photo-old's text came from Tesseract.
+    expect(status.ocr).toMatchObject({ files: 3, read: 0, older: 1 })
+    expect(
+      await prisma.file.findUniqueOrThrow({
+        where: { id: 'photo-old' },
+        select: { ocrConfidence: true },
+      })
+    ).toEqual({ ocrConfidence: 90 })
+
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    status = await indexer.searchIndexStatus()
+    expect(status.ocr).toMatchObject({ files: 3, read: 3, older: 0 })
+    expect(await indexer.queueExistingFiles()).toBe(0)
+  })
+
+  it('reads text again without looking at indexed pictures again', async () => {
+    await settings(true, false)
+    await indexer.queueExistingFiles()
+    await indexer.indexPendingFiles()
+    expect(mocks.frames).toHaveBeenCalledTimes(4)
+    mocks.frames.mockClear()
+
+    // OCR turned on later: only the images' text is left to do.
+    await settings(true, true)
+    expect(await indexer.queueExistingFiles()).toBe(3)
+    await indexer.indexPendingFiles()
+    expect(mocks.frames).not.toHaveBeenCalled()
+    expect(mocks.ocr).toHaveBeenCalledTimes(3)
+  })
+
+  it('gives the pace from files finished over a while', async () => {
+    const { searchIndexLive } = await import('@/lib/search/activity')
+    const now = Date.now()
+    // Three files, 20 seconds apart: three a minute.
+    for (const [index, id] of ['photo-new', 'photo-old', 'theirs'].entries())
+      await prisma.file.update({
+        where: { id },
+        data: { searchIndexedAt: new Date(now - index * 20_000) },
+      })
+    const live = await searchIndexLive(everything, {
+      ocrModel: 'pp-ocrv6-small',
+      visualModel: 'clip-vit-b32-int8',
+    })
+    expect(live.perMinute).toBeCloseTo(3, 1)
+
+    // A file to be tried again hasn't left the queue, so it isn't progress.
+    await prisma.file.update({
+      where: { id: 'clip' },
+      data: {
+        searchIndexedAt: new Date(now - 10_000),
+        searchIndexPendingAt: new Date(now + 60_000),
+      },
+    })
+    const again = await searchIndexLive(everything, {
+      ocrModel: 'pp-ocrv6-small',
+      visualModel: 'clip-vit-b32-int8',
+    })
+    expect(again.perMinute).toBeCloseTo(3, 1)
+    expect(again.throughput.reduce((sum, files) => sum + files, 0)).toBe(3)
+
+    // Nor once Pause took it off the queue: it was never done.
+    await indexer.clearQueue()
+    await prisma.searchIndexFailure.create({
+      data: { fileId: 'clip', userId: owner, attempts: 1, error: 'x' },
+    })
+    const paused = await searchIndexLive(everything, {
+      ocrModel: 'pp-ocrv6-small',
+      visualModel: 'clip-vit-b32-int8',
+    })
+    expect(paused.throughput.reduce((sum, files) => sum + files, 0)).toBe(3)
+  })
+
+  it('leaves out a process that stopped mid-file', async () => {
+    await settings(true, true)
+    const { searchIndexLive } = await import('@/lib/search/activity')
+    const options = {
+      ocrModel: 'pp-ocrv6-small',
+      visualModel: 'clip-vit-b32-int8',
+    }
+    const startedAt = new Date(Date.now() - 90_000)
+    await prisma.searchIndexActivity.createMany({
+      data: [
+        // Killed during an update: last confirmed 40 seconds ago.
+        {
+          worker: 'old:1',
+          fileId: 'photo-old',
+          stage: 'reading',
+          lines: 130,
+          startedAt,
+          updatedAt: new Date(Date.now() - 40_000),
+        },
+        {
+          worker: 'new:2',
+          fileId: 'photo-new',
+          stage: 'finding',
+          startedAt,
+          updatedAt: new Date(Date.now() - 5_000),
+        },
+      ],
+    })
+    const live = await searchIndexLive(everything, options)
+    expect(live.now.map(({ id }) => id)).toEqual(['photo-new'])
+  })
+
+  it('shows what indexing is doing and what it just finished', async () => {
+    await settings(true, true)
+    await indexer.queueExistingFiles()
+    const seen: { stage: string; lines: number | null }[] = []
+    mocks.frames.mockImplementation(async () => {
+      const row = await prisma.searchIndexActivity.findFirst()
+      if (row) seen.push({ stage: row.stage, lines: row.lines })
+      return [Buffer.alloc(1)]
+    })
+    const { searchIndexLive } = await import('@/lib/search/activity')
+    const options = {
+      ocrModel: 'pp-ocrv6-small',
+      visualModel: 'clip-vit-b32-int8',
+    }
+    await indexer.indexPendingFiles()
+    expect(seen[0]).toEqual({ stage: 'looking', lines: null })
+    // Nothing is shown as in progress once the queue is empty.
+    expect(await prisma.searchIndexActivity.count()).toBe(0)
+
+    const live = await searchIndexLive(everything, options)
+    expect(live.queued).toBe(0)
+    expect(live.now).toEqual([])
+    // Every file finished in the last few seconds.
+    expect(live.throughput).toHaveLength(24)
+    expect(live.throughput.at(-1)).toBe(4)
+    // Finished a moment apart: too soon to give a pace.
+    expect(live.perMinute).toBeNull()
+    expect(live.recent).toHaveLength(4)
+    const photo = live.recent.find(({ id }) => id === 'photo-new')
+    expect(photo).toMatchObject({
+      name: 'photo-new',
+      kind: 'image',
+      outcome: 'indexed',
+      frames: 1,
+      lines: 2,
+      account: { id: owner },
+    })
+    // Never what a file says, whoever asks.
+    expect(JSON.stringify(live)).not.toContain('first line')
+    // The video has no text of its own.
+    expect(live.recent.find(({ id }) => id === 'clip')).toMatchObject({
+      kind: 'video',
+      frames: 1,
+      lines: null,
+    })
+
+    // Without users.read and content.read: no names or accounts.
+    const counts = await searchIndexLive(
+      { accounts: false, files: false },
+      options
+    )
+    expect(
+      counts.recent.every(
+        (result) => result.name === null && result.account === null
+      )
+    ).toBe(true)
+    // Nor file IDs or failure reasons: keys that stay the same instead.
+    const ids = new Set(live.recent.map(({ id }) => id))
+    expect(counts.recent.some(({ id }) => ids.has(id))).toBe(false)
+    expect(new Set(counts.recent.map(({ id }) => id)).size).toBe(4)
+    const again = await searchIndexLive(
+      { accounts: false, files: false },
+      options
+    )
+    expect(again.recent.map(({ id }) => id)).toEqual(
+      counts.recent.map(({ id }) => id)
+    )
+    // Reasons stay in the failures list, which needs content.read.
+    expect(counts.recent.every((file) => !('error' in file))).toBe(true)
+  })
+
+  it('shows the file being read, with the lines found', async () => {
+    await settings(false, true)
+    await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
+    await prisma.file.update({
+      where: { id: 'photo-new' },
+      data: { searchIndexPendingAt: new Date(), ocrQueued: true },
+    })
+    const { searchIndexLive } = await import('@/lib/search/activity')
+    let during: Awaited<ReturnType<typeof searchIndexLive>> | null = null
+    mocks.ocr.mockImplementation(async ({ fileId, onLines }) => {
+      onLines?.(7)
+      // Recorded without waiting on it; give it a moment.
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      during = await searchIndexLive(everything, {
+        ocrModel: 'pp-ocrv6-small',
+        visualModel: 'clip-vit-b32-int8',
+      })
+      await prisma.file.update({
+        where: { id: fileId },
+        data: { ocrModel: 'pp-ocrv6-small', ocrConfidence: 0, ocrText: '' },
+      })
+      return { status: 'done', result: { success: true } }
+    })
+    await indexer.indexPendingFiles()
+    expect(during!.now).toEqual([
+      expect.objectContaining({
+        id: 'photo-new',
+        name: 'photo-new',
+        stage: 'reading',
+        lines: 7,
+      }),
+    ])
+    expect(during!.queued).toBe(1)
   })
 })

@@ -193,6 +193,8 @@ With `files.read` and `files.upload`, **Create archive** packages up to 100 sele
 
 Open the image's sheet and choose **Extract text** on the picture's corner. Flare processes the image on the server and opens the extracted text; use the dialog's copy action to reuse it. Until Flare answers, the button shows **Extracting text…**; on a share page, **Extract text** reads **Reading image…**. The dialog then opens with the text or one of the messages below. Earlier versions opened the share page's dialog straight away with a spinner. If your browser blocks the clipboard, **Copy text** shows **Couldn’t copy the text**; select the text in the dialog and copy it instead. OCR can make screenshots searchable and can trigger [automatic tag rules](./tags#automatic-tags).
 
+The first reading on a server waits while Flare downloads its 31 MB text model, so it can take a little longer. Files whose contents aren't a JPEG, PNG, WebP, AVIF, GIF or TIFF image, whatever their name, can't be read. That includes BMP and SVG images.
+
 If the administrator enables automatic OCR, images can be processed after upload without a manual request. Upload completion does not mean OCR has completed. Manual extraction remains useful when automatic processing is disabled.
 
 Flare reads one image at a time, and requests and automatic processing share that turn. Asking about an image that is already being read waits for the same result instead of starting again, and doesn't count toward your reading limit. Saved text opens immediately. The same applies when visitors choose **Extract text** on a share page. If the dialog shows one of these messages, the text isn't lost:
@@ -200,6 +202,7 @@ Flare reads one image at a time, and requests and automatic processing share tha
 | Message                                   | What to do                                                                                                                                                          |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Flare is still reading this image         | Reading continues on the server after a one-minute wait. Choose **Check again** shortly to see the text.                                                            |
+| Flare is getting ready to read images     | The text model is still downloading, or its download failed. Choose **Try again** in a minute. This doesn't count toward your reading limit.                        |
 | Flare is busy reading other images        | Ten new images are already waiting to be read, or 30 requests are already waiting for results. Choose **Try again** in a minute.                                    |
 | You’ve asked Flare to read several images | Each account, or each address for visitors who aren't signed in, can start 20 readings per 10 minutes. Saved text doesn't count. The message says how long to wait. |
 | Flare couldn’t read text from this image  | The last attempt failed. Flare waits 5 minutes before reading that image again; the message says when. Try a clearer, larger PNG or JPEG if it keeps failing.       |
@@ -209,7 +212,7 @@ Flare reads one image at a time, and requests and automatic processing share tha
 
 Administrators with `audit.read` can inspect OCR start, completion, and failure events alongside the file’s other activity in [Audit log](/admin/audit). Those audit details do not include extracted text. Ask for an investigation when processing repeatedly fails; do not assume a successful upload also completed OCR.
 
-OCR supports images, not a general PDF or office-document indexing workflow. Results depend on legibility, resolution, and the recognition language. Review extracted text before using it as an exact transcription. Flare's current OCR worker uses English recognition.
+OCR supports images, not a general PDF or office-document indexing workflow. Results depend on legibility, resolution, and the recognition language. Review extracted text before using it as an exact transcription. Text in a tilted photo is read row by row, top to bottom. Flare reads English and other Latin-alphabet languages, Chinese and Japanese; it does not read Cyrillic, Korean, Arabic or Thai, or text in SVG images.
 
 ## Understand activity and refresh
 

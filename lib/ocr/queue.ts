@@ -11,6 +11,16 @@ interface OCRTask {
   filePath: string
   fileId: string
   audit?: Omit<AuditContext, 'pending'>
+  /**
+   * Hears how many lines were found, before they are read. Only the request
+   * that queues the work hears it; ones that join it don't.
+   */
+  onLines?: (lines: number) => void
+  /**
+   * The indexing worker asked, and tries a failed reading again itself, so a
+   * failure doesn't queue the file again, as after Pause.
+   */
+  byIndexer?: boolean
 }
 
 /** New on-demand recognitions that may be queued at once, per process. */
@@ -39,6 +49,8 @@ export type OCRRequestOutcome =
   /** The requester's budget for starting recognition is spent. */
   | { status: 'limited'; retryAfterSeconds: number }
   | { status: 'failed-recently'; retryAfterMs: number }
+  /** With `joinOnly`: no reading of the file is queued or running. */
+  | { status: 'ended' }
 
 /** A spent budget point, or how long to wait when the budget is used up. */
 export type OCRAdmission =
@@ -52,6 +64,11 @@ interface OCRRequestOptions {
    */
   admit?: () => Promise<OCRAdmission>
   waitMs?: number
+  /**
+   * Only waits on a reading already queued or running, never starts one: a
+   * reading that just finished isn't started again.
+   */
+  joinOnly?: boolean
 }
 
 type QueuedTask = OCRTask & {
@@ -103,14 +120,14 @@ class OCRQueue {
    */
   async request(
     task: OCRTask,
-    { admit, waitMs = OCR_REQUEST_WAIT_MS }: OCRRequestOptions = {}
+    { admit, waitMs = OCR_REQUEST_WAIT_MS, joinOnly }: OCRRequestOptions = {}
   ): Promise<OCRRequestOutcome> {
     // Every waiting request holds a place, including ones joining work.
     if (this.waitingRequests >= OCR_WAITING_REQUEST_LIMIT)
       return { status: 'busy' }
     this.waitingRequests++
     try {
-      const found = await this.workFor(task, admit)
+      const found = await this.workFor(task, admit, joinOnly)
       if (!('work' in found)) return found
 
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -139,7 +156,8 @@ class OCRQueue {
    */
   private async workFor(
     task: OCRTask,
-    admit: OCRRequestOptions['admit']
+    admit: OCRRequestOptions['admit'],
+    joinOnly?: boolean
   ): Promise<{ work: Promise<OCRResult> } | OCRRequestOutcome> {
     for (;;) {
       const existing = this.inFlight.get(task.fileId)
@@ -155,6 +173,7 @@ class OCRQueue {
         if (retryAfterMs > 0) return { status: 'failed-recently', retryAfterMs }
         this.failures.delete(task.fileId)
       }
+      if (joinOnly) return { status: 'ended' }
       // A reservation can also go straight to a free recognition slot.
       const startable = Math.max(
         0,
@@ -185,7 +204,19 @@ class OCRQueue {
           await charge?.refund()
           return { work: queued }
         }
-        return { work: this.enqueue(task, true) }
+        const work = this.enqueue(task, true)
+        if (!charge) return { work }
+        // Nothing was read while the model isn't there: the request is free,
+        // refunded before it is answered.
+        return {
+          work: work.then(async (result) => {
+            if (result.waiting)
+              await Promise.resolve()
+                .then(() => charge.refund())
+                .catch(() => {})
+            return result
+          }),
+        }
       } finally {
         this.reservedRequests--
         this.admissions.delete(task.fileId)
@@ -266,7 +297,8 @@ class OCRQueue {
       }
 
       if (result.success) this.failures.delete(task.fileId)
-      else this.rememberFailure(task.fileId)
+      // Waiting for the model says nothing about the image.
+      else if (!result.waiting) this.rememberFailure(task.fileId)
       this.inFlight.delete(task.fileId)
       task.settle(result)
     }
@@ -287,6 +319,13 @@ class OCRQueue {
   }
 }
 
-export const ocrQueue = new OCRQueue()
+// Route bundles and startup each load their own copy of this module; one
+// queue per process keeps reading to one image at a time and joins requests
+// for the same file across them.
+const queueKey = Symbol.for('flare.ocr.queue')
+const processState = globalThis as typeof globalThis & {
+  [queueKey]?: OCRQueue
+}
+export const ocrQueue = (processState[queueKey] ??= new OCRQueue())
 
 export type { OCRTask }

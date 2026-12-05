@@ -117,8 +117,8 @@ const features = [
   [
     'Organize',
     'OCR',
-    'Extract text from images in the background for searching and automatic tagging.',
-    '/guide/tags',
+    'Read the text in images, on your server, for searching and automatic tagging. Older images can be read again from Settings.',
+    '/admin/index#background-image-ocr',
   ],
   [
     'Personalize',

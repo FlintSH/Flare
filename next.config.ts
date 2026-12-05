@@ -3,7 +3,6 @@ import type { NextConfig } from 'next'
 const nextConfig: NextConfig = {
   output: 'standalone',
   reactCompiler: true,
-  serverExternalPackages: ['tesseract.js'],
   // Flare's CI checks types in a job of its own, so its builds skip the
   // check `next build` would repeat. Everywhere else it still runs.
   typescript: {

@@ -49,7 +49,17 @@ OCR extracts text from uploaded images so it can be searched and used by OCR-bas
 
 OCR processing outcomes can be investigated in [Audit log](./audit); the audit details do not include extracted text. Changing this switch does not erase existing OCR text. Upload options can opt individual uploads out of OCR, and extracting text is asynchronous. A successful upload does not mean text recognition is already finished or that the image contains recognizable text.
 
-Images uploaded while OCR was off, or whose text couldn't be read, are read when you choose **Index existing files** (below).
+Flare reads text with [PP-OCRv6](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx) small (Apache 2.0 licence), on your server. Like visual search, no file leaves it. The model is 31 MB, downloaded once from Hugging Face the first time Flare has an image to read, pinned to one revision and checked against its SHA-256. The card shows the download while it runs and its error if it fails; Flare tries again within 15 minutes, and images wait meanwhile. Servers without internet access can be given the files instead: see [`FLARE_OCR_MODEL_DIR`](/hosting/configuration#core-environment-variables).
+
+It reads English and other languages written in the Latin alphabet, Chinese and Japanese, including dark-themed screenshots and slightly tilted photos of text. It does not read Cyrillic, Korean, Arabic or Thai. SVG images are not read.
+
+What it costs:
+
+- **Disk:** the 31 MB model, in `uploads/.models` next to the visual search model.
+- **CPU:** one core while it reads: about half a second for a small screenshot and 1 to 2 seconds for a full-screen one.
+- **Memory:** the model runs in a separate process that Flare starts when there is an image to read and stops after 5 idle minutes. It uses about 400 to 600 MB while it reads, and up to about 1 GB for a moment on a large photo. With visual search on too, both processes can run at once while existing files are indexed, so plan for about 1.5 GB at the peak.
+
+Before PP-OCRv6, Flare read text with Tesseract. Text Tesseract read stays searchable after an update, and Flare reads nothing again on its own. **Index existing files** (below) reads those images again with PP-OCRv6, along with images uploaded while OCR was off and images whose text couldn't be read.
 
 #### Visual search
 
@@ -67,24 +77,46 @@ What it costs:
 
 Visual search understands English descriptions of things, scenes, colours and styles. It is weaker at people's identities, counting, and reading text (that is what OCR is for). It matches by resemblance, so a search can bring up a picture that only looks like what you described; each search shows at most the close matches, and nothing for words that match nothing well. Queries that look like file names or codes, such as `IMG_4102` or `report.pdf`, are matched by name only.
 
-Turning visual search off stops new indexing and searches by what files show at once. The vectors already made stay in the database, so turning it on again needs no new indexing. Deleting a file deletes its vectors.
+Turning visual search off stops new indexing and searches by what files show at once, and files waiting only for it leave the queue within about 15 seconds; choose **Index existing files** after turning it back on. The vectors already made stay in the database, so turning it on again needs no new indexing. Deleting a file deletes its vectors.
 
 #### Index existing files
 
-Below the switches, **Existing files** shows how many images and videos visual search has indexed, and how many images OCR has read, for every account on the instance. **Index existing files** queues every file that an enabled switch hasn't read yet. Flare indexes them in the background, newest uploads first, one at a time, and the counts update while it works. Files already queued keep their place, so choosing it again is safe. While files wait, the button becomes **Stop**, which takes the waiting files off the queue; the file being read finishes, and nothing after it starts. Choose **Index existing files** again to continue later.
+Below the switches, **Existing files** shows how far each enabled kind of search has got, for every account on the instance:
 
-While files wait, **By account** lists the accounts they belong to, most waiting first, with how many of each account's files are waiting and how many failed. It shows ten accounts and counts the rest.
+- **Images and videos**: how many visual search has indexed.
+- **Text in images**: how many images PP-OCRv6 has read. Images whose text Tesseract read are drawn as a paler part of the bar, with **N can be read again more accurately** under it.
 
-The queue is kept in the database, so a restart or a new version continues where it stopped: a file that was being read when the process stopped is picked up again within 15 minutes. Several Flare processes sharing a database split the work without reading a file twice. While the model is downloading, or after its download failed, OCR keeps reading text from images; files waiting for visual search stay queued, without counting as failures, until the model is there. Text reading through OCR is slower than visual search, about 1 to 3 seconds an image, so with both switches on, a large library takes longer.
+**Index existing files** queues every file that an enabled switch hasn't read yet, including images Tesseract read. Flare indexes them in the background, newest uploads first, one at a time. Files already queued keep their place, so choosing it again is safe. When nothing is left, the card shows **Every file is indexed.**
+
+While files wait, the card shows the work as it happens:
+
+- **Indexing existing files**, with how many files are left, how many Flare finishes a minute (a file to be tried again doesn't count), about how long the rest will take, and a small chart of the last four minutes.
+- **The file being read now** in each Flare process, with its account, and the step it is on: **Looking at the picture** for visual search, then **Finding text** and **Found N lines**. A file that takes more than a few seconds shows how long it has taken. A process that stops mid-file, in a restart or an update, drops off within 30 seconds.
+- **The last few files finished**, under **Just finished**, with how many lines of text each had, how many stills of a video were indexed, or whether it failed. It shows the last five files finished in the past 10 minutes, so it stays for a while after indexing ends.
+- **By account**: the accounts the waiting files belong to, most waiting first, with how many of each account's files are waiting and how many failed. It shows ten accounts and counts the rest.
+
+<Screenshot src="/evidence/modern-ocr/backfill-live-dark.webp" alt="The Search card while indexing: Indexing existing files with 48 left, 32 a minute, about 2 minutes, a small throughput chart and a Pause button; ui-3.webp from Mira Chen being read, Found 13 lines; the Text in images bar at 6 of 55 with 49 that can be read again more accurately; five files under Just finished with their line counts; and By account listing Mira Chen with 32 waiting and Sam Okafor with 17" caption="Indexing existing files in Settings → General. Each file shows its name and account, never its contents." />
+
+The card shows file names and accounts only, never what a file contains: no text that was read, and no previews. To look at an account's files, open it in [Users](./users). File names need `content.read` and accounts need `users.read`; without them the card says **An image** or **A video**. With motion reduced in the system settings, the counts change without animating.
+
+The card keeps checking while you have it open, so indexing that another administrator starts shows up without reloading. An image that takes long to read keeps its process waiting for up to 10 minutes, so no other process starts it again; after that it stays counted as left and finishes in the background. A file that was being indexed when you chose **Index existing files** goes back in the queue if its text or its picture is still to be done. When the files are already waiting, the button answers **Files are already queued**.
+
+**Pause** takes the waiting files off the queue. The file being read finishes, counting as done if it worked; nothing after it starts. Files already done stay done, so choosing **Index existing files** later continues with the rest.
+
+Turning **Read text in images** or **Visual search** off drops that switch's waiting work within about 15 seconds, including files waiting to be tried again. Indexing that is running does no more of it after the file it is on, and stops waiting on a dropped reading of text within 2 minutes. Files left with nothing to do leave the queue without counting as indexed and keep any failure listed; once everything still switched on works for a file, an earlier failure of the switched-off kind is no longer listed. Uploads already in line to be read when OCR goes off are still read; images uploaded while it is off aren't. Images still waiting for their text when visual search comes back on have their picture looked at too. After turning a switch on, choose **Index existing files**. While indexing is running, the button shows once it finishes; to add the new kind sooner, choose **Pause** and then **Index existing files**.
+
+The queue is kept in the database, so a restart or a new version continues where it stopped: a file that was being read when the process stopped is picked up again within 15 minutes. Several Flare processes sharing a database split the work without reading a file twice. The exception is a file still being read when **Pause** or a switch takes it off the queue: if it is queued again before that reading finishes, another process can read it too, which gives the same text. While a model is downloading, or after its download failed, files waiting for it stay queued, without counting as failures, until the model is there; the other kind of search keeps going. Reading text takes longer than visual search, about 1 to 2 seconds an image, so with both switches on, a large library takes longer: around 20 to 50 images a minute on one core. A re-read that fails keeps the image's earlier text.
 
 When a file can't be indexed, the card lists it under **N files could not be indexed** with its account and the reason, ten at a time, newest first:
 
 - **The file can't be read**, such as an image whose contents aren't JPEG, PNG, WebP, AVIF, GIF or TIFF, an image larger than 64 MB, a damaged image, or a video ffmpeg takes no frames from. The same bytes give the same answer, so Flare doesn't try again on its own.
-- **Something else failed**, such as storage not answering, the model process crashing, or the OCR queue being full. Flare tries the file again after 15, 30, 45 and 60 minutes; the list shows it as **Will try again** meanwhile. After 5 failed tries it stops and lists it as failed.
+- **Something else failed**, such as storage not answering or the model process crashing. A text reading after an upload or **Extract text** that fails this way is queued too, while **Read text in images** is on. A failed reading that indexing started is tried again only by indexing, so it stays paused after **Pause**. Flare tries the file again after 15, 30, 45 and 60 minutes; **Just finished** shows it as **Will try again** meanwhile. After 5 failed tries it stops and lists it as failed. If looking at the picture fails, its text is still read, and the other way round; while one part still waits, as for a model, the file stays queued without using up a try, and a failure of the other part is listed as one to be tried again.
+
+A file whose text can't be read yet because every place for reading text is taken, as during a burst of uploads, or because the same image failed in the last 5 minutes, waits and is tried again without using up a try; tries it already used, and their reason, stay listed until the whole file is done. If an older try fails after a newer one already finished the file, its failure isn't listed. **Just finished** shows **Will try again**, **Paused**, in plain text, for a file Pause took off the queue before it worked, or **Could not be indexed**, without the reason, which can name paths on the server; the list of failed files and the server log have it.
 
 **Index existing files** queues every failed file again with a fresh 5 tries, so after fixing the cause (installing ffmpeg, bringing storage back, replacing a damaged file) choose it once. A failure is removed from the list when the file indexes, and when the file is deleted. The server log has each failure as `Search indexing failed for a file` at `warn` from the `visual-search` component, with the file ID, the try, and the underlying error.
 
-Starting and stopping indexing needs `settings.general` and is recorded in the [Audit log](./audit) as `search_index.queued` or `search_index.cleared`, with the number of files. Seeing the progress and the number of failed files needs `settings.read`. **By account** also needs `users.read`, and the failed files' names need `content.read`, the permissions for seeing other accounts and their files elsewhere in Flare; without them the card shows the counts only.
+Starting and pausing indexing needs `settings.general` and is recorded in the [Audit log](./audit) as `search_index.queued` or `search_index.cleared`, with the number of files. Seeing the progress, the live view and the number of failed files needs `settings.read`. **By account** and the accounts in the live view also need `users.read`, and file names need `content.read`, the permissions for seeing other accounts and their files elsewhere in Flare; without them the card shows the counts only.
 
 ### Credits
 

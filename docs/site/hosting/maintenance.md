@@ -101,6 +101,21 @@ The official image runs database and configuration migrations on startup. It doe
 
 Test sign-in, upload, download, and any integrations you depend on after the update. Avoid unattended movement to `rolling` on an instance whose downtime or data loss would be costly.
 
+### OCR with PP-OCRv6
+
+Builds after 3.1.0 read text in images with PP-OCRv6 instead of Tesseract. On 13 generated test images (light and dark screenshots, code, a receipt photo, a tilted poster, small print) it found 98% of the words, where Tesseract found 79%. **Nothing is read again on its own**, so the upgrade adds no work to a running instance.
+
+- **Text already read.** It stays as it is and stays searchable. Settings → General counts these images under **Text in images** and offers to read them again; [**Index existing files**](/admin/#index-existing-files) does that in the background, newest first, and can be paused. A re-read that fails keeps the earlier text. Automatic tag rules on extracted text run on the new text, so a re-read can add tags that the old text didn't match; it never removes tags.
+- **Database.** The official image applies one migration, `20261205000000_modern_ocr`: it adds three columns to `File`, `ocrModel` (which model read the text; empty for text Tesseract read), `ocrQueued` (false; set when **Index existing files** asks for text to be read, or an upload or **Extract text** waits for the model) and `searchIndexedAt`, an index on `searchIndexedAt`, a small partial index on the files with `ocrQueued` set, and an empty `SearchIndexActivity` table for the live view in Settings. No rows change. Files already waiting for visual search when you upgrade are indexed as before, and their text is left alone. Source deployments run `npx prisma migrate deploy` before starting the updated app.
+- **The model.** 31 MB, downloaded from Hugging Face into `uploads/.models/pp-ocrv6-small` once OCR is on, or the first time someone chooses **Extract text**. Offline servers set [`FLARE_OCR_MODEL_DIR`](./configuration#core-environment-variables). While it downloads, an upload or **Extract text** waits for it. If the download fails, uploaded images wait in the indexing queue without failing, and Flare reads them once a later download works; you don't need to choose **Index existing files**. With **Read text in images** off, **Extract text** answers that Flare is getting ready, and is asked again later. Files queued by **Index existing files** wait the same way.
+- **Image size.** Tesseract is gone from the image. OCR uses the ONNX runtime visual search already ships, so the image gets no larger.
+- **Memory.** Reading runs in a separate process that stops after 5 idle minutes and reads one image at a time, however many requests and background files wait: about 400 to 600 MB while it reads, up to about 1 GB for a moment on a large photo. Tesseract ran inside the web server.
+- **Languages.** Tesseract read English only. PP-OCRv6 reads Latin-alphabet languages, Chinese and Japanese, but not Cyrillic, Korean, Arabic or Thai.
+- **SVG and BMP.** SVG and BMP images are no longer read for text. Text Tesseract read from one stays; **Index existing files** lists a BMP whose text it asked for as one that can't be read.
+- **Leftover file.** Tesseract downloaded `eng.traineddata` into Flare's working directory. You can delete it.
+
+Rollback: an older image ignores the new columns and table and keeps using the text that is there, including text PP-OCRv6 read. Drop `File.ocrModel`, `File.ocrQueued`, `File.searchIndexedAt` and `SearchIndexActivity` afterwards if you want them gone, and delete `uploads/.models/pp-ocrv6-small`.
+
 ### Visual search
 
 Builds after 3.1.0 can find images and videos by what they show. **It is off after the upgrade**, and search works exactly as before until someone with `settings.general` turns on [visual search](/admin/#visual-search) in **Settings → General**.
@@ -549,17 +564,17 @@ Each worker starts on its own, so one that fails to start can't keep the others 
 
 ## Monitoring and routine checks
 
-| Signal                                | Why it matters                                                                                 |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `/api/health` responds                | Web process liveness only; the endpoint does not query PostgreSQL, storage, or SMTP            |
-| Disk free space and inodes            | Local uploads, temporary files, database, and logs can fill disk independently                 |
-| Memory and CPU                        | Large uploads, OCR and [visual search](../admin/#visual-search) indexing increase resource use |
-| Database reachability and connections | Authentication, settings, file records, and durable jobs rely on PostgreSQL                    |
-| Pending account-cleanup jobs          | Storage failures can outlive the deleted account; inspect retries and the recorded target      |
-| Failed file-expiry jobs               | A failed expiration leaves the file public or stored until its owner schedules it again        |
-| Failed email/webhook deliveries       | A running web service can still fail external delivery                                         |
-| A periodic upload/download check      | Tests the database-and-storage path together                                                   |
-| Backup age and restore result         | Confirms recovery is practical                                                                 |
+| Signal                                | Why it matters                                                                                                                   |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `/api/health` responds                | Web process liveness only; the endpoint does not query PostgreSQL, storage, or SMTP                                              |
+| Disk free space and inodes            | Local uploads, temporary files, database, and logs can fill disk independently                                                   |
+| Memory and CPU                        | Large uploads, [OCR](../admin/#background-image-ocr) and [visual search](../admin/#visual-search) indexing increase resource use |
+| Database reachability and connections | Authentication, settings, file records, and durable jobs rely on PostgreSQL                                                      |
+| Pending account-cleanup jobs          | Storage failures can outlive the deleted account; inspect retries and the recorded target                                        |
+| Failed file-expiry jobs               | A failed expiration leaves the file public or stored until its owner schedules it again                                          |
+| Failed email/webhook deliveries       | A running web service can still fail external delivery                                                                           |
+| A periodic upload/download check      | Tests the database-and-storage path together                                                                                     |
+| Backup age and restore result         | Confirms recovery is practical                                                                                                   |
 
 Use `docker compose logs --tail=100 flare` for app diagnostics and `docker compose logs --tail=100 db` for database startup issues. Set `LOG_LEVEL=debug` temporarily when investigating a reproducible problem, then restore your usual level. Review logs before sharing them externally.
 

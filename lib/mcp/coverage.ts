@@ -375,6 +375,9 @@ export const API_COVERAGE: Record<
     POST: not('maintenance'),
     DELETE: not('maintenance'),
   },
+  '/api/settings/search-index/live': {
+    GET: not('maintenance'),
+  },
   '/api/settings/email': {
     GET: noted(
       'get_instance_settings shows no delivery diagnostics or recent mail.',
