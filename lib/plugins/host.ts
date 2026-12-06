@@ -210,6 +210,9 @@ function start(kind: HostKind): Promise<ChildProcess> {
         clearTimeout(startup)
         host.child = child
         resolve(child)
+        // Also when the run that started it gave up waiting: a host nobody
+        // uses still stops.
+        scheduleIdleStop(kind)
         return
       }
       if (message.type === 'done') {

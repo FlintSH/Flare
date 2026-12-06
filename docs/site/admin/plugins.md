@@ -116,6 +116,8 @@ Limits on each run:
 
 The switch on a plugin's page turns it on and off, with no other change. **⋯ → Download** saves its source as a `.ts` file. **⋯ → Remove** asks first: the plugin stops checking uploads, and its settings and Activity are deleted. Files it already changed stay as they are. Each change is recorded as `plugin.update` or `plugin.delete`.
 
+An upload that was being checked when you turned a plugin off or removed it gets none of that plugin's changes and isn't refused by it. The plugins after it still check the upload.
+
 ## Turn every plugin off
 
 To stop all plugins without the dashboard, for example while you investigate a problem, set the environment variable `FLARE_PLUGINS=off` and restart Flare. No plugin runs, not even **Run tests**, and **Admin → Plugins** says **Plugins are off on this server**. You can still look at plugins, change their settings, install them off, turn them off and remove them, but not turn them on. Remove the variable and restart to go back. See [configuration](/hosting/configuration#plugins).

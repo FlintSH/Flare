@@ -349,6 +349,10 @@ async function runChecks(
         changes: { fields: [], refused: true },
         authorText: { ...logs, refusal: message },
       })
+      // A plugin turned off or removed during its check has no say, so the
+      // checks after it still run.
+      const on = await pluginsStillOn([plugin.id])
+      if (on && !on.get(plugin.id)) continue
       verdict.refusal = message
       verdict.runIds.push(runId)
       steps.push({

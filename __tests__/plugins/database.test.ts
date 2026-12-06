@@ -578,6 +578,44 @@ suite('plugins against disposable PostgreSQL', () => {
     expect(await prisma.pluginRun.count()).toBe(0)
   })
 
+  it('runs the checks after a refusal that no longer counts', async () => {
+    const { checkUpload } = await import('@/lib/plugins/uploads')
+    const slow = await installSource(
+      `export default { name: 'Slow', version: '1.0.0', permissions: ['uploads:refuse'],
+  onUpload() { const end = Date.now() + 600; while (Date.now() < end) {} return { refuse: 'No.' } } }`
+    )
+    const tagger = await installSource(
+      `export default { name: 'Tagger', version: '1.0.0', permissions: ['files:organize'],
+  onUpload() { return { tags: ['checked'] } } }`
+    )
+    await prisma.plugin.update({
+      where: { id: tagger.id },
+      data: { position: 11 },
+    })
+    const checking = checkUpload({
+      userId: 'plugin-owner',
+      name: 'photo.png',
+      type: 'image/png',
+      size: 10,
+      options: { visibility: 'PUBLIC', folderId: null, password: null },
+      hasPassword: false,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await prisma.plugin.update({
+      where: { id: slow.id },
+      data: { status: 'OFF' },
+    })
+    const verdict = await checking
+    expect(verdict.refusal).toBeUndefined()
+    expect(verdict.changes).toEqual({ tags: ['checked'] })
+    // Turned off, not removed: its run stays in Activity.
+    expect(
+      (await prisma.pluginRun.findMany({ select: { pluginId: true } }))
+        .map((run) => run.pluginId)
+        .sort()
+    ).toEqual([slow.id, tagger.id].sort())
+  })
+
   it('lets uploads through when the plugin host can’t start', async () => {
     const { stopHosts } = await import('@/lib/plugins/host')
     await install('block-file-types')
