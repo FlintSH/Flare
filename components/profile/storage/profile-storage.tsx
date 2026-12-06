@@ -32,6 +32,7 @@ export function ProfileStorage({
   formattedQuota,
   formattedUsed,
   usagePercentage,
+  limitsNote,
   fileCount,
   shortUrlCount,
 }: ProfileStorageProps) {
@@ -56,6 +57,7 @@ export function ProfileStorage({
             </div>
           </div>
         )}
+        <p className="text-sm text-muted-foreground">{limitsNote}</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="flex items-center justify-between rounded-xl border bg-muted/30 p-4">
             <div className="flex flex-col">

@@ -135,6 +135,9 @@ describe('role policy', () => {
       name,
       ...ROLE_DEFAULTS,
       permissions: [],
+      maxUploadMb: null,
+      storageQuotaMb: null,
+      unlimitedStorage: false,
     })
     expect(roleCreateSchema.safeParse({ name: `${name}n` }).success).toBe(false)
     expect(

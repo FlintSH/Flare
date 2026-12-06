@@ -422,11 +422,11 @@ const PLACES: readonly PlaceRule[] = [
   },
   {
     id: 'quotas',
-    title: 'Storage quotas',
+    title: 'Upload limits',
     where: 'Settings › Storage',
     href: settings('storage', 'storage-quotas'),
     group: 'Instance settings',
-    keywords: ['quota', 'limits', 'space'],
+    keywords: ['quota', 'limits', 'space', 'file size', 'everyone'],
     allowed: can('settings.read'),
   },
   {

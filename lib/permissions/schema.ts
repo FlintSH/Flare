@@ -24,12 +24,18 @@ const roleFields = z.strictObject({
       (value) => new Set(value).size === value.length,
       'Permissions must be unique'
     ),
+  maxUploadMb: z.number().int().min(1).max(ROLE_LIMITS.sizeMb).nullable(),
+  storageQuotaMb: z.number().int().min(1).max(ROLE_LIMITS.sizeMb).nullable(),
+  unlimitedStorage: z.boolean(),
 })
 export const roleCreateSchema = roleFields.extend({
   description: roleFields.shape.description.default(ROLE_DEFAULTS.description),
   color: roleFields.shape.color.default(ROLE_DEFAULTS.color),
   position: roleFields.shape.position.default(ROLE_DEFAULTS.position),
   permissions: roleFields.shape.permissions.default([]),
+  maxUploadMb: roleFields.shape.maxUploadMb.default(null),
+  storageQuotaMb: roleFields.shape.storageQuotaMb.default(null),
+  unlimitedStorage: roleFields.shape.unlimitedStorage.default(false),
 })
 // Zod 4 applies defaults inside optional fields, so updates must not inherit
 // the create defaults or a partial update would reset omitted fields.

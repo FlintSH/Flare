@@ -158,6 +158,9 @@ describe('direct uploads', () => {
     expect(large.status).toBe(413)
     expect(await large.json()).toEqual({
       error: 'A file exceeds the upload size limit.',
+      code: 'file_too_large',
+      limit: 1024 ** 2,
+      source: { kind: 'instance' },
     })
     mocks.quotas.enabled = true
     mocks.account.mockResolvedValue({ ...user, storageUsed: 0.5 })
@@ -165,6 +168,9 @@ describe('direct uploads', () => {
     expect(over.status).toBe(413)
     expect(await over.json()).toEqual({
       error: 'This would exceed your storage quota.',
+      code: 'storage_quota_exceeded',
+      limit: 1024 ** 2,
+      source: { kind: 'everyone' },
     })
     mocks.uploadStream.mockClear()
     mocks.account.mockResolvedValue({ ...user, storageUsed: 1 })
@@ -172,6 +178,9 @@ describe('direct uploads', () => {
     expect(full.status).toBe(413)
     expect(await full.json()).toEqual({
       error: 'This would exceed your storage quota.',
+      code: 'storage_quota_exceeded',
+      limit: 1024 ** 2,
+      source: { kind: 'everyone' },
     })
     expect(mocks.uploadStream).not.toHaveBeenCalled()
     expect(mocks.finalize).not.toHaveBeenCalled()

@@ -8,7 +8,7 @@ Roles let you give people the tools they need: a contributor can upload, a moder
 
 Every account receives **Everyone**, the instance's shared starting permissions. Additional roles add permissions to that baseline. A person can have several roles, and there is no separate “normal user” or “admin user” account type.
 
-<Screenshot src="/screenshots/roles/roles-overview.webp" alt="Roles screen with Admin, Moderator, and Everyone, an explanation of full administrator access, and collapsed permission groups" caption="Real demonstration instance: Everyone supplies the baseline; additional roles describe separate responsibilities." />
+<Screenshot src="/screenshots/roles/roles-overview.webp" alt="Roles screen with Admin, Moderator, Trusted, and Everyone. The Admin role's Upload limits show Largest file Same as Everyone (25 MB) and Storage No limit, because this role grants Administrator, above an explanation of full administrator access and collapsed permission groups" caption="Real demonstration instance: Everyone supplies the baseline; additional roles describe separate responsibilities." />
 
 ## Your first roles
 
@@ -19,7 +19,7 @@ A new instance creates two roles automatically:
 | **Everyone** | Applies automatically to every account, including future local and SSO accounts. Includes the existing personal file, organization, link, profile, integration, and appearance capabilities. |
 | **Admin**    | Assigned to the first account. Its **Administrator** permission grants every permission, including newly added permissions, and bypasses role hierarchy.                                     |
 
-Everyone does not initially grant invitations, account administration, content moderation, instance settings, role management, or quota bypass. Only administrators can create invite links until you grant [Create invites](./users#choose-who-can-invite). Administrators still follow maximum upload sizes, file validation, and applicable email verification rules.
+Everyone does not initially grant invitations, account administration, content moderation, instance settings, role management, or quota bypass. Only administrators can create invite links until you grant [Create invites](./users#choose-who-can-invite). Administrators still follow the maximum upload size, file validation, and applicable email verification rules.
 
 Everyone cannot be deleted, renamed, reordered, manually assigned, or granted Administrator. You can change its permissions, color, and description. Removing a permission from Everyone affects every account that does not receive it through another role. Review that impact before saving: adding a restricted role does not subtract anything Everyone already grants.
 
@@ -36,7 +36,7 @@ Everyone cannot be deleted, renamed, reordered, manually assigned, or granted Ad
 
 Role names are 1–50 characters, descriptions up to 300 characters, and colors use six-digit hex values. An instance can have at most 100 roles, including Everyone and Admin. Several roles may have the same permissions. Use a small set of clear responsibilities before introducing many overlapping roles.
 
-<Screenshot src="/screenshots/roles/role-editor.webp" alt="Moderator role editor filtered to the content moderation group, showing read, edit, and delete switches" caption="Search for a permission or group, review the grants, then save the role." />
+<Screenshot src="/screenshots/roles/role-editor.webp" alt="Moderator role editor with Upload limits left at Same as Everyone, filtered to the content moderation group, showing read, edit, and delete switches" caption="Search for a permission or group, review the grants, then save the role." />
 
 <Screenshot src="/screenshots/roles/user-roles.webp" alt="Edit user dialog with both Moderator and Creator selected while Everyone applies automatically" caption="An account can combine several roles. Clearing one selection does not remove grants from its other roles." />
 
@@ -49,6 +49,23 @@ For example, removing **Upload files** from a **Readers** role will not stop upl
 The **Administrator** permission is a wildcard with full access. A role named “Administrator” without that permission is just another role; a differently named role containing it has full administrator access. Grant it only to people trusted with the entire instance.
 
 <RoleLab />
+
+## Upload limits
+
+Each role has an **Upload limits** section below its details, with two limits: **Largest file** and **Storage**.
+
+<Screenshot src="/screenshots/roles/role-limits.webp" alt="Upload limits for the Trusted role: Largest file set to a size of 500 MB, and Storage Unlimited" caption="Trusted sets its own largest file and lifts the storage limit. Everything else about the role is unchanged." />
+
+- **Everyone's** limits apply to every account. They are instance settings, shown on the Everyone role for reference and changed under [Settings → Storage](/hosting/storage#limits-for-everyone) by anyone with `settings.storage`. Choose **Change them in Storage settings** to go there.
+- Any other role starts at **Same as Everyone** for both. Choose **Set a size** to give the role its own limit, higher or lower than Everyone's, or **Unlimited** to lift the storage limit.
+- An account with several roles that set a limit gets the most generous one, for each limit separately. A role that leaves a limit at **Same as Everyone** takes no part in that limit.
+- No file can be larger than the instance's **Maximum upload size**, whatever a role allows. Administrator and **Bypass storage quota** lift the storage limit only, so a role that grants either shows **No limit** for Storage instead of a choice.
+
+For example, set Everyone to 25 MB and 1 GB under **Settings → Storage**, then create **Trusted** with **Largest file** at 500 MB and **Storage** at 20 GB. Assign Trusted to the people who need more. To give one person more, give them a role: there are no per-account limits.
+
+Only an administrator can change a role's upload limits, so someone who manages roles can't raise what the people they manage may store. Such a delegate still sees the limits, can save the role's other fields, and can assign a role with limits under the usual [delegation rules](#delegate-without-handing-over-the-instance).
+
+Lowering a limit never removes files. Accounts over the new limit keep what they have, and further uploads are refused. People see their limits and where they come from under **Profile → Your data**, for example **From Trusted: files up to 500 MB · 20 GB of storage**. When the instance's maximum upload size is the account's limit, because nothing sets a lower one or a role sets a higher one, the line shows **(instance maximum)** after the size.
 
 ## Permission reference
 
@@ -72,7 +89,7 @@ These are the keys used in role records and the session permission list. The int
 | Audit history       | `audit.read`                                                                                                 | Read instance-wide audit events, including actors and private filenames. Does not grant content access or event deletion.                                                                                                                                                                         |
 | Instance settings   | `settings.read`, `settings.general`, `settings.security`, `settings.storage`, `settings.email`               | Inspect instance settings, change General, change registration, SSO, and the [MCP server](/admin/agents) switch, change storage/limits, or manage email configuration and delivery.                                                                                                               |
 | Instance appearance | `appearance.manage`                                                                                          | Manage the appearance studio, branding, assets, and favicon. The studio opens inside Settings, so pair it with `settings.read`. Executable custom CSS/head HTML requires Administrator.                                                                                                           |
-| Storage allowance   | `quotas.bypass`                                                                                              | Bypass the shared per-account storage quota, while retaining maximum file-size limits.                                                                                                                                                                                                            |
+| Storage allowance   | `quotas.bypass`                                                                                              | Lift the account's storage limit, whatever its roles set, while keeping its file size limit.                                                                                                                                                                                                      |
 
 Scheduling expiration needs `files.update` plus `files.delete` for deletion or `files.share` for making a file private. An expiring upload also requires the action permission, including inherited profile/account expiry. `profile.update` allows deleting your own account and its content even without `files.delete`, subject to administrator recovery protection. `profile.export`, `files.read`, and `links.read` are all required for the full account export, so removing reading permission cannot be bypassed by downloading an archive.
 
@@ -118,7 +135,7 @@ Dashboard pages and Profile cards follow the same rule:
 
 Opening the address of a page without its permissions leads to **Profile**, which every account has, and a signed-out visitor to the sign-in page. Earlier versions sent people without `users.read` from **Users** to **Files** instead.
 
-Permissions do not transfer file ownership, create per-folder membership lists, encrypt content from operators, or create separate storage pools. A role does not have its own numeric quota. Public URLs retain their sharing behavior: removing dashboard access does not revoke a previously shared public file, folder link, or short URL.
+Permissions do not transfer file ownership, create per-folder membership lists, encrypt content from operators, or create separate storage pools. A role can set its own [upload limits](#upload-limits), but there are no shared group quotas. Public URLs retain their sharing behavior: removing dashboard access does not revoke a previously shared public file, folder link, or short URL.
 
 ## Delegate without handing over the instance
 
@@ -200,6 +217,8 @@ If an action is refused, assign a role granting Administrator to another trusted
 ## Upgrade an existing instance
 
 The database migration replaces the former `USER`/`ADMIN` field with role assignments. Existing `ADMIN` accounts receive the Admin role. All accounts receive Everyone automatically, preserving the former personal capabilities without assigning an extra role to every user. Files, ownership, tokens, profiles, and SSO identities stay in place.
+
+Upgrading to role upload limits changes nothing: roles start at **Same as Everyone**, and Everyone keeps the quota and maximum upload size you had. See [Upgrading from one shared quota](/hosting/storage#upgrading-from-one-shared-quota).
 
 Existing dashboard clients must replace scalar `role` values with `roleIds` on create/update and `roles` in responses. The user-list filter becomes `roleId`. Legacy values are not a compatibility API. See the [session API contract](/api/roles) and [upgrade checklist](/hosting/maintenance#upgrading-to-roles).
 

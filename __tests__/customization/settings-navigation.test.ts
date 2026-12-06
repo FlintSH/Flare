@@ -174,6 +174,8 @@ describe('profile section compatibility', () => {
         general: {
           storage: {
             quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
+            maxUploadSize: { value: 100, unit: 'MB' },
+            everyoneUploadSize: null,
           },
         },
       },

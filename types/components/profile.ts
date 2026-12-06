@@ -28,6 +28,8 @@ export interface ProfileClientProps {
   formattedQuota: string
   formattedUsed: string
   usagePercentage: number
+  /** The account's upload limits and where they come from, in one line. */
+  limitsNote: string
   initialSection: (typeof PROFILE_SECTIONS)[number]
   initialPreference: PersonalAppearance
   initialEmbed: PersonalEmbed
@@ -40,6 +42,7 @@ export interface ProfileStorageProps {
   formattedQuota: string
   formattedUsed: string
   usagePercentage: number
+  limitsNote: string
   fileCount: number
   shortUrlCount: number
 }

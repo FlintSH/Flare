@@ -27,7 +27,62 @@ export const ROLE_LIMITS = {
   name: 50,
   description: 300,
   position: { min: 1, max: 1_000_000 },
+  /** The largest upload or storage limit a role can set, in MB: 1 PB. */
+  sizeMb: 1024 ** 3,
 } as const
+
+/** The fields of a role that set upload limits. */
+export type RoleLimitFields = Pick<
+  RoleSummary,
+  'maxUploadMb' | 'storageQuotaMb' | 'unlimitedStorage'
+>
+
+/** A role's limits with `unlimitedStorage` winning, the way they are saved. */
+export function normalizeRoleLimits(role: RoleLimitFields): RoleLimitFields {
+  return {
+    maxUploadMb: role.maxUploadMb,
+    storageQuotaMb: role.unlimitedStorage ? null : role.storageQuotaMb,
+    unlimitedStorage: role.unlimitedStorage,
+  }
+}
+
+/** Whether a role sets any upload limit of its own. */
+export function roleSetsLimits(role: RoleLimitFields): boolean {
+  return (
+    role.maxUploadMb !== null ||
+    role.storageQuotaMb !== null ||
+    role.unlimitedStorage
+  )
+}
+
+function sameLimits(a: RoleLimitFields, b: RoleLimitFields) {
+  const [x, y] = [normalizeRoleLimits(a), normalizeRoleLimits(b)]
+  return (
+    x.maxUploadMb === y.maxUploadMb &&
+    x.storageQuotaMb === y.storageQuotaMb &&
+    x.unlimitedStorage === y.unlimitedStorage
+  )
+}
+
+/**
+ * Why `actor` can't change a role's limits from `before` to `after`, or null
+ * when they can. Everyone's are instance settings, changed in Settings, and
+ * only an administrator sets another role's, so a delegate who manages roles
+ * can't raise what the people they manage may store.
+ */
+export function roleLimitsRefusal(
+  actor: { permissions?: readonly string[] } | null | undefined,
+  role: Pick<RoleSummary, 'systemKey'>,
+  before: RoleLimitFields,
+  after: RoleLimitFields
+): string | null {
+  if (sameLimits(before, after)) return null
+  if (isEveryoneRole(role))
+    return 'Everyone’s limits are set in Settings, under Storage'
+  return hasPermission(actor, 'administrator')
+    ? null
+    : 'Only an administrator can change a role’s upload limits'
+}
 
 export const ROLE_DEFAULTS = {
   description: '',

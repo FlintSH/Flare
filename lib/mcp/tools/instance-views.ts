@@ -82,8 +82,17 @@ const storageSchema = z.object({
     secret_access_key_saved: z.boolean(),
   }),
   quotas_enabled: z.boolean(),
-  default_quota: sizeSchema.describe('Storage each account may use'),
-  max_upload_size: sizeSchema,
+  default_quota: sizeSchema.describe(
+    'Storage each account may use while quotas are on: the Everyone role’s'
+  ),
+  max_upload_size: sizeSchema.describe(
+    'The largest file anyone may upload; no role goes above it'
+  ),
+  everyone_max_upload_size: sizeSchema
+    .nullable()
+    .describe(
+      'The largest file the Everyone role allows; null follows max_upload_size'
+    ),
 })
 
 const themeSchema = z.object({
@@ -481,6 +490,9 @@ export async function readSections(
       quotas_enabled: storage.quotas.enabled,
       default_quota: { ...storage.quotas.default },
       max_upload_size: { ...storage.maxUploadSize },
+      everyone_max_upload_size: storage.everyoneUploadSize && {
+        ...storage.everyoneUploadSize,
+      },
     }
   if (wanted.has('credits'))
     answer.credits = { show_footer: credits.showFooter }

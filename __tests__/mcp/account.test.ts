@@ -63,6 +63,9 @@ function principal(
           position: 10,
           systemKey: null,
           permissions: [...permissions],
+          maxUploadMb: null,
+          storageQuotaMb: null,
+          unlimitedStorage: false,
         },
         {
           id: 'role-everyone',
@@ -72,6 +75,9 @@ function principal(
           position: 0,
           systemKey: 'everyone',
           permissions: [],
+          maxUploadMb: null,
+          storageQuotaMb: null,
+          unlimitedStorage: false,
         },
       ],
       randomizeFileUrls: true,
@@ -140,8 +146,12 @@ type Account = {
     moderator_only?: string[]
     upload_profile?: { id: string; name?: string }
   }
-  storage?: { used_bytes: number; quota_bytes?: number }
-  uploads?: { max_file_bytes: number; remaining_bytes?: number }
+  storage?: { used_bytes: number; quota_bytes?: number; quota_from?: unknown }
+  uploads?: {
+    max_file_bytes: number
+    max_file_from?: unknown
+    remaining_bytes?: number
+  }
   upload_profiles?: {
     id: string
     name: string
@@ -277,7 +287,10 @@ describe('get_account', () => {
       'is shown to a connection with %s whose role allows the same',
       async (...scopes) => {
         const answer = await getAccount(principal(scopes))
-        expect(answer.storage).toEqual({ used_bytes: 1024 * MB })
+        expect(answer.storage).toEqual({
+          used_bytes: 1024 * MB,
+          quota_from: expect.any(Object),
+        })
       }
     )
 
@@ -354,7 +367,11 @@ describe('get_account', () => {
       ],
     ])('%s', async (_what, scopes, permissions, shown) => {
       const answer = await getAccount(principal(scopes, permissions))
-      if (shown) expect(answer.storage).toEqual({ used_bytes: 1024 * MB })
+      if (shown)
+        expect(answer.storage).toEqual({
+          used_bytes: 1024 * MB,
+          quota_from: expect.any(Object),
+        })
       else {
         expect(answer).not.toHaveProperty('storage')
         expect(JSON.stringify(answer)).not.toContain('used_bytes')
@@ -367,6 +384,7 @@ describe('get_account', () => {
       expect(answer.storage).toEqual({
         used_bytes: 1 * GB,
         quota_bytes: 10 * GB,
+        quota_from: { kind: 'everyone' },
       })
     })
 
@@ -375,7 +393,10 @@ describe('get_account', () => {
       const answer = await getAccount(
         principal(['files:read'], [...DEFAULT_PERMISSIONS, 'quotas.bypass'])
       )
-      expect(answer.storage).toEqual({ used_bytes: 1 * GB })
+      expect(answer.storage).toEqual({
+        used_bytes: 1 * GB,
+        quota_from: { kind: 'exempt' },
+      })
     })
 
     it('reports what the account stores now, not what the credential last saw', async () => {
@@ -385,11 +406,13 @@ describe('get_account', () => {
       })
       expect((await getAccount(principal(['files:read']))).storage).toEqual({
         used_bytes: 2.5 * MB,
+        quota_from: { kind: 'everyone' },
       })
       // An account row that cannot be read falls back to the credential's.
       mocks.user.mockResolvedValue(null)
       expect((await getAccount(principal(['files:read']))).storage).toEqual({
         used_bytes: 7 * MB,
+        quota_from: { kind: 'everyone' },
       })
     })
   })
@@ -397,12 +420,18 @@ describe('get_account', () => {
   describe('upload limits', () => {
     it('are shown to a connection with files:upload whose role may upload', async () => {
       const answer = await getAccount(principal(['files:upload']))
-      expect(answer.uploads).toEqual({ max_file_bytes: 250 * MB })
+      expect(answer.uploads).toEqual({
+        max_file_bytes: 250 * MB,
+        max_file_from: { kind: 'instance' },
+      })
       // The permission to upload is all the role needs for them.
       expect(
         (await getAccount(principal(['files:upload'], ['files.upload'])))
           .uploads
-      ).toEqual({ max_file_bytes: 250 * MB })
+      ).toEqual({
+        max_file_bytes: 250 * MB,
+        max_file_from: { kind: 'instance' },
+      })
     })
 
     it('are not shown to an account whose role may not upload, whatever the scopes', async () => {
@@ -420,7 +449,7 @@ describe('get_account', () => {
       ).not.toHaveProperty('storage')
       expect(
         (await getAccount(principal(EVERY_SCOPE, cannotUpload))).storage
-      ).toEqual({ used_bytes: 1024 * MB })
+      ).toEqual({ used_bytes: 1024 * MB, quota_from: expect.any(Object) })
     })
 
     it.each([
@@ -439,6 +468,7 @@ describe('get_account', () => {
       const answer = await getAccount(principal(['files:upload']))
       expect(answer.uploads).toEqual({
         max_file_bytes: 250 * MB,
+        max_file_from: { kind: 'instance' },
         remaining_bytes: 9 * GB,
       })
     })
@@ -492,7 +522,10 @@ describe('get_account', () => {
       )
       expect(answer).not.toHaveProperty('upload_profiles')
       // The limits need only the scope and the permission to upload.
-      expect(answer.uploads).toEqual({ max_file_bytes: 250 * MB })
+      expect(answer.uploads).toEqual({
+        max_file_bytes: 250 * MB,
+        max_file_from: { kind: 'instance' },
+      })
       expect(mocks.profiles).not.toHaveBeenCalled()
     })
 
@@ -515,7 +548,10 @@ describe('get_account', () => {
         principal(['files:upload'], ['files.upload', 'uploadProfiles.manage'])
       )
       expect(answer.upload_profiles).toHaveLength(2)
-      expect(answer.uploads).toEqual({ max_file_bytes: 250 * MB })
+      expect(answer.uploads).toEqual({
+        max_file_bytes: 250 * MB,
+        max_file_from: { kind: 'instance' },
+      })
     })
 
     it.each([
@@ -614,7 +650,10 @@ describe('get_account', () => {
         principal(['files:upload', 'account:write'])
       )
       expect(answer.upload_profiles).toEqual(managed)
-      expect(answer.uploads).toEqual({ max_file_bytes: 250 * MB })
+      expect(answer.uploads).toEqual({
+        max_file_bytes: 250 * MB,
+        max_file_from: { kind: 'instance' },
+      })
       expect(mocks.profiles).toHaveBeenCalledOnce()
     })
 

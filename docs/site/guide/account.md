@@ -149,15 +149,17 @@ These behaviors depend on the administrator's [email settings](../admin/email). 
 
 ## Check storage and usage
 
-Open **Profile → Your data** to see space used, your available quota when enabled, total files, and shortened-link count. Sizes use binary units, so 1 GB is 1,024 MB. The usage bar highlights accounts approaching their quota.
+Open **Profile → Your data** to see space used, your available quota when you have one, total files, and shortened-link count. Sizes use binary units, so 1 GB is 1,024 MB. The usage bar highlights accounts approaching their quota.
 
-**Uncapped storage** means the instance is not enforcing the displayed account quota. Physical disk or object-storage capacity and the maximum size of an individual upload still matter.
+The line under it gives your limits and where they come from, for example **From Trusted: files up to 500 MB · 20 GB of storage**, or **Files up to 100 MB (instance maximum) · no storage limit (from Trusted)** when the two come from different places. **Instance maximum** means the instance's maximum upload size is your limit, because nothing sets a lower one or your role's is higher. A limit with no source named comes from a permission that lifts the storage limit. An administrator sets these for [Everyone and for each role](/admin/roles#upload-limits); to get more, ask for a role that allows it.
+
+**Uncapped storage** means your account has no storage limit. Physical disk or object-storage capacity and the maximum size of an individual upload still matter.
 
 To free space, download anything you need and delete unwanted files. Switching files to private, moving them into folders, removing tags, or deleting short links does not reclaim uploaded-file storage.
 
 [Creating or extracting an archive](./archives) also keeps the originals and adds the new outputs to your storage usage. Archive creation is a way to package selected files; it does not replace the personal data export below or an operator's complete backup.
 
-<Screenshot src="/screenshots/workspace/profile-data.png" alt="Your data section showing storage usage, export, and account controls" caption="Review your usage and download your data before making permanent changes." />
+<Screenshot src="/screenshots/workspace/profile-data.png" alt="Your data section showing 0 B used of a 10 GB limit, the line From Everyone: files up to 25 MB · 10 GB of storage, file and short link counts, export, and account deletion" caption="Review your usage and download your data before making permanent changes." />
 
 ## Export your data
 

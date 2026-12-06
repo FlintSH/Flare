@@ -24,6 +24,9 @@ const role = (position: number, permissions: string[] = []) => ({
   position,
   permissions,
   systemKey: null,
+  maxUploadMb: null,
+  storageQuotaMb: null,
+  unlimitedStorage: false,
   memberCount: 0,
 })
 

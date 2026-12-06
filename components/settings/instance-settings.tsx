@@ -1924,10 +1924,73 @@ function MaxUploadSize({ form }: { form: SettingsForm }) {
           )}
         </div>
       </div>
+      <p className="text-sm text-muted-foreground">
+        No role can upload a larger file.
+      </p>
     </div>
   )
 }
 
+type SizeLimit = { value: number; unit: string }
+
+/** A size in MB or GB, as the storage settings save it. */
+function SizeField({
+  label,
+  limit,
+  onChange,
+  changed,
+  className,
+}: {
+  label: string
+  limit: SizeLimit
+  onChange: (limit: SizeLimit) => void
+  changed: { value: boolean; unit: boolean }
+  className: { value: string; unit: string }
+}) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="flex items-center gap-2">
+        <Input
+          aria-label={label}
+          type="number"
+          inputMode="numeric"
+          min={1}
+          value={limit.value}
+          onChange={(event) => {
+            const value = Number.parseInt(event.target.value)
+            if (!Number.isNaN(value)) onChange({ ...limit, value })
+          }}
+          className={cn(numberFieldClassName, className.value)}
+        />
+        {changed.value && <ChangeIndicator />}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <Select
+          value={limit.unit}
+          onValueChange={(unit) => onChange({ ...limit, unit })}
+        >
+          <SelectTrigger
+            aria-label={`${label} unit`}
+            className={cn(numberFieldClassName, className.unit)}
+          >
+            <SelectValue placeholder="Unit" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="MB">MB</SelectItem>
+            <SelectItem value="GB">GB</SelectItem>
+          </SelectContent>
+        </Select>
+        {changed.unit && <ChangeIndicator />}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The limits every account starts with: the Everyone role's, which live in
+ * the instance settings so whoever manages storage can set them. Other roles
+ * set their own on the Roles page.
+ */
 function StorageQuotasCard({ form }: { form: SettingsForm }) {
   const {
     getFieldClasses,
@@ -1935,139 +1998,113 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
     isFieldChanged,
     workingConfig,
   } = form
-  const handleStorageQuotaChange = (value: string) => {
-    if (!workingConfig?.settings?.general?.storage) return
-    const numValue = Number.parseInt(value)
-    if (Number.isNaN(numValue)) return
-
-    handleSettingChange('general', {
-      storage: {
-        ...workingConfig.settings.general.storage,
-        quotas: {
-          ...workingConfig.settings.general.storage.quotas,
-          default: {
-            ...workingConfig.settings.general.storage.quotas.default,
-            value: numValue,
-          },
-        },
-      },
-    })
-  }
+  const storage = workingConfig.settings.general.storage
+  const fileLimit = storage.everyoneUploadSize
+  const savedFileLimit =
+    form.savedConfig.settings.general.storage.everyoneUploadSize
+  const setStorage = (changes: Partial<typeof storage>) =>
+    handleSettingChange('general', { storage: { ...storage, ...changes } })
+  const field = (path: string[]) => ({
+    changed: {
+      value: isFieldChanged('general', ['storage', ...path, 'value']),
+      unit: isFieldChanged('general', ['storage', ...path, 'unit']),
+    },
+    className: {
+      value: getFieldClasses('general', ['storage', ...path, 'value']),
+      unit: getFieldClasses('general', ['storage', ...path, 'unit']),
+    },
+  })
 
   return (
     <Card id="storage-quotas" className="scroll-mt-28">
       <CardHeader>
-        <CardTitle>Storage quotas</CardTitle>
+        <CardTitle>Everyone</CardTitle>
+        <CardDescription>
+          Limits for every account. A role can set its own in{' '}
+          <Link
+            href="/dashboard/roles"
+            className="underline underline-offset-4"
+          >
+            Roles
+          </Link>
+          .
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <Label>User quotas</Label>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-4">
+            <Label htmlFor="everyone-file-limit">Limit file size</Label>
+            <div className="flex shrink-0 items-center gap-2">
+              {(fileLimit === null) !== (savedFileLimit === null) && (
+                <ChangeIndicator />
+              )}
+              <Switch
+                id="everyone-file-limit"
+                checked={fileLimit !== null}
+                onCheckedChange={(checked) =>
+                  setStorage({
+                    // Turning it back on starts from what was saved.
+                    everyoneUploadSize: checked
+                      ? (savedFileLimit ?? { value: 25, unit: 'MB' })
+                      : null,
+                  })
+                }
+              />
+            </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {isFieldChanged('general', ['storage', 'quotas', 'enabled']) && (
-              <ChangeIndicator />
-            )}
-            <Switch
-              aria-label="User quotas"
-              checked={workingConfig.settings.general.storage.quotas.enabled}
-              onCheckedChange={(checked) =>
-                handleSettingChange('general', {
-                  storage: {
-                    ...workingConfig.settings.general.storage,
-                    quotas: {
-                      ...workingConfig.settings.general.storage.quotas,
-                      enabled: checked,
-                    },
+          {fileLimit ? (
+            <SizeField
+              label="Largest file"
+              limit={fileLimit}
+              onChange={(limit) =>
+                setStorage({
+                  everyoneUploadSize: {
+                    value: limit.value,
+                    unit: limit.unit === 'GB' ? 'GB' : 'MB',
                   },
                 })
               }
-              className={getFieldClasses('general', [
-                'storage',
-                'quotas',
-                'enabled',
-              ])}
+              {...field(['everyoneUploadSize'])}
             />
-          </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Up to the maximum upload size.
+            </p>
+          )}
         </div>
-        <div className="space-y-2">
-          <Label>Data quota per user</Label>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2">
-              <Input
-                aria-label="Data quota per user"
-                type="number"
-                inputMode="numeric"
-                value={
-                  workingConfig.settings.general.storage.quotas.default.value
-                }
-                onChange={(e) => handleStorageQuotaChange(e.target.value)}
-                placeholder="500"
-                className={cn(
-                  numberFieldClassName,
-                  getFieldClasses('general', [
-                    'storage',
-                    'quotas',
-                    'default',
-                    'value',
-                  ])
-                )}
-              />
-              {isFieldChanged('general', [
-                'storage',
-                'quotas',
-                'default',
-                'value',
-              ]) && <ChangeIndicator />}
-            </div>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-4">
+            <Label htmlFor="everyone-storage-limit">Limit storage</Label>
             <div className="flex shrink-0 items-center gap-2">
-              <Select
-                value={
-                  workingConfig.settings.general.storage.quotas.default.unit
+              {isFieldChanged('general', ['storage', 'quotas', 'enabled']) && (
+                <ChangeIndicator />
+              )}
+              <Switch
+                id="everyone-storage-limit"
+                checked={storage.quotas.enabled}
+                onCheckedChange={(enabled) =>
+                  setStorage({ quotas: { ...storage.quotas, enabled } })
                 }
-                onValueChange={(value) =>
-                  handleSettingChange('general', {
-                    storage: {
-                      ...workingConfig.settings.general.storage,
-                      quotas: {
-                        ...workingConfig.settings.general.storage.quotas,
-                        default: {
-                          ...workingConfig.settings.general.storage.quotas
-                            .default,
-                          unit: value as 'MB' | 'GB',
-                        },
-                      },
-                    },
-                  })
-                }
-              >
-                <SelectTrigger
-                  aria-label="Data quota per user unit"
-                  className={cn(
-                    numberFieldClassName,
-                    getFieldClasses('general', [
-                      'storage',
-                      'quotas',
-                      'default',
-                      'unit',
-                    ])
-                  )}
-                >
-                  <SelectValue placeholder="Unit" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="MB">MB</SelectItem>
-                  <SelectItem value="GB">GB</SelectItem>
-                </SelectContent>
-              </Select>
-              {isFieldChanged('general', [
-                'storage',
-                'quotas',
-                'default',
-                'unit',
-              ]) && <ChangeIndicator />}
+                className={getFieldClasses('general', [
+                  'storage',
+                  'quotas',
+                  'enabled',
+                ])}
+              />
             </div>
           </div>
+          {storage.quotas.enabled ? (
+            <SizeField
+              label="Storage per account"
+              limit={storage.quotas.default}
+              onChange={(limit) =>
+                setStorage({ quotas: { ...storage.quotas, default: limit } })
+              }
+              {...field(['quotas', 'default'])}
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">No storage limit.</p>
+          )}
         </div>
       </CardContent>
     </Card>

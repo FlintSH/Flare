@@ -3,20 +3,28 @@ import {
   type Access,
   ROLE_DEFAULTS,
   ROLE_LIMITS,
+  type RoleLimitFields,
   canManageRole,
   highestRolePosition,
 } from '@/lib/permissions/policy'
 
 import type { ListedRole as Role } from '@/hooks/use-roles'
 
-export type Draft = {
+export type Draft = RoleLimitFields & {
   name: string
   description: string
   color: string
   position: number
   permissions: string[]
 }
-export const blank: Draft = { name: '', ...ROLE_DEFAULTS, permissions: [] }
+export const blank: Draft = {
+  name: '',
+  ...ROLE_DEFAULTS,
+  permissions: [],
+  maxUploadMb: null,
+  storageQuotaMb: null,
+  unlimitedStorage: false,
+}
 
 /**
  * Whether the actor may edit the role in the editor. A new role is judged as

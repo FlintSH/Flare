@@ -12,7 +12,7 @@ import {
   PROFILE_SECTION_ALIASES,
   readPreferenceSection,
 } from '@/lib/preferences/navigation'
-import { storageQuotaBytes } from '@/lib/uploads/capacity'
+import { accountLimits, describeLimits } from '@/lib/uploads/limits'
 import { bytesToMB, formatFileSize } from '@/lib/utils'
 
 import { requireDashboardPage } from '../page-access'
@@ -57,7 +57,8 @@ export default async function ProfilePage({
 
   const config = await getConfig()
   const { brand, sharing } = config.settings.customization.published
-  const quota = storageQuotaBytes(config, session.user)
+  const limits = accountLimits(config, session.user)
+  const quota = limits.quotaBytes
   const quotasEnabled = quota !== null
   const quotaMB = bytesToMB(quota ?? 0)
   const formattedQuota = formatFileSize(quotaMB)
@@ -87,6 +88,7 @@ export default async function ProfilePage({
       formattedQuota={formattedQuota}
       formattedUsed={formattedUsed}
       usagePercentage={usagePercentage}
+      limitsNote={describeLimits(limits)}
       initialSection={initialSection}
       initialPreference={readPersonalAppearance(user.preferences)}
       initialEmbed={readPersonalEmbed(user.preferences)}

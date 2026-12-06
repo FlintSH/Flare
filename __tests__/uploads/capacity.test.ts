@@ -56,7 +56,10 @@ describe('upload capacity', () => {
       expect(storageQuotaBytes(quota, { permissions })).toBeNull()
       expect(uploadCapacity(quota, { permissions }, 5)).toEqual({
         fileBytes: 10 * MB,
+        fileSource: { kind: 'instance' },
         quotaBytes: Infinity,
+        quotaSource: { kind: 'exempt' },
+        quotaTotalBytes: null,
       })
     }
   })
@@ -64,7 +67,10 @@ describe('upload capacity', () => {
   it('counts the quota left from the megabytes an account stores', () => {
     expect(uploadCapacity(quota, member, bytesToMB(700_000))).toEqual({
       fileBytes: 10 * MB,
+      fileSource: { kind: 'instance' },
       quotaBytes: MB - 700_000,
+      quotaSource: { kind: 'everyone' },
+      quotaTotalBytes: MB,
     })
     // An account over a lowered quota has less than nothing left.
     expect(uploadCapacity(quota, member, 2).quotaBytes).toBe(-MB)

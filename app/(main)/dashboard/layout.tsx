@@ -3,8 +3,8 @@ import { ResumeAgentSignIn } from '@/components/integrations/resume-agent-sign-i
 
 import { getPageSession } from '@/lib/auth/page-session'
 import { getConfig } from '@/lib/config'
-import { maxUploadBytes } from '@/lib/config/limits'
 import { hasPermission } from '@/lib/permissions/catalog'
+import { accountLimits } from '@/lib/uploads/limits'
 import { savedUploadSettings } from '@/lib/uploads/saved-settings'
 
 export default async function DashboardLayout({
@@ -14,7 +14,10 @@ export default async function DashboardLayout({
 }) {
   const session = await getPageSession()
   const config = await getConfig()
-  const maxSizeBytes = maxUploadBytes(config)
+  // The drop zone refuses what the server would: this account's own limit.
+  const maxSizeBytes = session?.user
+    ? accountLimits(config, session.user).fileBytes
+    : 0
   // Drop and paste say what an upload will get before it starts.
   const saved =
     session?.user && hasPermission(session.user, 'files.upload')
