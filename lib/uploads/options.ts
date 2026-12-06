@@ -103,6 +103,7 @@ export async function resolveUploadOptions(
       randomizeFileUrls: true,
       defaultFileExpiration: true,
       defaultFileExpirationAction: true,
+      defaultFileVisibility: true,
       defaultUploadProfileId: true,
     },
   })
@@ -129,7 +130,7 @@ export async function resolveUploadOptions(
     ? uploadProfileOptionsSchema.parse(profile.options)
     : {}
   const config = await getConfig()
-  const defaults = accountUploadOptions(account, config)
+  const defaults = accountUploadOptions(account, config, user)
   if (boundProfile) {
     const bound = mergeUploadOptions(defaults, profileOptions, {}, now)
     for (const key of Object.keys(
@@ -229,5 +230,9 @@ export function applyUploadOverrides(
     profileRevision: resolved.profileRevision,
     password:
       request.password !== undefined ? request.password : resolved.password,
+    expiryFromInstance:
+      resolved.expiryFromInstance === true &&
+      request.expiration === undefined &&
+      request.expiresAt === undefined,
   }
 }

@@ -37,6 +37,16 @@ vi.mock('@/lib/database/prisma', () => ({ prisma: database }))
 vi.mock('@/lib/config', () => ({
   getConfig: async () => ({
     settings: {
+      general: {
+        storage: {
+          uploadDefaults: {
+            visibility: 'PUBLIC',
+            expiration: 'DISABLED',
+            expiryAction: 'DELETE',
+            randomizeFileUrls: false,
+          },
+        },
+      },
       customization: { published: { sharing: { defaultStyle: 'delivery' } } },
     },
   }),

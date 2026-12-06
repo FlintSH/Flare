@@ -430,6 +430,15 @@ const PLACES: readonly PlaceRule[] = [
     allowed: can('settings.read'),
   },
   {
+    id: 'instance-upload-defaults',
+    title: 'Defaults for new uploads',
+    where: 'Settings › Storage',
+    href: settings('storage', 'upload-defaults'),
+    group: 'Instance settings',
+    keywords: ['private', 'public', 'visibility', 'expiry', 'random names'],
+    allowed: can('settings.read'),
+  },
+  {
     id: 'appearance',
     title: 'Branding and themes',
     where: 'Settings › Appearance',

@@ -25,7 +25,8 @@ export type AuthenticatedUser = {
   vanityId: string | null
   permissions: string[]
   roles: RoleSummary[]
-  randomizeFileUrls: boolean
+  /** The account's own choice; null follows the instance's default. */
+  randomizeFileUrls: boolean | null
   /**
    * The browser session cookie, a named token, the legacy upload token, or
    * an agent that signed in through the browser. The last one exists only on

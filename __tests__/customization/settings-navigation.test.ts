@@ -22,7 +22,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/auth/page-session', () => ({ getPageSession: mocks.session }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
-    user: { findUnique: mocks.user },
+    user: { findUnique: mocks.user, count: async () => 1 },
     role: { findUnique: async () => ({ permissions: [] }) },
   },
 }))

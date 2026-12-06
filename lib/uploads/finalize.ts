@@ -149,7 +149,7 @@ export async function publishPreparedUpload(input: PreparedUpload) {
     input
   const storageTarget = captureStorageTarget(storage)
   const passwordHash = input.passwordHash
-  const expiry = fileExpiry(options.expiresAt, options.expiryAction)
+  const scheduled = fileExpiry(options.expiresAt, options.expiryAction)
   const persist = async (tx: Prisma.TransactionClient) => {
     // Same order as settings/account policy updates: policy lock, then user lock.
     await lockRoleChanges(tx)
@@ -170,7 +170,12 @@ export async function publishPreparedUpload(input: PreparedUpload) {
       )
     if (options.tagIds?.length && !hasPermission(access, 'tags.manage'))
       throw new UploadError('Your role cannot apply tags.', 403)
-    if (expiry && !allows(access, EXPIRY_EFFECTS[expiry.action]))
+    const allowed =
+      !scheduled || allows(access, EXPIRY_EFFECTS[scheduled.action])
+    // The instance's default expiry with an action this role can't use
+    // means none; an expiry someone chose is refused instead.
+    const expiry = allowed || !options.expiryFromInstance ? scheduled : null
+    if (!allowed && expiry)
       throw new UploadError(
         'Your role does not allow the selected expiration action. Disable expiration or ask for the required permission.',
         403
@@ -229,6 +234,7 @@ export async function publishPreparedUpload(input: PreparedUpload) {
       password: _password,
       folderId: _folderId,
       profileEffectiveRevision: _profileEffectiveRevision,
+      expiryFromInstance: _expiryFromInstance,
       ...persistedOptions
     } = options
     const file = await tx.file.create({

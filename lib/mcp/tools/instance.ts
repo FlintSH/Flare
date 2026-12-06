@@ -32,6 +32,7 @@ import {
   readSections,
   settingsSectionsSchema,
 } from './instance-views'
+import { EXPIRY, EXPIRY_ACTION, VISIBILITY } from './profile'
 import { sentence } from './shared'
 
 /**
@@ -198,6 +199,17 @@ export const settingsInput = z.strictObject({
         .describe(
           'The largest file the Everyone role allows; null follows max_upload_size. A role can set its own with save_role'
         ),
+      upload_defaults: z
+        .strictObject({
+          visibility: z.enum(['public', 'private']).optional(),
+          expiry: z.enum(['never', 'hour', 'day', 'week', 'month']).optional(),
+          expiry_action: z.enum(['delete', 'make_private']).optional(),
+          randomize_file_urls: z.boolean().optional(),
+        })
+        .optional()
+        .describe(
+          'What uploads start as for accounts that have not chosen their own. Upload profiles and each upload can still change them. Keys left out stay as saved'
+        ),
     })
     .optional(),
   credits: z
@@ -282,6 +294,10 @@ export const ALLOWED_PATHS = [
   'general.storage.everyoneUploadSize',
   'general.storage.everyoneUploadSize.value',
   'general.storage.everyoneUploadSize.unit',
+  'general.storage.uploadDefaults.visibility',
+  'general.storage.uploadDefaults.expiration',
+  'general.storage.uploadDefaults.expiryAction',
+  'general.storage.uploadDefaults.randomizeFileUrls',
   'general.credits.showFooter',
   'general.ocr.enabled',
   'general.visualSearch.enabled',
@@ -351,6 +367,17 @@ export function settingsPatchFor(args: SettingsInput): SettingsPatch {
           maxUploadSize: s.max_upload_size && { ...s.max_upload_size },
           everyoneUploadSize: s.everyone_max_upload_size && {
             ...s.everyone_max_upload_size,
+          },
+          uploadDefaults: s.upload_defaults && {
+            visibility:
+              s.upload_defaults.visibility &&
+              VISIBILITY[s.upload_defaults.visibility],
+            expiration:
+              s.upload_defaults.expiry && EXPIRY[s.upload_defaults.expiry],
+            expiryAction:
+              s.upload_defaults.expiry_action &&
+              EXPIRY_ACTION[s.upload_defaults.expiry_action],
+            randomizeFileUrls: s.upload_defaults.randomize_file_urls,
           },
         },
         credits: credits && { showFooter: credits.show_footer },

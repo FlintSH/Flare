@@ -66,6 +66,17 @@ export const EXPIRY_ACTION = {
   make_private: 'SET_PRIVATE',
 } as const
 
+export const VISIBILITY = { public: 'PUBLIC', private: 'PRIVATE' } as const
+const visibilityWord = z.enum(['public', 'private'])
+
+/** What decides how uploads behave, which a token bound to a profile may not set. */
+const UPLOAD_DEFAULT_ARGUMENTS = [
+  'randomize_file_urls',
+  'default_expiry',
+  'default_expiry_action',
+  'default_visibility',
+] as const
+
 export const expiry = z.enum(['never', 'hour', 'day', 'week', 'month'])
 export const expiryAction = z.enum(['delete', 'make_private'])
 const themeMode = personalAppearanceSchema.shape.themeMode.unwrap()
@@ -347,6 +358,14 @@ export const accountSettingsSchema = z.object({
   default_expiry_action: expiryAction.describe(
     'What a default expiry does; it has no effect while `default_expiry` is never'
   ),
+  default_visibility: visibilityWord.describe(
+    'Whether later uploads that set none start public or private'
+  ),
+  instance_defaults: z
+    .array(z.enum(UPLOAD_DEFAULT_ARGUMENTS))
+    .describe(
+      'The upload defaults this account leaves to the instance; their values above are the instance’s'
+    ),
   theme_mode: themeMode,
   embed: embedOutput,
   personal_embeds: z
@@ -372,6 +391,7 @@ export async function readAccountSettings(
         randomizeFileUrls: true,
         defaultFileExpiration: true,
         defaultFileExpirationAction: true,
+        defaultFileVisibility: true,
         image: true,
         preferences: true,
       },
@@ -379,14 +399,32 @@ export async function readAccountSettings(
     personalEmbedsAllowed(),
   ])
   if (!account) return null
+  const instance = (await getConfig()).settings.general.storage.uploadDefaults
+  const own = {
+    randomize_file_urls: account.randomizeFileUrls,
+    default_expiry: account.defaultFileExpiration,
+    default_expiry_action: account.defaultFileExpirationAction,
+    default_visibility: account.defaultFileVisibility,
+  }
   return compact({
     name: account.name ?? undefined,
     vanity_id: account.vanityId ?? undefined,
-    randomize_file_urls: account.randomizeFileUrls,
-    default_expiry: wordFor(EXPIRY, account.defaultFileExpiration),
+    randomize_file_urls:
+      account.randomizeFileUrls ?? instance.randomizeFileUrls,
+    default_expiry: wordFor(
+      EXPIRY,
+      account.defaultFileExpiration ?? instance.expiration
+    ),
     default_expiry_action: wordFor(
       EXPIRY_ACTION,
-      account.defaultFileExpirationAction
+      account.defaultFileExpirationAction ?? instance.expiryAction
+    ),
+    default_visibility: wordFor(
+      VISIBILITY,
+      account.defaultFileVisibility ?? instance.visibility
+    ),
+    instance_defaults: UPLOAD_DEFAULT_ARGUMENTS.filter(
+      (argument) => own[argument] === null
     ),
     theme_mode: readPersonalAppearance(account.preferences).themeMode,
     embed: embedRow(readPersonalEmbed(account.preferences)),
@@ -402,6 +440,8 @@ export async function readAccountSettings(
 }
 
 const BOUND_CANNOT_SET = 'A token bound to an upload profile cannot set this'
+const FOLLOW_INSTANCE =
+  'null follows the instance’s default, which `get_account` lists in `instance_defaults`.'
 /**
  * What a change to an expiry needs: what it does to every way of uploading,
  * with each profile or none, counting what profiles take from the account.
@@ -415,14 +455,11 @@ export const ACTION_NEEDS =
 
 type StoredAction = (typeof EXPIRY_ACTION)[keyof typeof EXPIRY_ACTION]
 
-/**
- * The effects of each tool that judge what a change does to later uploads.
- * The account has no visibility of its own, so `update_profile` cannot make
- * uploads public and names no effect for it.
- */
-const DEFAULT_EXPIRY_EFFECTS = {
+/** The effects of each tool that judge what a change does to later uploads. */
+const DEFAULT_UPLOAD_EFFECTS = {
   DELETE: 'default_expiry_delete',
   SET_PRIVATE: 'default_expiry_make_private',
+  PUBLIC: 'default_visibility_public',
 } as const satisfies UploadEffects
 export const PROFILE_EFFECTS = {
   DELETE: 'expiry_delete',
@@ -480,13 +517,6 @@ export async function profileProof(
   }
 }
 
-/** What decides how uploads behave, which a token bound to a profile may not set. */
-const UPLOAD_DEFAULT_ARGUMENTS = [
-  'randomize_file_urls',
-  'default_expiry',
-  'default_expiry_action',
-] as const
-
 const updateProfileTool = defineTool({
   name: 'update_profile',
   description: `Change this account's own settings: display name, vanity ID, upload defaults, theme, link embed and avatar. Arguments left out stay as they are. Changing or removing the vanity ID breaks links that use the old one, a default expiry deletes or makes private every later upload that sets none, and the avatar is public. The email address, the password, passkeys and everything else about signing in cannot be changed here: the owner does that on Flare's Profile page. Everything is checked before anything is saved; if a part still fails to save, the error says what was saved and what was not. get_account reads the current values.`,
@@ -508,19 +538,28 @@ const updateProfileTool = defineTool({
       ),
     randomize_file_urls: z
       .boolean()
+      .nullable()
       .optional()
       .describe(
-        `Give later uploads random names in their links. ${BOUND_CANNOT_SET}`
+        `Give later uploads random names in their links. ${FOLLOW_INSTANCE} ${BOUND_CANNOT_SET}`
       ),
     default_expiry: expiry
+      .nullable()
       .optional()
       .describe(
-        `How long later uploads last when they set no expiry. \`never\` turns the default off and needs nothing more. ${EXPIRY_NEEDS}. ${BOUND_CANNOT_SET}`
+        `How long later uploads last when they set no expiry. \`never\` turns the default off and needs nothing more. ${FOLLOW_INSTANCE} ${EXPIRY_NEEDS}. ${BOUND_CANNOT_SET}`
       ),
     default_expiry_action: expiryAction
+      .nullable()
       .optional()
       .describe(
-        `What happens to an upload when its default expiry runs out: it is deleted permanently, or made private. ${ACTION_NEEDS}, also while the default is off. ${BOUND_CANNOT_SET}`
+        `What happens to an upload when its default expiry runs out: it is deleted permanently, or made private. ${FOLLOW_INSTANCE} ${ACTION_NEEDS}, also while the default is off. ${BOUND_CANNOT_SET}`
+      ),
+    default_visibility: visibilityWord
+      .nullable()
+      .optional()
+      .describe(
+        `Whether later uploads that set no visibility start public or private. ${FOLLOW_INSTANCE} \`public\`, or null while the instance's default is public, needs a connection that may change sharing when it makes uploads public that were private. ${BOUND_CANNOT_SET}`
       ),
     theme_mode: themeMode
       .optional()
@@ -546,7 +585,7 @@ const updateProfileTool = defineTool({
     )
     if (!given.length)
       throw new ToolError(
-        'Nothing to change. Give at least one of `name`, `vanity_id`, `randomize_file_urls`, `default_expiry`, `default_expiry_action`, `theme_mode`, `embed` or `avatar_file`.'
+        'Nothing to change. Give at least one of `name`, `vanity_id`, `randomize_file_urls`, `default_expiry`, `default_expiry_action`, `default_visibility`, `theme_mode`, `embed` or `avatar_file`.'
       )
     setAuditTarget({
       type: 'user',
@@ -571,7 +610,7 @@ const updateProfileTool = defineTool({
       )
     requireNamedAction(
       context,
-      DEFAULT_EXPIRY_EFFECTS,
+      DEFAULT_UPLOAD_EFFECTS,
       args.default_expiry_action
     )
     const account = await accountToEdit(userId)
@@ -587,24 +626,33 @@ const updateProfileTool = defineTool({
         defaultFileExpirationAction:
           args.default_expiry_action &&
           EXPIRY_ACTION[args.default_expiry_action],
+        defaultFileVisibility:
+          args.default_visibility && VISIBILITY[args.default_visibility],
       },
       { name: 'name', vanityId: 'vanity_id' }
     )
     // What the new defaults do to every upload is judged once the account
     // row is locked, against the profiles as they then stand.
-    const expiryChanged =
-      settings.defaultFileExpiration || settings.defaultFileExpirationAction
-    const check = expiryChanged
-      ? await uploadProof(context, DEFAULT_EXPIRY_EFFECTS, (state) => ({
+    const isGiven = (value: unknown) => value !== undefined
+    const uploadsChanged =
+      isGiven(settings.defaultFileExpiration) ||
+      isGiven(settings.defaultFileExpirationAction) ||
+      isGiven(settings.defaultFileVisibility)
+    const check = uploadsChanged
+      ? await uploadProof(context, DEFAULT_UPLOAD_EFFECTS, (state) => ({
           ...state,
           account: {
             ...state.account,
-            defaultFileExpiration:
-              settings.defaultFileExpiration ??
-              state.account.defaultFileExpiration,
-            defaultFileExpirationAction:
-              settings.defaultFileExpirationAction ??
-              state.account.defaultFileExpirationAction,
+            ...(isGiven(settings.defaultFileExpiration) && {
+              defaultFileExpiration: settings.defaultFileExpiration ?? null,
+            }),
+            ...(isGiven(settings.defaultFileExpirationAction) && {
+              defaultFileExpirationAction:
+                settings.defaultFileExpirationAction ?? null,
+            }),
+            ...(isGiven(settings.defaultFileVisibility) && {
+              defaultFileVisibility: settings.defaultFileVisibility ?? null,
+            }),
           },
         }))
       : undefined
@@ -638,6 +686,7 @@ const updateProfileTool = defineTool({
         'randomize_file_urls',
         'default_expiry',
         'default_expiry_action',
+        'default_visibility',
       ].includes(key)
     )
     const steps: Step[] = []

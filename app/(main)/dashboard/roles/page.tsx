@@ -2,6 +2,7 @@ import { RoleManager } from '@/components/roles/role-manager'
 
 import { getConfig } from '@/lib/config'
 import { sizeLimitBytes } from '@/lib/config/limits'
+import { describeUploadDefaults } from '@/lib/uploads/instance-defaults'
 import { accountLimits } from '@/lib/uploads/limits'
 import { formatBytes } from '@/lib/utils/size'
 
@@ -21,6 +22,9 @@ export default async function RolesPage() {
         storage: quotas.enabled
           ? formatBytes(sizeLimitBytes(quotas.default))
           : 'unlimited',
+        uploads: describeUploadDefaults(
+          config.settings.general.storage.uploadDefaults
+        ),
       }}
     />
   )

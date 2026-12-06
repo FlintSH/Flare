@@ -4,6 +4,7 @@ import { getConfig } from '@/lib/config'
 import { redactSettings } from '@/lib/config/views'
 import { isAppearanceRecovery } from '@/lib/customization/recovery'
 import { everyoneCanInvite } from '@/lib/invites/service'
+import { hasPermission } from '@/lib/permissions/catalog'
 import {
   SETTINGS_SECTIONS,
   SETTINGS_SECTION_ALIASES,
@@ -11,6 +12,7 @@ import {
 } from '@/lib/preferences/navigation'
 import { getBuildInfo } from '@/lib/releases'
 import { publicOrigin } from '@/lib/security/public-origin'
+import { uploadDefaultsFollowers } from '@/lib/uploads/instance-defaults'
 
 import { requireDashboardPage } from '../page-access'
 
@@ -19,13 +21,19 @@ export default async function SettingsPage({
 }: {
   searchParams: Promise<{ section?: string | string[] }>
 }) {
-  await requireDashboardPage('/dashboard/settings')
-  const [config, recovery, params, inviteAccess] = await Promise.all([
-    getConfig(),
-    isAppearanceRecovery(),
-    searchParams,
-    everyoneCanInvite(),
-  ])
+  const session = await requireDashboardPage('/dashboard/settings')
+  const [config, recovery, params, inviteAccess, followers] = await Promise.all(
+    [
+      getConfig(),
+      isAppearanceRecovery(),
+      searchParams,
+      everyoneCanInvite(),
+      // Only whoever can change the defaults needs to know whom they reach.
+      hasPermission(session.user, 'settings.storage')
+        ? uploadDefaultsFollowers()
+        : null,
+    ]
+  )
   return (
     <InstanceSettings
       initialConfig={redactSettings(config)}
@@ -39,6 +47,7 @@ export default async function SettingsPage({
       recovery={recovery}
       initialEveryoneCanInvite={inviteAccess}
       publicAddress={publicOrigin()?.href.replace(/\/+$/, '') ?? null}
+      uploadDefaultsFollowers={followers}
     />
   )
 }

@@ -44,13 +44,15 @@ model User {
   vanityId                    String?               @unique
   urlId                       String                @unique
   uploadToken                 String                @unique
-  randomizeFileUrls           Boolean               @default(false)
+  // Upload defaults: null follows the instance's (Settings › Storage › Everyone).
+  randomizeFileUrls           Boolean?
   files                       File[]
   vaultFolders                VaultFolder[]
   vaultTags                   VaultTag[]
   shortenedUrls               ShortenedUrl[]
-  defaultFileExpiration       FileExpiration        @default(DISABLED)
-  defaultFileExpirationAction ExpiryAction          @default(DELETE)
+  defaultFileExpiration       FileExpiration?
+  defaultFileExpirationAction ExpiryAction?
+  defaultFileVisibility       FileVisibility?
   preferences                 Json                  @default("{}")
   defaultUploadProfileId      String?
   uploadProfiles              UploadProfile[]

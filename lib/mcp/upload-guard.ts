@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client'
 
 import type { FlareConfig } from '@/lib/config'
 import { hasPermission } from '@/lib/permissions/catalog'
+import type { PermissionSubject } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
 import { accountUploadOptions } from '@/lib/uploads/effective-settings'
 import {
@@ -41,6 +42,8 @@ export type UploadState = {
    * made private when it is published, whatever its settings say.
    */
   canShare: boolean
+  /** The owner's role, which decides whether the instance's expiry applies. */
+  access?: PermissionSubject
 }
 
 /**
@@ -77,7 +80,7 @@ export function uploadOutcomes(
   state: UploadState,
   config: FlareConfig
 ): Map<string, { path: UploadPath } & Upload> {
-  const account = accountUploadOptions(state.account, config)
+  const account = accountUploadOptions(state.account, config, state.access)
   // The upload code's own precedence: its defaults, the account, the profile.
   const upload = (profile: UploadProfileOptions): Upload => {
     const { expiration, expiryAction, visibility } = mergeUploadOptions(
@@ -253,6 +256,7 @@ async function readUploadState(
         randomizeFileUrls: true,
         defaultFileExpiration: true,
         defaultFileExpirationAction: true,
+        defaultFileVisibility: true,
         defaultUploadProfileId: true,
       },
     }),
@@ -277,6 +281,7 @@ async function readUploadState(
       options: uploadProfileOptionsSchema.parse(options),
     })),
     canShare: hasPermission(access, 'files.share'),
+    access,
   }
 }
 

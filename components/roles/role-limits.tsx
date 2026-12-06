@@ -25,6 +25,8 @@ import type { RoleLimitFields } from '@/lib/permissions/policy'
 export interface EveryoneLimits {
   file: string
   storage: string
+  /** The instance's defaults for new uploads, in one line. */
+  uploads: string
 }
 
 const GB = 1024
@@ -112,16 +114,19 @@ export function RoleLimits({
     return (
       <section className={pagePanelClassName} aria-labelledby="limits-heading">
         <h2 id="limits-heading" className="text-base font-semibold">
-          Upload limits
+          Uploads
         </h2>
         <dl className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
           <dt className="text-muted-foreground">Largest file</dt>
           <dd>{everyone.file}</dd>
           <dt className="text-muted-foreground">Storage</dt>
           <dd>{storageExempt ? 'No limit' : everyone.storage}</dd>
+          <dt className="text-muted-foreground">New uploads</dt>
+          <dd>{everyone.uploads}</dd>
         </dl>
         <p className="mt-4 text-sm text-muted-foreground">
-          These apply to every account unless another of its roles sets its own.{' '}
+          Another role can set its own limits, and each account its own defaults
+          for new uploads.{' '}
           {canOpenSettings ? (
             <Link
               href="/dashboard/settings?section=storage#storage-quotas"

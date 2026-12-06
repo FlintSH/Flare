@@ -338,6 +338,11 @@ export const TOOL_CATALOG = {
         scopes: ['files:share'],
         permissions: action('shareFiles'),
       },
+      // Making later uploads public is sharing them, as on a profile.
+      default_visibility_public: {
+        scopes: ['files:share'],
+        permissions: action('shareFiles'),
+      },
       // An avatar is a copy of the image that anyone can load, so choosing
       // one reads the file, and a file that is not public is published.
       avatar_file: {

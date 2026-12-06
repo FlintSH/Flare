@@ -90,6 +90,7 @@ const initial: User = {
   randomizeFileUrls: false,
   defaultFileExpiration: 'DISABLED',
   defaultFileExpirationAction: 'DELETE',
+  defaultFileVisibility: null,
   preferences: {},
   defaultUploadProfileId: null,
 }

@@ -18,6 +18,7 @@ export const profileSettingsSchema = UpdateProfileSchema.pick({
   randomizeFileUrls: true,
   defaultFileExpiration: true,
   defaultFileExpirationAction: true,
+  defaultFileVisibility: true,
 })
 export type ProfileSettings = z.infer<typeof profileSettingsSchema>
 
@@ -68,14 +69,17 @@ export function saveProfile(
       password: credentials.password,
       vanityId: settings.vanityId,
       settings: {
-        ...(typeof settings.randomizeFileUrls === 'boolean' && {
+        ...(settings.randomizeFileUrls !== undefined && {
           randomizeFileUrls: settings.randomizeFileUrls,
         }),
-        ...(settings.defaultFileExpiration && {
+        ...(settings.defaultFileExpiration !== undefined && {
           defaultFileExpiration: settings.defaultFileExpiration,
         }),
-        ...(settings.defaultFileExpirationAction && {
+        ...(settings.defaultFileExpirationAction !== undefined && {
           defaultFileExpirationAction: settings.defaultFileExpirationAction,
+        }),
+        ...(settings.defaultFileVisibility !== undefined && {
+          defaultFileVisibility: settings.defaultFileVisibility,
         }),
       },
     },

@@ -86,6 +86,31 @@ Each person sees their own limits, and the role they come from, under **Profile 
 
 Earlier versions had one switch, **User quotas**, and one **Data quota per user**. Upgrading keeps both: they are now **Limit storage** and **Storage per account** on the Everyone card, with the same values. **Limit file size** starts off, so every account keeps the maximum upload size. No role sets its own limits until an administrator gives it some, so nothing changes until you change it.
 
+## Defaults for new uploads
+
+The **Defaults for new uploads** card under **Settings → Storage** sets what an upload starts as when nothing else chooses: not the account's own defaults, not its upload profile, not the upload itself. Changing it needs `settings.storage`.
+
+| Control                 | Default       | Choices                                       |
+| ----------------------- | ------------- | --------------------------------------------- |
+| **New uploads are**     | Public        | Public, Private                               |
+| **Names in links**      | Original name | Original name, Random                         |
+| **Expire after**        | Never         | Never, one hour, one day, one week, one month |
+| **When a file expires** | Delete file   | Delete file, Set to private                   |
+
+<Screenshot src="/screenshots/preferences/settings-upload-defaults.png" alt="Defaults for new uploads card set to Private, Original name, One week and Delete file, with the line 1 of 4 accounts follow all of these" caption="Settings → Storage → Defaults for new uploads. The line at the bottom counts the accounts a change reaches." />
+
+For a team that shares on purpose, set **New uploads are** to **Private**: screenshots stay private until someone shares them, and an upload profile set to Public still makes public links for the tools that need them.
+
+Each account can keep the instance's value or choose its own under [Profile → Uploads](/guide/upload-profiles#account-upload-defaults), field by field. The line under the card says how many accounts follow all four, for example **12 of 40 accounts follow all of these**. A change reaches only accounts on **Instance default** for that field, and only uploads made afterwards: existing files keep their visibility and expiry.
+
+If the default expiry uses an action an account's role can't use (deleting needs `files.delete`, setting to private needs `files.share`), that account's uploads get no expiry from it instead of being refused. An account without `files.share` still uploads privately, whatever the default.
+
+The Everyone role shows these defaults, read-only, beside its limits.
+
+### Upgrading to instance defaults
+
+The defaults start as Flare's built-in values above, so upgrading changes nothing. Every existing account keeps the values it had as its own choices, including **Public** for new uploads, which every upload used before. Flare can't tell a value someone chose from one they never touched, so a new instance default reaches existing accounts only after they pick **Instance default** in Profile. New accounts start on **Instance default**.
+
 ## Archive processing
 
 **Browsing and entry previews read only the bytes they need.** Listing a ZIP reads its central directory from the end of the file; listing a TAR reads member headers and skips their data; opening an entry reads that entry. They use ranged reads from the stored file: positional reads on local storage, and HTTP `Range` requests (`GetObject` with a byte range) on S3. Nothing is copied to temporary disk. On S3, each archive opening costs a size lookup plus a few small range requests for a ZIP, and one range request per member header that isn't already within the last 512 KiB read for a TAR. A TAR with many large members is therefore slower to list from S3 than from local storage.

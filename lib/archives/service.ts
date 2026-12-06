@@ -262,6 +262,7 @@ async function lockPublication(
       randomizeFileUrls: true,
       defaultFileExpiration: true,
       defaultFileExpirationAction: true,
+      defaultFileVisibility: true,
     },
   })
   if (!user || user.sessionVersion !== actor.sessionVersion)
@@ -287,7 +288,7 @@ async function lockPublication(
     const revision = effectiveUploadRevision(
       actor.user.id,
       options.profileId,
-      accountUploadOptions(user, config),
+      accountUploadOptions(user, config, access),
       uploadProfileOptionsSchema.parse(profile.options),
       hasPermission(access, 'files.share')
     )

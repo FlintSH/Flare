@@ -51,6 +51,12 @@ vi.mock('@/lib/config', () => ({
       customization: { published: { sharing: { defaultStyle: 'framed' } } },
       general: {
         storage: {
+          uploadDefaults: {
+            visibility: 'PUBLIC',
+            expiration: 'DISABLED',
+            expiryAction: 'DELETE',
+            randomizeFileUrls: false,
+          },
           maxUploadSize: { value: 100, unit: 'MB' },
           quotas: { enabled: false, default: { value: 10, unit: 'MB' } },
         },

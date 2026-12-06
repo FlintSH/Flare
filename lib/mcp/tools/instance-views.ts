@@ -13,6 +13,7 @@ import { EMBED_MODES } from '@/lib/embeds/schema'
 import { everyoneCanInvite } from '@/lib/invites/service'
 
 import { compact } from '../results'
+import { EXPIRY, EXPIRY_ACTION, VISIBILITY, wordFor } from './profile'
 
 /**
  * How the instance tools show the settings: one reader for
@@ -92,6 +93,16 @@ const storageSchema = z.object({
     .nullable()
     .describe(
       'The largest file the Everyone role allows; null follows max_upload_size'
+    ),
+  upload_defaults: z
+    .object({
+      visibility: z.enum(['public', 'private']),
+      expiry: z.enum(['never', 'hour', 'day', 'week', 'month']),
+      expiry_action: z.enum(['delete', 'make_private']),
+      randomize_file_urls: z.boolean(),
+    })
+    .describe(
+      'What uploads start as for accounts that have not chosen their own; get_account says which an account follows'
     ),
 })
 
@@ -492,6 +503,15 @@ export async function readSections(
       max_upload_size: { ...storage.maxUploadSize },
       everyone_max_upload_size: storage.everyoneUploadSize && {
         ...storage.everyoneUploadSize,
+      },
+      upload_defaults: {
+        visibility: wordFor(VISIBILITY, storage.uploadDefaults.visibility),
+        expiry: wordFor(EXPIRY, storage.uploadDefaults.expiration),
+        expiry_action: wordFor(
+          EXPIRY_ACTION,
+          storage.uploadDefaults.expiryAction
+        ),
+        randomize_file_urls: storage.uploadDefaults.randomizeFileUrls,
       },
     }
   if (wanted.has('credits'))

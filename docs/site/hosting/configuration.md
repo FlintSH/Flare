@@ -207,29 +207,30 @@ Text is escaped into Flare's HTML and plain-text messages. These settings are no
 
 These defaults describe a new instance before your setup choices. Existing instances retain saved settings during upgrades. A complete untouched earlier default palette is recognized when configuration is read and resolves to the current dark defaults, including in the Settings controls. This applies to the classic palette and to the studio's `theme.dark` in the published, draft and previous appearance and in imported packs; a studio palette that matches an earlier default except for a focus ring set to the primary color (the **Midnight** preset) resolves to the current Midnight. Customized palettes keep their saved colors. No environment variable or database migration is needed; see [appearance administration](../admin/appearance) for reset and preset controls.
 
-| Setting                         | Default                                                               | Guide                                                             |
-| ------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Public registration             | Enabled; empty disabled message                                       | [Access and users](/admin/users)                                  |
-| Invite member limits            | 5 active invites per person; 1 use per invite; 30-day longest expiry  | [Invite links](/admin/users#set-member-limits)                    |
-| Let everyone create invites     | Off; stored as the Everyone role's `invites.create` grant             | [Invite links](/admin/users#choose-who-can-invite)                |
-| Background OCR                  | Enabled                                                               | [General settings](/admin/#general)                               |
-| Visual search                   | Off                                                                   | [Visual search](/admin/#visual-search)                            |
-| MCP server for AI agents        | Off                                                                   | [Agent access](/admin/agents)                                     |
-| Credits footer                  | Shown                                                                 | [Appearance](/admin/appearance)                                   |
-| Storage provider                | Local                                                                 | [Storage](/hosting/storage)                                       |
-| S3 credentials / endpoint       | Empty; force path style off                                           | [S3](/hosting/storage#s3-compatible-storage)                      |
-| Maximum file size               | 100 MB                                                                | [Limits](/hosting/storage#maximum-upload-size)                    |
-| Everyone's storage limit        | Disabled; 10 GB when enabled                                          | [Limits for everyone](/hosting/storage#limits-for-everyone)       |
-| Everyone's file size limit      | Off: up to the maximum file size                                      | [Limits for everyone](/hosting/storage#limits-for-everyone)       |
-| OIDC                            | Disabled                                                              | [SSO](/admin/sso)                                                 |
-| OIDC auto-provision             | Enabled                                                               | [SSO](/admin/sso)                                                 |
-| OIDC verified-email requirement | Enabled                                                               | [SSO](/admin/sso)                                                 |
-| OIDC auto-login                 | Disabled                                                              | [SSO](/admin/sso)                                                 |
-| OIDC button                     | `Sign in with SSO`                                                    | [SSO](/admin/sso)                                                 |
-| Legacy appearance               | Dark, default Flare colors, no custom favicon                         | [Appearance](/admin/appearance)                                   |
-| Studio theme                    | Disabled; dark default mode; glow background; Inter font; radius 0.75 | [Appearance](/admin/appearance)                                   |
-| Default share style             | Framed; show uploader, filename, and size; contain images             | [Sharing design](/admin/appearance#sharing)                       |
-| Custom CSS / head HTML          | Empty                                                                 | [Advanced appearance](/admin/appearance#custom-css-and-head-html) |
+| Setting                         | Default                                                               | Guide                                                                 |
+| ------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Public registration             | Enabled; empty disabled message                                       | [Access and users](/admin/users)                                      |
+| Invite member limits            | 5 active invites per person; 1 use per invite; 30-day longest expiry  | [Invite links](/admin/users#set-member-limits)                        |
+| Let everyone create invites     | Off; stored as the Everyone role's `invites.create` grant             | [Invite links](/admin/users#choose-who-can-invite)                    |
+| Background OCR                  | Enabled                                                               | [General settings](/admin/#general)                                   |
+| Visual search                   | Off                                                                   | [Visual search](/admin/#visual-search)                                |
+| MCP server for AI agents        | Off                                                                   | [Agent access](/admin/agents)                                         |
+| Credits footer                  | Shown                                                                 | [Appearance](/admin/appearance)                                       |
+| Storage provider                | Local                                                                 | [Storage](/hosting/storage)                                           |
+| S3 credentials / endpoint       | Empty; force path style off                                           | [S3](/hosting/storage#s3-compatible-storage)                          |
+| Maximum file size               | 100 MB                                                                | [Limits](/hosting/storage#maximum-upload-size)                        |
+| Everyone's storage limit        | Disabled; 10 GB when enabled                                          | [Limits for everyone](/hosting/storage#limits-for-everyone)           |
+| Everyone's file size limit      | Off: up to the maximum file size                                      | [Limits for everyone](/hosting/storage#limits-for-everyone)           |
+| Defaults for new uploads        | Public, original names, never expire                                  | [Defaults for new uploads](/hosting/storage#defaults-for-new-uploads) |
+| OIDC                            | Disabled                                                              | [SSO](/admin/sso)                                                     |
+| OIDC auto-provision             | Enabled                                                               | [SSO](/admin/sso)                                                     |
+| OIDC verified-email requirement | Enabled                                                               | [SSO](/admin/sso)                                                     |
+| OIDC auto-login                 | Disabled                                                              | [SSO](/admin/sso)                                                     |
+| OIDC button                     | `Sign in with SSO`                                                    | [SSO](/admin/sso)                                                     |
+| Legacy appearance               | Dark, default Flare colors, no custom favicon                         | [Appearance](/admin/appearance)                                       |
+| Studio theme                    | Disabled; dark default mode; glow background; Inter font; radius 0.75 | [Appearance](/admin/appearance)                                       |
+| Default share style             | Framed; show uploader, filename, and size; contain images             | [Sharing design](/admin/appearance#sharing)                           |
+| Custom CSS / head HTML          | Empty                                                                 | [Advanced appearance](/admin/appearance#custom-css-and-head-html)     |
 
 There are no supported `FLARE_STORAGE_*`, `FLARE_OIDC_*`, `FLARE_REGISTRATION_*`, or quota environment variables in the current implementation. Edit those controls in Settings. The `FLARE_URL`, `FLARE_TOKEN`, and `FLARE_WEBHOOK_SECRET` names used by example client scripts configure those scripts, not the server.
 
@@ -257,6 +258,10 @@ The following paths are relative to `settings` in Flare's saved configuration. T
 | `general.storage.maxUploadSize.value`              | `100`              | Maximum size of one file an upload or archive creates; no role can allow more                                                 |
 | `general.storage.maxUploadSize.unit`               | `MB`               | Dashboard choices are MB or GB, using binary units; any unit other than `GB` is read as MB                                    |
 | `general.storage.everyoneUploadSize`               | `null`             | Everyone's **Largest file** as `{ value, unit }`; `null` allows up to the maximum upload size                                 |
+| `general.storage.uploadDefaults.visibility`        | `PUBLIC`           | What uploads start as when the account, its profile and the upload choose nothing: `PUBLIC` or `PRIVATE`                      |
+| `general.storage.uploadDefaults.expiration`        | `DISABLED`         | Default expiry: `DISABLED`, `HOUR`, `DAY`, `WEEK`, or `MONTH`                                                                 |
+| `general.storage.uploadDefaults.expiryAction`      | `DELETE`           | What the default expiry does: `DELETE` or `SET_PRIVATE`                                                                       |
+| `general.storage.uploadDefaults.randomizeFileUrls` | `false`            | Random names in links by default                                                                                              |
 | `general.credits.showFooter`                       | `true`             | Show the instance's Flare credit footer                                                                                       |
 | `general.ocr.enabled`                              | `true`             | Queue background image text extraction                                                                                        |
 | `general.visualSearch.enabled`                     | `false`            | Download the [visual search](/admin/#visual-search) model, index new images and videos, and match searches by what files show |

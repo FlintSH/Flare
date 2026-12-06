@@ -14,14 +14,89 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 
 import { type ProfilePatch, updateProfile } from '@/lib/client/profile'
 import { VANITY_ID_MAX_LENGTH, vanityIdDraft } from '@/lib/users/public-id'
 
 import { useToast } from '@/hooks/use-toast'
 
+const VISIBILITY = { PUBLIC: 'Public', PRIVATE: 'Private' } as const
+const NAMES = { ORIGINAL: 'Original name', RANDOM: 'Random' } as const
+const EXPIRATIONS = {
+  DISABLED: 'Never',
+  HOUR: 'One hour',
+  DAY: 'One day',
+  WEEK: 'One week',
+  MONTH: 'One month',
+} as const
+const EXPIRY_ACTIONS = {
+  DELETE: 'Delete file',
+  SET_PRIVATE: 'Set to private',
+} as const
+
+/** The Select value that stands for the instance's default. */
+const INSTANCE = 'INSTANCE'
+
+/**
+ * One upload default: the account's own choice, or the instance's, which
+ * the first option names so people see what they would get.
+ */
+function DefaultRow<Value extends string>({
+  id,
+  label,
+  hint,
+  value,
+  instance,
+  options,
+  disabled,
+  onChange,
+}: {
+  id: string
+  label: string
+  hint?: string
+  value: Value | null
+  instance: Value
+  options: Record<Value, string>
+  disabled: boolean
+  onChange: (value: Value | null) => void
+}) {
+  return (
+    <div className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0 space-y-1">
+        <Label htmlFor={id}>{label}</Label>
+        {hint && (
+          <p className="text-pretty text-sm text-muted-foreground">{hint}</p>
+        )}
+      </div>
+      <div className="w-full sm:w-72 sm:shrink-0">
+        <Select
+          disabled={disabled}
+          value={value ?? INSTANCE}
+          onValueChange={(next) =>
+            onChange(next === INSTANCE ? null : (next as Value))
+          }
+        >
+          <SelectTrigger id={id}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={INSTANCE}>
+              Instance default ({options[instance]})
+            </SelectItem>
+            {(Object.keys(options) as Value[]).map((option) => (
+              <SelectItem key={option} value={option}>
+                {options[option]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+  )
+}
+
 export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
+  const instance = user.instanceUploadDefaults
   const { toast } = useToast()
   const [isLoading, setIsLoading] = useState(false)
   const [vanityId, setVanityId] = useState(user.vanityId || '')
@@ -146,82 +221,63 @@ export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-4 rounded-xl border bg-muted/30 p-4">
-        <div className="min-w-0 flex-1 space-y-1">
-          <Label htmlFor="randomize-urls">Randomize file URLs</Label>
-          <p className="text-pretty text-sm text-muted-foreground">
-            New uploads get a random name in their link.
-          </p>
-        </div>
-        <Switch
-          id="randomize-urls"
-          checked={user.randomizeFileUrls}
-          onCheckedChange={(c) =>
-            handleValueChange({ randomizeFileUrls: c }, 'File URLs updated')
-          }
-          disabled={isLoading}
-        />
-      </div>
-
-      <div className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 space-y-1">
-          <Label htmlFor="default-expiry-time">Expire after</Label>
-        </div>
-        <div className="w-full sm:w-48 sm:shrink-0">
-          <Select
-            disabled={isLoading}
-            value={user.defaultFileExpiration ?? 'DISABLED'}
-            onValueChange={(v) =>
-              handleValueChange(
-                {
-                  defaultFileExpiration:
-                    v as ProfilePatch['defaultFileExpiration'],
-                },
-                'Expiration updated'
-              )
-            }
-          >
-            <SelectTrigger id="default-expiry-time">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="DISABLED">Never</SelectItem>
-              <SelectItem value="HOUR">One hour</SelectItem>
-              <SelectItem value="DAY">One day</SelectItem>
-              <SelectItem value="WEEK">One week</SelectItem>
-              <SelectItem value="MONTH">One month</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-      <div className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 space-y-1">
-          <Label htmlFor="default-expiry-action">When a file expires</Label>
-        </div>
-        <div className="w-full sm:w-48 sm:shrink-0">
-          <Select
-            disabled={isLoading}
-            value={user.defaultFileExpirationAction ?? 'DELETE'}
-            onValueChange={(v) =>
-              handleValueChange(
-                {
-                  defaultFileExpirationAction:
-                    v as ProfilePatch['defaultFileExpirationAction'],
-                },
-                'Expiration rule updated'
-              )
-            }
-          >
-            <SelectTrigger id="default-expiry-action">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="DELETE">Delete file</SelectItem>
-              <SelectItem value="SET_PRIVATE">Set to private</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
+      <DefaultRow
+        id="default-visibility"
+        label="New uploads are"
+        value={user.defaultFileVisibility}
+        instance={instance.visibility}
+        options={VISIBILITY}
+        disabled={isLoading}
+        onChange={(defaultFileVisibility) =>
+          handleValueChange({ defaultFileVisibility }, 'Visibility updated')
+        }
+      />
+      <DefaultRow
+        id="randomize-urls"
+        label="Names in links"
+        hint="Random keeps the file’s name out of its link."
+        value={
+          user.randomizeFileUrls === null
+            ? null
+            : user.randomizeFileUrls
+              ? 'RANDOM'
+              : 'ORIGINAL'
+        }
+        instance={instance.randomizeFileUrls ? 'RANDOM' : 'ORIGINAL'}
+        options={NAMES}
+        disabled={isLoading}
+        onChange={(names) =>
+          handleValueChange(
+            { randomizeFileUrls: names === null ? null : names === 'RANDOM' },
+            'File URLs updated'
+          )
+        }
+      />
+      <DefaultRow
+        id="default-expiry-time"
+        label="Expire after"
+        value={user.defaultFileExpiration}
+        instance={instance.expiration}
+        options={EXPIRATIONS}
+        disabled={isLoading}
+        onChange={(defaultFileExpiration) =>
+          handleValueChange({ defaultFileExpiration }, 'Expiration updated')
+        }
+      />
+      <DefaultRow
+        id="default-expiry-action"
+        label="When a file expires"
+        value={user.defaultFileExpirationAction}
+        instance={instance.expiryAction}
+        options={EXPIRY_ACTIONS}
+        disabled={isLoading}
+        onChange={(defaultFileExpirationAction) =>
+          handleValueChange(
+            { defaultFileExpirationAction },
+            'Expiration rule updated'
+          )
+        }
+      />
     </div>
   )
 }

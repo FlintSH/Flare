@@ -133,6 +133,12 @@ const features = [
     '/guide/upload-profiles',
   ],
   [
+    'Host & administer',
+    'Defaults for new uploads',
+    'Make uploads private, expiring, or randomly named by default for every account that hasn’t chosen its own.',
+    '/hosting/storage#defaults-for-new-uploads',
+  ],
+  [
     'Personalize',
     'Appearance studio',
     'Preview and publish your identity, light/dark palettes, typography, and shared-page layout.',

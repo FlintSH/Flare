@@ -45,6 +45,12 @@ const settings = vi.hoisted(() => ({
   customization: { published: { sharing: { defaultStyle: 'framed' } } },
   general: {
     storage: {
+      uploadDefaults: {
+        visibility: 'PUBLIC',
+        expiration: 'DISABLED',
+        expiryAction: 'DELETE',
+        randomizeFileUrls: false,
+      },
       maxUploadSize: { value: 1, unit: 'MB' },
       quotas: { enabled: false, default: { value: 1, unit: 'MB' } },
     },

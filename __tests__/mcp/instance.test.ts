@@ -598,6 +598,8 @@ describe('update_instance_settings', () => {
         quotas_enabled: true,
         default_quota: { value: 5, unit: 'GB' },
         max_upload_size: { value: 200, unit: 'MB' },
+        everyone_max_upload_size: { value: 25, unit: 'MB' },
+        upload_defaults: { visibility: 'private', expiry: 'week' },
       },
       credits: { show_footer: false },
       ocr: { enabled: false },
@@ -616,6 +618,9 @@ describe('update_instance_settings', () => {
             storage: {
               quotas: { enabled: true, default: { value: 5, unit: 'GB' } },
               maxUploadSize: { value: 200, unit: 'MB' },
+              everyoneUploadSize: { value: 25, unit: 'MB' },
+              // Defaults left out stay as saved.
+              uploadDefaults: { visibility: 'PRIVATE', expiration: 'WEEK' },
             },
             credits: { showFooter: false },
             ocr: { enabled: false },

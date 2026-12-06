@@ -90,11 +90,12 @@ export async function listProfiles(user: PermissionSubject & { id: string }) {
         randomizeFileUrls: true,
         defaultFileExpiration: true,
         defaultFileExpirationAction: true,
+        defaultFileVisibility: true,
       },
     }),
   ])
   if (!account) throw new HttpError(401, 'Account no longer exists.')
-  const accountOptions = accountUploadOptions(account, await getConfig())
+  const accountOptions = accountUploadOptions(account, await getConfig(), user)
   const canShare = hasPermission(user, 'files.share')
   const selected = profiles.find(
     (profile) => profile.id === account.defaultUploadProfileId

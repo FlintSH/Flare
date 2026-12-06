@@ -388,6 +388,7 @@ export function InstanceSettings({
   recovery = false,
   initialEveryoneCanInvite = false,
   publicAddress = null,
+  uploadDefaultsFollowers = null,
 }: {
   initialConfig: FlareConfig
   initialSection: (typeof SETTINGS_SECTIONS)[number]
@@ -396,6 +397,8 @@ export function InstanceSettings({
   initialEveryoneCanInvite?: boolean
   /** NEXTAUTH_URL without a trailing slash, or null when it is not set. */
   publicAddress?: string | null
+  /** How many accounts leave every upload default to the instance. */
+  uploadDefaultsFollowers?: { following: number; total: number } | null
 }) {
   const { can } = usePermissions()
   // Without a configured address, agents can only be told the one in use.
@@ -615,6 +618,7 @@ export function InstanceSettings({
       >
         <FileStorageCard form={form} />
         <StorageQuotasCard form={form} />
+        <UploadDefaultsCard form={form} followers={uploadDefaultsFollowers} />
       </EditablePanel>
       <PreferencesPanel active={activeSection === 'appearance'}>
         {can('appearance.manage') ? (
@@ -2497,5 +2501,137 @@ function UnsavedSettingsBar({
       </Button>
     </SaveBar>,
     document.body
+  )
+}
+
+type UploadDefaults =
+  FlareConfig['settings']['general']['storage']['uploadDefaults']
+
+const UPLOAD_DEFAULT_FIELDS: {
+  key: keyof UploadDefaults
+  label: string
+  options: [string, string][]
+}[] = [
+  {
+    key: 'visibility',
+    label: 'New uploads are',
+    options: [
+      ['PUBLIC', 'Public'],
+      ['PRIVATE', 'Private'],
+    ],
+  },
+  {
+    key: 'randomizeFileUrls',
+    label: 'Names in links',
+    options: [
+      ['false', 'Original name'],
+      ['true', 'Random'],
+    ],
+  },
+  {
+    key: 'expiration',
+    label: 'Expire after',
+    options: [
+      ['DISABLED', 'Never'],
+      ['HOUR', 'One hour'],
+      ['DAY', 'One day'],
+      ['WEEK', 'One week'],
+      ['MONTH', 'One month'],
+    ],
+  },
+  {
+    key: 'expiryAction',
+    label: 'When a file expires',
+    options: [
+      ['DELETE', 'Delete file'],
+      ['SET_PRIVATE', 'Set to private'],
+    ],
+  },
+]
+
+/**
+ * What every account's uploads start as until the account, an upload
+ * profile or the upload itself chooses otherwise.
+ */
+function UploadDefaultsCard({
+  form,
+  followers,
+}: {
+  form: SettingsForm
+  followers: { following: number; total: number } | null
+}) {
+  const {
+    getFieldClasses,
+    handleSettingChange,
+    isFieldChanged,
+    workingConfig,
+  } = form
+  const storage = workingConfig.settings.general.storage
+  const defaults = storage.uploadDefaults
+  return (
+    <Card id="upload-defaults" className="scroll-mt-28">
+      <CardHeader>
+        <CardTitle>Defaults for new uploads</CardTitle>
+        <CardDescription>
+          For accounts that haven’t chosen their own in Profile. Upload profiles
+          and each upload can still change them.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {UPLOAD_DEFAULT_FIELDS.map(({ key, label, options }) => {
+          const path = ['storage', 'uploadDefaults', key]
+          const id = `upload-default-${key}`
+          return (
+            <div
+              key={key}
+              className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <Label htmlFor={id}>{label}</Label>
+              <div className="flex items-center gap-2 sm:w-56 sm:shrink-0">
+                <Select
+                  value={String(defaults[key])}
+                  onValueChange={(value) =>
+                    handleSettingChange('general', {
+                      storage: {
+                        ...storage,
+                        uploadDefaults: {
+                          ...defaults,
+                          [key]:
+                            key === 'randomizeFileUrls'
+                              ? value === 'true'
+                              : value,
+                        },
+                      },
+                    })
+                  }
+                >
+                  <SelectTrigger
+                    id={id}
+                    className={cn('w-full', getFieldClasses('general', path))}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {options.map(([value, text]) => (
+                      <SelectItem key={value} value={value}>
+                        {text}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {isFieldChanged('general', path) && <ChangeIndicator />}
+              </div>
+            </div>
+          )
+        })}
+        {followers && (
+          <p className="text-sm text-muted-foreground">
+            {followers.following} of {followers.total}{' '}
+            {followers.total === 1 ? 'account follows' : 'accounts follow'} all
+            of these. The others chose some of their own.
+          </p>
+        )}
+      </CardContent>
+    </Card>
   )
 }

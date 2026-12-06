@@ -15,11 +15,17 @@ export const UpdateProfileSchema = z.object({
   currentPassword: z.string().max(256).optional(),
   securityCode: z.string().max(80).optional(),
   newPassword: accountPasswordSchema.optional(),
-  randomizeFileUrls: z.boolean().optional(),
+  // Upload defaults: null follows the instance's default.
+  randomizeFileUrls: z.boolean().nullable().optional(),
   defaultFileExpiration: z
     .enum(['DISABLED', 'HOUR', 'DAY', 'WEEK', 'MONTH'])
+    .nullable()
     .optional(),
-  defaultFileExpirationAction: z.enum(['DELETE', 'SET_PRIVATE']).optional(),
+  defaultFileExpirationAction: z
+    .enum(['DELETE', 'SET_PRIVATE'])
+    .nullable()
+    .optional(),
+  defaultFileVisibility: z.enum(['PUBLIC', 'PRIVATE']).nullable().optional(),
   vanityId: vanityIdSchema.nullable().optional(),
 })
 
@@ -28,6 +34,6 @@ export interface ProfileResponse {
   name: string | null
   email: string | null
   image: string | null
-  randomizeFileUrls: boolean
+  randomizeFileUrls: boolean | null
   vanityId: string | null
 }

@@ -1,24 +1,53 @@
 import { createHash } from 'node:crypto'
 
 import type { FlareConfig } from '@/lib/config'
+import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
+import type { PermissionSubject } from '@/lib/permissions/catalog'
 
-import { UPLOAD_DEFAULTS, type UploadProfileOptions } from './schema'
+import {
+  type AccountUploadOptions,
+  UPLOAD_DEFAULTS,
+  type UploadProfileOptions,
+} from './schema'
 
+/** An account's own upload defaults; null follows the instance's. */
+export type AccountUploadDefaults = {
+  randomizeFileUrls: boolean | null
+  defaultFileExpiration: NonNullable<UploadProfileOptions['expiration']> | null
+  defaultFileExpirationAction: NonNullable<
+    UploadProfileOptions['expiryAction']
+  > | null
+  defaultFileVisibility: NonNullable<UploadProfileOptions['visibility']> | null
+}
+
+/**
+ * What an upload starts from before its profile and request: the account's
+ * own defaults, and the instance's where the account follows them.
+ */
 export function accountUploadOptions(
-  account: {
-    randomizeFileUrls: boolean
-    defaultFileExpiration: NonNullable<UploadProfileOptions['expiration']>
-    defaultFileExpirationAction: NonNullable<
-      UploadProfileOptions['expiryAction']
-    >
-  },
-  config: FlareConfig
-): UploadProfileOptions {
+  account: AccountUploadDefaults,
+  config: FlareConfig,
+  access?: PermissionSubject | null
+): AccountUploadOptions {
+  const instance = config.settings.general.storage.uploadDefaults
+  const expirationFromInstance = account.defaultFileExpiration === null
+  const expiryAction =
+    account.defaultFileExpirationAction ?? instance.expiryAction
+  const expiration =
+    // The instance's expiry with an action this account can't use means no
+    // expiry for it. An expiry someone chose is refused instead, later.
+    expirationFromInstance &&
+    access &&
+    !allows(access, EXPIRY_EFFECTS[expiryAction])
+      ? 'DISABLED'
+      : (account.defaultFileExpiration ?? instance.expiration)
   return {
     shareStyle: config.settings.customization.published.sharing.defaultStyle,
-    randomizeFileUrls: account.randomizeFileUrls,
-    expiration: account.defaultFileExpiration,
-    expiryAction: account.defaultFileExpirationAction,
+    visibility: account.defaultFileVisibility ?? instance.visibility,
+    randomizeFileUrls: account.randomizeFileUrls ?? instance.randomizeFileUrls,
+    expiration,
+    expiryAction,
+    expirationFromInstance,
   }
 }
 

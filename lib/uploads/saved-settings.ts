@@ -44,6 +44,7 @@ export async function savedUploadSettings(
       randomizeFileUrls: true,
       defaultFileExpiration: true,
       defaultFileExpirationAction: true,
+      defaultFileVisibility: true,
       defaultUploadProfileId: true,
     },
   })

@@ -32,6 +32,14 @@ export const uploadProfileOptionsSchema = z.object({
 export type UploadProfileOptions = z.infer<typeof uploadProfileOptionsSchema>
 
 /**
+ * The options an account starts every upload from, and whether its expiry
+ * is the instance's default rather than a choice of the account's own.
+ */
+export type AccountUploadOptions = UploadProfileOptions & {
+  expirationFromInstance?: boolean
+}
+
+/**
  * Any other field is refused, except the retired copy format: older clients
  * and recipes still send it, and requests ignore it.
  */
@@ -111,6 +119,12 @@ export type ResolvedUploadOptions = Required<UploadProfileOptions> & {
   profileEffectiveRevision?: string | null
   expiresAt: string | null
   password: string | null
+  /**
+   * The expiry is the instance's default: no account, profile or request
+   * chose it. Publishing drops such an expiry if the account can't use its
+   * action, where it refuses one someone chose.
+   */
+  expiryFromInstance?: boolean
 }
 
 export const UPLOAD_DEFAULTS: Required<UploadProfileOptions> = {
@@ -137,16 +151,17 @@ export function expirationDate(
 }
 
 export function mergeUploadOptions(
-  account: UploadProfileOptions,
+  account: AccountUploadOptions,
   profile: UploadProfileOptions,
   request: UploadRequestOptions,
   now = new Date()
 ): ResolvedUploadOptions {
+  const { expirationFromInstance, ...own } = account
   // In-flight chunk uploads may still carry the retired field in their snapshot.
   const { copyFormat: _copyFormat, ...merged } = {
     copyFormat: undefined,
     ...UPLOAD_DEFAULTS,
-    ...account,
+    ...own,
     ...profile,
     ...request,
   }
@@ -163,5 +178,10 @@ export function mergeUploadOptions(
     profileRevision: null,
     password: request.password || null,
     expiresAt,
+    expiryFromInstance:
+      expirationFromInstance === true &&
+      profile.expiration === undefined &&
+      request.expiration === undefined &&
+      request.expiresAt === undefined,
   }
 }

@@ -88,6 +88,20 @@ export const configSchema = z.object({
           .object({ value: z.number().positive(), unit: z.enum(['MB', 'GB']) })
           .nullable()
           .default(null),
+        // What a new upload gets when the account, its upload profile and
+        // the request leave a choice open. Settings saved before these
+        // existed read as Flare's built-in defaults, so upgrading changes
+        // nothing.
+        uploadDefaults: z
+          .object({
+            visibility: z.enum(['PUBLIC', 'PRIVATE']).default('PUBLIC'),
+            expiration: z
+              .enum(['DISABLED', 'HOUR', 'DAY', 'WEEK', 'MONTH'])
+              .default('DISABLED'),
+            expiryAction: z.enum(['DELETE', 'SET_PRIVATE']).default('DELETE'),
+            randomizeFileUrls: z.boolean().default(false),
+          })
+          .prefault({}),
       }),
       credits: z.object({
         showFooter: z.boolean(),

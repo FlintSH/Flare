@@ -82,9 +82,18 @@ Server limits, file restrictions, and quotas apply regardless of profiles. A pro
 Under **Profile → Uploads → Upload defaults**, you can set the values every upload starts from. A profile field left on **Inherit** uses the value here, so these apply to profile uploads too unless the profile sets its own:
 
 - **Vanity URL:** use a memorable path in place of the account's generated ID.
-- **Randomize file URLs:** choose random names for future uploads unless a profile overrides it.
+- **New uploads are:** public or private.
+- **Names in links:** the file's original name, or a random one that keeps the name out of the link.
 - **Expire after:** never, one hour, one day, one week, or one month.
 - **When a file expires:** delete it or set it to private.
+
+<Screenshot src="/screenshots/preferences/profile-upload-defaults.png" alt="Upload defaults in Profile for a new account: Vanity URL, then four rows each set to Instance default, naming Private, Original name, One week and Delete file" caption="A new account follows the instance's defaults until it chooses its own." />
+
+Each of the last four starts on **Instance default**, which names what your instance gives, for example **Instance default (Public)**. Your administrator sets those under [Settings → Storage](/hosting/storage#defaults-for-new-uploads), and a change there reaches every account still on **Instance default**. Choose a value to keep it whatever the instance's default becomes, or choose **Instance default** again to follow it.
+
+Accounts that existed before instance defaults keep the values they had as their own choices, including **Public** for new uploads, because Flare can't tell a value someone chose from one they never touched. Nothing changes for them until they pick **Instance default**. New accounts start on **Instance default** for all four.
+
+If the instance's default expires files with an action your role can't use, such as deleting without `files.delete`, your uploads get no expiry from it rather than being refused, and Upload shows **Never**. An expiry you, a profile or the upload chose is refused as before, so nothing set to expire is kept by accident.
 
 The vanity path is account-wide and is separate from profiles. Changing or clearing it can stop older vanity links from resolving. Generated account-ID file paths remain a separate way to resolve the files. The links shown after an upload use the vanity path. **Copy link** in the library and on a file's page copies the account-ID path, which keeps working when you change or clear the vanity path.
 

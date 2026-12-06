@@ -484,6 +484,10 @@ const DESIGN: Record<
         scopes: ['files:share'],
         permissions: ['files.share'],
       },
+      default_visibility_public: {
+        scopes: ['files:share'],
+        permissions: ['files.share'],
+      },
       avatar_file: { scopes: ['files:content'], permissions: ['files.read'] },
       avatar_private_file: {
         scopes: ['files:share'],
@@ -864,6 +868,7 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         default_expiry_make_private: {
           actions: [EXPIRY_EFFECTS[ExpiryAction.SET_PRIVATE]],
         },
+        default_visibility_public: { actions: ['shareFiles'] },
         // The avatar is a readable copy of the file, and a public one.
         avatar_file: { actions: ['viewFiles'] },
         avatar_private_file: { actions: ['shareFiles'] },
@@ -1268,6 +1273,7 @@ describe('the authorization matrix', () => {
       'avatar_private_file',
       'default_expiry_delete',
       'default_expiry_make_private',
+      'default_visibility_public',
       'embed',
       'theme_mode',
     ])

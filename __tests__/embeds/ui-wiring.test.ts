@@ -159,6 +159,13 @@ describe('profile', () => {
       shortUrlCount: 0,
       defaultFileExpiration: null,
       defaultFileExpirationAction: null,
+      defaultFileVisibility: null,
+      instanceUploadDefaults: {
+        visibility: 'PUBLIC' as const,
+        expiration: 'DISABLED' as const,
+        expiryAction: 'DELETE' as const,
+        randomizeFileUrls: false,
+      },
     },
     quotasEnabled: false,
     formattedQuota: '',

@@ -421,4 +421,29 @@ describe('upload-time expiration', () => {
       expect(mocks.tx.event.create).not.toHaveBeenCalled()
     }
   )
+
+  it('publishes without an expiry when the instance’s default expiry has an action the role lacks', async () => {
+    // The instance's default deletes after a day; this role can't delete.
+    mocks.tx.role.findUnique.mockResolvedValue(
+      role(DEFAULT_PERMISSIONS.filter((granted) => granted !== 'files.delete'))
+    )
+    const fromInstance = {
+      ...upload('DELETE'),
+      options: mergeUploadOptions(
+        {
+          expiration: 'DAY',
+          expiryAction: 'DELETE',
+          expirationFromInstance: true,
+        },
+        {},
+        {}
+      ),
+    }
+    expect(fromInstance.options.expiryFromInstance).toBe(true)
+    await finalizeUpload(fromInstance)
+    const { uploadOptions } = mocks.tx.file.create.mock.calls[0][0].data
+    expect(uploadOptions).toMatchObject({ expiresAt: null })
+    expect(uploadOptions).not.toHaveProperty('expiryFromInstance')
+    expect(mocks.tx.event.create).not.toHaveBeenCalled()
+  })
 })

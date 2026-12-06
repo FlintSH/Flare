@@ -33,6 +33,7 @@ const state = (
     randomizeFileUrls: false,
     defaultFileExpiration: 'DISABLED',
     defaultFileExpirationAction: 'DELETE',
+    defaultFileVisibility: null,
     ...account,
   },
   defaultProfileId,

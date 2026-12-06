@@ -13,13 +13,22 @@ export interface User {
   storageUsed: number
   roles: import('@/lib/permissions/catalog').RoleSummary[]
   permissions: string[]
-  randomizeFileUrls: boolean
+  /** The account's own upload defaults; null follows the instance's. */
+  randomizeFileUrls: boolean | null
   urlId: string
   vanityId: string | null
   fileCount: number
   shortUrlCount: number
   defaultFileExpiration: 'DISABLED' | 'HOUR' | 'DAY' | 'WEEK' | 'MONTH' | null
   defaultFileExpirationAction: 'DELETE' | 'SET_PRIVATE' | null
+  defaultFileVisibility: 'PUBLIC' | 'PRIVATE' | null
+  /** What the instance gives an account that leaves a default to it. */
+  instanceUploadDefaults: {
+    visibility: 'PUBLIC' | 'PRIVATE'
+    expiration: 'DISABLED' | 'HOUR' | 'DAY' | 'WEEK' | 'MONTH'
+    expiryAction: 'DELETE' | 'SET_PRIVATE'
+    randomizeFileUrls: boolean
+  }
 }
 
 export interface ProfileClientProps {

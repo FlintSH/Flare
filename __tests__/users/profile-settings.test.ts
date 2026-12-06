@@ -292,6 +292,7 @@ describe('saving profile settings without the route', () => {
     expect(Object.keys(profileSettingsSchema.shape).sort()).toEqual([
       'defaultFileExpiration',
       'defaultFileExpirationAction',
+      'defaultFileVisibility',
       'name',
       'randomizeFileUrls',
       'vanityId',

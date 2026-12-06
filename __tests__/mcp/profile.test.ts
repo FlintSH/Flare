@@ -491,6 +491,8 @@ describe('update_profile', () => {
     randomize_file_urls: false,
     default_expiry: 'never',
     default_expiry_action: 'delete',
+    default_visibility: 'public',
+    instance_defaults: [],
     theme_mode: 'inherit',
     embed: { mode: 'inherit', design: 'inherit' },
     personal_embeds: true,
@@ -554,6 +556,28 @@ describe('update_profile', () => {
           ([, value]) => value !== undefined
         )
       ).toEqual([['randomizeFileUrls', false]])
+    })
+
+    it('hands an upload default back to the instance with null', async () => {
+      await call('update_profile', {
+        randomize_file_urls: null,
+        default_expiry: null,
+        default_expiry_action: null,
+        default_visibility: null,
+      })
+      expect(mocks.saveSettings.mock.calls[0][1]).toEqual({
+        randomizeFileUrls: null,
+        defaultFileExpiration: null,
+        defaultFileExpirationAction: null,
+        defaultFileVisibility: null,
+      })
+    })
+
+    it('makes later uploads private without asking for more', async () => {
+      await call('update_profile', { default_visibility: 'private' })
+      expect(mocks.saveSettings.mock.calls[0][1]).toEqual({
+        defaultFileVisibility: 'PRIVATE',
+      })
     })
 
     it('sets a vanity ID with a string and clears it with null', async () => {
@@ -826,6 +850,8 @@ describe('update_profile', () => {
         randomize_file_urls: true,
         default_expiry: 'month',
         default_expiry_action: 'make_private',
+        default_visibility: 'public',
+        instance_defaults: [],
         theme_mode: 'system',
         embed: { mode: 'rich', design: 'inherit' },
         personal_embeds: false,
@@ -841,6 +867,7 @@ describe('update_profile', () => {
         'avatar_file',
         'default_expiry',
         'default_expiry_action',
+        'default_visibility',
         'embed',
         'name',
         'randomize_file_urls',

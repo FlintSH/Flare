@@ -43,6 +43,7 @@ export default async function ProfilePage({
       randomizeFileUrls: true,
       defaultFileExpirationAction: true,
       defaultFileExpiration: true,
+      defaultFileVisibility: true,
       urlId: true,
       vanityId: true,
       _count: {
@@ -83,6 +84,8 @@ export default async function ProfilePage({
         shortUrlCount: user._count.shortenedUrls,
         defaultFileExpiration: user.defaultFileExpiration,
         defaultFileExpirationAction: user.defaultFileExpirationAction,
+        defaultFileVisibility: user.defaultFileVisibility,
+        instanceUploadDefaults: config.settings.general.storage.uploadDefaults,
       }}
       quotasEnabled={quotasEnabled}
       formattedQuota={formattedQuota}
