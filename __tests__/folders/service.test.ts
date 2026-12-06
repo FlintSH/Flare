@@ -22,6 +22,19 @@ const mocks = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   transaction: vi.fn(),
 }))
+const features = vi.hoisted(() => ({
+  pastes: true,
+  shortLinks: true,
+  folderSharing: true,
+  webhooks: true,
+}))
+vi.mock('@/lib/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/config')>()
+  return {
+    ...actual,
+    getConfig: async () => ({ settings: { general: { features } } }),
+  }
+})
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { ...mocks, $transaction: mocks.transaction },
 }))
@@ -212,6 +225,29 @@ describe('owner-isolated folder mutations', () => {
     })
     expect(mocks.vaultFolder.update).not.toHaveBeenCalled()
     expect(mocks.vaultFolder.delete).not.toHaveBeenCalled()
+  })
+
+  it('refuses a new link while Folder sharing is off, and still revokes one', async () => {
+    features.folderSharing = false
+    try {
+      await expect(
+        updateFolder('owner', 'folder', { sharing: true })
+      ).rejects.toMatchObject({
+        status: 403,
+        message: 'Folder sharing is turned off on this instance.',
+      })
+      expect(mocks.vaultFolder.update).not.toHaveBeenCalled()
+      // A folder already shared keeps its link and can turn it off.
+      mocks.vaultFolder.findFirst.mockResolvedValue({
+        ...folder,
+        shareToken: 'existing-token',
+      })
+      expect(
+        (await updateFolder('owner', 'folder', { sharing: false })).shareToken
+      ).toBeNull()
+    } finally {
+      features.folderSharing = true
+    }
   })
 
   it('preserves a live share link and rotates it after revocation', async () => {

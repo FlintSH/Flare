@@ -44,6 +44,12 @@ const mocks = vi.hoisted(() => ({
 const settings = vi.hoisted(() => ({
   customization: { published: { sharing: { defaultStyle: 'framed' } } },
   general: {
+    features: {
+      pastes: true,
+      shortLinks: true,
+      folderSharing: true,
+      webhooks: true,
+    },
     storage: {
       uploadDefaults: {
         visibility: 'PUBLIC',

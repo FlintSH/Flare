@@ -96,4 +96,6 @@ A password that breaks the rule turns the visibility button into **Check passwor
 
 ## If Paste is missing
 
+Your administrator may have turned pastes off for the whole instance under [Settings → General → Features](/admin/#features). Then nobody can create one, and **Paste** is missing from the menus; pastes you already made keep working and stay in your library.
+
 Creating pastes requires both `pastes.create` and `files.upload`. Pastes are files owned by your account and follow its sharing, storage, size, and expiration policies. Your [roles](/admin/roles) can enable ordinary uploads without enabling paste creation.

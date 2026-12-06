@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client'
 
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { getConfig } from '@/lib/config'
+import { assertFeature } from '@/lib/features/server'
 import { parseSingleFileUpload } from '@/lib/files/streaming-upload'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { getStorageProvider } from '@/lib/storage'
@@ -68,6 +69,7 @@ export async function directUpload(
     : request.headers.get('X-Flare-Paste') === 'true'
   if (isPaste && !hasPermission(user, 'pastes.create'))
     throw new UploadError('You do not have permission to create pastes.', 403)
+  if (isPaste) await assertFeature('pastes')
   if (!request.headers.get('content-type')?.includes('multipart/form-data'))
     throw new UploadError('Content-Type must be multipart/form-data.')
   const fixedName =

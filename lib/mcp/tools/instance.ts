@@ -217,6 +217,22 @@ export const settingsInput = z.strictObject({
       show_footer: z.boolean().describe('Show the Flare credit in the footer'),
     })
     .optional(),
+  features: z
+    .strictObject({
+      pastes: z.boolean().optional(),
+      short_links: z.boolean().optional(),
+      folder_sharing: z.boolean().optional(),
+      webhooks: z
+        .boolean()
+        .optional()
+        .describe(
+          'Turning webhooks off cancels every delivery not yet sent; turning them back on sends new events only'
+        ),
+    })
+    .optional()
+    .describe(
+      'Parts of Flare to turn off for everyone, administrators included. Off refuses making new ones; what already exists keeps working and can still be removed. Keys left out stay as saved'
+    ),
   ocr: z
     .strictObject({
       enabled: z.boolean().describe('Read text from uploaded images'),
@@ -262,6 +278,7 @@ const EFFECTS = [
   'everyone_can_invite',
   'storage',
   'credits',
+  'features',
   'ocr',
   'visual_search',
   'theme',
@@ -299,6 +316,10 @@ export const ALLOWED_PATHS = [
   'general.storage.uploadDefaults.expiryAction',
   'general.storage.uploadDefaults.randomizeFileUrls',
   'general.credits.showFooter',
+  'general.features.pastes',
+  'general.features.shortLinks',
+  'general.features.folderSharing',
+  'general.features.webhooks',
   'general.ocr.enabled',
   'general.visualSearch.enabled',
   'appearance.theme',
@@ -336,7 +357,7 @@ function prune<T>(value: T): T | undefined {
 
 /** The settings patch the arguments ask for, built field by field. */
 export function settingsPatchFor(args: SettingsInput): SettingsPatch {
-  const { registrations: r, storage: s, credits, ocr, theme } = args
+  const { registrations: r, storage: s, credits, features, ocr, theme } = args
   const visual = args.visual_search
   const patch: SettingsPatch =
     prune({
@@ -381,6 +402,12 @@ export function settingsPatchFor(args: SettingsInput): SettingsPatch {
           },
         },
         credits: credits && { showFooter: credits.show_footer },
+        features: features && {
+          pastes: features.pastes,
+          shortLinks: features.short_links,
+          folderSharing: features.folder_sharing,
+          webhooks: features.webhooks,
+        },
         ocr: ocr && { enabled: ocr.enabled },
         visualSearch: visual && { enabled: visual.enabled },
       },
@@ -476,7 +503,7 @@ const everyoneHoldsKeyRefusal = (what: string) =>
 
 const updateInstanceSettingsTool = defineTool({
   name: 'update_instance_settings',
-  description: `Change some instance settings. Only these: registration and invite limits (\`registrations\`), whether everyone may invite (\`everyone_can_invite\`, sent in a call of its own), storage, quotas and the upload size limit (\`storage\`), the footer credit (\`credits\`), reading text from images (\`ocr\`), finding images and videos by what they show (\`visual_search\`; turning it on downloads a 156 MB model once, and files uploaded before are indexed only once an administrator starts that in Settings) and the classic theme (\`theme\`). Each needs its own role permission. A call applies everything it names or nothing. Fields left out stay as they are. Sign-in, custom code, the MCP switches and setup cannot be changed through MCP; email has update_email_settings and the appearance studio update_instance_appearance. Changing the storage provider or S3 destination does not move files already stored: they cannot be opened until storage points back to where they are, so check with the administrator first; the answer says what changed. Saved S3 keys are never sent to a new destination: changing the provider to S3, or the bucket, region, endpoint or path style, needs both keys in the same call. Answers the changed sections as get_instance_settings shows them.`,
+  description: `Change some instance settings. Only these: registration and invite limits (\`registrations\`), whether everyone may invite (\`everyone_can_invite\`, sent in a call of its own), storage, quotas and the upload size limit (\`storage\`), the footer credit (\`credits\`), which parts of Flare are on (\`features\`: pastes, short links, folder sharing, webhooks), reading text from images (\`ocr\`), finding images and videos by what they show (\`visual_search\`; turning it on downloads a 156 MB model once, and files uploaded before are indexed only once an administrator starts that in Settings) and the classic theme (\`theme\`). Each needs its own role permission. A call applies everything it names or nothing. Fields left out stay as they are. Sign-in, custom code, the MCP switches and setup cannot be changed through MCP; email has update_email_settings and the appearance studio update_instance_appearance. Changing the storage provider or S3 destination does not move files already stored: they cannot be opened until storage points back to where they are, so check with the administrator first; the answer says what changed. Saved S3 keys are never sent to a new destination: changing the provider to S3, or the bucket, region, endpoint or path style, needs both keys in the same call. Answers the changed sections as get_instance_settings shows them.`,
   input: settingsInput,
   output: z.object({
     changed: z.array(z.string()).describe('The sections this call changed'),

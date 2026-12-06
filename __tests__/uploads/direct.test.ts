@@ -39,11 +39,18 @@ vi.mock('@/lib/database/prisma', () => ({
     file: { findFirst: mocks.findFile },
   },
 }))
+const features = vi.hoisted(() => ({
+  pastes: true,
+  shortLinks: true,
+  folderSharing: true,
+  webhooks: true,
+}))
 vi.mock('@/lib/config', () => ({
   getConfig: async () => ({
     settings: {
       customization: { published: { sharing: { defaultStyle: 'framed' } } },
       general: {
+        features,
         storage: {
           uploadDefaults: {
             visibility: 'PUBLIC',
@@ -204,5 +211,21 @@ describe('direct uploads', () => {
     expect(await response.json()).toEqual({
       error: 'You do not have permission to create pastes.',
     })
+  })
+
+  it('refuses pastes while the instance has Pastes turned off, before storing anything', async () => {
+    features.pastes = false
+    try {
+      const response = await send({}, { 'X-Flare-Paste': 'true' })
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({
+        error: 'Pastes are turned off on this instance.',
+        code: 'feature_off',
+        feature: 'pastes',
+      })
+      expect(mocks.uploadStream).not.toHaveBeenCalled()
+    } finally {
+      features.pastes = true
+    }
   })
 })

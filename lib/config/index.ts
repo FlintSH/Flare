@@ -17,6 +17,7 @@ import { prisma } from '@/lib/database/prisma'
 import { emailConfigSchema } from '@/lib/email/schema'
 import { HttpError } from '@/lib/http/errors'
 import { stripAdminScopes } from '@/lib/integrations/admin-scopes'
+import { cancelUnsentDeliveries } from '@/lib/integrations/webhook-cutoff'
 import { loggers } from '@/lib/logger'
 import { storageSettingsSchema } from '@/lib/storage/settings'
 
@@ -106,6 +107,17 @@ export const configSchema = z.object({
       credits: z.object({
         showFooter: z.boolean(),
       }),
+      // Parts of Flare an instance can turn off. Off stops making new ones;
+      // what already exists keeps working. Settings saved before these
+      // existed read as on.
+      features: z
+        .object({
+          pastes: z.boolean().default(true),
+          shortLinks: z.boolean().default(true),
+          folderSharing: z.boolean().default(true),
+          webhooks: z.boolean().default(true),
+        })
+        .prefault({}),
       ocr: z.object({
         enabled: z.boolean().default(true),
       }),
@@ -199,6 +211,16 @@ export async function readConfig(client: ConfigClient): Promise<FlareConfig> {
   return value === null ? DEFAULT_CONFIG : configSchema.parse(value)
 }
 
+/** Whether a stored settings document, read as it is, has webhooks on; on unless saved off. */
+function webhooksSaved(value: unknown): boolean {
+  const general = (value as { settings?: { general?: { features?: unknown } } })
+    ?.settings?.general
+  return (
+    (general?.features as { webhooks?: unknown } | undefined)?.webhooks !==
+    false
+  )
+}
+
 /** Whether a stored settings document, read as it is, has administration through MCP on. */
 function administrationSaved(value: unknown): boolean {
   const general = (value as { settings?: { general?: { mcp?: unknown } } })
@@ -221,7 +243,8 @@ export async function replaceConfig(
 ): Promise<FlareConfig> {
   await lockSettings(tx)
   const next = configSchema.parse(config)
-  const wasOn = administrationSaved(await readSavedConfigValue(tx))
+  const saved = await readSavedConfigValue(tx)
+  const wasOn = administrationSaved(saved)
   await tx.config.upsert({
     where: { key: CONFIG_KEY },
     create: { key: CONFIG_KEY, value: next as InputJsonValue },
@@ -235,6 +258,9 @@ export async function replaceConfig(
       tx,
       isOn ? 'administration-on' : 'administration-off'
     )
+  // Turning webhooks off cancels everything not yet sent, whoever saves it.
+  if (webhooksSaved(saved) && !next.settings.general.features.webhooks)
+    await cancelUnsentDeliveries(tx)
   return next
 }
 

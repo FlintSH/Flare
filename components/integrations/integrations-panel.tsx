@@ -84,6 +84,8 @@ type Delivery = {
   availableAt: string
 }
 type Snapshot = {
+  /** False while the instance has Webhooks turned off. */
+  webhooksOn: boolean
   tokens: Token[]
   webhooks: Hook[]
   deliveries: Delivery[]
@@ -97,6 +99,8 @@ type Snapshot = {
   /** The agents that signed in through the browser. Sent with `mcp`. */
   connections?: AgentConnection[]
 }
+/** Shown in delivery history for what turning Webhooks off cancelled. */
+const WEBHOOKS_TURNED_OFF = 'Cancelled: webhooks turned off'
 const deliveryTone = (status: string) =>
   status === 'failed'
     ? 'danger'
@@ -466,6 +470,7 @@ function WebhooksCard({
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
   onRun: Run
 }) {
+  const on = data?.webhooksOn ?? true
   return (
     <Dialog
       open={open}
@@ -479,9 +484,15 @@ function WebhooksCard({
           title="Webhooks"
           description="Notify your service when an upload is ready."
         >
-          <AddTrigger disabled={busy}>Add webhook</AddTrigger>
+          {on && <AddTrigger disabled={busy}>Add webhook</AddTrigger>}
         </ActionCardHeader>
         <CardContent className="space-y-5">
+          {!on && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Webhooks are turned off on this instance, so nothing is sent.
+              Yours keep their settings for when they’re back on.
+            </p>
+          )}
           <DialogContent showCloseButton={!busy}>
             <DialogHeader>
               <DialogTitle>Add webhook</DialogTitle>
@@ -511,6 +522,7 @@ function WebhooksCard({
               <WebhookItem
                 key={hook.id}
                 hook={hook}
+                on={on}
                 busy={busy}
                 onRun={onRun}
               />
@@ -818,10 +830,13 @@ function NewWebhookForm({
 
 function WebhookItem({
   hook,
+  on,
   busy,
   onRun,
 }: {
   hook: Hook
+  /** Whether the instance has Webhooks on; off leaves Pause and Delete. */
+  on: boolean
   busy: boolean
   onRun: Run
 }) {
@@ -837,39 +852,43 @@ function WebhookItem({
       </div>
       <p className="mt-1 break-all text-xs text-muted-foreground">{hook.url}</p>
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || !hook.enabled}
-          onClick={() =>
-            onRun(
-              { action: 'test-webhook', id: hook.id },
-              'Test queued. Delivery status updates automatically.'
-            )
-          }
-        >
-          <Send />
-          Send test
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() =>
-            onRun(
-              {
-                action: 'toggle-webhook',
-                id: hook.id,
-                enabled: !hook.enabled,
-              },
-              hook.enabled
-                ? 'Webhook paused. Pending deliveries cancelled.'
-                : 'Webhook enabled.'
-            )
-          }
-        >
-          {hook.enabled ? 'Pause' : 'Enable'}
-        </Button>
+        {on && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || !hook.enabled}
+            onClick={() =>
+              onRun(
+                { action: 'test-webhook', id: hook.id },
+                'Test queued. Delivery status updates automatically.'
+              )
+            }
+          >
+            <Send />
+            Send test
+          </Button>
+        )}
+        {(on || hook.enabled) && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              onRun(
+                {
+                  action: 'toggle-webhook',
+                  id: hook.id,
+                  enabled: !hook.enabled,
+                },
+                hook.enabled
+                  ? 'Webhook paused. Pending deliveries cancelled.'
+                  : 'Webhook enabled.'
+              )
+            }
+          >
+            {hook.enabled ? 'Pause' : 'Enable'}
+          </Button>
+        )}
         <Button
           size="sm"
           variant="outline"
@@ -888,16 +907,23 @@ function WebhookItem({
 
 function RetryButton({
   delivery,
+  on,
   busy,
   onRun,
   className,
 }: {
   delivery: Delivery
+  /** Whether the instance has Webhooks on; nothing is retried while off. */
+  on: boolean
   busy: boolean
   onRun: Run
   className?: string
 }) {
-  if (delivery.status !== 'failed') return null
+  const retryable =
+    delivery.status === 'failed' ||
+    (delivery.status === 'cancelled' &&
+      delivery.lastError === WEBHOOKS_TURNED_OFF)
+  if (!retryable || !on) return null
   return (
     <Button
       size="sm"
@@ -1021,6 +1047,7 @@ function DeliveryList({
             </p>
             <RetryButton
               delivery={delivery}
+              on={data.webhooksOn}
               busy={busy}
               onRun={onRun}
               className="mt-3"
@@ -1076,7 +1103,12 @@ function DeliveryList({
                   {new Date(delivery.createdAt).toLocaleString()}
                 </TableCell>
                 <TableCell className="pr-3 text-right">
-                  <RetryButton delivery={delivery} busy={busy} onRun={onRun} />
+                  <RetryButton
+                    delivery={delivery}
+                    on={data.webhooksOn}
+                    busy={busy}
+                    onRun={onRun}
+                  />
                 </TableCell>
               </TableRow>
             ))}

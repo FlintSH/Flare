@@ -10,7 +10,7 @@ Flare gives administrators control over who can join, how files are stored, what
 
 | Section                   | What you can do                                                                                                                                                           | Detailed guide                                                          |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| **Settings → General**    | Enable background image OCR, show credits, inspect installed version and update information                                                                               | [General](#general)                                                     |
+| **Settings → General**    | Turn features off, enable background image OCR, show credits, inspect installed version and update information                                                            | [General](#general)                                                     |
 | **Settings → Access**     | Open/close registration, set the closed-registration message, choose who can invite and member invite limits, configure OIDC, turn the MCP server for AI agents on or off | [Users](/admin/users), [SSO](/admin/sso), [Agent access](/admin/agents) |
 | **Settings → Storage**    | Select local/S3 storage, set maximum file size, set Everyone's file size and storage limits                                                                               | [Storage](/hosting/storage)                                             |
 | **Settings → Appearance** | Brand the instance, design light/dark themes and share pages, import/export packs, edit legacy colors/favicon and custom CSS/HTML                                         | [Appearance](/admin/appearance)                                         |
@@ -38,6 +38,25 @@ Stable builds open the archive for their installed release; rolling builds open 
 ## General
 
 Reading instance settings needs `settings.read`; changing General needs `settings.general`. Access, SSO, and the [MCP server](/admin/agents) switch use `settings.security`, while [administration through MCP](/admin/agents#administration-through-mcp) needs Administrator; Storage uses `settings.storage`, Email uses `settings.email`, and instance appearance uses `appearance.manage`. Custom CSS/head HTML requires Administrator because it can execute browser code. Give the read permission alongside the relevant edit permission when delegating dashboard settings work.
+
+### Features
+
+The **Features** card turns parts of Flare off for the whole instance: **Pastes**, **Short links**, **Folder sharing**, and **Webhooks**. All four start on, and upgrading keeps them on. Turn one off when nobody on the instance uses it, for example short links on a team instance that shares only files.
+
+<Screenshot src="/screenshots/preferences/settings-features.png" alt="The Features card in Settings, General: Pastes, Short links, Folder sharing and Webhooks, each with a switch and a one-line description, Short links and Webhooks off, and a note that saving cancels webhook deliveries not yet sent" caption="Settings → General → Features. The note appears when a save would turn webhooks off." />
+
+While a feature is off, nobody can make anything new with it, administrators included, through the dashboard, the API, or MCP. Its creating controls disappear, and requests answer `403` with `code` `feature_off` (see [errors](/api/endpoint-inventory#feature-off)). Roles keep their permissions, so turning the feature back on restores exactly what each role had.
+
+| Feature            | Off stops                                                         | Keeps working                                                                         |
+| ------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **Pastes**         | Creating pastes; the **Paste** page and its places in the menus   | Existing pastes, which are files: their links, the library, editing and deleting them |
+| **Short links**    | Creating links and changing where one leads                       | Existing links redirect; the **Links** page lists, shows clicks, and deletes          |
+| **Folder sharing** | A new public link for a folder                                    | Existing folder links; their owners can still disable them                            |
+| **Webhooks**       | Adding, turning on, testing and retrying webhooks; sending events | The webhook list, with **Pause** and **Delete**, and delivery history                 |
+
+Saving with **Webhooks** off cancels every delivery not yet sent; delivery history shows them as **Cancelled: webhooks turned off**. A delivery already on its way when you save can still arrive. Turning webhooks back on sends new events only: nothing that happened while they were off is replayed, though each cancelled delivery can be sent again with **Retry**. See [webhooks](/api/webhooks#when-webhooks-are-turned-off).
+
+Moderators remove individual pastes, links and shared folders as before; turning a feature off never removes anything.
 
 ### Search
 

@@ -3,6 +3,7 @@ import { ResumeAgentSignIn } from '@/components/integrations/resume-agent-sign-i
 
 import { getPageSession } from '@/lib/auth/page-session'
 import { getConfig } from '@/lib/config'
+import { switchedOffPermissions } from '@/lib/features'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { accountLimits } from '@/lib/uploads/limits'
 import { savedUploadSettings } from '@/lib/uploads/saved-settings'
@@ -32,6 +33,7 @@ export default async function DashboardLayout({
         maxUploadSize={maxSizeBytes}
         saved={saved}
         features={{ agents: config.settings.general.mcp.enabled }}
+        switchedOff={switchedOffPermissions(config.settings.general.features)}
       >
         {children}
       </DashboardWrapper>

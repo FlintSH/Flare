@@ -16,6 +16,21 @@ vi.mock('next/navigation', () => ({
   },
 }))
 vi.mock('@/lib/auth/page-session', () => ({ getPageSession: session }))
+const pastesOn = vi.hoisted(() => ({ value: true }))
+vi.mock('@/lib/config', () => ({
+  getConfig: async () => ({
+    settings: {
+      general: {
+        features: {
+          pastes: pastesOn.value,
+          shortLinks: true,
+          folderSharing: true,
+          webhooks: true,
+        },
+      },
+    },
+  }),
+}))
 
 const signedIn = (...permissions: string[]) =>
   session.mockResolvedValue({ user: { id: 'member', permissions, roles: [] } })
@@ -27,7 +42,10 @@ const everyPage = (): DashboardPage[] => {
   return [...workspace, ...admin].map((item) => item.href as DashboardPage)
 }
 
-beforeEach(() => session.mockReset())
+beforeEach(() => {
+  session.mockReset()
+  pastesOn.value = true
+})
 
 describe('dashboard page access', () => {
   it.each(everyPage())(
@@ -66,6 +84,18 @@ describe('dashboard page access', () => {
     const opened = await requireDashboardPage('/dashboard/paste')
     expect(opened.user.id).toBe('member')
     expect(canOpen({ permissions: [] }, '/dashboard/profile')).toBe(true)
+  })
+
+  it('closes Paste while the instance has Pastes turned off, administrators included', async () => {
+    pastesOn.value = false
+    session.mockResolvedValue({
+      user: { id: 'admin', permissions: ['administrator'], roles: [] },
+    })
+    await expect(requireDashboardPage('/dashboard/paste')).rejects.toThrow(
+      'redirect:/dashboard/profile'
+    )
+    // Pages with nothing to switch off open as before.
+    await expect(requireDashboardPage('/dashboard/urls')).resolves.toBeTruthy()
   })
 
   it('leads the brand to Files, or to Profile without files.read', () => {

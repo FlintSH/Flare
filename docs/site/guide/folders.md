@@ -100,6 +100,8 @@ The protected-file route reached through a folder also checks that the share is 
 
 Recipients opening a public archive can [browse and download its entries](./archives#browse-an-archive-shared-with-you) after any file-password check. This does not publish archive members as separate folder items or add them to the recipient's account. The canonical public file URL remains independent of the folder entrypoint: disabling this share or moving the archive does not revoke an already-known public file URL. Change the archive's own visibility, password, or existence to change access through that URL.
 
+If **Share** is missing from a folder, your administrator may have turned folder sharing off under [Settings → General → Features](/admin/#features). Folders already shared keep their links, and **Share** stays on them so you can disable the link.
+
 ## Disable a folder link
 
 Choose **Share → Disable link**. This stops new requests to that folder share. If you enable sharing again, Flare generates a new link; distribute the new URL to recipients.

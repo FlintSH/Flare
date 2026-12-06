@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { assertFeature } from '@/lib/features/server'
 import type {
   FolderInput,
   FolderUpdate,
@@ -114,6 +115,9 @@ export async function updateFolder(
       select: { id: true, shareToken: true },
     })
     if (!current) throw new FolderError('Folder not found.', 404)
+    // Revoking a link is always allowed; making a new one needs the feature.
+    if (input.sharing && !current.shareToken)
+      await assertFeature('folderSharing')
     const folder = await tx.vaultFolder.update({
       where: { id, userId },
       data: {

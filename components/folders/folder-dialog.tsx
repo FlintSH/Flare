@@ -21,6 +21,7 @@ import { sharedFolderUrl } from '@/lib/files/urls'
 import { FOLDER_NAME_MAX_LENGTH, type FolderView } from '@/lib/folders/schema'
 
 import { FOLDER_REQUEST_FAILED, useFolders } from '@/hooks/use-folders'
+import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 
 export type FolderAction =
@@ -122,6 +123,7 @@ export function FolderDialog({
   const unavailable =
     !loading && !loadError && isUnavailable(action, folders, current)
   const { toast } = useToast()
+  const sharingOn = usePermissions().can('folders.share')
   const [name, setName] = useState(existing?.name ?? '')
   const [token, setToken, copied, setCopied] = useShareToken(
     !loading && !loadError,
@@ -227,6 +229,7 @@ export function FolderDialog({
         {action.kind === 'share' && (
           <FolderSharePanel
             token={token}
+            canCreate={sharingOn}
             shareUrl={shareUrl}
             copied={copied}
             busy={busy}
@@ -316,6 +319,7 @@ function FolderNameForm({
 
 function FolderSharePanel({
   token,
+  canCreate,
   shareUrl,
   copied,
   busy,
@@ -326,6 +330,8 @@ function FolderSharePanel({
   onClose,
 }: {
   token: string | null
+  /** False while the instance has Folder sharing turned off. */
+  canCreate: boolean
   shareUrl: string
   copied: boolean
   busy: boolean
@@ -392,19 +398,26 @@ function FolderSharePanel({
           )}
         </div>
       )}
+      {!token && !canCreate && (
+        <p className="text-sm text-muted-foreground">
+          Folder sharing is turned off on this instance.
+        </p>
+      )}
       <FormError error={error} />
       <DialogFooter>
         <Button variant="outline" disabled={busy} onClick={onClose}>
           Done
         </Button>
-        <Button
-          variant={token ? 'destructive' : 'default'}
-          disabled={busy || blocked}
-          onClick={onToggle}
-        >
-          {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          {token ? 'Disable link' : 'Create share link'}
-        </Button>
+        {(token || canCreate) && (
+          <Button
+            variant={token ? 'destructive' : 'default'}
+            disabled={busy || blocked}
+            onClick={onToggle}
+          >
+            {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {token ? 'Disable link' : 'Create share link'}
+          </Button>
+        )}
       </DialogFooter>
     </div>
   )

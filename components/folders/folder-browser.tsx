@@ -96,7 +96,12 @@ export function FolderBrowser({
 }) {
   const { user } = usePermissions()
   const canManage = allows(user, 'manageFolders')
-  const canShare = allows(user, 'shareFolders')
+  // With Folder sharing turned off, only a folder that already has a link
+  // offers Share, so its owner can still turn the link off.
+  const sharingOn = allows(user, 'shareFolders')
+  const mayShare = allows(user && { ...user, switchedOff: [] }, 'shareFolders')
+  const canShare = (folder?: FolderView | null) =>
+    sharingOn || (mayShare && Boolean(folder?.shareToken))
   const [action, setAction] = useState<FolderAction | null>(null)
   const [expanded, toggleExpanded] = useFolderExpansion(
     `flare:folders:${user?.id ?? 'anonymous'}:${value ?? 'all'}`
@@ -127,7 +132,7 @@ export function FolderBrowser({
         <FolderToolbar
           current={current}
           canManage={canManage}
-          canShare={canShare}
+          canShare={canShare(current)}
           compactCreate={hasChildren}
           createDisabled={loading || error || folderMissing(value, current)}
           onAction={setAction}
@@ -257,7 +262,8 @@ function SubfolderGrid({
   subfolders: FolderView[]
   parentId: string | null
   canManage: boolean
-  canShare: boolean
+  /** Whether this account may open a folder's sharing. */
+  canShare: (folder: FolderView) => boolean
   createDisabled: boolean
   onAction: OpenAction
   onChange: (id: string | null) => void
@@ -295,7 +301,7 @@ function SubfolderGrid({
             <FolderMenu
               folder={folder}
               canManage={canManage}
-              canShare={canShare}
+              canShare={canShare(folder)}
               onAction={onAction}
             />
           }

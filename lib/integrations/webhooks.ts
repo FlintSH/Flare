@@ -3,15 +3,23 @@ import { randomUUID } from 'node:crypto'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 
+import { readConfig } from '@/lib/config'
 import {
+  lockSettings,
   lockWebhookDeliveryClaims,
   lockWebhookQueue,
 } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import {
+  WEBHOOKS_TURNED_OFF,
+  cancelUnsentDeliveries,
+} from '@/lib/integrations/webhook-cutoff'
 import { decryptSecret } from '@/lib/security/secret-box'
 import { bytesToMB, mbToBytes } from '@/lib/utils/size'
 
 import { resolveWebhookTarget, signWebhook } from './security'
+
+export { WEBHOOKS_TURNED_OFF }
 
 export const WEBHOOK_SECRET_PURPOSE = 'integrations.webhook.v1'
 export const WEBHOOK_MAX_ATTEMPTS = 5
@@ -140,6 +148,14 @@ export function retryDelayMs(attempts: number): number {
 /** Global concurrency and row claims are serialized across app replicas. */
 export async function claimWebhookDeliveries(): Promise<WebhookDelivery[]> {
   return prisma.$transaction(async (tx) => {
+    // The saved switch, read in turn with whoever changes it, decides: a
+    // replica with older settings in memory still can't claim while it's off.
+    await lockSettings(tx)
+    if (!(await readConfig(tx)).settings.general.features.webhooks) {
+      // Nothing queued while it's off goes out later, when it's on again.
+      await cancelUnsentDeliveries(tx)
+      return []
+    }
     await lockWebhookDeliveryClaims(tx)
     const now = new Date()
     await tx.webhookDelivery.updateMany({
@@ -178,14 +194,28 @@ export async function claimWebhookDeliveries(): Promise<WebhookDelivery[]> {
   })
 }
 
-/** No redirects, DNS rebinding, unbounded body buffering or idle-only timeout. */
+/** A delivery was taken back, as turning Webhooks off does, before it was sent. */
+export class DeliveryWithdrawn extends Error {
+  constructor() {
+    super('The delivery was withdrawn before sending.')
+    this.name = 'DeliveryWithdrawn'
+  }
+}
+
+/**
+ * No redirects, DNS rebinding, unbounded body buffering or idle-only timeout.
+ * `stillWanted` is asked after the destination resolves, right before
+ * sending; when it says no, nothing is sent and DeliveryWithdrawn is thrown.
+ */
 export async function sendWebhook(
   urlString: string,
   secret: string,
   eventId: string,
-  payload: Prisma.JsonValue
+  payload: Prisma.JsonValue,
+  stillWanted?: () => Promise<boolean>
 ): Promise<number> {
   const { url, address } = await resolveWebhookTarget(urlString)
+  if (stillWanted && !(await stillWanted())) throw new DeliveryWithdrawn()
   const body = JSON.stringify(payload)
   if (Buffer.byteLength(body) > 64 * 1024)
     throw new Error('Webhook payload exceeds 64 KiB.')
@@ -317,7 +347,13 @@ export async function deliverWebhook(delivery: WebhookDelivery): Promise<void> {
       current.webhook.url,
       secret,
       delivery.eventId,
-      delivery.payload
+      delivery.payload,
+      // The delivery's own row decides, not settings this process cached:
+      // turning Webhooks off clears its lease.
+      async () =>
+        (await prisma.webhookDelivery.count({
+          where: { ...ownership, leaseUntil: { gt: new Date() } },
+        })) > 0
     )
     if (status >= 200 && status < 300) {
       await prisma.webhookDelivery.updateMany({
@@ -335,7 +371,9 @@ export async function deliverWebhook(delivery: WebhookDelivery): Promise<void> {
     lastError = `Destination returned HTTP ${status}.`
     permanent =
       status >= 300 && status < 500 && status !== 408 && status !== 429
-  } catch {
+  } catch (error) {
+    // Someone else owns the row now; leave it as they left it.
+    if (error instanceof DeliveryWithdrawn) return
     // Do not persist connection URLs, response bodies, secrets or SQL errors.
   }
   const retry = !permanent && delivery.attempts < WEBHOOK_MAX_ATTEMPTS

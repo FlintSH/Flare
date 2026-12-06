@@ -612,6 +612,7 @@ const DESIGN: Record<
       registrations: { scopes: [], permissions: ['settings.security'] },
       storage: { scopes: [], permissions: ['settings.storage'] },
       credits: { scopes: [], permissions: ['settings.general'] },
+      features: { scopes: [], permissions: ['settings.general'] },
       ocr: { scopes: [], permissions: ['settings.general'] },
       visual_search: { scopes: [], permissions: ['settings.general'] },
       theme: { scopes: [], permissions: ['appearance.manage'] },
@@ -981,6 +982,9 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         },
         storage: { patch: { general: { storage: { provider: 'local' } } } },
         credits: { patch: { general: { credits: { showFooter: false } } } },
+        features: {
+          patch: { general: { features: { webhooks: false } } },
+        },
         ocr: { patch: { general: { ocr: { enabled: false } } } },
         visual_search: {
           patch: { general: { visualSearch: { enabled: true } } },

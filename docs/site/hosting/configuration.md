@@ -263,6 +263,10 @@ The following paths are relative to `settings` in Flare's saved configuration. T
 | `general.storage.uploadDefaults.expiryAction`      | `DELETE`           | What the default expiry does: `DELETE` or `SET_PRIVATE`                                                                       |
 | `general.storage.uploadDefaults.randomizeFileUrls` | `false`            | Random names in links by default                                                                                              |
 | `general.credits.showFooter`                       | `true`             | Show the instance's Flare credit footer                                                                                       |
+| `general.features.pastes`                          | `true`             | Pastes can be made; `false` refuses new ones, administrators included                                                         |
+| `general.features.shortLinks`                      | `true`             | Short links can be made or pointed somewhere new                                                                              |
+| `general.features.folderSharing`                   | `true`             | Folders can get a new public link                                                                                             |
+| `general.features.webhooks`                        | `true`             | Webhooks can be added, turned on, tested and sent; `false` cancels every delivery not yet sent                                |
 | `general.ocr.enabled`                              | `true`             | Queue background image text extraction                                                                                        |
 | `general.visualSearch.enabled`                     | `false`            | Download the [visual search](/admin/#visual-search) model, index new images and videos, and match searches by what files show |
 | `general.mcp.enabled`                              | `false`            | Serve the [MCP server](#mcp-server) for AI agents at `/api/mcp`, and the endpoints they sign in through                       |

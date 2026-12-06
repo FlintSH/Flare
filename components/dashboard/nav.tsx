@@ -27,6 +27,7 @@ import {
 import { openFind } from '@/lib/client/find'
 import { cn } from '@/lib/utils'
 
+import { usePermissions } from '@/hooks/use-permissions'
 import { useSignOut } from '@/hooks/use-sign-out'
 
 import { barMenuItemClassName, barMenuProps } from './bar-menu'
@@ -200,9 +201,10 @@ function SheetLinks({
 export function DashboardNav() {
   const pathname = usePathname()
   const [open, setOpen] = useState(false)
-  const { data: session, status } = useSession()
+  const { status } = useSession()
+  const { user } = usePermissions()
   const signOut = useSignOut()
-  const { workspace, admin } = dashboardNavigation(session?.user)
+  const { workspace, admin } = dashboardNavigation(user)
   const close = () => setOpen(false)
   // Search was chosen in the sheet: it opens once the sheet has closed.
   const searching = useRef(false)
@@ -221,7 +223,7 @@ export function DashboardNav() {
       className="flex min-w-0 flex-1 items-center gap-4"
     >
       <IntentLink
-        href={dashboardHome(session?.user)}
+        href={dashboardHome(user)}
         aria-label="Go to your dashboard"
         className="flex min-w-0 max-w-[180px] shrink items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background xl:max-w-[220px]"
       >

@@ -11,6 +11,10 @@ const mocks = vi.hoisted(() => ({
   },
 }))
 vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))
+vi.mock('@/lib/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/config')>()
+  return { ...actual, getConfig: async () => actual.DEFAULT_CONFIG }
+})
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     $transaction: mocks.transaction,
@@ -47,6 +51,7 @@ describe('integrations route', () => {
     expect(response.status).toBe(200)
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(await response.json()).toEqual({
+      webhooksOn: true,
       tokens: [],
       webhooks: [{ id: 'row' }],
       deliveries: [{ id: 'row' }],

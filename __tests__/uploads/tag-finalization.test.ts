@@ -38,6 +38,12 @@ vi.mock('@/lib/config', () => ({
   readConfig: async () => ({
     settings: {
       general: {
+        features: {
+          pastes: true,
+          shortLinks: true,
+          folderSharing: true,
+          webhooks: true,
+        },
         storage: {
           maxUploadSize: { value: 10, unit: 'MB' },
           quotas: mocks.quotas,

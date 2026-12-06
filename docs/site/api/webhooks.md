@@ -139,17 +139,27 @@ There are **five total attempts**, with delays after failures of **1 minute, 5 m
 | `processing` | Claimed by a worker and being handled. A 60-second lease permits recovery after worker failure. |
 | `delivered`  | The receiver acknowledged with 2xx.                                                             |
 | `failed`     | A permanent failure or the attempt limit was reached.                                           |
-| `cancelled`  | Paused destination or an invalidated source-file event.                                         |
+| `cancelled`  | Paused destination, webhooks turned off for the instance, or an invalidated source-file event.  |
 
-In **Profile → Integrations**, **Delivery history** shows the **latest 50 deliveries**: each one's webhook, event (**Test event** or **File ready**), status, attempts out of five, creation time, and sanitized last error. Failed deliveries offer **Retry**. The list reloads every five seconds while **Integrations** is the open Profile section and the browser tab is visible; **Refresh** in the card's header reloads it immediately. Terminal history (`delivered`, `failed`, `cancelled`) is removed after **30 days**, with cleanup checked hourly by the worker.
+In **Profile → Integrations**, **Delivery history** shows the **latest 50 deliveries**: each one's webhook, event (**Test event** or **File ready**), status, attempts out of five, creation time, and sanitized last error. Failed deliveries offer **Retry**, and so do those turning webhooks off cancelled. The list reloads every five seconds while **Integrations** is the open Profile section and the browser tab is visible; **Refresh** in the card's header reloads it immediately. Terminal history (`delivered`, `failed`, `cancelled`) is removed after **30 days**, with cleanup checked hourly by the worker.
 
 ### Retry, pause, or remove a destination
 
-A failed delivery can be manually retried once it has been failed for at least **one minute**, provided the webhook is enabled and the queue has room. Retry resets its attempt count and starts another bounded delivery cycle with the same event ID. Receiver deduplication must still apply.
+A failed delivery, or one cancelled by turning webhooks off, can be manually retried once it has been in that state for at least **one minute**, provided the webhook is enabled and the queue has room. Retry resets its attempt count and starts another bounded delivery cycle with the same event ID. Receiver deduplication must still apply.
 
 Pausing a webhook cancels its pending and processing records. Re-enabling it accepts new events; it does not replay cancelled history or uploads that happened while paused. Deleting a webhook removes its configuration and associated delivery records. An HTTP request already in flight can still arrive after a pause or deletion.
 
 Before sending a normal event, Flare checks that the file still belongs to the webhook owner and has the same visibility and password-protection state as the payload. It cancels delivery when the file has been removed, moved to another owner, or changed that state. It compares whether a password exists, not the password's actual value.
+
+### When webhooks are turned off
+
+An administrator can turn webhooks off for the whole instance under [Settings → General → Features](/admin/#features), or with MCP's `update_instance_settings`. Saving that:
+
+- cancels every `pending` and `processing` delivery, with the last error **Cancelled: webhooks turned off**;
+- stops queueing events for new uploads, and refuses adding, turning on, testing or retrying a webhook with `403` and `code` `feature_off`;
+- leaves each webhook's settings, **Pause**, **Delete**, and delivery history as they were.
+
+A worker checks that its delivery is still its own after resolving the address and right before sending, so a delivery the switch cancelled is not sent. One whose request already started can still arrive, so receivers should keep deduplicating by event ID. Turning webhooks back on sends events for new uploads only. Nothing queued or uploaded while they were off is replayed; use **Retry** on a cancelled delivery to send it.
 
 ## Queue and network limits
 

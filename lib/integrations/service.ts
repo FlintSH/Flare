@@ -1,13 +1,14 @@
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 
-import { readConfig } from '@/lib/config'
+import { getConfig, readConfig } from '@/lib/config'
 import {
   lockIntegrationChanges,
   lockSettings,
   lockWebhookQueue,
 } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { FeatureOffError } from '@/lib/features/server'
 import { HttpError } from '@/lib/http/errors'
 import { scopeAvailable } from '@/lib/mcp/catalog'
 import { administrationOn, mcpEnabled } from '@/lib/mcp/settings'
@@ -45,6 +46,7 @@ import { resolveWebhookTarget } from './security'
 import { createRandomApiToken, createWebhookSecret } from './tokens'
 import {
   TEST_EVENT_PREFIX,
+  WEBHOOKS_TURNED_OFF,
   WEBHOOK_SECRET_PURPOSE,
   testEventPayload,
   webhooksWithQueueRoom,
@@ -161,44 +163,47 @@ export async function listIntegrations(account: Account) {
   const userId = account.id
   const managesTokens = hasPermission(account, 'tokens.manage')
   const managesWebhooks = hasPermission(account, 'webhooks.manage')
-  const [tokens, webhooks, deliveries, profiles, agents] = await Promise.all([
-    prisma.apiToken.findMany({
-      where: { userId },
-      select: tokenSelect,
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-    }),
-    prisma.webhook.findMany({
-      where: { userId },
-      select: webhookSelect,
-      orderBy: { createdAt: 'desc' },
-    }),
-    prisma.webhookDelivery.findMany({
-      where: { webhook: { userId } },
-      select: {
-        id: true,
-        eventId: true,
-        webhookId: true,
-        status: true,
-        attempts: true,
-        availableAt: true,
-        lastError: true,
-        deliveredAt: true,
-        createdAt: true,
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-    }),
-    prisma.uploadProfile.findMany({
-      where: { userId },
-      select: { id: true, name: true },
-      orderBy: { name: 'asc' },
-    }),
-    // Agents connect with tokens or sign in, and both are managed with the
-    // same permission, so only an account that holds it is told about them.
-    managesTokens ? agentScreen(userId) : undefined,
-  ])
+  const [tokens, webhooks, deliveries, profiles, agents, config] =
+    await Promise.all([
+      prisma.apiToken.findMany({
+        where: { userId },
+        select: tokenSelect,
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      }),
+      prisma.webhook.findMany({
+        where: { userId },
+        select: webhookSelect,
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.webhookDelivery.findMany({
+        where: { webhook: { userId } },
+        select: {
+          id: true,
+          eventId: true,
+          webhookId: true,
+          status: true,
+          attempts: true,
+          availableAt: true,
+          lastError: true,
+          deliveredAt: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      }),
+      prisma.uploadProfile.findMany({
+        where: { userId },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
+      // Agents connect with tokens or sign in, and both are managed with the
+      // same permission, so only an account that holds it is told about them.
+      managesTokens ? agentScreen(userId) : undefined,
+      getConfig(),
+    ])
   return {
+    webhooksOn: config.settings.general.features.webhooks,
     tokens: managesTokens ? tokens : [],
     webhooks: managesWebhooks ? webhooks : [],
     deliveries: managesWebhooks ? deliveries : [],
@@ -250,6 +255,14 @@ export async function runIntegrationCommand(account: Account, body: unknown) {
       holdsAdminScope(command.scopes)
     )
       await lockSettings(tx)
+    // Anything that would send a webhook takes turns with the Webhooks switch,
+    // settings lock first, so turning it off either commits before this and
+    // refuses it, or waits and cancels what this queued.
+    if (sendsWebhooks(command)) {
+      await lockSettings(tx)
+      if (!(await readConfig(tx)).settings.general.features.webhooks)
+        throw new FeatureOffError('webhooks')
+    }
     // Bound management changes across replicas, including test/retry admission.
     await lockIntegrationChanges(tx, userId)
     switch (command.action) {
@@ -413,6 +426,20 @@ async function revokeToken(tx: Transaction, userId: string, id: string) {
   return { ok: true }
 }
 
+/** Commands that make a webhook, turn one on, or queue a delivery. */
+function sendsWebhooks(command: z.infer<typeof integrationCommand>) {
+  switch (command.action) {
+    case 'create-webhook':
+    case 'test-webhook':
+    case 'retry-delivery':
+      return true
+    case 'toggle-webhook':
+      return command.enabled
+    default:
+      return false
+  }
+}
+
 async function createWebhook(
   tx: Transaction,
   userId: string,
@@ -506,7 +533,15 @@ async function testWebhook(tx: Transaction, userId: string, id: string) {
 async function retryDelivery(tx: Transaction, userId: string, id: string) {
   await lockWebhookQueue(tx, userId)
   const delivery = await tx.webhookDelivery.findFirst({
-    where: { id, status: 'failed', webhook: { userId, enabled: true } },
+    where: {
+      id,
+      OR: [
+        { status: 'failed' },
+        // What turning Webhooks off cancelled can be sent again by hand.
+        { status: 'cancelled', lastError: WEBHOOKS_TURNED_OFF },
+      ],
+      webhook: { userId, enabled: true },
+    },
   })
   if (!delivery)
     throw new IntegrationError(

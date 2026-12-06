@@ -7,6 +7,7 @@ import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { readConfig } from '@/lib/config'
 import { lockRoleChanges, lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { FeatureOffError } from '@/lib/features/server'
 import {
   fileExpiry,
   queueFileExpiration,
@@ -163,6 +164,8 @@ export async function publishPreparedUpload(input: PreparedUpload) {
       (input.isPaste && !hasPermission(access, 'pastes.create'))
     )
       throw new UploadError('Your role no longer allows this upload.', 403)
+    if (input.isPaste && !config.settings.general.features.pastes)
+      throw new FeatureOffError('pastes')
     if (options.folderId && !allows(access, 'fileIntoFolder'))
       throw new UploadError(
         'Your role cannot organize uploads into folders.',
@@ -265,7 +268,8 @@ export async function publishPreparedUpload(input: PreparedUpload) {
       data: { storageUsed: { increment: sizeMB } },
     })
     if (expiry) await queueFileExpiration(tx, file, expiry)
-    await enqueueFileReady(tx, file)
+    if (config.settings.general.features.webhooks)
+      await enqueueFileReady(tx, file)
     return { file, created: true }
   }
   // The file is already stored, so a busy moment is worth waiting out: with

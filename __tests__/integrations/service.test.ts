@@ -41,6 +41,10 @@ const db = vi.hoisted(() => ({
     },
   },
 }))
+vi.mock('@/lib/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/config')>()
+  return { ...actual, getConfig: async () => actual.DEFAULT_CONFIG }
+})
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     $transaction: db.transaction,

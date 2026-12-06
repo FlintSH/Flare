@@ -26,6 +26,19 @@ const mocks = vi.hoisted(() => ({
     deleteMany: vi.fn(),
   },
 }))
+const features = vi.hoisted(() => ({
+  pastes: true,
+  shortLinks: true,
+  folderSharing: true,
+  webhooks: true,
+}))
+vi.mock('@/lib/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/config')>()
+  return {
+    ...actual,
+    getConfig: async () => ({ settings: { general: { features } } }),
+  }
+})
 vi.mock('@/lib/database/prisma', () => ({ prisma: mocks }))
 
 const links = mocks.shortenedUrl
@@ -50,6 +63,31 @@ const prismaError = (code: string) =>
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.$transaction.mockImplementation((work) => work(mocks))
+  features.shortLinks = true
+})
+
+describe('while Short links is turned off', () => {
+  it('refuses a new link and a new destination before touching any', async () => {
+    features.shortLinks = false
+    for (const attempt of [
+      createShortLink('owner', 'https://example.com'),
+      createShortLink('owner', 'https://example.com', 'docs'),
+      updateOwnShortLink('owner', 'cm_link', 'https://example.org'),
+    ])
+      await expect(attempt).rejects.toMatchObject({
+        status: 403,
+        message: 'Short links are turned off on this instance.',
+      })
+    expect(links.create).not.toHaveBeenCalled()
+    expect(links.update).not.toHaveBeenCalled()
+  })
+
+  it('still deletes a link', async () => {
+    features.shortLinks = false
+    links.findUnique.mockResolvedValue({ userId: 'owner' })
+    await deleteOwnShortLink('owner', 'cm_link')
+    expect(links.delete).toHaveBeenCalledWith({ where: { id: 'cm_link' } })
+  })
 })
 
 describe('creating a short link', () => {

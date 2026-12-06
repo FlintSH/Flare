@@ -19,6 +19,8 @@ import { encryptSecret } from '@/lib/security/secret-box'
 const db = vi.hoisted(() => ({
   findUnique: vi.fn(),
   updateMany: vi.fn(),
+  // The check right before sending: is the delivery still this worker's?
+  count: vi.fn(),
   file: vi.fn(),
 }))
 vi.mock('@/lib/database/prisma', () => ({
@@ -44,6 +46,7 @@ beforeEach(async () => {
     'test-secret-for-webhooks-at-least-32-characters'
   )
   received = []
+  db.count.mockResolvedValue(1)
   db.file.mockResolvedValue({
     userId: 'user',
     visibility: 'PUBLIC',
@@ -228,6 +231,23 @@ describe('webhook delivery contract', () => {
         data: expect.objectContaining({ status: 'delivered', leaseId: null }),
       })
     )
+  })
+  it('sends nothing, and leaves the row alone, when the delivery is taken back before sending', async () => {
+    // Turning Webhooks off clears the lease while the address resolves.
+    const event = claimed()
+    configure(event)
+    db.count.mockResolvedValue(0)
+    await deliverWebhook(event)
+    expect(received).toHaveLength(0)
+    expect(db.count).toHaveBeenCalledWith({
+      where: {
+        id: 'delivery',
+        status: 'processing',
+        leaseId: 'lease',
+        leaseUntil: { gt: expect.any(Date) },
+      },
+    })
+    expect(db.updateMany).not.toHaveBeenCalled()
   })
   it('does not follow redirects or retain remote response bodies', async () => {
     await expect(

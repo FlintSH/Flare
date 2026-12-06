@@ -310,7 +310,7 @@
             }
           },
           "403": {
-            "description": "Required current role permission is missing. Profile binding, ownership, or final token validity check failed, or a profileId form field names another profile than the X-Upload-Profile header or profileId query chose.",
+            "description": "Required current role permission is missing. Profile binding, ownership, or final token validity check failed, or a profileId form field names another profile than the X-Upload-Profile header or profileId query chose. A paste while the instance has Pastes turned off (`code` `feature_off`, `feature` `pastes`).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -1289,7 +1289,7 @@
             }
           },
           "403": {
-            "description": "Authenticated account lacks the required current role permission.",
+            "description": "Authenticated account lacks the required current role permission. Also answered while the instance has Short links turned off, with `code` `feature_off` and `feature` `shortLinks`.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" },
@@ -1404,7 +1404,7 @@
             }
           },
           "403": {
-            "description": "Required current role permissions are missing: both links.create and links.delete. Link belongs to another account.",
+            "description": "Required current role permissions are missing: both links.create and links.delete. Link belongs to another account. The instance has Short links turned off, which also stops changing where a link leads (`code` `feature_off`).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ApiError" },

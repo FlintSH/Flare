@@ -624,6 +624,112 @@ suite('customization contracts against disposable PostgreSQL', () => {
     expect(recovered[0].attempts).toBe(2)
   })
 
+  it('turning Webhooks off cancels what is unsent, refuses new deliveries and lets them be retried once on again', async () => {
+    const created = await integrations.POST(
+      jsonRequest('/api/integrations', {
+        action: 'create-webhook',
+        name: 'Fixture',
+        url: 'http://127.0.0.1:39999/events',
+      })
+    )
+    const hook = (await created.json()).webhook
+    const send = () =>
+      integrations.POST(
+        jsonRequest('/api/integrations', {
+          action: 'test-webhook',
+          id: hook.id,
+        })
+      )
+    await send()
+    await send()
+    // One is being sent when the switch goes off.
+    const [held] = await webhooks.claimWebhookDeliveries()
+    const setWebhooks = (on: boolean) =>
+      prisma.$transaction((tx) =>
+        config.changeConfig(tx, (current) => {
+          current.settings.general.features.webhooks = on
+          return current
+        })
+      )
+    await setWebhooks(false)
+
+    const rows = await prisma.webhookDelivery.findMany({
+      where: { webhookId: hook.id },
+    })
+    expect(rows).toHaveLength(2)
+    for (const row of rows)
+      expect(row).toMatchObject({
+        status: 'cancelled',
+        lastError: webhooks.WEBHOOKS_TURNED_OFF,
+        leaseId: null,
+      })
+    // The worker holding one finds its lease gone and sends nothing.
+    expect(
+      await prisma.webhookDelivery.count({
+        where: { id: held.id, leaseId: held.leaseId },
+      })
+    ).toBe(0)
+
+    const refused = await send()
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({
+      code: 'feature_off',
+      feature: 'webhooks',
+    })
+    // Pausing and deleting still work; turning one on does not.
+    const pause = await integrations.POST(
+      jsonRequest('/api/integrations', {
+        action: 'toggle-webhook',
+        id: hook.id,
+        enabled: false,
+      })
+    )
+    expect(pause.status).toBe(200)
+    const enable = await integrations.POST(
+      jsonRequest('/api/integrations', {
+        action: 'toggle-webhook',
+        id: hook.id,
+        enabled: true,
+      })
+    )
+    expect(enable.status).toBe(403)
+
+    // Anything queued while off, by any path, is cancelled at the next
+    // claim rather than sent later.
+    await prisma.webhook.update({
+      where: { id: hook.id },
+      data: { enabled: true },
+    })
+    const straggler = await prisma.webhookDelivery.create({
+      data: { webhookId: hook.id, eventId: 'test:straggler', payload: {} },
+    })
+    expect(await webhooks.claimWebhookDeliveries()).toEqual([])
+    expect(
+      await prisma.webhookDelivery.findUnique({ where: { id: straggler.id } })
+    ).toMatchObject({
+      status: 'cancelled',
+      lastError: webhooks.WEBHOOKS_TURNED_OFF,
+    })
+
+    // On again: nothing is replayed, but each can be retried by hand.
+    await setWebhooks(true)
+    expect(await webhooks.claimWebhookDeliveries()).toEqual([])
+    await prisma.webhookDelivery.update({
+      where: { id: held.id },
+      data: { updatedAt: new Date(Date.now() - 120_000) },
+    })
+    const retried = await integrations.POST(
+      jsonRequest('/api/integrations', {
+        action: 'retry-delivery',
+        id: held.id,
+      })
+    )
+    expect(retried.status).toBe(200)
+    expect(
+      await prisma.webhookDelivery.findUnique({ where: { id: held.id } })
+    ).toMatchObject({ status: 'pending', lastError: null })
+  })
+
   async function routeFixture(copyFormat = 'markdown') {
     const urlId = `customization-routes-${randomUUID()}`
     routeRoots.add(`uploads/${urlId}`)

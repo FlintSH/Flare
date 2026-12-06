@@ -4,6 +4,7 @@ import { nanoid } from 'nanoid'
 import { setAuditTarget } from '@/lib/audit'
 import { lockShortCode } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { assertFeature } from '@/lib/features/server'
 import { HttpError } from '@/lib/http/errors'
 import { pageWindow } from '@/lib/http/pagination'
 import type {
@@ -49,6 +50,7 @@ export async function createShortLink(
   targetUrl: string,
   code?: string
 ): Promise<ShortLink> {
+  await assertFeature('shortLinks')
   if (code) return createCustomLink(userId, targetUrl, code)
   for (let attempt = 1; ; attempt++) {
     try {
@@ -111,6 +113,8 @@ export async function updateOwnShortLink(
   id: string,
   targetUrl: string
 ): Promise<ShortLink> {
+  // Retargeting makes a link point somewhere new, so it counts as making one.
+  await assertFeature('shortLinks')
   await assertOwnLink(userId, id)
   try {
     return linkView(

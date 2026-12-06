@@ -12,6 +12,7 @@ const generalPermissions: Record<string, Permission> = {
   oidc: 'settings.security',
   registrations: 'settings.security',
   credits: 'settings.general',
+  features: 'settings.general',
   ocr: 'settings.general',
   visualSearch: 'settings.general',
 }

@@ -298,12 +298,19 @@ export interface RoleSummary {
 }
 export interface PermissionSubject {
   permissions?: readonly string[]
+  /**
+   * Permissions whose feature the instance turned off. Only the browser's
+   * session carries these, so pages hide what would make something new;
+   * the server refuses at the write itself and never reads this.
+   */
+  switchedOff?: readonly string[]
 }
 
 export function hasPermission(
   subject: PermissionSubject | null | undefined,
   permission: Permission
 ): boolean {
+  if (subject?.switchedOff?.includes(permission)) return false
   return Boolean(
     subject?.permissions?.includes('administrator') ||
     subject?.permissions?.includes(permission)

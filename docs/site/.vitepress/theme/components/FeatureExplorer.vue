@@ -139,6 +139,12 @@ const features = [
     '/hosting/storage#defaults-for-new-uploads',
   ],
   [
+    'Host & administer',
+    'Feature switches',
+    'Turn off pastes, short links, folder sharing, or webhooks for the whole instance. What already exists keeps working.',
+    '/admin/index#features',
+  ],
+  [
     'Personalize',
     'Appearance studio',
     'Preview and publish your identity, light/dark palettes, typography, and shared-page layout.',

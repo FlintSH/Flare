@@ -97,6 +97,7 @@ import {
 import { CLASSIC_PALETTE } from '@/lib/customization/legacy-appearance'
 import type { CustomizationState } from '@/lib/customization/schema'
 import { getDocumentationUrl } from '@/lib/documentation'
+import { FEATURES, FEATURE_NAMES, type Feature } from '@/lib/features'
 import { reachableFromCloud } from '@/lib/mcp/clients'
 import { CUSTOM_STYLES_PERMISSION } from '@/lib/permissions/settings'
 import {
@@ -230,9 +231,13 @@ function settingsSections(
     {
       id: 'general',
       title: 'General',
-      description: 'Search, credits, version',
+      description: 'Features, search, credits, version',
       icon: Settings2,
       dirty:
+        !deepEqual(
+          savedConfig.settings.general.features,
+          workingConfig.settings.general.features
+        ) ||
         !deepEqual(
           savedConfig.settings.general.ocr,
           workingConfig.settings.general.ocr
@@ -588,6 +593,7 @@ export function InstanceSettings({
         active={activeSection === 'general'}
         editable={can('settings.general')}
       >
+        <FeaturesCard form={form} />
         <SearchCard form={form} />
         <CreditsCard form={form} />
         <InstanceInfoCard buildInfo={buildInfo} />
@@ -874,6 +880,79 @@ function SearchCard({ form }: { form: SettingsForm }) {
             ocr: savedConfig.settings.general.ocr.enabled,
           }}
         />
+      </CardContent>
+    </Card>
+  )
+}
+
+const FEATURE_HINTS: Record<Feature, string> = {
+  pastes: 'Share text and code as files.',
+  shortLinks: 'Short addresses that redirect to any page.',
+  folderSharing: 'A public link to a folder’s public files.',
+  webhooks: 'Tell another service when an upload is ready.',
+}
+
+function FeaturesCard({ form }: { form: SettingsForm }) {
+  const {
+    getFieldClasses,
+    handleSettingChange,
+    isFieldChanged,
+    savedConfig,
+    workingConfig,
+  } = form
+  const features = workingConfig.settings.general.features
+  const cancelsDeliveries =
+    savedConfig.settings.general.features.webhooks && !features.webhooks
+  return (
+    <Card id="features" className="scroll-mt-28">
+      <CardHeader>
+        <CardTitle>Features</CardTitle>
+        <CardDescription>
+          Turn off what this instance doesn’t use. Nobody can make new ones
+          while it’s off, administrators included; what already exists keeps
+          working and can still be removed.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {FEATURES.map((feature) => (
+          <div
+            key={feature}
+            className="flex items-center justify-between gap-4"
+          >
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <Label htmlFor={`feature-${feature}`}>
+                {FEATURE_NAMES[feature]}
+              </Label>
+              <p className="text-sm text-muted-foreground">
+                {FEATURE_HINTS[feature]}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {isFieldChanged('general', ['features', feature]) && (
+                <ChangeIndicator />
+              )}
+              <Switch
+                id={`feature-${feature}`}
+                checked={features[feature]}
+                onCheckedChange={(checked) =>
+                  handleSettingChange('general', {
+                    features: { ...features, [feature]: checked },
+                  })
+                }
+                className={getFieldClasses('general', ['features', feature])}
+              />
+            </div>
+          </div>
+        ))}
+        {cancelsDeliveries && (
+          <Alert variant="info" role="status">
+            <InfoIcon aria-hidden="true" />
+            <AlertDescription>
+              Saving cancels every webhook delivery not yet sent. Turning
+              webhooks back on sends new events only.
+            </AlertDescription>
+          </Alert>
+        )}
       </CardContent>
     </Card>
   )

@@ -28,6 +28,7 @@ export const SECTIONS = [
   'registrations',
   'storage',
   'credits',
+  'features',
   'ocr',
   'visual_search',
   'theme',
@@ -264,6 +265,17 @@ export const settingsSectionsSchema = z.object({
   registrations: registrationsSchema.optional(),
   storage: storageSchema.optional(),
   credits: z.object({ show_footer: z.boolean() }).optional(),
+  features: z
+    .object({
+      pastes: z.boolean(),
+      short_links: z.boolean(),
+      folder_sharing: z.boolean(),
+      webhooks: z.boolean(),
+    })
+    .describe(
+      'Parts of Flare this instance has on; off refuses making new ones'
+    )
+    .optional(),
   ocr: z
     .object({ enabled: z.boolean().describe('Read text from images') })
     .optional(),
@@ -466,6 +478,7 @@ export async function readSections(
     registrations,
     storage,
     credits,
+    features,
     ocr,
     visualSearch,
     oidc,
@@ -516,6 +529,13 @@ export async function readSections(
     }
   if (wanted.has('credits'))
     answer.credits = { show_footer: credits.showFooter }
+  if (wanted.has('features'))
+    answer.features = {
+      pastes: features.pastes,
+      short_links: features.shortLinks,
+      folder_sharing: features.folderSharing,
+      webhooks: features.webhooks,
+    }
   if (wanted.has('ocr')) answer.ocr = { enabled: ocr.enabled }
   if (wanted.has('visual_search'))
     answer.visual_search = { enabled: visualSearch.enabled }
