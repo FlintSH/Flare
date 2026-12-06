@@ -297,6 +297,27 @@ describe('file library history positions', () => {
     expect(onRestore).not.toHaveBeenCalled()
   })
 
+  it('keeps its place when React draws a closed sheet before popstate reaches it', () => {
+    history.state = withLibraryPosition(nextState, key, 700)
+    let hook = render()
+    location.search = '?file=a'
+    history.state = null
+    hook = render(filters, 'file=a')
+    // Back: the App Router's listener draws the library's address first.
+    location.search = ''
+    history.state = withLibraryPosition(nextState, key, 700)
+    hook = render()
+    dispatch('popstate')
+    expect(onRestore).not.toHaveBeenCalled()
+    expect(hook.position.current).toBe(700)
+    // Once that Back is over, a same-address entry still restores.
+    vi.advanceTimersByTime(0)
+    history.state = withLibraryPosition(nextState, key, 1200)
+    dispatch('popstate')
+    expect(onRestore).toHaveBeenCalledTimes(1)
+    expect(hook.position.current).toBe(1200)
+  })
+
   it('restores another filter entry after popstate and ignores foreign paths', () => {
     const hook = render()
     hook.record(48)

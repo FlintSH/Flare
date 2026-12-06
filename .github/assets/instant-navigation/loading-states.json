@@ -1,0 +1,189 @@
+{
+  "before": [
+    {
+      "name": "Open Files",
+      "settled": false,
+      "states": [
+        "Loading workspace",
+        "skeleton",
+        "Loading…",
+        "Loading files",
+        "Your files"
+      ]
+    },
+    {
+      "name": "Open a photo’s sheet",
+      "settled": true,
+      "states": ["CloseOpening…"]
+    },
+    {
+      "name": "Open the full-screen viewer",
+      "settled": false,
+      "states": ["Loading image…"]
+    },
+    {
+      "name": "Close the viewer",
+      "settled": true,
+      "states": []
+    },
+    {
+      "name": "Close the sheet",
+      "settled": true,
+      "states": ["Loading files", "skeleton", "Your files"]
+    },
+    {
+      "name": "Open a sheet and step to the next file",
+      "settled": true,
+      "states": ["CloseOpening…"]
+    },
+    {
+      "name": "Back closes the sheet",
+      "settled": true,
+      "states": ["Loading files", "skeleton", "Your files"]
+    },
+    {
+      "name": "Refresh files",
+      "settled": true,
+      "states": ["Loading files", "skeleton", "Your files"]
+    },
+    {
+      "name": "Go to Links for the first time",
+      "settled": false,
+      "states": ["Loading workspace", "skeleton", "Loading links"]
+    },
+    {
+      "name": "Return to Files",
+      "settled": true,
+      "states": [
+        "Loading workspace",
+        "skeleton",
+        "Loading…",
+        "Loading files",
+        "Your files"
+      ]
+    },
+    {
+      "name": "Return to Links",
+      "settled": true,
+      "states": ["Loading workspace", "skeleton", "Loading links"]
+    },
+    {
+      "name": "Return to Files after an upload elsewhere",
+      "settled": true,
+      "states": ["Loading…", "Loading files", "skeleton", "Your files"]
+    },
+    {
+      "name": "Go to Profile for the first time",
+      "settled": false,
+      "states": [
+        "Loading workspace",
+        "skeleton",
+        "Loading your security settings…",
+        "Loading active sessions…",
+        "Loading login history…"
+      ]
+    },
+    {
+      "name": "Return to Profile from Files",
+      "settled": true,
+      "states": [
+        "Loading workspace",
+        "skeleton",
+        "Loading…",
+        "Loading files",
+        "Your files",
+        "Loading your security settings…",
+        "Loading active sessions…",
+        "Loading login history…"
+      ]
+    },
+    {
+      "name": "Return to Files after a delete elsewhere",
+      "settled": true,
+      "states": [
+        "Loading workspace",
+        "skeleton",
+        "Loading…",
+        "Loading files",
+        "Your files"
+      ]
+    }
+  ],
+  "after": [
+    {
+      "name": "Open Files",
+      "settled": false,
+      "states": ["Loading…", "Loading files", "skeleton", "Your files"]
+    },
+    {
+      "name": "Open a photo’s sheet",
+      "settled": true,
+      "states": []
+    },
+    {
+      "name": "Open the full-screen viewer",
+      "settled": false,
+      "states": ["Loading image…"]
+    },
+    {
+      "name": "Close the viewer",
+      "settled": true,
+      "states": []
+    },
+    {
+      "name": "Close the sheet",
+      "settled": true,
+      "states": []
+    },
+    {
+      "name": "Open a sheet and step to the next file",
+      "settled": true,
+      "states": []
+    },
+    {
+      "name": "Back closes the sheet",
+      "settled": true,
+      "states": []
+    },
+    {
+      "name": "Refresh files",
+      "settled": true,
+      "states": []
+    },
+    {
+      "name": "Go to Links for the first time",
+      "settled": false,
+      "states": []
+    },
+    {
+      "name": "Return to Files",
+      "settled": true,
+      "states": []
+    },
+    {
+      "name": "Return to Links",
+      "settled": true,
+      "states": []
+    },
+    {
+      "name": "Return to Files after an upload elsewhere",
+      "settled": true,
+      "states": []
+    },
+    {
+      "name": "Go to Profile for the first time",
+      "settled": false,
+      "states": []
+    },
+    {
+      "name": "Return to Profile from Files",
+      "settled": true,
+      "states": []
+    },
+    {
+      "name": "Return to Files after a delete elsewhere",
+      "settled": true,
+      "states": []
+    }
+  ]
+}

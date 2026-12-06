@@ -692,6 +692,17 @@ node scripts/perf/chart.cjs --api results/api.json --browser results/browser.jso
 
 These are measurements of two builds on one machine with a local database. They compare builds; they don't predict the speed of a particular server, network or storage provider.
 
+### Loading states
+
+`scripts/perf/loading-states.cjs` walks the seeded account through Files, a photo's sheet and the full-screen viewer, stepping and **Back**, **Refresh files**, Links and Profile and back again, and an upload and a delete made from a second browser while it's away. It reports every loading state that became visible at each step: skeletons, placeholder cards, "Loading…" and "Opening…" text and busy regions. A state that waits before fading in and is gone by then doesn't count. Steps that only show what was already loaded must show none, or the run fails; first visits are reported but allowed. It uploads one small image and deletes it again.
+
+```sh
+node scripts/perf/loading-states.cjs --base http://localhost:3312 \
+  --before http://localhost:3311 --out results/loading-states.json
+```
+
+`--before` runs the same walk against an older build and prints its states beside each step. Run it against production builds: `next dev` compiles pages on first visit, which shows up as loading.
+
 ## Bundled fonts
 
 The application serves Inter from `public/fonts/inter/Inter-latin.woff2` and `Inter-other.woff2`, which `scripts/fonts/split-inter.py` makes from `Inter-VariableFont_opsz_wght.ttf` in the same folder. After replacing that TTF, rebuild both files and copy the two `unicode-range` values the script prints into `app/fonts.ts`:

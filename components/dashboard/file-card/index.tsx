@@ -23,6 +23,7 @@ import {
 import { FileActionMenuItems } from '@/components/file/actions/file-action-menu'
 import { useFileActions } from '@/components/file/actions/use-file-actions'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
+import { preloadFileSheet } from '@/components/file/sheet/file-sheet-code'
 import { VideoBadge } from '@/components/file/video-badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -93,10 +94,15 @@ export function FileCard({
     onBrowseArchive,
     onEditTags,
   })
+  // The sheet a click opens, and the dialogs its menu opens, come ahead of it.
+  const preload = () => {
+    preloadFileSheet()
+    preloadDialogs()
+  }
   return (
     <Card
-      onPointerEnter={preloadDialogs}
-      onFocus={preloadDialogs}
+      onPointerEnter={preload}
+      onFocus={preload}
       className={cn(
         'group relative min-w-0 overflow-hidden rounded-xl border-border/60 bg-panel shadow-sm transition-colors',
         // Selected cards keep a 2px edge inside the column: the border plus a

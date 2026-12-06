@@ -31,7 +31,7 @@ If two links created at the same moment draw the same random ending, Flare gives
 
 ## Find and manage your links
 
-Each row shows the short link, then where it leads without `https://`. The full address is the top line of the row's **⋯** menu. Clicks and the creation date sit to the right, or under the destination on phones. Newer links appear first. Type in **Search links** to filter by ending or destination. When the link you're shortening carries a password or token (a reset link, `token=`, `pwd=` and the like), the field says so before you make it public: anyone with the short link could use it.
+Coming back to **Links** shows your list as you left it while Flare reads it again. Each row shows the short link, then where it leads without `https://`. The full address is the top line of the row's **⋯** menu. Clicks and the creation date sit to the right, or under the destination on phones. Newer links appear first. Type in **Search links** to filter by ending or destination. When the link you're shortening carries a password or token (a reset link, `token=`, `pwd=` and the like), the field says so before you make it public: anyone with the short link could use it.
 
 - **Copy** copies the complete short link. If the browser refuses clipboard access, press and hold or right-click the short link and copy its address.
 - **⋯ → Open destination** opens where the link leads, without counting a click.

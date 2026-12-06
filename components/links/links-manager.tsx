@@ -66,6 +66,7 @@ import {
 } from '@/lib/links/schema'
 import { cn } from '@/lib/utils'
 
+import { useKeptAccountData, useSessionScope } from '@/hooks/use-account-query'
 import { useHydrated } from '@/hooks/use-hydrated'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
@@ -101,6 +102,13 @@ const loadProblem = (failure: unknown) =>
  * and find, copy, redirect or delete the ones you have.
  */
 export function LinksManager() {
+  // Drawn anew for each account and browser session, so nothing of one is
+  // shown, or kept, as another's.
+  const scope = useSessionScope()
+  return <AccountLinks key={scope?.key ?? ''} />
+}
+
+function AccountLinks() {
   const { can } = usePermissions()
   const canCreate = can('links.create')
   const canDelete = can('links.delete')
@@ -108,11 +116,16 @@ export function LinksManager() {
   const origin = hydrated ? window.location.origin : ''
   const { toast } = useToast()
 
-  const [links, setLinks] = useState<ShortLink[]>([])
-  const [loading, setLoading] = useState(true)
+  // The list as it was last time draws at once while it's read again.
+  const { kept, keep } = useKeptAccountData<ShortLink[]>('short-links')
+  const [links, setLinks] = useState<ShortLink[]>(() => kept ?? [])
+  const [loading, setLoading] = useState(!kept)
   const [loadError, setLoadError] = useState('')
   const requestVersion = useRef(0)
   const loaded = useRef(false)
+  useEffect(() => {
+    if (loaded.current) keep(links)
+  }, [links, keep])
   const [query, setQuery] = useState('')
   const [fresh, setFresh] = useState<string>()
   const [copied, setCopied] = useState<string>()
@@ -284,7 +297,7 @@ export function LinksManager() {
           <div
             role="status"
             aria-label="Loading links"
-            className="divide-y divide-border/70 rounded-xl border"
+            className="animate-reveal divide-y divide-border/70 rounded-xl border"
           >
             {[0, 1, 2].map((row) => (
               <div key={row} className="space-y-2 p-4">

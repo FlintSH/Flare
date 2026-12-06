@@ -6,6 +6,7 @@ import {
   TIMELINE_CACHE_PAGES,
   TIMELINE_PAGE_SIZE,
 } from '@/lib/library/timeline-layout'
+import { forgetTimelines } from '@/lib/library/timeline-memory'
 
 import { useFileTimeline } from '@/hooks/use-file-timeline'
 
@@ -51,7 +52,10 @@ vi.mock('react', () => ({
     }
     return previous.callback
   },
-  useEffect: (effect: () => void | (() => void), dependencies: unknown[]) => {
+  useLayoutEffect: (
+    effect: () => void | (() => void),
+    dependencies: unknown[]
+  ) => {
     const index = harness.cursor++
     const previous = harness.slots[index] as
       { dependencies: unknown[]; cleanup?: () => void } | undefined
@@ -153,6 +157,7 @@ function complete(request: PendingRequest, prefix = '') {
 beforeEach(() => {
   harness.slots = []
   requests = []
+  forgetTimelines()
   vi.stubGlobal(
     'fetch',
     vi.fn(
@@ -340,12 +345,165 @@ describe('virtual file library requests', () => {
     hook = render(props)
     expect(hook.timeline?.total).toBe(80)
     expect(hook.getFile(0)).toBeUndefined()
+    // A refresh redraws in place: the view stays while it's checked, and
+    // the answer to a refresh since replaced never lands.
     render({ ...props, refreshKey: 1 })
     render({ ...props, refreshKey: 2 })
     expect(requests[3].signal.aborted).toBe(true)
     requests[3].resolve(json({ data: summary }))
     await flush()
-    expect(render({ ...props, refreshKey: 2 }).timeline).toBeNull()
+    expect(render({ ...props, refreshKey: 2 }).timeline?.total).toBe(80)
+  })
+
+  describe('a view kept from the last visit', () => {
+    function unmount() {
+      for (const slot of harness.slots)
+        (slot as { cleanup?: () => void })?.cleanup?.()
+      harness.slots = []
+    }
+    async function leaveAfterLoading(scope?: string | null) {
+      const props = { ...initial, scope }
+      let hook = await initialize(props)
+      hook.ensureRange([0])
+      complete(requests.at(-1)!, 'kept-')
+      await flush()
+      hook = render(props)
+      expect(hook.getFile(0)?.id).toBe('kept-0')
+      unmount()
+      requests = []
+    }
+
+    it('draws at once, then reads its pages again once nothing moved', async () => {
+      await leaveAfterLoading()
+      let hook = render()
+      expect(hook.isLoading).toBe(false)
+      expect(hook.timeline?.total).toBe(summary.total)
+      expect(hook.getFile(0)?.id).toBe('kept-0')
+      // Shown, but not read again until the timeline confirms it.
+      hook.ensureRange([0])
+      expect(requests).toHaveLength(1)
+      requests[0].resolve(
+        json({ data: { ...summary, snapshot: '2026-10-06T12:05:00.000Z' } })
+      )
+      await flush()
+      hook = render()
+      hook.ensureRange([0])
+      expect(requests).toHaveLength(2)
+      // Read as of the new timeline, so a file that replaced another counts.
+      expect(requests[1].url.searchParams.get('snapshot')).toBe(
+        '2026-10-06T12:05:00.000Z'
+      )
+      expect(hook.getFile(0)?.id).toBe('kept-0')
+      complete(requests[1], 'fresh-')
+      await flush()
+      hook = render()
+      expect(hook.getFile(0)?.id).toBe('fresh-0')
+      expect(hook.hasFailed(0)).toBe(false)
+    })
+
+    it('keeps a page that can’t be read again, and stays when the check fails', async () => {
+      await leaveAfterLoading()
+      let hook = render()
+      requests[0].resolve(json({ data: summary }))
+      await flush()
+      hook = render()
+      hook.ensureRange([0])
+      requests[1].resolve(json({ error: 'Down' }, 503))
+      await flush()
+      hook = render()
+      expect(hook.getFile(0)?.id).toBe('kept-0')
+      expect(hook.hasFailed(0)).toBe(false)
+
+      unmount()
+      requests = []
+      hook = render()
+      requests[0].resolve(json({ error: 'Down' }, 503))
+      await flush()
+      hook = render()
+      expect(hook.error).toBe(false)
+      expect(hook.getFile(0)?.id).toBe('kept-0')
+    })
+
+    it('drops a kept page the library moved under', async () => {
+      await leaveAfterLoading()
+      let hook = render()
+      requests[0].resolve(json({ data: summary }))
+      await flush()
+      hook = render()
+      hook.ensureRange([0])
+      requests[1].resolve(json({ data: [{ id: 'only-one' }] }))
+      await flush()
+      hook = render()
+      expect(hook.getFile(0)).toBeUndefined()
+      expect(hook.hasFailed(0)).toBe(true)
+    })
+
+    it('is replaced when the library moved since', async () => {
+      await leaveAfterLoading()
+      let hook = render()
+      // The grid has reported nothing on screen to wait for.
+      hook.ensureRange([])
+      requests[0].resolve(
+        json({
+          data: {
+            ...summary,
+            total: 100_001,
+            buckets: [{ ...summary.buckets[0], count: 100_001 }],
+          },
+        })
+      )
+      await flush()
+      hook = render()
+      expect(hook.timeline?.total).toBe(100_001)
+      expect(hook.getFile(0)).toBeUndefined()
+    })
+
+    it('stays until the files on screen load in their new places, then swaps at once', async () => {
+      await leaveAfterLoading()
+      let hook = render()
+      const moved = {
+        ...summary,
+        total: 100_001,
+        snapshot: '2026-10-06T12:05:00.000Z',
+        buckets: [{ ...summary.buckets[0], count: 100_001 }],
+      }
+      requests[0].resolve(json({ data: moved }))
+      await flush()
+      // The grid reports what's on screen a moment after it's drawn.
+      hook = render()
+      expect(requests).toHaveLength(1)
+      hook.ensureRange([0])
+      await flush()
+      hook = render()
+      // Still the kept view, while the new first page loads.
+      expect(hook.timeline?.total).toBe(summary.total)
+      expect(hook.getFile(0)?.id).toBe('kept-0')
+      expect(requests).toHaveLength(2)
+      expect(requests[1].url.searchParams.get('snapshot')).toBe(moved.snapshot)
+      complete(requests[1], 'moved-')
+      await flush()
+      hook = render()
+      expect(hook.timeline?.total).toBe(100_001)
+      expect(hook.getFile(0)?.id).toBe('moved-0')
+    })
+
+    it('is not kept once forgotten or for another session', async () => {
+      await leaveAfterLoading()
+      forgetTimelines()
+      expect(render().timeline).toBeNull()
+      unmount()
+      requests = []
+
+      await leaveAfterLoading()
+      expect(
+        render({ ...initial, scope: 'bob:first-browser' }).timeline
+      ).toBeNull()
+      unmount()
+      requests = []
+      // Once only bob is signed in here, alice's view goes.
+      forgetTimelines('bob:first-browser')
+      expect(render().timeline).toBeNull()
+    })
   })
 
   it('stops retrying failed windows until requested, and rejects changed window lengths', async () => {

@@ -84,19 +84,25 @@ export function onViewImage<File extends { id: string }>(
 
 /**
  * The files the library shows, in its order, so an open sheet can step to
- * the one before or after with the arrow keys.
+ * the one before or after with the arrow keys, and draw a file it has at
+ * once while reading it again.
  */
-let order: readonly string[] = []
+let shown: readonly { id: string }[] = []
 
-export function setSheetOrder(ids: readonly string[]) {
-  order = ids
+export function setSheetFiles(files: readonly { id: string }[]) {
+  shown = files
 }
 
 /** The file beside `id` in the library's order, or null at either end. */
 export function sheetNeighbor(id: string, step: -1 | 1) {
-  const index = order.indexOf(id)
+  const index = shown.findIndex((file) => file.id === id)
   if (index === -1) return null
-  return order[index + step] ?? null
+  return shown[index + step]?.id ?? null
+}
+
+/** The library's copy of file `id`, when it shows that file. */
+export function sheetSeed<File extends { id: string }>(id: string) {
+  return (shown.find((file) => file.id === id) as File | undefined) ?? null
 }
 
 /** What had focus when a sheet opened, to return it there on close. */

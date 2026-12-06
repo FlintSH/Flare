@@ -2,12 +2,12 @@
 
 import { useId, useRef } from 'react'
 
-import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 
 import { LogOut, Search } from 'lucide-react'
 import { useSession } from 'next-auth/react'
 
+import { IntentLink } from '@/components/shared/intent-link'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -114,7 +114,7 @@ export function UserNav() {
           {shortcut && <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>}
         </DropdownMenuItem>
         <DropdownMenuItem asChild className={barMenuItemClassName}>
-          <Link
+          <IntentLink
             href={PROFILE_ITEM.href}
             aria-current={onProfile ? 'page' : undefined}
           >
@@ -126,7 +126,7 @@ export function UserNav() {
               aria-hidden="true"
             />
             {PROFILE_ITEM.label}
-          </Link>
+          </IntentLink>
         </DropdownMenuItem>
         <DropdownMenuSeparator className="-mx-1.5" />
         <DropdownMenuItem onSelect={signOut} className={barMenuItemClassName}>
