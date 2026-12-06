@@ -90,12 +90,13 @@ export function DeleteFilesDialog({
     setBusy(true)
     setDone(0)
     setFailure('')
-    const outcomes = await deleteEach(files, signal, setDone)
+    const outcomes = await deleteEach(files, signal, setDone).finally(() => {
+      if (!signal.aborted) setBusy(false)
+    })
     if (signal.aborted) return
     const failed = outcomes.filter((outcome) => outcome.error)
     const deleted = outcomes.length - failed.length
     if (deleted) void libraryChanged(client)
-    setBusy(false)
     if (!failed.length) {
       toast({ title: count === 1 ? 'File deleted' : `${count} files deleted` })
       onClose()
