@@ -98,6 +98,12 @@ const features = [
   ],
   [
     'Organize',
+    'Bulk actions',
+    'Select up to 100 files, even across a long scroll, and move, tag, archive or delete them together.',
+    '/guide/library#work-with-several-files',
+  ],
+  [
+    'Organize',
     'Image gallery',
     'Browse images by month, see a frame from every video, open the lightbox, and navigate with keyboard arrows or touch.',
     '/guide/library',

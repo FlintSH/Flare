@@ -22,6 +22,12 @@ export const MoveFilesDialog = onDemand(() =>
   )
 )
 
+export const DeleteFilesDialog = onDemand(() =>
+  import('@/components/file/delete-files-dialog').then(
+    (module) => module.DeleteFilesDialog
+  )
+)
+
 export const FileTagsDialog = onDemand(() =>
   import('@/components/tags/file-tags-dialog').then(
     (module) => module.FileTagsDialog

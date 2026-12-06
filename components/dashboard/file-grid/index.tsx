@@ -23,6 +23,7 @@ import { VirtualFiles } from '@/components/dashboard/file-grid/virtual-files'
 import {
   ArchiveBrowserDialog,
   CreateArchiveDialog,
+  DeleteFilesDialog,
   FileTagsDialog,
   ImageLightbox,
   MoveFilesDialog,
@@ -184,6 +185,11 @@ function useOpenSelection(
           () => dialogs.setCreatingArchive(fresh),
           stillSelected
         )
+      if (action === 'delete')
+        DeleteFilesDialog.show(
+          () => dialogs.setDeletingFiles(fresh),
+          stillSelected
+        )
     } catch (error) {
       if (signal.aborted) return
       toast({
@@ -258,6 +264,7 @@ function useLibraryDialogs() {
   const [creatingArchive, setCreatingArchive] = useState<FileType[] | null>(
     null
   )
+  const [deletingFiles, setDeletingFiles] = useState<FileType[] | null>(null)
   return {
     managingTags,
     setManagingTags,
@@ -269,6 +276,8 @@ function useLibraryDialogs() {
     setBrowsingArchive,
     creatingArchive,
     setCreatingArchive,
+    deletingFiles,
+    setDeletingFiles,
   }
 }
 

@@ -73,6 +73,7 @@ export const FILE_ACTIONS = {
     icon: Trash2,
     needs: 'deleteFiles',
     menu: 'Delete file',
+    batch: 'Delete',
   },
   createArchive: {
     icon: Archive,
@@ -106,5 +107,6 @@ export const BATCH_ACTIONS = [
   'createArchive',
   'move',
   'editTags',
+  'delete',
 ] as const satisfies readonly FileActionId[]
 export type BatchAction = (typeof BATCH_ACTIONS)[number]
