@@ -142,6 +142,8 @@ If you arrived through a [shared folder](./folders#share-a-folder), that folder'
 
 The new wrapper preserves the archive's directory hierarchy. Its name follows the normal [folder rules](./folders#create-and-browse-folders): up to 80 characters and distinct within the chosen parent. The operation does not overwrite existing files or replace the original archive. Extraction reads and checks every entry before anything is published, so a damaged entry that the browser could not detect in advance still stops the operation. A failed operation does not publish a partial set of extracted files. Choose a distinct wrapper name if that destination already contains a folder with the same name.
 
+If your administrator installed [plugins that check uploads](./uploading#when-a-plugin-checks-your-uploads), each extracted file is checked on its own before anything is published. A plugin can rename or tag an extracted file but never moves it out of the archive's folders, and a plugin that refuses one file stops the whole extraction with its message.
+
 Extracted files add to your storage usage while the original archive remains stored. Account quota and the instance's maximum file size still apply. Filename-based automatic tags, automatic OCR when enabled, and `file.ready` webhooks use the normal processing flow for the new files; OCR may finish after extraction completes. These are separate library files, so later edits to them do not change the source archive.
 
 ::: details See the preserved folders and new library files

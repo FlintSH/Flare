@@ -48,7 +48,7 @@ The uploader's role still applies. When it doesn't allow something a plugin aske
 - **Tags** need `tags.manage`.
 - **An expiry** needs `files.delete` to delete or `files.share` to make private, and applies only to an upload that doesn't already expire.
 - **Uploads whose settings were fixed in advance** keep their folder, visibility and expiry: an upload URL an [agent](/guide/agents) made, and uploads with a [token bound to an upload profile](/api/authentication#bind-uploads-to-a-profile). Plugins can still rename, tag or refuse them.
-- **Files from an archive** keep the archive's folders. Each extracted file is checked on its own.
+- **Files from an archive** keep the archive's folders. Each extracted file is checked on its own, and all of an archive's files share 30 seconds of checking.
 
 A rename changes the file's name, and its link name follows unless [Randomize file URLs](/guide/upload-profiles#account-upload-defaults) gave the upload a random one.
 
@@ -96,7 +96,7 @@ Flare keeps each plugin's runs for 14 days, and at most its last 500. Removing a
 
 ## When a plugin fails
 
-A plugin that throws an error, runs too long, uses too much memory or returns something Flare can't use fails that run, and the upload is saved as if the plugin weren't there. Uploads never wait on a broken plugin.
+A plugin that throws an error, runs too long, uses too much memory or returns something Flare can't use fails that run, and the upload is saved as if the plugin weren't there. Uploads never wait on a broken plugin. If Flare can't start the sandbox the plugins run in, each check fails with **Failed: the plugin host stopped** and uploads go ahead; Flare tries to start it again 30 seconds later.
 
 A plugin with failures in the last day says so on its row, for example **3 failed today**. After 10 failures in a row, the row says **Failing: uploads aren’t being checked** and the page says its last checks failed. Each run that works, or turning it off and on, starts the count again. Open **Failed** in Activity to see why.
 
@@ -106,7 +106,7 @@ Limits on each run:
 | --------------------------------------------------- | -------------------------------------------------------- |
 | Processor time for one check                        | 1 second                                                 |
 | Time for all of one file's checks, waiting included | 10 seconds                                               |
-| Time for all the files of one archive               | 30 seconds                                               |
+| Time spent checking all the files of one archive    | 30 seconds, not counting the time to save each file      |
 | Memory                                              | 32 MB for the plugin, 48 MB for its whole sandbox        |
 | Checks running at once, in each Flare process       | 3, with up to 32 waiting; more are **Not checked: busy** |
 | What it logs                                        | 200 lines and 64 KB                                      |

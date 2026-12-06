@@ -146,6 +146,51 @@ describe('the plugin sandbox', () => {
     expect((outcome as { value: string }).value).toBe('{"tags":["kept"]}')
   })
 
+  it('reads what a plugin threw inside its time limit', async () => {
+    for (const body of [
+      // Turning these into JSON would run the loop with no limit.
+      'Object.prototype.toJSON = function () { for (;;) {} }; throw new Error("x")',
+      'const e = new Error("x"); Object.defineProperty(e, "message", { get() { for (;;) {} } }); throw e',
+      'return Promise.reject({ get name() { for (;;) {} } })',
+    ]) {
+      const started = performance.now()
+      const outcome = await run(hook(`onUpload() { ${body} }`), 300)
+      expect(outcome, body).toMatchObject({ status: 'error' })
+      expect(performance.now() - started, body).toBeLessThan(3_000)
+    }
+    // The process is still answering.
+    expect(
+      await run(hook('onUpload() { return { tags: ["ok"] } }'))
+    ).toMatchObject({ status: 'ok', value: '{"tags":["ok"]}' })
+  })
+
+  it('doesn’t let a plugin name Flare’s own reasons or send a huge error', async () => {
+    const outcome = await run(
+      hook(
+        "onUpload() { throw { name: 'x'.repeat(100000), code: 'crashed', message: 'boom' } }"
+      )
+    )
+    expect(outcome).toMatchObject({
+      status: 'error',
+      error: { message: 'boom' },
+    })
+    if (outcome.status !== 'error') return
+    expect(outcome.error.code).toBeUndefined()
+    expect(outcome.error.name).toHaveLength(100)
+  })
+
+  it('reads a function or symbol answer as no answer', async () => {
+    for (const body of [
+      'return () => 1',
+      'return Symbol("x")',
+      'return { toJSON() { return undefined } }',
+    ])
+      expect(await run(hook(`onUpload() { ${body} }`)), body).toMatchObject({
+        status: 'ok',
+        value: 'null',
+      })
+  })
+
   it('fails a plugin that waits forever', async () => {
     expect(
       await run(hook('async onUpload() { await new Promise(() => {}) }'))

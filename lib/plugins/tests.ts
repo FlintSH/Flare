@@ -15,6 +15,7 @@ import {
   readUploadResult,
 } from './results'
 import { settingsForRun } from './settings'
+import { parseAnswer } from './uploads'
 
 export interface TestReport {
   results: CaseResult[]
@@ -103,9 +104,7 @@ export async function runPluginTests(input: {
         }
       else {
         const read = readUploadResult(
-          typeof outcome.value === 'string'
-            ? JSON.parse(outcome.value)
-            : outcome.value,
+          parseAnswer(outcome.value),
           view,
           input.manifest.permissions
         )

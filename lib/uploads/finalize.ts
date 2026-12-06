@@ -26,6 +26,7 @@ import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
 import {
+  type CheckBudget,
   UploadRefused,
   type UploadVerdict,
   checkUpload,
@@ -99,8 +100,8 @@ type UploadInput = {
   fixed?: boolean
   /** A file extracted from an archive, which keeps the archive's folders. */
   archiveMember?: boolean
-  /** When plugin checks must finish, as a `performance.now()` time. */
-  checkDeadline?: number
+  /** An archive's time left for plugin checks, which every member's checks draw on. */
+  checkBudget?: CheckBudget
   /**
    * Plugin checks already run, before a lock the caller holds was taken.
    * Without them, they run here.
@@ -166,7 +167,7 @@ export async function prepareUpload(
       size,
       options,
       hasPassword: Boolean(passwordHash),
-      deadline: input.checkDeadline,
+      budget: input.checkBudget,
     }))
   if (plugins.refusal !== undefined) throw new UploadRefused(plugins.refusal)
   return {

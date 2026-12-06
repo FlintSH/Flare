@@ -333,23 +333,26 @@ export async function updatePlugin(
     move?: 'up' | 'down'
   }
 ) {
-  const row = await requireRow(id)
-  setAuditTarget({ type: 'plugin', id: row.id, name: row.name })
-  const manifest = manifestOf(row)
-  let values = settingsOf(row)
-  if (input.settings) {
-    try {
-      values = readSettings(manifest.settings, values, input.settings)
-    } catch (error) {
-      settingsError(error)
-    }
-  }
-  const enabled = input.enabled ?? row.status === 'ON'
-  if (input.enabled && row.status !== 'ON' && !pluginsOn())
-    throw new PluginError('Plugins are turned off on this server.', 409)
-  if (enabled) requireFilled(manifest, values)
   await prisma.$transaction(async (tx) => {
     await lockPluginChanges(tx)
+    // Read under the lock, so two edits at once can't each save over the
+    // other's settings.
+    const row = await tx.plugin.findUnique({ where: { id }, select })
+    if (!row) throw new PluginError('Plugin not found.', 404)
+    setAuditTarget({ type: 'plugin', id: row.id, name: row.name })
+    const manifest = manifestOf(row)
+    let values = settingsOf(row)
+    if (input.settings) {
+      try {
+        values = readSettings(manifest.settings, values, input.settings)
+      } catch (error) {
+        settingsError(error)
+      }
+    }
+    const enabled = input.enabled ?? row.status === 'ON'
+    if (input.enabled && row.status !== 'ON' && !pluginsOn())
+      throw new PluginError('Plugins are turned off on this server.', 409)
+    if (enabled) requireFilled(manifest, values)
     if (input.move) {
       const rows = await tx.plugin.findMany({
         select: { id: true, position: true },

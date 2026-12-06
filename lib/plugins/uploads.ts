@@ -23,7 +23,7 @@ import { hasPermission } from '@/lib/permissions/catalog'
 import type { UserAccess } from '@/lib/permissions/server'
 import type { ResolvedUploadOptions } from '@/lib/uploads/schema'
 
-import { PluginsBusy, runInHost, takeSlot } from './host'
+import { PluginsBusy, type RunOutcome, runInHost, takeSlot } from './host'
 import { instanceInfo } from './instance'
 import { UPLOAD_CHECKS } from './limits'
 import {
@@ -44,6 +44,14 @@ import { settingsForRun } from './settings'
 import { pluginsOn } from './switch'
 
 type Field = keyof UploadChanges
+
+/** One check that answered, kept so its part can be left out if its plugin is removed meanwhile. */
+type Step = {
+  runId: string
+  pluginId: string
+  changes: UploadChanges
+  refusal?: string
+}
 
 export interface UploadVerdict {
   changes: UploadChanges
@@ -74,6 +82,17 @@ export class UploadRefused extends HttpError {
   }
 }
 
+/**
+ * An archive's time for its members' checks. Each member's checks take what
+ * they use from it, so staging a member's bytes never counts against it.
+ */
+export interface CheckBudget {
+  leftMs: number
+}
+
+/** The least time worth starting a check with; less is "Not checked: time limit". */
+const MIN_CHECK_MS = 250
+
 export interface UploadCheckInput {
   userId: string
   name: string
@@ -81,11 +100,8 @@ export interface UploadCheckInput {
   size: number
   options: Pick<ResolvedUploadOptions, 'visibility' | 'folderId' | 'password'>
   hasPassword: boolean
-  /**
-   * When the checks must be done by, as a `performance.now()` time. Defaults
-   * to the per-file budget from now; an archive passes its own for members.
-   */
-  deadline?: number
+  /** An archive's members share its budget; other uploads have the per-file one. */
+  budget?: CheckBudget
 }
 
 type CheckPlugin = {
@@ -161,7 +177,23 @@ export async function checkUpload(
     return EMPTY
   }
   if (!plugins.length) return EMPTY
-  const deadline = input.deadline ?? performance.now() + UPLOAD_CHECKS.fileMs
+  const started = performance.now()
+  try {
+    return await runChecks(
+      input,
+      plugins,
+      started + Math.min(UPLOAD_CHECKS.fileMs, input.budget?.leftMs ?? Infinity)
+    )
+  } finally {
+    if (input.budget) input.budget.leftMs -= performance.now() - started
+  }
+}
+
+async function runChecks(
+  input: UploadCheckInput,
+  plugins: CheckPlugin[],
+  deadline: number
+): Promise<UploadVerdict> {
   const folder = input.options.folderId
     ? ((
         await prisma.vaultFolder.findFirst({
@@ -185,6 +217,7 @@ export async function checkUpload(
     plugins: {},
   }
   const rows: RunRow[] = []
+  const steps: Step[] = []
   const failed = new Set<string>()
   const succeeded = new Set<string>()
   for (const plugin of plugins) {
@@ -221,7 +254,13 @@ export async function checkUpload(
       skip(performance.now() >= deadline ? 'time' : 'busy')
       continue
     }
-    let outcome
+    // A slot that came free at the last moment leaves no time to check in.
+    if (deadline - performance.now() < MIN_CHECK_MS) {
+      release()
+      skip('time')
+      continue
+    }
+    let outcome: RunOutcome
     try {
       // Removed or changed since the list was read: it no longer runs.
       const code = await codeFor(plugin)
@@ -240,6 +279,18 @@ export async function checkUpload(
         wallMs: Math.max(1, Math.round(deadline - performance.now())),
         mode: 'live',
       })
+    } catch (error) {
+      // Flare's own failure, not the plugin's: the upload goes ahead.
+      loggers.plugins.warn('An upload check could not run', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+      outcome = {
+        status: 'error',
+        error: { name: 'Error', message: 'Could not run', code: 'crashed' },
+        logs: [],
+        logsCut: false,
+        cpuMs: 0,
+      }
     } finally {
       release()
     }
@@ -272,9 +323,7 @@ export async function checkUpload(
       continue
     }
     const read = readUploadResult(
-      typeof outcome.value === 'string'
-        ? JSON.parse(outcome.value)
-        : outcome.value,
+      parseAnswer(outcome.value),
       view,
       plugin.granted.permissions
     )
@@ -302,6 +351,12 @@ export async function checkUpload(
       })
       verdict.refusal = message
       verdict.runIds.push(runId)
+      steps.push({
+        runId,
+        pluginId: plugin.id,
+        changes: {},
+        refusal: message,
+      })
       break
     }
     const fields = changedFields(read.outcome.changes)
@@ -320,10 +375,72 @@ export async function checkUpload(
     for (const field of fields) (verdict.setBy[field] ??= []).push(runId)
     verdict.changes = combineChanges(verdict.changes, read.outcome.changes)
     verdict.runIds.push(runId)
+    steps.push({ runId, pluginId: plugin.id, changes: read.outcome.changes })
     view = applyToView(view, read.outcome.changes)
   }
-  await recordRuns(rows, failed, succeeded)
-  return verdict
+  const on = await pluginsStillOn(rows.map((row) => row.pluginId))
+  await recordRuns(
+    on ? rows.filter((row) => on.has(row.pluginId)) : rows,
+    failed,
+    succeeded
+  )
+  return on ? withoutGone(verdict, steps, on) : verdict
+}
+
+/**
+ * The plugins that still exist, each with whether it is still on. A plugin
+ * removed or turned off while an upload was being checked has no say in it.
+ * Null when that can't be read; the checks' answers then stand.
+ */
+async function pluginsStillOn(ids: string[]) {
+  if (!ids.length) return null
+  try {
+    const rows = await prisma.plugin.findMany({
+      where: { id: { in: [...new Set(ids)] } },
+      select: { id: true, status: true },
+    })
+    return new Map(rows.map((row) => [row.id, row.status === 'ON']))
+  } catch {
+    return null
+  }
+}
+
+/** The verdict with only the checks whose plugin is still on. */
+function withoutGone(
+  verdict: UploadVerdict,
+  steps: Step[],
+  on: Map<string, boolean>
+): UploadVerdict {
+  if (steps.every((step) => on.get(step.pluginId))) return verdict
+  const kept: UploadVerdict = {
+    changes: {},
+    setBy: {},
+    runIds: [],
+    plugins: verdict.plugins,
+  }
+  for (const step of steps) {
+    if (!on.get(step.pluginId)) continue
+    kept.runIds.push(step.runId)
+    if (step.refusal !== undefined) {
+      kept.refusal = step.refusal
+      break
+    }
+    for (const field of changedFields(step.changes))
+      (kept.setBy[field] ??= []).push(step.runId)
+    kept.changes = combineChanges(kept.changes, step.changes)
+  }
+  return kept
+}
+
+/** A hook's answer as the sandbox sent it: JSON text, or nothing. */
+export function parseAnswer(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  try {
+    return JSON.parse(value)
+  } catch {
+    // Not JSON: readUploadResult refuses it with a message for the author.
+    return Symbol.for('unreadable')
+  }
 }
 
 async function recordRuns(

@@ -31,6 +31,8 @@ const IDLE_MS = 10 * 60_000
 const START_MS = 15_000
 /** How long past a run's own wall time before its host counts as stuck. */
 const STUCK_MS = 3_000
+/** After a host fails to start, runs fail at once for this long instead of starting another. */
+const RETRY_START_MS = 30_000
 
 export interface RunRequest {
   code: string
@@ -97,6 +99,8 @@ type HostState = {
   runs: Map<number, Running>
   nextId: number
   idle: ReturnType<typeof setTimeout> | null
+  /** Until when a host that failed to start isn't tried again. */
+  failedUntil: number
 }
 
 function state(kind: HostKind): HostState {
@@ -112,6 +116,7 @@ function state(kind: HostKind): HostState {
     runs: new Map(),
     nextId: 1,
     idle: null,
+    failedUntil: 0,
   })
 }
 
@@ -247,8 +252,13 @@ function start(kind: HostKind): Promise<ChildProcess> {
       fail(host, child, 'The plugin host stopped')
     })
   })
-  host.ready.catch(() => {
+  host.ready.catch((error: unknown) => {
     host.ready = null
+    host.failedUntil = Date.now() + RETRY_START_MS
+    loggers.plugins.warn('A plugin host could not start', {
+      kind,
+      error: error instanceof Error ? error.message : String(error),
+    })
   })
   return host.ready
 }
@@ -308,13 +318,48 @@ export async function takeSlot(
   return release
 }
 
-/** Runs one hook in a slot the caller already holds. */
+function failed(message: string, code: string): RunOutcome {
+  return {
+    status: 'error',
+    error: { name: 'Error', message, code },
+    logs: [],
+    logsCut: false,
+    cpuMs: 0,
+  }
+}
+
+/**
+ * Runs one hook in a slot the caller already holds. Never throws: a host
+ * that can't start, or doesn't within the run's wall time, is a failed run
+ * (`crashed`, or `wall`), and the run gets what's left of its time after the
+ * start.
+ */
 export async function runInHost(
   kind: HostKind,
   request: RunRequest
 ): Promise<RunOutcome> {
   const host = state(kind)
-  const child = await start(kind)
+  if (!host.child && Date.now() < host.failedUntil)
+    return failed('The plugin host could not start', 'crashed')
+  const begun = performance.now()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let started: ChildProcess | null
+  try {
+    started = await Promise.race([
+      start(kind),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), request.wallMs)
+      }),
+    ])
+  } catch {
+    return failed('The plugin host could not start', 'crashed')
+  } finally {
+    clearTimeout(timer)
+  }
+  const wallMs = Math.round(request.wallMs - (performance.now() - begun))
+  if (!started || wallMs <= 0)
+    return failed('The plugin host took too long to start', 'wall')
+  const child = started
   scheduleIdleStop(kind)
   const id = host.nextId++
   return new Promise<RunOutcome>((resolve) => {
@@ -323,17 +368,18 @@ export async function runInHost(
       // well after it means the process itself is stuck.
       loggers.plugins.warn('A plugin host stopped answering', { kind })
       child.kill('SIGKILL')
-    }, request.wallMs + STUCK_MS)
+    }, wallMs + STUCK_MS)
     host.runs.set(id, { child, resolve, timer })
     child.send(
       {
         type: 'run',
         id,
         ...request,
+        wallMs,
         limits: {
           ...SANDBOX,
           cpuMs: request.cpuMs,
-          wallMs: request.wallMs,
+          wallMs,
         },
       },
       (error) => {
@@ -363,6 +409,7 @@ export function stopHosts() {
     host.child?.kill('SIGTERM')
     host.child = null
     host.ready = null
+    host.failedUntil = 0
     if (host.idle) clearTimeout(host.idle)
   }
 }

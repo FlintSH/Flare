@@ -22,6 +22,7 @@ import {
   requireActorPermission,
 } from '@/lib/permissions/server'
 import { UPLOAD_CHECKS } from '@/lib/plugins/limits'
+import type { CheckBudget } from '@/lib/plugins/uploads'
 import { type StorageProvider, getStorageProvider } from '@/lib/storage'
 import { queueStorageDeletion } from '@/lib/storage/deletion'
 import { captureStorageTarget } from '@/lib/storage/targets'
@@ -512,8 +513,8 @@ async function stageOutput(
   written: string[],
   options: ResolvedUploadOptions,
   mimeType?: string,
-  /** For an extracted member: when its plugin checks must finish. */
-  memberDeadline?: number
+  /** For an extracted member: what's left of the archive's time for plugin checks. */
+  checkBudget?: CheckBudget
 ) {
   operation.signal.throwIfAborted()
   let destination
@@ -552,10 +553,7 @@ async function stageOutput(
     options,
     passwordHash: null,
     signal: operation.signal,
-    ...(memberDeadline !== undefined && {
-      archiveMember: true,
-      checkDeadline: memberDeadline,
-    }),
+    ...(checkBudget && { archiveMember: true, checkBudget }),
   })
 }
 
@@ -650,7 +648,8 @@ export async function extractArchive(
   const prepared = new Map<string, Prepared>()
   // Plugins check members one at a time, inside one limit for the archive,
   // so a large archive can't fill the line for everyone else's uploads.
-  const checksBy = performance.now() + UPLOAD_CHECKS.archiveMs
+  // Only time spent checking counts: staging a member's bytes doesn't.
+  const checkBudget: CheckBudget = { leftMs: UPLOAD_CHECKS.archiveMs }
   try {
     for (const entry of manifest.entries)
       if (entry.type === 'file') {
@@ -669,7 +668,7 @@ export async function extractArchive(
             written,
             options,
             undefined,
-            Math.min(performance.now() + UPLOAD_CHECKS.fileMs, checksBy)
+            checkBudget
           )
         )
       }

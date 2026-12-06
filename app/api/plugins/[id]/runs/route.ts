@@ -22,7 +22,7 @@ export const GET = api(async (request, { params }: Context) => {
   const query = new URL(request.url).searchParams
   const before = query.get('before')
   return pluginRuns((await params).id, user.id, {
-    before: before && /^[a-z0-9]{1,40}$/.test(before) ? before : undefined,
+    before: before && /^[a-z0-9-]{1,40}$/.test(before) ? before : undefined,
     failed: query.get('failed') === '1',
   })
 })

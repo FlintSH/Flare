@@ -168,11 +168,13 @@ const BOOT = `(() => {
 
   function result(value) {
     if (value === undefined || value === null) return 'null'
-    return stringify(value, function (key, item) {
+    const text = stringify(value, function (key, item) {
       if (secrets.has(this[key]))
         throw new TypeError('A plugin can\\'t return a secret setting')
       return item
     })
+    // A function or symbol has no JSON: the server reads that as nothing.
+    return text === undefined ? 'null' : text
   }
 
   async function run(plugin, kind, name, inputJson, contextJson) {
@@ -201,17 +203,19 @@ function describe(error) {
   if (!error || typeof error !== 'object')
     return { name: 'Error', message: String(error) }
   const message = String(error.message ?? '')
-  const name = String(error.name ?? 'Error')
+  const name = String(error.name ?? 'Error').slice(0, 100)
+  // Flare names its own reasons; a plugin can't claim one by throwing it.
+  const own = error.fromPlugin ? undefined : error.code
   const code =
-    typeof error.code === 'string'
-      ? error.code
+    typeof own === 'string'
+      ? own
       : name === 'InternalError' && message === 'interrupted'
-      ? 'interrupted'
-      : name === 'InternalError' && /out of memory/.test(message)
-        ? 'memory'
-        : name === 'RangeError' && /stack/.test(message)
-          ? 'stack'
-          : undefined
+        ? 'interrupted'
+        : name === 'InternalError' && /out of memory/.test(message)
+          ? 'memory'
+          : name === 'RangeError' && /stack/.test(message)
+            ? 'stack'
+            : undefined
   return {
     name,
     message: message.slice(0, 2000),
@@ -260,6 +264,54 @@ class Run {
     this.logBytes += bytes
   }
 
+  /**
+   * What the plugin threw, read one field at a time. Reading can run the
+   * plugin's own getters, so it happens inside its CPU budget, and a field
+   * that can't be read is left out. Nothing it threw is turned into JSON:
+   * that would run its code with no limit.
+   */
+  thrown(vm, handle) {
+    const kind = vm.typeof(handle)
+    if (kind === 'string')
+      return {
+        name: 'Error',
+        message: vm.getString(handle).slice(0, 2000),
+        fromPlugin: true,
+      }
+    if (kind !== 'object' && kind !== 'function')
+      return {
+        name: 'Error',
+        message: `The plugin threw a ${kind}`,
+        fromPlugin: true,
+      }
+    const read = (key, type) => {
+      try {
+        return this.timed(() => {
+          const value = vm.getProp(handle, key)
+          try {
+            if (vm.typeof(value) !== type) return undefined
+            return type === 'string' ? vm.getString(value) : vm.getNumber(value)
+          } finally {
+            value.dispose()
+          }
+        })
+      } catch {
+        return undefined
+      }
+    }
+    const name = (read('name', 'string') ?? 'Error').slice(0, 100)
+    const status = name === 'FetchError' ? read('status', 'number') : undefined
+    return {
+      name,
+      message: (read('message', 'string') ?? '').slice(0, 2000),
+      stack: (read('stack', 'string') ?? '').slice(0, 4000),
+      fromPlugin: true,
+      ...(Number.isInteger(status) &&
+        status >= 100 &&
+        status <= 599 && { status }),
+    }
+  }
+
   /** Time spent inside the interpreter, for its CPU budget. */
   timed(work) {
     this.started = performance.now()
@@ -290,7 +342,9 @@ class Run {
     const send = () => {
       this.inFlight++
       if (this.message.mode === 'dry') {
-        queueMicrotask(() => this.settle(id, fake(this, name, JSON.parse(args))))
+        queueMicrotask(() =>
+          this.settle(id, fake(this, name, JSON.parse(args)))
+        )
         return
       }
       process.send({ type: 'call', id: this.id, call: id, name, args })
@@ -323,12 +377,20 @@ class Run {
     rt.setModuleLoader((name) =>
       name === 'flare-plugin'
         ? SDK
-        : { error: new Error(`Plugins can only import flare-plugin, not ${name}`) }
+        : {
+            error: new Error(
+              `Plugins can only import flare-plugin, not ${name}`
+            ),
+          }
     )
     const vm = rt.newContext()
     this.vm = vm
-    const callFn = vm.newFunction('call', (name, args) => this.call(vm, name, args))
-    const logFn = vm.newFunction('log', (line) => this.write(vm.getString(line)))
+    const callFn = vm.newFunction('call', (name, args) =>
+      this.call(vm, name, args)
+    )
+    const logFn = vm.newFunction('log', (line) =>
+      this.write(vm.getString(line))
+    )
     vm.setProp(vm.global, '__flareCall', callFn)
     vm.setProp(vm.global, '__flareLog', logFn)
     callFn.dispose()
@@ -338,7 +400,7 @@ class Run {
     const evaluated = this.timed(() =>
       vm.evalCode(this.message.code, 'plugin.js', { type: 'module' })
     )
-    if (evaluated.error) throw vm.dump(evaluated.error)
+    if (evaluated.error) throw this.thrown(vm, evaluated.error)
     let exports = evaluated.value
     const loading = vm.getPromiseState(exports)
     if (loading.type !== 'fulfilled' || !loading.notAPromise) {
@@ -353,11 +415,17 @@ class Run {
       vm.newString(JSON.stringify(this.message.input ?? null)),
       vm.newString(JSON.stringify(this.message.context)),
     ]
-    const started = this.timed(() => vm.callFunction(boot, vm.undefined, ...args))
-    if (started.error) throw vm.dump(started.error)
+    const started = this.timed(() =>
+      vm.callFunction(boot, vm.undefined, ...args)
+    )
+    if (started.error) throw this.thrown(vm, started.error)
     const answer = vm.getString(await this.settle_(vm, rt, started.value))
     if (answer.length > this.limits.resultBytes + 1)
-      throw { name: 'Error', code: 'result', message: 'The plugin returned too much' }
+      throw {
+        name: 'Error',
+        code: 'result',
+        message: 'The plugin returned too much',
+      }
     return answer === 'm' ? { missing: true } : { value: answer.slice(1) }
   }
 
@@ -367,10 +435,10 @@ class Run {
       if (this.stopped) throw { name: 'InternalError', message: 'interrupted' }
       const state = vm.getPromiseState(promise)
       if (state.type === 'fulfilled') return state.value
-      if (state.type === 'rejected') throw vm.dump(state.error)
+      if (state.type === 'rejected') throw this.thrown(vm, state.error)
       if (rt.hasPendingJob()) {
         const pumped = this.timed(() => rt.executePendingJobs())
-        if (pumped.error) throw vm.dump(pumped.error)
+        if (pumped.error) throw this.thrown(vm, pumped.error)
         continue
       }
       if (this.inFlight === 0 && this.queued.length === 0)
@@ -415,7 +483,11 @@ function fake(run, name, args) {
     if (!run.message.allow?.fetch)
       return { error: { message: 'fetch is not available here' } }
     if (simulated.requests.length >= limits.requests)
-      return { error: { message: `A run can send at most ${limits.requests} requests` } }
+      return {
+        error: {
+          message: `A run can send at most ${limits.requests} requests`,
+        },
+      }
     let host
     try {
       const url = args.target.secret
@@ -445,7 +517,8 @@ function fake(run, name, args) {
   if (name.startsWith('store.')) {
     if (!run.message.allow?.store)
       return { error: { message: 'store is not available here' } }
-    if (name === 'store.get') return { value: simulated.store[args.key] ?? null }
+    if (name === 'store.get')
+      return { value: simulated.store[args.key] ?? null }
     if (name === 'store.set') simulated.store[args.key] = args.value
     else delete simulated.store[args.key]
     return { value: null }
@@ -480,7 +553,8 @@ async function start(message) {
 
 process.on('message', (message) => {
   if (message?.type === 'run') void start(message)
-  else if (message?.type === 'reply') runs.get(message.id)?.settle(message.call, message.answer)
+  else if (message?.type === 'reply')
+    runs.get(message.id)?.settle(message.call, message.answer)
   else if (message?.type === 'cancel') runs.get(message.id)?.stop('wall')
 })
 

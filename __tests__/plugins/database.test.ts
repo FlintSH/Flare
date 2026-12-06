@@ -468,4 +468,130 @@ suite('plugins against disposable PostgreSQL', () => {
     expect(removed.status).toBe(200)
     expect(await prisma.plugin.count()).toBe(1)
   })
+
+  it('keeps both of two setting changes made at once', async () => {
+    const block = await install('block-file-types')
+    await Promise.all([
+      plugin.PATCH(
+        json(`/api/plugins/${block.id}`, 'PATCH', {
+          settings: { message: 'Not here.' },
+        }),
+        context(block.id)
+      ),
+      plugin.PATCH(
+        json(`/api/plugins/${block.id}`, 'PATCH', {
+          settings: { extensions: ['exe'] },
+        }),
+        context(block.id)
+      ),
+    ])
+    expect(
+      (await prisma.plugin.findUniqueOrThrow({ where: { id: block.id } }))
+        .settings
+    ).toEqual({ message: 'Not here.', extensions: ['exe'] })
+  })
+
+  it('pages Activity by the IDs checks give their runs', async () => {
+    const sort = await install('sort-screenshots')
+    const at = Date.now()
+    await prisma.pluginRun.createMany({
+      data: Array.from({ length: 55 }, (_, index) => ({
+        id: randomUUID(),
+        pluginId: sort.id,
+        sourceHash: 'x',
+        version: '1.0.0',
+        trigger: 'upload',
+        status: 'DONE' as const,
+        createdAt: new Date(at - index * 1000),
+      })),
+    })
+    const page = async (before?: string) =>
+      (await (
+        await runs.GET(
+          json(
+            `/api/plugins/${sort.id}/runs${before ? `?before=${before}` : ''}`,
+            'GET'
+          ),
+          context(sort.id)
+        )
+      ).json()) as { runs: Array<{ id: string }>; next: string | null }
+    const first = await page()
+    expect(first.runs).toHaveLength(50)
+    const second = await page(first.next!)
+    expect(second.runs).toHaveLength(5)
+    expect(second.next).toBeNull()
+    const ids = new Set([...first.runs, ...second.runs].map((run) => run.id))
+    expect(ids.size).toBe(55)
+  })
+
+  it('counts only time spent checking against an archive’s budget', async () => {
+    const { checkUpload } = await import('@/lib/plugins/uploads')
+    await install('sort-screenshots')
+    const input = {
+      userId: 'plugin-owner',
+      name: 'Screenshot 1.png',
+      type: 'image/png',
+      size: 10,
+      options: {
+        visibility: 'PUBLIC' as const,
+        folderId: null,
+        password: null,
+      },
+      hasPassword: false,
+    }
+    const budget = { leftMs: 30_000 }
+    expect((await checkUpload({ ...input, budget })).changes).toMatchObject({
+      folder: 'Screenshots',
+    })
+    // Time between members, staging their bytes, isn't taken from it.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(budget.leftMs).toBeGreaterThan(29_000)
+    // Too little left to start a check: not checked, never failed.
+    expect(
+      (await checkUpload({ ...input, budget: { leftMs: 100 } })).changes
+    ).toEqual({})
+    expect(
+      await prisma.pluginRun.findFirst({ orderBy: { createdAt: 'desc' } })
+    ).toMatchObject({ status: 'SKIPPED', errorCode: 'time' })
+    expect((await prisma.plugin.findFirstOrThrow()).uploadFailures).toBe(0)
+  })
+
+  it('gives a plugin removed during a check no say in the upload', async () => {
+    const { checkUpload } = await import('@/lib/plugins/uploads')
+    const slow = await installSource(
+      `export default { name: 'Slow', version: '1.0.0', permissions: ['uploads:refuse'],
+  onUpload() { const end = Date.now() + 600; while (Date.now() < end) {} return { refuse: 'No.' } } }`
+    )
+    const checking = checkUpload({
+      userId: 'plugin-owner',
+      name: 'photo.png',
+      type: 'image/png',
+      size: 10,
+      options: { visibility: 'PUBLIC', folderId: null, password: null },
+      hasPassword: false,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await prisma.plugin.delete({ where: { id: slow.id } })
+    const verdict = await checking
+    expect(verdict.refusal).toBeUndefined()
+    expect(verdict.runIds).toEqual([])
+    expect(await prisma.pluginRun.count()).toBe(0)
+  })
+
+  it('lets uploads through when the plugin host can’t start', async () => {
+    const { stopHosts } = await import('@/lib/plugins/host')
+    await install('block-file-types')
+    stopHosts()
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue('/nonexistent')
+    try {
+      expect((await upload('setup.exe', PNG, 'image/png')).status).toBe(200)
+    } finally {
+      cwd.mockRestore()
+      stopHosts()
+    }
+    expect(await prisma.pluginRun.findFirst()).toMatchObject({
+      status: 'FAILED',
+      errorCode: 'crashed',
+    })
+  })
 })
