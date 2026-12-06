@@ -33,6 +33,12 @@ export function isSharePagePath(pathname: string): boolean {
   return isFileUrlPath(pathname) && pathname.split('/').length === 3
 }
 
+/**
+ * Pages anyone may open, matched exactly: the front door, which decides for
+ * itself between the welcome page and sign-in, and the instance's own pages.
+ */
+export const PUBLIC_PAGES = ['/', '/terms', '/privacy', '/contact']
+
 export const PUBLIC_PATHS = [
   '/_next',
   '/icon.svg',

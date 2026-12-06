@@ -13,6 +13,8 @@ const generalPermissions: Record<string, Permission> = {
   registrations: 'settings.security',
   credits: 'settings.general',
   features: 'settings.general',
+  frontDoor: 'settings.general',
+  pages: 'settings.general',
   ocr: 'settings.general',
   visualSearch: 'settings.general',
 }

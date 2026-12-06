@@ -10,7 +10,7 @@ Flare gives administrators control over who can join, how files are stored, what
 
 | Section                   | What you can do                                                                                                                                                           | Detailed guide                                                          |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| **Settings → General**    | Turn features off, enable background image OCR, show credits, inspect installed version and update information                                                            | [General](#general)                                                     |
+| **Settings → General**    | Turn features off, choose what signed-out visitors see, write Terms, Privacy and Contact pages, enable background image OCR, show credits, inspect the installed version  | [General](#general)                                                     |
 | **Settings → Access**     | Open/close registration, set the closed-registration message, choose who can invite and member invite limits, configure OIDC, turn the MCP server for AI agents on or off | [Users](/admin/users), [SSO](/admin/sso), [Agent access](/admin/agents) |
 | **Settings → Storage**    | Select local/S3 storage, set maximum file size, set Everyone's file size and storage limits                                                                               | [Storage](/hosting/storage)                                             |
 | **Settings → Appearance** | Brand the instance, design light/dark themes and share pages, import/export packs, edit legacy colors/favicon and custom CSS/HTML                                         | [Appearance](/admin/appearance)                                         |
@@ -57,6 +57,33 @@ While a feature is off, nobody can make anything new with it, administrators inc
 Saving with **Webhooks** off cancels every delivery not yet sent; delivery history shows them as **Cancelled: webhooks turned off**. A delivery already on its way when you save can still arrive. Turning webhooks back on sends new events only: nothing that happened while they were off is replayed, though each cancelled delivery can be sent again with **Retry**. See [webhooks](/api/webhooks#when-webhooks-are-turned-off).
 
 Moderators remove individual pastes, links and shared folders as before; turning a feature off never removes anything.
+
+### Front door
+
+**Signed-out visitors see** decides what someone who opens your instance's address without signing in gets at `/`:
+
+- **Sign-in page**, the default and what every instance showed before this setting existed. `/` sends them to `/auth/login`.
+- **Welcome page**: the instance name, logo and tagline from the published [appearance](/admin/appearance#identity), a **Sign in** button, and **Create an account** while [registration](/admin/users#open-or-close-registration) is open. While it is closed, the page shows your closed-registration message instead, or **Registration is closed. Contact your administrator for an account.** when you haven't written one.
+
+Signed-in people still go straight to the dashboard. To see the welcome page yourself, choose **Preview it** under the setting; it opens `/?preview=welcome` in a new tab, which works before you switch and while you're signed in. The page holds nothing a visitor couldn't already see.
+
+<Screenshot src="/screenshots/preferences/settings-front-door.png" alt="The Front door card in Settings, General: Signed-out visitors see, set to Welcome page, with a line saying the welcome page shows the brand and tagline from Appearance and a Preview it link" caption="Settings → General → Front door." />
+
+<Screenshot src="/screenshots/onboarding/welcome-page.png" alt="A welcome page for an instance named Harbor: the flame logo, Harbor, the tagline Screenshots and files for the Harbor crew, Sign in and Create an account buttons, and Terms, Privacy and Contact links at the bottom" caption="The welcome page, with the brand and tagline from the published appearance." />
+
+### Instance pages
+
+**Instance pages** holds your **Terms**, **Privacy** and **Contact** pages, served at `/terms`, `/privacy` and `/contact` to anyone, signed in or not. Write them as plain text, up to 20,000 characters each: a blank line starts a new paragraph, a single line break stays a line break, and web addresses (`https://…`) and email addresses become links. There is no other formatting, so nothing you type can change how the page behaves.
+
+A page with no text isn't served (its address answers **404**) and isn't linked. Once one has text:
+
+- The footer on the dashboard, the not-found page and the instance pages lists it, whenever that footer is shown (see [Credits](#credits)).
+- The sign-in, registration, password recovery and email verification pages, and the welcome page, list it under their card.
+- **Contact** also adds a small **Report** link under every shared file and shared folder, so a visitor can tell you about a file. Share pages link nothing else.
+
+Flare doesn't record whether anyone read or accepted the pages. Clear a page's text to take it down.
+
+<Screenshot src="/screenshots/preferences/settings-instance-pages.png" alt="The Instance pages card: a line explaining plain text, blank lines and links, then Terms, Privacy and Contact text boxes filled with short example text, and under Contact the note Shared files and folders link here as Report" caption="Settings → General → Instance pages." />
 
 ### Search
 
@@ -158,10 +185,11 @@ Environment-managed email controls are read-only in the dashboard. Adjust the de
 1. Complete [setup](/admin/setup) and keep a working local administrator login.
 2. Confirm local persistence or S3 access with an upload/download/delete test.
 3. Choose registration and quota policies before inviting users.
-4. Set your public domain and verify generated links use it.
-5. If enabling email, verify the administrator's recovery address before requiring verification for everyone.
-6. Publish an appearance after checking light, dark, mobile, and protected-file previews.
-7. Create and restore a [backup](/hosting/maintenance).
+4. Write a [Contact page](#instance-pages), so shared files carry a **Report** link to you.
+5. Set your public domain and verify generated links use it.
+6. If enabling email, verify the administrator's recovery address before requiring verification for everyone.
+7. Publish an appearance after checking light, dark, mobile, and protected-file previews.
+8. Create and restore a [backup](/hosting/maintenance).
 
 ## What administration means for privacy
 

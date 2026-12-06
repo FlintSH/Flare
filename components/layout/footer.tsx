@@ -4,13 +4,21 @@ import Link from 'next/link'
 
 import { Github } from 'lucide-react'
 
+import { InstancePageLinks } from '@/components/instance-pages/published-pages'
 import { pagePanelClassName } from '@/components/layout/page-header'
 import { useAppearance } from '@/components/providers/appearance-context'
 import { Button } from '@/components/ui/button'
 
 import { cn } from '@/lib/utils'
 
-export function Footer({ compact = false }: { compact?: boolean }) {
+export function Footer({
+  compact = false,
+  pages = true,
+}: {
+  compact?: boolean
+  /** Links to the instance's Terms, Privacy and Contact; share pages use Report instead. */
+  pages?: boolean
+}) {
   const { brand } = useAppearance()
   // The bar shares the content column's width and gutters, on the dashboard
   // and on public pages alike, and uses the same surface as their panels.
@@ -24,9 +32,12 @@ export function Footer({ compact = false }: { compact?: boolean }) {
           compact ? 'px-0' : 'px-6'
         )}
       >
-        <p className="text-balance text-sm leading-relaxed text-muted-foreground">
-          {brand.footerText}
-        </p>
+        <div className="min-w-0 space-y-1">
+          <p className="text-balance text-sm leading-relaxed text-muted-foreground">
+            {brand.footerText}
+          </p>
+          {pages && <InstancePageLinks />}
+        </div>
         <Button
           variant="outline"
           size="sm"

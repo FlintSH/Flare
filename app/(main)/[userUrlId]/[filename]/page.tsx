@@ -155,7 +155,7 @@ export default async function FilePage({
         icon={<Lock aria-hidden="true" />}
         title={FILE_PASSWORD_TITLE}
         description={FILE_PASSWORD_DESCRIPTION}
-        footer={showFooter ? <Footer /> : undefined}
+        footer={showFooter ? <Footer pages={false} /> : undefined}
       >
         <FilePasswordForm
           action={fileUrls(file).page}

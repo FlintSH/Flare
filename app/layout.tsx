@@ -3,6 +3,7 @@ import { cache } from 'react'
 import type { Metadata } from 'next'
 
 import { AppearanceProvider } from '@/components/customization/appearance-provider'
+import { PublishedPagesProvider } from '@/components/instance-pages/published-pages'
 import { CustomHead } from '@/components/layout/custom-head'
 import { AuthProvider } from '@/components/providers/auth-provider'
 import { InputModality } from '@/components/providers/input-modality'
@@ -17,6 +18,7 @@ import { getConfigOrDefaults } from '@/lib/config'
 import { faviconUrl } from '@/lib/customization/favicon'
 import { isAppearanceRecovery } from '@/lib/customization/recovery'
 import { DEFAULT_APPEARANCE } from '@/lib/customization/schema'
+import { publishedPages } from '@/lib/instance-pages'
 import { pageSetupStatus } from '@/lib/setup/status'
 
 import { interLatin, interOther } from './fonts'
@@ -100,8 +102,12 @@ export default async function RootLayout({
                 appearance={appearance}
                 legacyTheme={config.settings.appearance.theme}
               >
-                <SetupChecker completed={setupComplete} />
-                <div className="flex-1">{children}</div>
+                <PublishedPagesProvider
+                  pages={publishedPages(config.settings.general.pages)}
+                >
+                  <SetupChecker completed={setupComplete} />
+                  <div className="flex-1">{children}</div>
+                </PublishedPagesProvider>
               </AppearanceProvider>
             </AuthProvider>
           </QueryProvider>

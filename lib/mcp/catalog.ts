@@ -549,6 +549,8 @@ export const TOOL_CATALOG = {
       storage: { scopes: [], permissions: [setting('general.storage')] },
       credits: { scopes: [], permissions: [setting('general.credits')] },
       features: { scopes: [], permissions: [setting('general.features')] },
+      front_door: { scopes: [], permissions: [setting('general.frontDoor')] },
+      pages: { scopes: [], permissions: [setting('general.pages')] },
       ocr: { scopes: [], permissions: [setting('general.ocr')] },
       visual_search: {
         scopes: [],

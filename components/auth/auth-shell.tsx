@@ -4,6 +4,7 @@ import Link from 'next/link'
 
 import { InstanceBrand } from '@/components/customization/instance-brand'
 import { publicChipClassName } from '@/components/customization/share-layout'
+import { InstancePageLinks } from '@/components/instance-pages/published-pages'
 import { DynamicBackground } from '@/components/layout/dynamic-background'
 
 import { cn } from '@/lib/utils'
@@ -107,6 +108,7 @@ export function AuthShell({
           >
             {children}
           </AuthCard>
+          <InstancePageLinks className="justify-center" />
         </div>
       </div>
     </main>

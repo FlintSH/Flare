@@ -83,7 +83,7 @@ export default async function SharedFolderFilePage({
       icon={<Lock aria-hidden="true" />}
       title={FILE_PASSWORD_TITLE}
       description={FILE_PASSWORD_DESCRIPTION}
-      footer={showFooter ? <Footer /> : undefined}
+      footer={showFooter ? <Footer pages={false} /> : undefined}
       backLink={
         file.folder && {
           href: sharedFolderUrl(token),

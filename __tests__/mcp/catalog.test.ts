@@ -613,6 +613,8 @@ const DESIGN: Record<
       storage: { scopes: [], permissions: ['settings.storage'] },
       credits: { scopes: [], permissions: ['settings.general'] },
       features: { scopes: [], permissions: ['settings.general'] },
+      front_door: { scopes: [], permissions: ['settings.general'] },
+      pages: { scopes: [], permissions: ['settings.general'] },
       ocr: { scopes: [], permissions: ['settings.general'] },
       visual_search: { scopes: [], permissions: ['settings.general'] },
       theme: { scopes: [], permissions: ['appearance.manage'] },
@@ -984,6 +986,10 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         credits: { patch: { general: { credits: { showFooter: false } } } },
         features: {
           patch: { general: { features: { webhooks: false } } },
+        },
+        front_door: { patch: { general: { frontDoor: 'welcome' } } },
+        pages: {
+          patch: { general: { pages: { contact: 'abuse@example.test' } } },
         },
         ocr: { patch: { general: { ocr: { enabled: false } } } },
         visual_search: {

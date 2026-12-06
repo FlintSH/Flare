@@ -15,6 +15,7 @@ import {
 } from '@/lib/customization/legacy-appearance'
 import { getEmailSettingsView } from '@/lib/email/config'
 import { HttpError } from '@/lib/http/errors'
+import { INSTANCE_PAGE_MAX } from '@/lib/instance-pages'
 import { setEveryoneCanInvite } from '@/lib/invites/service'
 import { checkForUpdates, getBuildInfo } from '@/lib/releases'
 import { s3StorageTarget, sameStorageTarget } from '@/lib/storage/targets'
@@ -26,6 +27,7 @@ import { appearanceTool } from './instance-appearance'
 import { searchAuditLogTool } from './instance-audit'
 import { emailTools } from './instance-email'
 import {
+  FRONT_DOOR,
   READ_ONLY_SECTIONS,
   SECTIONS,
   type Section,
@@ -233,6 +235,26 @@ export const settingsInput = z.strictObject({
     .describe(
       'Parts of Flare to turn off for everyone, administrators included. Off refuses making new ones; what already exists keeps working and can still be removed. Keys left out stay as saved'
     ),
+  front_door: z
+    .enum(['sign_in', 'welcome'])
+    .optional()
+    .describe(
+      'What signed-out visitors to / see: the sign-in page, or a welcome page with the brand and tagline from the published appearance and ways to sign in or register'
+    ),
+  pages: z
+    .strictObject({
+      terms: z.string().max(INSTANCE_PAGE_MAX).optional(),
+      privacy: z.string().max(INSTANCE_PAGE_MAX).optional(),
+      contact: z
+        .string()
+        .max(INSTANCE_PAGE_MAX)
+        .optional()
+        .describe('Shared files and folders link here as Report'),
+    })
+    .optional()
+    .describe(
+      "The instance's Terms, Privacy and Contact pages, in plain text: a blank line starts a paragraph and web and email addresses become links. An empty page is not served or linked. Keys left out stay as saved"
+    ),
   ocr: z
     .strictObject({
       enabled: z.boolean().describe('Read text from uploaded images'),
@@ -279,6 +301,8 @@ const EFFECTS = [
   'storage',
   'credits',
   'features',
+  'front_door',
+  'pages',
   'ocr',
   'visual_search',
   'theme',
@@ -320,6 +344,10 @@ export const ALLOWED_PATHS = [
   'general.features.shortLinks',
   'general.features.folderSharing',
   'general.features.webhooks',
+  'general.frontDoor',
+  'general.pages.terms',
+  'general.pages.privacy',
+  'general.pages.contact',
   'general.ocr.enabled',
   'general.visualSearch.enabled',
   'appearance.theme',
@@ -357,7 +385,16 @@ function prune<T>(value: T): T | undefined {
 
 /** The settings patch the arguments ask for, built field by field. */
 export function settingsPatchFor(args: SettingsInput): SettingsPatch {
-  const { registrations: r, storage: s, credits, features, ocr, theme } = args
+  const {
+    registrations: r,
+    storage: s,
+    credits,
+    features,
+    front_door: frontDoor,
+    pages,
+    ocr,
+    theme,
+  } = args
   const visual = args.visual_search
   const patch: SettingsPatch =
     prune({
@@ -408,6 +445,8 @@ export function settingsPatchFor(args: SettingsInput): SettingsPatch {
           folderSharing: features.folder_sharing,
           webhooks: features.webhooks,
         },
+        frontDoor: frontDoor && FRONT_DOOR[frontDoor],
+        pages: pages && { ...pages },
         ocr: ocr && { enabled: ocr.enabled },
         visualSearch: visual && { enabled: visual.enabled },
       },
@@ -503,7 +542,7 @@ const everyoneHoldsKeyRefusal = (what: string) =>
 
 const updateInstanceSettingsTool = defineTool({
   name: 'update_instance_settings',
-  description: `Change some instance settings. Only these: registration and invite limits (\`registrations\`), whether everyone may invite (\`everyone_can_invite\`, sent in a call of its own), storage, quotas and the upload size limit (\`storage\`), the footer credit (\`credits\`), which parts of Flare are on (\`features\`: pastes, short links, folder sharing, webhooks), reading text from images (\`ocr\`), finding images and videos by what they show (\`visual_search\`; turning it on downloads a 156 MB model once, and files uploaded before are indexed only once an administrator starts that in Settings) and the classic theme (\`theme\`). Each needs its own role permission. A call applies everything it names or nothing. Fields left out stay as they are. Sign-in, custom code, the MCP switches and setup cannot be changed through MCP; email has update_email_settings and the appearance studio update_instance_appearance. Changing the storage provider or S3 destination does not move files already stored: they cannot be opened until storage points back to where they are, so check with the administrator first; the answer says what changed. Saved S3 keys are never sent to a new destination: changing the provider to S3, or the bucket, region, endpoint or path style, needs both keys in the same call. Answers the changed sections as get_instance_settings shows them.`,
+  description: `Change some instance settings. Only these: registration and invite limits (\`registrations\`), whether everyone may invite (\`everyone_can_invite\`, sent in a call of its own), storage, quotas and the upload size limit (\`storage\`), the footer credit (\`credits\`), which parts of Flare are on (\`features\`: pastes, short links, folder sharing, webhooks), what signed-out visitors to / see (\`front_door\`), the Terms, Privacy and Contact pages (\`pages\`), reading text from images (\`ocr\`), finding images and videos by what they show (\`visual_search\`; turning it on downloads a 156 MB model once, and files uploaded before are indexed only once an administrator starts that in Settings) and the classic theme (\`theme\`). Each needs its own role permission. A call applies everything it names or nothing. Fields left out stay as they are. Sign-in, custom code, the MCP switches and setup cannot be changed through MCP; email has update_email_settings and the appearance studio update_instance_appearance. Changing the storage provider or S3 destination does not move files already stored: they cannot be opened until storage points back to where they are, so check with the administrator first; the answer says what changed. Saved S3 keys are never sent to a new destination: changing the provider to S3, or the bucket, region, endpoint or path style, needs both keys in the same call. Answers the changed sections as get_instance_settings shows them.`,
   input: settingsInput,
   output: z.object({
     changed: z.array(z.string()).describe('The sections this call changed'),

@@ -16,6 +16,7 @@ import { lockSettings } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { emailConfigSchema } from '@/lib/email/schema'
 import { HttpError } from '@/lib/http/errors'
+import { INSTANCE_PAGE_MAX } from '@/lib/instance-pages'
 import { stripAdminScopes } from '@/lib/integrations/admin-scopes'
 import { cancelUnsentDeliveries } from '@/lib/integrations/webhook-cutoff'
 import { loggers } from '@/lib/logger'
@@ -116,6 +117,18 @@ export const configSchema = z.object({
           shortLinks: z.boolean().default(true),
           folderSharing: z.boolean().default(true),
           webhooks: z.boolean().default(true),
+        })
+        .prefault({}),
+      // What a signed-out visitor to `/` sees: the sign-in page, as before
+      // this existed, or a welcome page with the instance's brand.
+      frontDoor: z.enum(['signIn', 'welcome']).default('signIn'),
+      // The instance's Terms, Privacy and Contact pages, as plain text. An
+      // empty one isn't served or linked.
+      pages: z
+        .object({
+          terms: z.string().trim().max(INSTANCE_PAGE_MAX).default(''),
+          privacy: z.string().trim().max(INSTANCE_PAGE_MAX).default(''),
+          contact: z.string().trim().max(INSTANCE_PAGE_MAX).default(''),
         })
         .prefault({}),
       ocr: z.object({

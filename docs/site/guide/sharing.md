@@ -85,6 +85,8 @@ Earlier builds sized each card to its content, so every type had a different wid
 
 <Screenshot src="/screenshots/sharing/share-page-phone.webp" alt="The same share page on a phone, with Download as a wide button and the other actions as icon buttons above the picture" caption="On a phone the actions stay above the preview, with icons for everything but Download." />
 
+When the administrator has written a [Contact page](/admin/#instance-pages), a small **Report** link sits under the file, and under a shared folder's list, leading to it.
+
 Share pages look the same to everyone, the file's owner included. You manage your own files from their [sheet](./moving-around#a-sheet-for-every-file-and-link) in the dashboard; **Share page** there opens this page in a new tab. Opening your own share page counts a view, as it always has; opening the sheet doesn't.
 
 ## What recipients can preview

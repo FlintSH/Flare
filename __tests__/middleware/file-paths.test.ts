@@ -96,6 +96,16 @@ describe('signed-out proxy handling', () => {
     }
   })
 
+  it('lets signed-out visitors reach the front door and the instance pages', async () => {
+    for (const path of ['/', '/terms', '/privacy', '/contact'])
+      expect(await reachesFlare(path), path).toBe(true)
+    // Matched exactly: a file of an account called terms is still a file.
+    expect(isFileUrlPath('/terms/notes.txt')).toBe(true)
+    expect(await reachesFlare('/terms/notes.txt')).toBe(true)
+    const response = await proxy(request('/termsheet'))
+    expect(response.status).toBe(307)
+  })
+
   it('lets an MCP client read the sign-in metadata before anyone has signed in', async () => {
     for (const path of [
       '/.well-known/oauth-protected-resource',

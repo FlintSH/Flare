@@ -145,6 +145,12 @@ const features = [
     '/admin/index#features',
   ],
   [
+    'Host & administer',
+    'Welcome and instance pages',
+    'Greet signed-out visitors with your brand, and publish Terms, Privacy and Contact pages. Shared files link to Contact as Report.',
+    '/admin/index#front-door',
+  ],
+  [
     'Personalize',
     'Appearance studio',
     'Preview and publish your identity, light/dark palettes, typography, and shared-page layout.',

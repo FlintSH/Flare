@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { ArrowLeft, Clock } from 'lucide-react'
 
 import { FileTypeIcon } from '@/components/file/file-type-icon'
+import { ReportLink } from '@/components/instance-pages/published-pages'
 import { DynamicBackground } from '@/components/layout/dynamic-background'
 import { Footer } from '@/components/layout/footer'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -29,7 +30,14 @@ export const publicChipClassName =
   'inline-flex h-10 min-w-0 max-w-full items-center rounded-full border border-border/60 bg-panel px-3 shadow-sm sm:px-4'
 
 /** The brand chip at the start of the row, with optional content at the end. */
-export function PublicHeader({ children }: { children?: ReactNode }) {
+export function PublicHeader({
+  children,
+  home = '/dashboard',
+}: {
+  children?: ReactNode
+  /** Where the brand leads: the dashboard, or the front door. */
+  home?: string
+}) {
   return (
     <header className="relative z-20 pt-4 sm:pt-6">
       <div
@@ -39,7 +47,7 @@ export function PublicHeader({ children }: { children?: ReactNode }) {
         )}
       >
         <Link
-          href="/dashboard"
+          href={home}
           className={cn(
             publicChipClassName,
             // The brand keeps its width; a long uploader name truncates first.
@@ -222,10 +230,11 @@ export function ShareLayout({
                 leads from. */}
             {backLink && <PublicBackLink {...backLink} />}
             {panel}
+            <ReportLink className="self-end" />
           </div>
         </div>
       </main>
-      {showFooter && <Footer />}
+      {showFooter && <Footer pages={false} />}
     </div>
   )
 }

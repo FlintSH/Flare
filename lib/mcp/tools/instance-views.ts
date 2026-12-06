@@ -15,6 +15,9 @@ import { everyoneCanInvite } from '@/lib/invites/service'
 import { compact } from '../results'
 import { EXPIRY, EXPIRY_ACTION, VISIBILITY, wordFor } from './profile'
 
+/** What signed-out visitors to `/` see, in the words the tools use. */
+export const FRONT_DOOR = { sign_in: 'signIn', welcome: 'welcome' } as const
+
 /**
  * How the instance tools show the settings: one reader for
  * `get_instance_settings` and for every tool that answers what it changed,
@@ -29,6 +32,8 @@ export const SECTIONS = [
   'storage',
   'credits',
   'features',
+  'front_door',
+  'pages',
   'ocr',
   'visual_search',
   'theme',
@@ -276,6 +281,16 @@ export const settingsSectionsSchema = z.object({
       'Parts of Flare this instance has on; off refuses making new ones'
     )
     .optional(),
+  front_door: z
+    .enum(['sign_in', 'welcome'])
+    .describe('What signed-out visitors to / see')
+    .optional(),
+  pages: z
+    .object({ terms: z.string(), privacy: z.string(), contact: z.string() })
+    .describe(
+      'The Terms, Privacy and Contact pages as plain text; an empty one is not served or linked'
+    )
+    .optional(),
   ocr: z
     .object({ enabled: z.boolean().describe('Read text from images') })
     .optional(),
@@ -479,6 +494,8 @@ export async function readSections(
     storage,
     credits,
     features,
+    frontDoor,
+    pages,
     ocr,
     visualSearch,
     oidc,
@@ -536,6 +553,9 @@ export async function readSections(
       folder_sharing: features.folderSharing,
       webhooks: features.webhooks,
     }
+  if (wanted.has('front_door'))
+    answer.front_door = wordFor(FRONT_DOOR, frontDoor)
+  if (wanted.has('pages')) answer.pages = { ...pages }
   if (wanted.has('ocr')) answer.ocr = { enabled: ocr.enabled }
   if (wanted.has('visual_search'))
     answer.visual_search = { enabled: visualSearch.enabled }

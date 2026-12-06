@@ -10,6 +10,7 @@ import {
 } from '@/components/customization/share-layout'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
 import { SharedTilePreview } from '@/components/folders/shared-tile-preview'
+import { ReportLink } from '@/components/instance-pages/published-pages'
 import { DynamicBackground } from '@/components/layout/dynamic-background'
 import { Footer } from '@/components/layout/footer'
 import { pagePanelClassName } from '@/components/layout/page-header'
@@ -226,9 +227,10 @@ export default async function SharedFolderPage({
               </nav>
             )}
           </section>
+          <ReportLink className="mt-3 self-end" />
         </div>
       </main>
-      {showFooter && <Footer />}
+      {showFooter && <Footer pages={false} />}
     </div>
   )
 }

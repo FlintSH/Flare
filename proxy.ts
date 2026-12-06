@@ -8,13 +8,19 @@ import {
   recoveryRequestHeaders,
 } from './lib/customization/recovery-request'
 import { identifyCrawler } from './lib/embeds/crawlers'
-import { FRAMING_HEADERS, refusesFraming } from './lib/middleware/agent-sign-in'
+import {
+  FRAMING_HEADERS,
+  refusesFraming,
+  resumesAgentSignIn,
+} from './lib/middleware/agent-sign-in'
 import { checkAuthentication } from './lib/middleware/auth-checker'
 import {
+  PUBLIC_PAGES,
   PUBLIC_PATHS,
   isFileUrlPath,
   isSharePagePath,
 } from './lib/middleware/constants'
+import { RESUME_PATH } from './lib/oauth/constants'
 import { isSetupPath } from './lib/setup/navigation'
 
 export async function proxy(request: NextRequest) {
@@ -35,6 +41,14 @@ export async function proxy(request: NextRequest) {
     NextResponse.next({ request: { headers: forwardedHeaders } })
 
   if (pathname.startsWith('/u/')) {
+    return next()
+  }
+
+  if (PUBLIC_PAGES.includes(pathname)) {
+    // Signed in with an agent's sign-in waiting: continue it, as any page
+    // that needs a session does. Signed out, the page decides.
+    if (resumesAgentSignIn(request) && (await getToken({ req: request })))
+      return NextResponse.redirect(new URL(RESUME_PATH, request.url))
     return next()
   }
 

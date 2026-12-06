@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 
-import HomePage from '@/app/(main)/page'
+import Home from '@/app/(main)/page'
 import SetupPage from '@/app/(main)/setup/page'
 import { GET } from '@/app/api/setup/check/route'
 import { Prisma } from '@prisma/client'
@@ -31,6 +31,10 @@ vi.mock('next/navigation', () => ({
     throw new Error(`redirect ${url}`)
   },
 }))
+vi.mock('@/lib/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/config')>()
+  return { ...actual, getConfig: async () => actual.DEFAULT_CONFIG }
+})
 vi.mock('@/components/setup/setup-wizard', () => ({ SetupWizard: () => null }))
 vi.mock('@/lib/email/config', () => ({
   getEmailConfig: async () => ({ enabled: true, recovery: { enabled: false } }),
@@ -99,6 +103,7 @@ describe('GET /api/setup/check', () => {
 
 describe('pages while the database is unreachable', () => {
   it('sends a new instance from / to setup, and an outage to the error page', async () => {
+    const HomePage = () => Home({ searchParams: Promise.resolve({}) })
     mocks.findFirst.mockResolvedValue(null)
     await expect(HomePage()).rejects.toThrow('redirect /setup')
     mocks.findFirst.mockResolvedValue({ id: 'admin' })

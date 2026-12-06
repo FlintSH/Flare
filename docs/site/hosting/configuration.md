@@ -267,6 +267,10 @@ The following paths are relative to `settings` in Flare's saved configuration. T
 | `general.features.shortLinks`                      | `true`             | Short links can be made or pointed somewhere new                                                                              |
 | `general.features.folderSharing`                   | `true`             | Folders can get a new public link                                                                                             |
 | `general.features.webhooks`                        | `true`             | Webhooks can be added, turned on, tested and sent; `false` cancels every delivery not yet sent                                |
+| `general.frontDoor`                                | `signIn`           | What signed-out visitors to `/` see: `signIn` or `welcome`                                                                    |
+| `general.pages.terms`                              | `""`               | The Terms page at `/terms`, as plain text; empty means not served or linked                                                   |
+| `general.pages.privacy`                            | `""`               | The Privacy page at `/privacy`                                                                                                |
+| `general.pages.contact`                            | `""`               | The Contact page at `/contact`, which share pages link as **Report**                                                          |
 | `general.ocr.enabled`                              | `true`             | Queue background image text extraction                                                                                        |
 | `general.visualSearch.enabled`                     | `false`            | Download the [visual search](/admin/#visual-search) model, index new images and videos, and match searches by what files show |
 | `general.mcp.enabled`                              | `false`            | Serve the [MCP server](#mcp-server) for AI agents at `/api/mcp`, and the endpoints they sign in through                       |

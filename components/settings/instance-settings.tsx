@@ -85,6 +85,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 
 import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { apiRequest } from '@/lib/client/request'
@@ -98,6 +99,12 @@ import { CLASSIC_PALETTE } from '@/lib/customization/legacy-appearance'
 import type { CustomizationState } from '@/lib/customization/schema'
 import { getDocumentationUrl } from '@/lib/documentation'
 import { FEATURES, FEATURE_NAMES, type Feature } from '@/lib/features'
+import {
+  INSTANCE_PAGES,
+  INSTANCE_PAGE_MAX,
+  INSTANCE_PAGE_TITLES,
+  type InstancePage,
+} from '@/lib/instance-pages'
 import { reachableFromCloud } from '@/lib/mcp/clients'
 import { CUSTOM_STYLES_PERMISSION } from '@/lib/permissions/settings'
 import {
@@ -231,12 +238,18 @@ function settingsSections(
     {
       id: 'general',
       title: 'General',
-      description: 'Features, search, credits, version',
+      description: 'Features, front door, pages, search',
       icon: Settings2,
       dirty:
         !deepEqual(
           savedConfig.settings.general.features,
           workingConfig.settings.general.features
+        ) ||
+        savedConfig.settings.general.frontDoor !==
+          workingConfig.settings.general.frontDoor ||
+        !deepEqual(
+          savedConfig.settings.general.pages,
+          workingConfig.settings.general.pages
         ) ||
         !deepEqual(
           savedConfig.settings.general.ocr,
@@ -594,6 +607,8 @@ export function InstanceSettings({
         editable={can('settings.general')}
       >
         <FeaturesCard form={form} />
+        <FrontDoorCard form={form} />
+        <InstancePagesCard form={form} />
         <SearchCard form={form} />
         <CreditsCard form={form} />
         <InstanceInfoCard buildInfo={buildInfo} />
@@ -958,6 +973,118 @@ function FeaturesCard({ form }: { form: SettingsForm }) {
   )
 }
 
+function FrontDoorCard({ form }: { form: SettingsForm }) {
+  const {
+    getFieldClasses,
+    handleSettingChange,
+    isFieldChanged,
+    workingConfig,
+  } = form
+  return (
+    <Card id="front-door" className="scroll-mt-28">
+      <CardHeader>
+        <CardTitle>Front door</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <Label htmlFor="front-door-choice">Signed-out visitors see</Label>
+          <div className="flex items-center gap-2">
+            {isFieldChanged('general', ['frontDoor']) && <ChangeIndicator />}
+            <Select
+              value={workingConfig.settings.general.frontDoor}
+              onValueChange={(frontDoor: 'signIn' | 'welcome') =>
+                handleSettingChange('general', { frontDoor })
+              }
+            >
+              <SelectTrigger
+                id="front-door-choice"
+                className={cn(
+                  'w-full sm:w-56',
+                  getFieldClasses('general', ['frontDoor'])
+                )}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="signIn">Sign-in page</SelectItem>
+                <SelectItem value="welcome">Welcome page</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        <p className="text-pretty text-sm text-muted-foreground">
+          The welcome page shows the brand and tagline from Appearance, with
+          Sign in and Create an account.{' '}
+          <a
+            href="/?preview=welcome"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-foreground underline underline-offset-4"
+          >
+            Preview it
+          </a>
+        </p>
+      </CardContent>
+    </Card>
+  )
+}
+
+const PAGE_HINTS: Partial<Record<InstancePage, string>> = {
+  contact: 'Shared files and folders link here as Report.',
+}
+
+function InstancePagesCard({ form }: { form: SettingsForm }) {
+  const {
+    getFieldClasses,
+    handleSettingChange,
+    isFieldChanged,
+    workingConfig,
+  } = form
+  const pages = workingConfig.settings.general.pages
+  return (
+    <Card id="instance-pages" className="scroll-mt-28">
+      <CardHeader>
+        <CardTitle>Instance pages</CardTitle>
+        <CardDescription>
+          Plain text: a blank line starts a paragraph, and web and email
+          addresses become links. A page with no text isn’t shown or linked.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        {INSTANCE_PAGES.map((page) => (
+          <div key={page} className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor={`instance-page-${page}`}>
+                {INSTANCE_PAGE_TITLES[page]}
+              </Label>
+              {isFieldChanged('general', ['pages', page]) && (
+                <ChangeIndicator />
+              )}
+            </div>
+            <Textarea
+              id={`instance-page-${page}`}
+              rows={page === 'contact' ? 3 : 5}
+              maxLength={INSTANCE_PAGE_MAX}
+              value={pages[page]}
+              onChange={(event) =>
+                handleSettingChange('general', {
+                  pages: { ...pages, [page]: event.target.value },
+                })
+              }
+              className={getFieldClasses('general', ['pages', page])}
+            />
+            {PAGE_HINTS[page] && (
+              <p className="text-sm text-muted-foreground">
+                {PAGE_HINTS[page]}
+              </p>
+            )}
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  )
+}
+
 function CreditsCard({ form }: { form: SettingsForm }) {
   const {
     getFieldClasses,
@@ -1109,7 +1236,7 @@ function RegistrationCard({ form }: { form: SettingsForm }) {
               ]) && <ChangeIndicator />}
             </div>
             <p className="text-pretty text-sm text-muted-foreground">
-              Shown on the sign-in page.
+              Shown on the sign-in and welcome pages.
             </p>
           </div>
         )}
