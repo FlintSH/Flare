@@ -58,7 +58,7 @@ import {
 import { LinkFormatMenu, useLinkFormat } from '@/components/upload/link-format'
 
 import { copyText } from '@/lib/client/clipboard'
-import { sheetNeighbor, viewImage } from '@/lib/client/file-sheet'
+import { sheetNeighbor, sheetSeed, viewImage } from '@/lib/client/file-sheet'
 import { isEditable } from '@/lib/client/paste-claim'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import { fileKind, fileTypeDescription } from '@/lib/files/file-kind'
@@ -158,7 +158,12 @@ function SheetPlaceholder({
   onRetry: () => void
 }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+    <div
+      className={cn(
+        'flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center',
+        status === 'loading' && 'animate-reveal'
+      )}
+    >
       <SheetTitle className="text-base">
         {status === 'missing'
           ? 'This file isn’t here'
@@ -203,15 +208,28 @@ export function FileSheet({
   /** Opens another file in this sheet: the one before or after in Files. */
   onStep: (id: string) => void
 }) {
-  const [file, setFile] = useState<FileType | null>(null)
+  // A file the library shows is drawn at once from its copy, and read again.
+  const [file, setFile] = useState<FileType | null>(() =>
+    sheetSeed<FileType>(id)
+  )
   // `missing` only when Flare answered that there's no such file of yours;
   // a request that failed keeps the file on screen, or offers to try again.
   // The answer belongs to the file it was for: stepping to another file is
-  // "loading" from its first render, with the one before still shown.
+  // "loading" from its first render, with the one before still shown,
+  // unless the library has the next one too.
   const [answer, setAnswer] = useState<{
     for: string
     state: SheetStatus
-  }>({ for: id, state: 'loading' })
+  }>(() => ({ for: id, state: file ? 'ready' : 'loading' }))
+  const [seededFor, setSeededFor] = useState(id)
+  if (seededFor !== id) {
+    setSeededFor(id)
+    const seed = sheetSeed<FileType>(id)
+    if (seed) {
+      setFile(seed)
+      setAnswer({ for: id, state: 'ready' })
+    }
+  }
   const status = answer.for === id ? answer.state : 'loading'
   // Only the newest request answers: a slow one for the file before, or a
   // refresh started earlier, never replaces it.

@@ -238,7 +238,10 @@ function SessionsCard({
       </CardHeader>
       <CardContent className="space-y-4">
         {sessions.isPending && (
-          <p role="status" className="text-sm text-muted-foreground">
+          <p
+            role="status"
+            className="animate-reveal text-sm text-muted-foreground"
+          >
             Loading active sessions…
           </p>
         )}
@@ -381,7 +384,10 @@ function LoginHistoryCard({
       </CardHeader>
       <CardContent className="space-y-3">
         {history.isPending && (
-          <p role="status" className="text-sm text-muted-foreground">
+          <p
+            role="status"
+            className="animate-reveal text-sm text-muted-foreground"
+          >
             Loading login history…
           </p>
         )}

@@ -631,7 +631,11 @@ function StageStatus({
         </div>
       ) : (
         <>
-          <Loader2 className="h-6 w-6 animate-spin text-white/60" />
+          {/* Only for an image that takes a moment; one already fetched
+              never flashes it. */}
+          <span className="animate-reveal">
+            <Loader2 className="h-6 w-6 animate-spin text-white/60" />
+          </span>
           <span className="sr-only">Loading image…</span>
         </>
       )}

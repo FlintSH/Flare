@@ -28,6 +28,9 @@ import { HISTORY_POSITION } from '@/lib/library/position'
 const FileSheet = onDemand(() =>
   import('./file-sheet').then((module) => module.FileSheet)
 )
+/** Fetches the file sheet's code ahead of a click, from a card's hover or focus. */
+export const preloadFileSheet = () => FileSheet.preload()
+
 const LinkSheet = onDemand(() =>
   import('@/components/links/link-sheet').then((module) => module.LinkSheet)
 )

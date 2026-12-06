@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest'
 import {
   fileSheetHref,
   linkSheetHref,
-  setSheetOrder,
+  setSheetFiles,
   sheetNeighbor,
+  sheetSeed,
 } from '@/lib/client/file-sheet'
 
 const at = (pathname: string, search = '') => ({ pathname, search })
@@ -37,7 +38,7 @@ describe('sheet addresses', () => {
 
 describe('sheetNeighbor', () => {
   it('steps through the library’s order and stops at its ends', () => {
-    setSheetOrder(['a', 'b', 'c'])
+    setSheetFiles([{ id: 'a' }, { id: 'b' }, { id: 'c' }])
     expect(sheetNeighbor('b', 1)).toBe('c')
     expect(sheetNeighbor('b', -1)).toBe('a')
     expect(sheetNeighbor('c', 1)).toBeNull()
@@ -45,9 +46,20 @@ describe('sheetNeighbor', () => {
   })
 
   it('has nothing beside a file the library isn’t showing', () => {
-    setSheetOrder(['a'])
+    setSheetFiles([{ id: 'a' }])
     expect(sheetNeighbor('z', 1)).toBeNull()
-    setSheetOrder([])
+    setSheetFiles([])
     expect(sheetNeighbor('a', 1)).toBeNull()
+  })
+})
+
+describe('sheetSeed', () => {
+  it('lends the library’s copy of a file it shows, and nothing else', () => {
+    const shown = { id: 'b', name: 'cat.png' }
+    setSheetFiles([{ id: 'a' }, shown])
+    expect(sheetSeed('b')).toBe(shown)
+    expect(sheetSeed('z')).toBeNull()
+    setSheetFiles([])
+    expect(sheetSeed('b')).toBeNull()
   })
 })

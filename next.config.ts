@@ -3,6 +3,13 @@ import type { NextConfig } from 'next'
 const nextConfig: NextConfig = {
   output: 'standalone',
   reactCompiler: true,
+  experimental: {
+    // A page fetched in full ahead of a click (the bar's links fetch theirs
+    // when reached for) is used for 30 seconds, not the default 5 minutes:
+    // long enough to cover the click, short enough that its server-drawn
+    // settings are never far behind.
+    staleTimes: { static: 30 },
+  },
   // Flare's CI checks types in a job of its own, so its builds skip the
   // check `next build` would repeat. Everywhere else it still runs.
   typescript: {

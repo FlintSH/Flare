@@ -34,7 +34,7 @@ import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
 import {
   onViewImage,
   openFileSheet,
-  setSheetOrder,
+  setSheetFiles,
 } from '@/lib/client/file-sheet'
 import {
   LIBRARY_LISTS,
@@ -278,9 +278,10 @@ function useLibrarySheet(
   open: (file: FileType) => void,
   sameLibrary: () => () => boolean
 ) {
-  // An open sheet steps through the files on screen with the arrow keys.
-  useEffect(() => setSheetOrder(files.map(({ id }) => id)), [files])
-  useEffect(() => () => setSheetOrder([]), [])
+  // An open sheet steps through the files on screen with the arrow keys,
+  // and draws any of them at once.
+  useEffect(() => setSheetFiles(files), [files])
+  useEffect(() => () => setSheetFiles([]), [])
   // A file's sheet opens its picture here, in the viewer that steps through
   // the library's images.
   // Only one the library has loaded; another (from Find, or moved out of

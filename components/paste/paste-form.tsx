@@ -74,10 +74,9 @@ const PasteEditor = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div
-        className="h-[14rem] animate-pulse bg-muted/20 sm:h-[18rem]"
-        aria-hidden="true"
-      />
+      <div className="animate-reveal" aria-hidden="true">
+        <div className="h-[14rem] animate-pulse bg-muted/20 sm:h-[18rem]" />
+      </div>
     ),
   }
 )

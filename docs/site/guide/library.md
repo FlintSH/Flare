@@ -218,7 +218,7 @@ OCR supports images, not a general PDF or office-document indexing workflow. Res
 
 Cards show view and download counts, and those counts can drive sorting. Share-page visits and successful `/raw` GET requests contribute to the view total, including media range requests. The count can include bots and multiple requests from one person; see [view counts](./sharing#view-counts) for the counting rules and upgrade behavior.
 
-Use **Refresh files** to fetch the latest results. Uploads completed through the dashboard drop overlay also refresh an open library. Files can move within a sorted list when uploads, deletions, or activity change its order.
+Use **Refresh files** to fetch the latest results. Uploads completed through the dashboard drop overlay also refresh an open library. The cards stay on screen while it checks: when nothing moved, each card updates in place, and when files were added or removed the cards you're looking at load first and the view changes in one step, without loading placeholders. Leaving **Files** and coming back within five minutes works the same way (see [moving between pages](./moving-around#moving-between-pages)). Files can move within a sorted list when uploads, deletions, or activity change its order.
 
 If a section fails to load, choose **Retry** after checking your connection. If it still fails after files were changed in another tab or client, choose **Refresh files** to rebuild the current view. Flare keeps the active search and filters. Loading placeholders and a failed request do not mean that files have been deleted.
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
 
@@ -15,6 +15,33 @@ import {
   bucketAt,
   timelinePage,
 } from '@/lib/library/timeline-layout'
+import {
+  recallTimeline,
+  rememberTimeline,
+  sameTimeline,
+} from '@/lib/library/timeline-memory'
+
+/** One page of a timeline's files, or an error if the library moved under it. */
+async function readPage(
+  filters: LibraryFilters,
+  timeline: FileTimeline,
+  { bucket, page }: ReturnType<typeof timelinePage>,
+  signal: AbortSignal
+) {
+  const request = timelineWindow(
+    filters,
+    timeline,
+    bucket,
+    page,
+    TIMELINE_PAGE_SIZE
+  )
+  const files = await apiRequest<unknown>(`/api/files?${request.query}`, {
+    signal,
+  })
+  if (!Array.isArray(files) || files.length !== request.length)
+    throw new Error('The library changed. Refresh to continue.')
+  return files as FileType[]
+}
 
 export function useFileTimeline(
   filters: LibraryFilters,
@@ -33,6 +60,19 @@ export function useFileTimeline(
   const pending = useRef(new Map<string, AbortController>())
   const generation = useRef(0)
   const requiredKeys = useRef(new Set<string>())
+  // Pages drawn from a view kept since the last visit, read again once the
+  // timeline confirms nothing moved.
+  const stalePages = useRef(new Set<string>())
+  // The timeline on screen for the current result, kept when it's left.
+  const shown = useRef<FileTimeline | null>(null)
+  // The files last asked for: the ones on screen. The grid first asks a
+  // moment after it's drawn; `screenKnown` resolves then.
+  const onScreen = useRef<number[] | null>(null)
+  const screenKnown = useRef<(() => void) | null>(null)
+  const currentFilters = useRef(filters)
+  useLayoutEffect(() => {
+    currentFilters.current = filters
+  }, [filters])
   const query = listQuery(filters).toString()
   const grouping = filters.groupBy
   // Legacy page links still restore their position when browser history changes
@@ -46,23 +86,45 @@ export function useFileTimeline(
     filters.limit,
     refreshKey,
   ])
+  // A view kept from the last visit is found again by everything but the
+  // refresh count: a refresh redraws in place rather than from nothing.
+  const memoryKey = JSON.stringify([
+    scope,
+    query,
+    grouping,
+    filters.page,
+    filters.limit,
+  ])
   // Set when each result's effect starts; cleared when it ends.
   const currentKey = useRef<string | null>(resultKey)
   const timeline = scope && result?.key === resultKey ? result.data : null
   const error = !!scope && errorKey === resultKey
 
-  useEffect(() => {
+  // Before paint, so a kept view is drawn on the first frame, not after a
+  // frame of loading cards.
+  useLayoutEffect(() => {
     const controller = new AbortController()
     const activeRequests = pending.current
     const cachedPages = pages.current
     const failedPages = failures.current
+    const stale = stalePages.current
     const started = ++generation.current
     currentKey.current = resultKey
     activeRequests.forEach((request) => request.abort())
     activeRequests.clear()
     cachedPages.clear()
     failedPages.clear()
+    stale.clear()
     requiredKeys.current.clear()
+    shown.current = null
+    onScreen.current = null
+    screenKnown.current = null
+    const kept = scope ? recallTimeline(memoryKey) : null
+    if (kept) {
+      kept.pages.forEach((files, key) => cachedPages.set(key, files))
+      shown.current = kept.data
+      setResult({ key: resultKey, data: kept.data, generation: started })
+    }
     const params = new URLSearchParams(query)
     params.set('groupBy', grouping)
     params.set('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone)
@@ -72,21 +134,93 @@ export function useFileTimeline(
       })
         .then((data) => {
           if (
-            !controller.signal.aborted &&
-            generation.current === started &&
-            currentKey.current === resultKey
+            controller.signal.aborted ||
+            generation.current !== started ||
+            currentKey.current !== resultKey
           )
+            return
+          if (kept && sameTimeline(kept.data, data)) {
+            // Nothing moved: the kept view stays, and each of its pages is
+            // read again as it's shown, to catch renames and the like.
+            cachedPages.forEach((_, key) => stale.add(key))
+            setRevision((value) => value + 1)
+            return
+          }
+          const adopt = (fresh: Map<string, FileType[]>) => {
+            if (
+              controller.signal.aborted ||
+              generation.current !== started ||
+              currentKey.current !== resultKey
+            )
+              return
+            activeRequests.forEach((request) => request.abort())
+            activeRequests.clear()
+            cachedPages.clear()
+            fresh.forEach((files, key) => cachedPages.set(key, files))
+            failedPages.clear()
+            stale.clear()
+            shown.current = data
             setResult({ key: resultKey, data, generation: started })
+          }
+          if (!kept) return adopt(new Map())
+          // The library moved since the kept view: it stays until the files
+          // on screen have loaded in their new places, then both swap at once.
+          const pagesOnScreen = () =>
+            new Map(
+              (onScreen.current ?? [])
+                .filter((index) => index < data.total)
+                .map((index) => {
+                  const page = timelinePage(
+                    bucketAt(data.buckets, index),
+                    index
+                  )
+                  return [page.key, page] as const
+                })
+            )
+          const known = onScreen.current
+            ? Promise.resolve()
+            : new Promise<void>((resolve) => {
+                screenKnown.current = resolve
+                // A grid that never asks (nothing to show) doesn't hold it.
+                setTimeout(resolve, 400)
+              })
+          void known
+            .then(() =>
+              Promise.all(
+                [...pagesOnScreen().values()].map((page) =>
+                  readPage(
+                    currentFilters.current,
+                    data,
+                    page,
+                    controller.signal
+                  ).then((files) => [page.key, files] as const)
+                )
+              )
+            )
+            .then(
+              (pages) => adopt(new Map(pages)),
+              // Without them, the new view loads its pages as usual.
+              () => adopt(new Map())
+            )
         })
         .catch(() => {
           if (
             !controller.signal.aborted &&
             generation.current === started &&
-            currentKey.current === resultKey
+            currentKey.current === resultKey &&
+            // A kept view stays on screen when it can't be checked.
+            !kept
           )
             setErrorKey(resultKey)
         })
     return () => {
+      if (scope && shown.current)
+        rememberTimeline(memoryKey, {
+          scope,
+          data: shown.current,
+          pages: new Map(cachedPages),
+        })
+      shown.current = null
       generation.current = started + 1
       currentKey.current = null
       controller.abort()
@@ -94,12 +228,13 @@ export function useFileTimeline(
       activeRequests.clear()
       cachedPages.clear()
       failedPages.clear()
+      stale.clear()
       requiredKeys.current.clear()
       // The next result starts empty, even if it has this one's key again.
       setResult(null)
       setErrorKey(null)
     }
-  }, [query, grouping, refreshKey, resultKey, scope])
+  }, [query, grouping, refreshKey, resultKey, scope, memoryKey])
 
   const ensureRange = useCallback(
     (indices: number[]) => {
@@ -126,6 +261,9 @@ export function useFileTimeline(
           })
       )
       requiredKeys.current = new Set(required.keys())
+      onScreen.current = indices
+      screenKnown.current?.()
+      screenKnown.current = null
       // Rapid scrubbing never queues an account's worth of abandoned requests.
       pending.current.forEach((request, key) => {
         if (!required.has(key)) {
@@ -138,7 +276,7 @@ export function useFileTimeline(
         if (cached) {
           pages.current.delete(key)
           pages.current.set(key, cached)
-          return
+          if (!stalePages.current.has(key)) return
         }
         if (
           pending.current.has(key) ||
@@ -149,16 +287,12 @@ export function useFileTimeline(
         const controller = new AbortController()
         const started = generation.current
         pending.current.set(key, controller)
-        const pageRequest = timelineWindow(
+        void readPage(
           filters,
           timeline,
-          bucket,
-          page,
-          TIMELINE_PAGE_SIZE
+          { key, bucket, page },
+          controller.signal
         )
-        void apiRequest<unknown>(`/api/files?${pageRequest.query}`, {
-          signal: controller.signal,
-        })
           .then((files) => {
             if (
               controller.signal.aborted ||
@@ -166,8 +300,7 @@ export function useFileTimeline(
               currentKey.current !== resultKey
             )
               return
-            if (!Array.isArray(files) || files.length !== pageRequest.length)
-              throw new Error('The library changed. Refresh to continue.')
+            stalePages.current.delete(key)
             pages.current.set(key, files)
             while (pages.current.size > TIMELINE_CACHE_PAGES) {
               const evict = [...pages.current.keys()].find(
@@ -179,11 +312,14 @@ export function useFileTimeline(
           })
           .catch(() => {
             if (
-              !controller.signal.aborted &&
-              generation.current === started &&
-              currentKey.current === resultKey
+              controller.signal.aborted ||
+              generation.current !== started ||
+              currentKey.current !== resultKey
             )
-              failures.current.add(key)
+              return
+            // A kept page that couldn't be read again stays as it was.
+            if (stalePages.current.delete(key) && pages.current.has(key)) return
+            failures.current.add(key)
           })
           .finally(() => {
             if (pending.current.get(key) === controller)

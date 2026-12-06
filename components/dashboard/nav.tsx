@@ -2,13 +2,13 @@
 
 import { useId, useRef, useState } from 'react'
 
-import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 
 import { ChevronDown, LogOut, Menu, Search, Wrench } from 'lucide-react'
 import { useSession } from 'next-auth/react'
 
 import { InstanceBrand } from '@/components/customization/instance-brand'
+import { IntentLink, PendingHint } from '@/components/shared/intent-link'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -40,7 +40,7 @@ import {
 } from './navigation'
 
 const pillClassName =
-  'h-9 gap-2 rounded-lg border border-transparent px-3.5 text-sm font-medium text-muted-foreground hover:bg-background/60 hover:text-foreground'
+  'relative h-9 gap-2 rounded-lg border border-transparent px-3.5 text-sm font-medium text-muted-foreground hover:bg-background/60 hover:text-foreground'
 const activePillClassName =
   'border-border bg-background text-foreground shadow-sm dark:border-border/60'
 
@@ -63,13 +63,14 @@ function NavPill({
       className={cn(pillClassName, isActive && activePillClassName)}
       asChild
     >
-      <Link href={item.href} aria-current={isActive ? 'page' : undefined}>
+      <IntentLink href={item.href} aria-current={isActive ? 'page' : undefined}>
         <item.icon
           className={cn('h-4 w-4', isActive && 'text-primary')}
           aria-hidden="true"
         />
         {item.label}
-      </Link>
+        <PendingHint />
+      </IntentLink>
     </Button>
   )
 }
@@ -123,7 +124,7 @@ function AdminMenu({
             >
               {/* The label names the item; the hint is read as its
                   description rather than as part of the name. */}
-              <Link
+              <IntentLink
                 href={item.href}
                 aria-current={isActive ? 'page' : undefined}
                 aria-describedby={`${hintId}-${index}`}
@@ -150,7 +151,7 @@ function AdminMenu({
                     {item.hint}
                   </span>
                 </span>
-              </Link>
+              </IntentLink>
             </DropdownMenuItem>
           )
         })}
@@ -180,7 +181,7 @@ function SheetLinks({
           isActive && 'border-border/60 bg-accent text-accent-foreground'
         )}
       >
-        <Link
+        <IntentLink
           href={item.href}
           onClick={onNavigate}
           aria-current={isActive ? 'page' : undefined}
@@ -190,7 +191,7 @@ function SheetLinks({
             aria-hidden="true"
           />
           {item.label}
-        </Link>
+        </IntentLink>
       </Button>
     )
   })
@@ -219,13 +220,13 @@ export function DashboardNav() {
       aria-label="Main navigation"
       className="flex min-w-0 flex-1 items-center gap-4"
     >
-      <Link
+      <IntentLink
         href={dashboardHome(session?.user)}
         aria-label="Go to your dashboard"
         className="flex min-w-0 max-w-[180px] shrink items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background xl:max-w-[220px]"
       >
         <InstanceBrand iconClassName="h-6 w-6 text-primary" />
-      </Link>
+      </IntentLink>
 
       {showMenuButton && (
         <div

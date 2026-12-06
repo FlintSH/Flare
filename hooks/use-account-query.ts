@@ -5,10 +5,12 @@ import {
   type ReactNode,
   createElement,
   useCallback,
+  useEffect,
   useMemo,
 } from 'react'
 
 import {
+  type QueryClient,
   type QueryKey,
   type UseQueryOptions,
   useQuery,
@@ -17,6 +19,7 @@ import {
 import { useSession } from 'next-auth/react'
 
 import { apiRequest } from '@/lib/client/request'
+import { forgetTimelines } from '@/lib/library/timeline-memory'
 
 /** The signed-in account and this browser's session with it. */
 export interface SessionScope {
@@ -81,14 +84,58 @@ export function accountKey(
 }
 
 /**
- * Account data is kept only while something shows it, and read again
- * whenever something starts showing it.
+ * Account data is read again whenever something starts showing it. The last
+ * answer stays for a few minutes after nothing shows it, so a page you come
+ * back to draws at once while that read runs. It belongs to one account and
+ * browser session, and is forgotten once that session ends here (see
+ * `ForgetEndedSessions`).
  */
-export const ACCOUNT_DATA = { staleTime: 0, gcTime: 0 } as const
+export const ACCOUNT_DATA = {
+  staleTime: 0,
+  gcTime: 5 * 60 * 1000,
+  meta: { account: true },
+} as const
+
+/** Removes every account query that isn't `scope`'s (all of them signed out). */
+export function forgetEndedSessions(
+  client: QueryClient,
+  scope: Pick<SessionScope, 'userId' | 'sessionId'> | null
+) {
+  forgetTimelines(
+    scope ? JSON.stringify([scope.userId, scope.sessionId]) : null
+  )
+  client.removeQueries({
+    predicate: ({ meta, queryKey }) =>
+      meta?.account === true &&
+      (queryKey[1] !== scope?.userId || queryKey[2] !== scope?.sessionId),
+  })
+}
+
+/**
+ * Forgets every account query of a session other than the current one, as
+ * soon as the account or browser session changes or signs out.
+ */
+export function ForgetEndedSessions() {
+  const client = useQueryClient()
+  const { status, scope } = useScope()
+  // A refresh through `update()` keeps the session (see `useScope`); only an
+  // answer about who is signed in counts.
+  const settled = status !== 'loading' || !!scope
+  const userId = scope?.userId
+  const sessionId = scope?.sessionId
+  useEffect(() => {
+    if (!settled) return
+    forgetEndedSessions(
+      client,
+      userId && sessionId ? { userId, sessionId } : null
+    )
+  }, [client, settled, userId, sessionId])
+  return null
+}
 
 export type AccountQueryOptions<T> = Omit<
   UseQueryOptions<T, Error, T>,
-  'queryKey' | 'queryFn' | 'staleTime' | 'gcTime' | 'enabled'
+  'queryKey' | 'queryFn' | 'staleTime' | 'gcTime' | 'enabled' | 'meta'
 > & {
   enabled?: boolean
   /** Tells apart reads of one path that must not share data. */
@@ -122,6 +169,28 @@ export function useAccountQuery<T>(
     queryFn: ({ signal }) => apiRequest<T>(path, { signal, fallback, whole }),
     enabled: !!scope && enabled,
   })
+}
+
+/**
+ * For a page that keeps its own copy of some account data: the copy it had
+ * when last left (`kept`), to draw at once while it reads the data again,
+ * and `keep` to update that copy. Kept like `ACCOUNT_DATA`.
+ */
+export function useKeptAccountData<T>(name: string) {
+  const client = useQueryClient()
+  const scope = useSessionScope()
+  const kept = scope
+    ? client.getQueryData<T>(accountKey(name, scope))
+    : undefined
+  const keep = useCallback(
+    (value: T) => {
+      if (!scope) return
+      client.setQueryDefaults([name], ACCOUNT_DATA)
+      client.setQueryData(accountKey(name, scope), value)
+    },
+    [client, name, scope]
+  )
+  return { kept, keep }
 }
 
 /** Reads every open query of this name again; resolves once they have loaded. */

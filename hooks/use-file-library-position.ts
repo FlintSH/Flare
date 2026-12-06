@@ -52,6 +52,10 @@ export function useFileLibraryPosition(
     address: addressQuery,
   })
   const restoreView = useEffectEvent(() => onRestore())
+  // Set, until the current task ends, when the address just changed only in
+  // its sheet. React draws Back's new address before this hook's own popstate
+  // listener runs, so by then `previous` already holds it.
+  const sheetMoved = useRef(false)
 
   const flush = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current)
@@ -97,8 +101,15 @@ export function useFileLibraryPosition(
       last.key === key &&
       last.pathname === pathname &&
       last.query === urlQuery
-    )
+    ) {
+      if (last.address !== addressQuery) {
+        sheetMoved.current = true
+        setTimeout(() => {
+          sheetMoved.current = false
+        }, 0)
+      }
       return
+    }
     if (timer.current !== null) clearTimeout(timer.current)
     timer.current = null
     pending.current = null
@@ -135,11 +146,12 @@ export function useFileLibraryPosition(
       )
         return
       // Back or Forward past a sheet's entry (only the sheet in the address
-      // changed): the library under it is where it was.
+      // changed): the library under it is where it was. Whether React has
+      // drawn the new address yet or not.
       const address = actual.toString()
       if (
-        address !== previous.current.address &&
-        libraryQuery(actual) === previous.current.query
+        libraryQuery(actual) === previous.current.query &&
+        (address !== previous.current.address || sheetMoved.current)
       )
         return
       if (timer.current !== null) clearTimeout(timer.current)

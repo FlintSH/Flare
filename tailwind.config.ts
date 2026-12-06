@@ -89,6 +89,12 @@ export default {
       // Search indexing in Settings: a line sweeping over the picture being
       // read, and stripes moving along a bar that is filling.
       keyframes: {
+        // Loading states fade in only after a moment, so an answer that
+        // comes quickly never flashes one.
+        reveal: {
+          from: { opacity: '0' },
+          to: { opacity: '1' },
+        },
         scan: {
           from: { transform: 'translateY(-100%)' },
           to: { transform: 'translateY(100%)' },
@@ -99,6 +105,7 @@ export default {
         },
       },
       animation: {
+        reveal: 'reveal 200ms ease-out 250ms both',
         scan: 'scan 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite',
         stripes: 'stripes 0.9s linear infinite',
       },

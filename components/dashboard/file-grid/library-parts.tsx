@@ -248,7 +248,7 @@ export function LibraryLoading() {
     <div
       aria-busy="true"
       aria-label="Loading files"
-      className="grid gap-4"
+      className="grid animate-reveal gap-4"
       style={{
         gridTemplateColumns:
           'repeat(auto-fit, minmax(min(240px, calc((100% - 16px) / 2)), 1fr))',

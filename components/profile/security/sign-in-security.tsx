@@ -456,7 +456,10 @@ function AccountSignInSecurity() {
       </CardHeader>
       <CardContent className="space-y-6">
         {isPending && (
-          <p role="status" className="text-sm text-muted-foreground">
+          <p
+            role="status"
+            className="animate-reveal text-sm text-muted-foreground"
+          >
             Loading your security settings…
           </p>
         )}

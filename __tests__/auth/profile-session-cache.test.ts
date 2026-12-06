@@ -16,9 +16,12 @@ import { SignInSecurity } from '@/components/profile/security/sign-in-security'
 import { QueryProvider } from '@/components/providers/query-provider'
 
 import {
+  ACCOUNT_DATA,
   type SessionScope,
   SessionScoped,
+  forgetEndedSessions,
   useAccountQuery,
+  useKeptAccountData,
 } from '@/hooks/use-account-query'
 import { useFolders } from '@/hooks/use-folders'
 import { useSecurityStatus } from '@/hooks/use-security-status'
@@ -156,6 +159,58 @@ describe('profile activity query ownership', () => {
     expect(bobMarkup).toContain('bob-private-user-agent')
     expect(bobMarkup).toContain('198.51.100.22')
     expectAbsent(bobMarkup, 'alice')
+  })
+
+  it('keeps the current session’s activity for a return visit and forgets an ended session’s', () => {
+    render()
+    const alice = latestKeys()
+    seed(alice, 'alice')
+    client.setQueryData(['unrelated', 'alice'], 'kept')
+    forgetEndedSessions(client, { userId: 'alice', sessionId: 'alice-browser' })
+    expect(client.getQueryData(alice.sessions)).toBeDefined()
+    expect(client.getQueryData(alice.history)).toBeDefined()
+
+    forgetEndedSessions(client, { userId: 'bob', sessionId: 'bob-browser' })
+    expect(client.getQueryData(alice.sessions)).toBeUndefined()
+    expect(client.getQueryData(alice.history)).toBeUndefined()
+    expect(client.getQueryData(['unrelated', 'alice'])).toBe('kept')
+
+    render()
+    seed(latestKeys(), 'alice')
+    forgetEndedSessions(client, null)
+    expect(
+      client
+        .getQueryCache()
+        .getAll()
+        .filter((query) => query.meta?.account)
+    ).toEqual([])
+  })
+
+  it('keeps a page’s own copy of account data for its session only', () => {
+    let probe: ReturnType<typeof useKeptAccountData<string[]>> | undefined
+    function Probe() {
+      probe = useKeptAccountData<string[]>('kept-probe')
+      return null
+    }
+    render(Probe)
+    expect(probe!.kept).toBeUndefined()
+    probe!.keep(['alice-link'])
+    render(Probe)
+    expect(probe!.kept).toEqual(['alice-link'])
+    const query = client
+      .getQueryCache()
+      .getAll()
+      .find(({ queryKey }) => queryKey[0] === 'kept-probe')
+    expect(query?.options.gcTime).toBe(ACCOUNT_DATA.gcTime)
+    expect(query?.meta).toEqual({ account: true })
+
+    authenticate('bob')
+    render(Probe)
+    expect(probe!.kept).toBeUndefined()
+    forgetEndedSessions(client, { userId: 'bob', sessionId: 'bob-browser' })
+    authenticate('alice')
+    render(Probe)
+    expect(probe!.kept).toBeUndefined()
   })
 
   it('hides cached activity once signed out even if stale user data remains', () => {
@@ -329,7 +384,7 @@ describe('private account query lifetime', () => {
         })
       )
       expect(signal?.aborted).toBe(false)
-      expect(query.options.gcTime).toBe(0)
+      expect(query.options.gcTime).toBe(ACCOUNT_DATA.gcTime)
       expect(observer.options.staleTime).toBe(0)
       unsubscribe()
       expect(signal?.aborted).toBe(true)
@@ -454,7 +509,7 @@ describe('library association query ownership', () => {
         })
       )
       expect(signal?.aborted).toBe(false)
-      expect(query.options.gcTime).toBe(0)
+      expect(query.options.gcTime).toBe(ACCOUNT_DATA.gcTime)
       unsubscribe()
       expect(signal?.aborted).toBe(true)
     }
