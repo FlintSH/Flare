@@ -101,6 +101,10 @@ The official image runs database and configuration migrations on startup. It doe
 
 Test sign-in, upload, download, and any integrations you depend on after the update. Avoid unattended movement to `rolling` on an instance whose downtime or data loss would be costly.
 
+### Settings file and config file
+
+This release adds the [settings file](/admin/#settings-file) export and import, and the optional [`FLARE_CONFIG_FILE`](./configuration#config-file). Nothing changes until you use them. If you run several replicas, upgrade all of them before setting `FLARE_CONFIG_FILE`: an older replica ignores the file and lets people change the settings it holds. Rolling back to an older version leaves the file's values in place and stops holding them.
+
 ### OCR with PP-OCRv6
 
 Builds after 3.1.0 read text in images with PP-OCRv6 instead of Tesseract. On 13 generated test images (light and dark screenshots, code, a receipt photo, a tilted poster, small print) it found 98% of the words, where Tesseract found 79%. **Nothing is read again on its own**, so the upgrade adds no work to a running instance.

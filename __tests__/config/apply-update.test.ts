@@ -36,7 +36,9 @@ function transaction(value: unknown, ended: string[] = []) {
     },
     agentToken: { deleteMany: vi.fn(async () => ({ count: 1 })) },
     config: {
-      findUnique: async () => ({ key: 'flare_config', value }),
+      // The settings row; no config file has pinned anything.
+      findUnique: async ({ where }: { where: { key: string } }) =>
+        where.key === 'flare_config' ? { key: 'flare_config', value } : null,
       upsert: async ({ update }: { update: { value: unknown } }) => {
         saved.push(update.value)
       },

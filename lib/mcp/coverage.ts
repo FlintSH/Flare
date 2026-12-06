@@ -370,6 +370,12 @@ export const API_COVERAGE: Record<
       'update_instance_settings'
     ),
   },
+  // Moving settings between instances is for an administrator in the
+  // browser, who reviews what an import changes before saving it.
+  '/api/settings/file': {
+    GET: not('full-control'),
+    POST: not('full-control'),
+  },
   '/api/settings/search-index': {
     GET: not('maintenance'),
     POST: not('maintenance'),

@@ -266,4 +266,127 @@ suite('setup contracts against disposable PostgreSQL', () => {
       )
     }
   })
+
+  describe('the config file', () => {
+    let dir: string
+    let file: string
+    let configFile: typeof import('@/lib/config/config-file')
+    beforeAll(async () => {
+      const { mkdtemp } = await import('node:fs/promises')
+      const { tmpdir } = await import('node:os')
+      dir = await mkdtemp(`${tmpdir()}/flare-config-file-`)
+      file = `${dir}/flare.json`
+      configFile = await import('@/lib/config/config-file')
+    })
+    afterAll(async () => {
+      const { rm } = await import('node:fs/promises')
+      await rm(dir, { recursive: true, force: true })
+    })
+
+    async function write(revision: number, general: object) {
+      const { writeFile } = await import('node:fs/promises')
+      await writeFile(
+        file,
+        JSON.stringify({ version: 1, revision, settings: { general } })
+      )
+    }
+    const apply = () => configFile.applyConfigFile({ FLARE_CONFIG_FILE: file })
+    const saved = async () => (await config.getConfig()).settings.general
+    const save = (
+      change: (general: typeof config.DEFAULT_CONFIG.settings.general) => void
+    ) =>
+      prisma.$transaction((tx) =>
+        config.changeConfig(tx, (current) => {
+          const next = structuredClone(current)
+          change(next.settings.general)
+          return next
+        })
+      )
+
+    it('applies a revision once and holds what it sets', async () => {
+      await write(1, { frontDoor: 'welcome', features: { pastes: false } })
+      expect(await apply()).toMatchObject({ kind: 'applied', revision: 1 })
+      expect(await saved()).toMatchObject({
+        frontDoor: 'welcome',
+        features: { pastes: false, webhooks: true },
+      })
+      expect(await apply()).toEqual({ kind: 'current', revision: 1 })
+
+      await expect(
+        save((general) => {
+          general.frontDoor = 'signIn'
+        })
+      ).rejects.toMatchObject({ status: 409, path: 'general.frontDoor' })
+      // Repeating a held value, or changing another, is no conflict.
+      await save((general) => {
+        general.frontDoor = 'welcome'
+        general.ocr.enabled = false
+      })
+      expect((await saved()).ocr.enabled).toBe(false)
+    })
+
+    it('skips an older revision and stops on a changed one', async () => {
+      await write(2, { frontDoor: 'welcome' })
+      await apply()
+      await write(1, { frontDoor: 'signIn' })
+      expect(await apply()).toEqual({ kind: 'older', revision: 1, saved: 2 })
+      expect((await saved()).frontDoor).toBe('welcome')
+      await write(2, { frontDoor: 'signIn' })
+      await expect(apply()).rejects.toThrow(
+        'revision 2 was already applied with different contents'
+      )
+      expect((await saved()).frontDoor).toBe('welcome')
+    })
+
+    it('lets go of a setting the next revision leaves out, keeping its value', async () => {
+      await write(1, { frontDoor: 'welcome', features: { pastes: false } })
+      await apply()
+      await write(2, { features: { pastes: false } })
+      await apply()
+      await save((general) => {
+        general.frontDoor = 'signIn'
+      })
+      await expect(
+        save((general) => {
+          general.features.pastes = true
+        })
+      ).rejects.toMatchObject({ status: 409 })
+      // Without the variable, nothing is held and every value stays.
+      expect(await configFile.applyConfigFile({})).toEqual({
+        kind: 'unpinned',
+        paths: 1,
+      })
+      expect((await saved()).features.pastes).toBe(false)
+      await save((general) => {
+        general.features.pastes = true
+      })
+    })
+
+    it('refuses a value the settings schema refuses, saving nothing', async () => {
+      await write(1, { frontDoor: 'lobby' })
+      await expect(apply()).rejects.toThrow(/settings\.general\.frontDoor/)
+      await write(1, {
+        storage: { maxUploadSize: { value: 2, unit: 'GB', units: 'MB' } },
+      })
+      await expect(apply()).rejects.toThrow(
+        "general.storage.maxUploadSize.units isn't a setting"
+      )
+      expect(await config.readConfigFilePins(prisma)).toBeNull()
+    })
+
+    it('keeps what it set through setup, and setup keeps the rest', async () => {
+      await write(1, {
+        registrations: { enabled: true },
+        features: { webhooks: false },
+      })
+      await apply()
+      // The wizard asks for registrations off; the file holds them open.
+      expect((await setup.POST(request())).status).toBe(200)
+      expect(await saved()).toMatchObject({
+        setup: { completed: true },
+        registrations: { enabled: true, disabledMessage: 'Invitation only' },
+        features: { webhooks: false },
+      })
+    })
+  })
 })

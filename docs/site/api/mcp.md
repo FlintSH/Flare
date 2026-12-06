@@ -840,6 +840,7 @@ Users are named by their user ID, their email address, or a name only one accoun
 - **A saved S3 key is never sent to a new destination.** Changing the provider to S3, or the bucket, region, endpoint, or path style, needs both `access_key_id` and `secret_access_key` in the same call, or nothing is saved. Switching from S3 to local needs no keys.
 - **Changing storage does not move files.** Share pages, downloads, and previews read from the current destination, so files stored elsewhere stop opening until storage points back to where they are. The answer's `notice` says so.
 - **Opening registration and turning `everyone_can_invite` on are refused while the Everyone role holds a key permission**, even when registration is already open. `everyone_can_invite` also needs the account's own `invites.create`.
+- **Settings a [config file](/hosting/configuration#config-file) holds can't be changed.** A call that would change one is refused with nothing changed, naming the setting, for example `general.frontDoor is set by the config file (FLARE_CONFIG_FILE), so it can't be changed here. Change it in the file instead.` Repeating the value it already has is no change. `get_instance_settings` shows these settings as usual.
 
 #### Email
 
@@ -904,7 +905,7 @@ Some changes could create access that outlives the agent's connection. MCP refus
 6. **The MCP settings.** No tool turns the MCP server or administration through MCP on or off.
 7. **Secrets.** None is ever returned, `send_test_email` uses only the saved settings, and a saved S3 key is never sent to a new destination.
 8. **Credentials.** No tool creates, reads, or changes API tokens, the upload token, webhooks, or agent connections.
-9. **The acting account.** It cannot be deleted through MCP, and the setup section and the legacy `POST /api/settings` are not exposed.
+9. **The acting account.** It cannot be deleted through MCP, and the setup section, the legacy `POST /api/settings` and the [settings file](/admin/#settings-file) export and import are not exposed.
 
 A refusal of one of these rules changes nothing, says why, and, where a person can do it instead, names the place in Flare.
 
@@ -1471,6 +1472,7 @@ These tools exist for an account whose role allows them, and the administration 
 | `/api/settings/email/impact`      | GET               | `get_instance_settings`      | get_instance_settings answers it as `email.policy_impact`.                                                                                                     |
 | `/api/settings/email/impact`      | POST              | `update_email_settings`      | update_email_settings counts the accounts a change would shut out only in its refusal of an unconfirmed move to all_users.                                     |
 | `/api/settings/email/test`        | POST              | `send_test_email`            | send_test_email tests the saved settings only, not a draft.                                                                                                    |
+| `/api/settings/file`              | GET, POST         | Never: full control          |                                                                                                                                                                |
 | `/api/settings/search-index`      | GET, POST, DELETE | Never: maintenance           |                                                                                                                                                                |
 | `/api/settings/search-index/live` | GET               | Never: maintenance           |                                                                                                                                                                |
 | `/api/settings/email/retry`       | POST              | Never: mail delivery         |                                                                                                                                                                |

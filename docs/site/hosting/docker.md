@@ -137,6 +137,26 @@ To use an existing database, remove the `db` service and `depends_on`, and set `
 
 To store local files in a directory you manage, replace `uploads:/app/uploads` with `./uploads:/app/uploads`. The image prepares this directory and runs Flare as UID/GID `1001`. Its entrypoint starts as root to fix upload ownership before switching users; forcing an arbitrary container user can prevent startup. Network filesystems with root squashing or restrictive ownership need corresponding host-side permissions.
 
+## Keep settings in a file
+
+To keep instance settings in git with your Compose file, export them from **Settings → General → Settings file → Export**, save the download as `flare-settings.json` beside `compose.yaml`, add `"revision": 1`, and remove the settings you'd rather leave to Settings. Then mount it read only and point Flare at it:
+
+```yaml
+services:
+  flare:
+    environment:
+      FLARE_CONFIG_FILE: /config/flare-settings.json
+    volumes:
+      - ./flare-settings.json:/config/flare-settings.json:ro
+```
+
+```sh
+docker compose up -d flare
+docker compose logs flare | grep -i 'config file'
+```
+
+The log shows `Applied the config file` with its revision. To change a setting later, edit the file, raise `revision`, commit, and recreate the container. The [config file reference](./configuration#config-file) covers revisions, what happens to settings you take out of the file, and why a bad file stops Flare from starting.
+
 ## Build or run from source
 
 For a custom image, clone the project and build its supplied Dockerfile:

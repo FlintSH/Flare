@@ -8,16 +8,16 @@ Flare gives administrators control over who can join, how files are stored, what
 
 ## Find the right control
 
-| Section                   | What you can do                                                                                                                                                           | Detailed guide                                                          |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| **Settings → General**    | Turn features off, choose what signed-out visitors see, write Terms, Privacy and Contact pages, enable background image OCR, show credits, inspect the installed version  | [General](#general)                                                     |
-| **Settings → Access**     | Open/close registration, set the closed-registration message, choose who can invite and member invite limits, configure OIDC, turn the MCP server for AI agents on or off | [Users](/admin/users), [SSO](/admin/sso), [Agent access](/admin/agents) |
-| **Settings → Storage**    | Select local/S3 storage, set maximum file size, set Everyone's file size and storage limits                                                                               | [Storage](/hosting/storage)                                             |
-| **Settings → Appearance** | Brand the instance, design light/dark themes and share pages, import/export packs, edit legacy colors/favicon and custom CSS/HTML                                         | [Appearance](/admin/appearance)                                         |
-| **Settings → Email**      | Configure SMTP, test delivery, enable recovery and verification, inspect the outbox                                                                                       | [Email](/admin/email)                                                   |
-| **Roles**                 | Create, organize, and combine permission groups; set upload limits per role; delegate account, content, or settings work                                                  | [Roles and permissions](/admin/roles)                                   |
-| **Audit log**             | Search instance events and inspect actors, filenames, processing outcomes, and administrative changes; requires `audit.read`                                              | [Audit log](/admin/audit)                                               |
-| **Users**                 | Create/edit accounts, change roles, moderate content, remove avatars, inspect email access, review and revoke invite links                                                | [Users and roles](/admin/users)                                         |
+| Section                   | What you can do                                                                                                                                                                                     | Detailed guide                                                          |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| **Settings → General**    | Turn features off, choose what signed-out visitors see, write Terms, Privacy and Contact pages, enable background image OCR, show credits, export or import settings, inspect the installed version | [General](#general)                                                     |
+| **Settings → Access**     | Open/close registration, set the closed-registration message, choose who can invite and member invite limits, configure OIDC, turn the MCP server for AI agents on or off                           | [Users](/admin/users), [SSO](/admin/sso), [Agent access](/admin/agents) |
+| **Settings → Storage**    | Select local/S3 storage, set maximum file size, set Everyone's file size and storage limits                                                                                                         | [Storage](/hosting/storage)                                             |
+| **Settings → Appearance** | Brand the instance, design light/dark themes and share pages, import/export packs, edit legacy colors/favicon and custom CSS/HTML                                                                   | [Appearance](/admin/appearance)                                         |
+| **Settings → Email**      | Configure SMTP, test delivery, enable recovery and verification, inspect the outbox                                                                                                                 | [Email](/admin/email)                                                   |
+| **Roles**                 | Create, organize, and combine permission groups; set upload limits per role; delegate account, content, or settings work                                                                            | [Roles and permissions](/admin/roles)                                   |
+| **Audit log**             | Search instance events and inspect actors, filenames, processing outcomes, and administrative changes; requires `audit.read`                                                                        | [Audit log](/admin/audit)                                               |
+| **Users**                 | Create/edit accounts, change roles, moderate content, remove avatars, inspect email access, review and revoke invite links                                                                          | [Users and roles](/admin/users)                                         |
 
 Settings lives at `/dashboard/settings`; Users at `/dashboard/users`; Roles at `/dashboard/roles`; Audit log at `/dashboard/audit`. Settings links can open a section directly, for example `/dashboard/settings?section=storage`. Older `section=about` links lead to General's instance information; `section=advanced` leads to Appearance's custom styles.
 
@@ -167,6 +167,36 @@ Starting and pausing indexing needs `settings.general` and is recorded in the [A
 ### Credits
 
 The dashboard shows credits as a compact footer line; public pages retain their footer panel. **Show credits footer** controls the instance's Flare credit footer. Share pages can inherit that choice or explicitly show/hide their footer through the appearance studio; shared folders, file password pages, and the not-found page follow the share pages. The studio's footer text is a separate design field.
+
+### Settings file
+
+Administrators can move settings between instances as one JSON file. **Export** downloads `flare-settings.json` with every setting a settings file can hold:
+
+- Access: **Allow registrations**, the closed-registration message, and the three invite limits for members.
+- General: the four [Features](#features), the [front door](#front-door), the three [instance pages](#instance-pages), and the two [Search](#search) switches.
+- Storage: the maximum upload size, and Everyone's file size limit, storage limit and [defaults for new uploads](/hosting/storage).
+
+It never holds secrets, storage provider or S3 settings, single sign-on, the MCP server, email, appearance, custom code, roles or accounts. Move appearance with [packs](/admin/appearance) and set the rest up on each instance.
+
+<Screenshot src="/screenshots/preferences/settings-file.png" alt="The Settings file card: a line listing what the file holds, then Export and Import buttons" caption="Settings → General → Settings file, for administrators." />
+
+**Import…** reads a settings file and lists each setting it would change, with the current and new value, before anything is saved. Text such as a page is shown in full, saved text first. Choose **Import** to save them all at once. Settings the file leaves out stay as they are, so a file can hold only the few settings you want to copy. A file with a setting it can't hold, such as `general.storage.provider` or a mistyped `units` inside a size, or a value Settings wouldn't accept, is refused with the setting's name, and nothing is saved. A file that matches the saved settings changes nothing and says **Nothing to import**.
+
+<Screenshot src="/screenshots/preferences/settings-import.png" alt="The Import 4 changes dialog: Active invites per person 5 to 3, Pastes On to Off, and Privacy shown in full, Now empty and After import with two paragraphs, with Cancel and Import buttons" caption="Import lists every change before saving." />
+
+```json
+{
+  "version": 1,
+  "settings": {
+    "general": {
+      "features": { "pastes": false },
+      "storage": { "uploadDefaults": { "visibility": "PRIVATE" } }
+    }
+  }
+}
+```
+
+To keep these settings in version control instead, give the file to Flare at startup as a [config file](/hosting/configuration#config-file). Settings a config file holds show a lock and **Set by config file** in their card and can't be changed in Settings, through the API or by an agent until the file stops setting them. Import refuses a file that would change one of them.
 
 ### Version
 

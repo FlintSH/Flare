@@ -1,8 +1,9 @@
 import { InstanceSettings } from '@/components/settings/instance-settings'
 
-import { getConfig } from '@/lib/config'
+import { getConfig, readConfigFilePins } from '@/lib/config'
 import { redactSettings } from '@/lib/config/views'
 import { isAppearanceRecovery } from '@/lib/customization/recovery'
+import { prisma } from '@/lib/database/prisma'
 import { everyoneCanInvite } from '@/lib/invites/service'
 import { hasPermission } from '@/lib/permissions/catalog'
 import {
@@ -22,8 +23,8 @@ export default async function SettingsPage({
   searchParams: Promise<{ section?: string | string[] }>
 }) {
   const session = await requireDashboardPage('/dashboard/settings')
-  const [config, recovery, params, inviteAccess, followers] = await Promise.all(
-    [
+  const [config, recovery, params, inviteAccess, followers, pins] =
+    await Promise.all([
       getConfig(),
       isAppearanceRecovery(),
       searchParams,
@@ -32,8 +33,8 @@ export default async function SettingsPage({
       hasPermission(session.user, 'settings.storage')
         ? uploadDefaultsFollowers()
         : null,
-    ]
-  )
+      readConfigFilePins(prisma),
+    ])
   return (
     <InstanceSettings
       initialConfig={redactSettings(config)}
@@ -48,6 +49,7 @@ export default async function SettingsPage({
       initialEveryoneCanInvite={inviteAccess}
       publicAddress={publicOrigin()?.href.replace(/\/+$/, '') ?? null}
       uploadDefaultsFollowers={followers}
+      pinnedSettings={pins?.paths ?? []}
     />
   )
 }

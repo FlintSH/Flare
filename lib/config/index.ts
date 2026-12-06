@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import type { InputJsonValue } from '@prisma/client/runtime/library'
+import { deepEqual } from 'fast-equals'
 import { z } from 'zod'
 
 import {
@@ -21,6 +22,8 @@ import { stripAdminScopes } from '@/lib/integrations/admin-scopes'
 import { cancelUnsentDeliveries } from '@/lib/integrations/webhook-cutoff'
 import { loggers } from '@/lib/logger'
 import { storageSettingsSchema } from '@/lib/storage/settings'
+
+import { valueAt } from './portable'
 
 const logger = loggers.config
 
@@ -244,19 +247,91 @@ function administrationSaved(value: unknown): boolean {
   )
 }
 
+/** The row that records what the config file set, beside the settings. */
+const PINS_KEY = 'flare_config_file'
+
+/** What the config file last applied: its revision, contents and paths. */
+export type ConfigFilePins = {
+  revision: number
+  /** A digest of the paths and values it set, to tell two files apart. */
+  digest: string
+  /** The settings paths it set, which only the file may change. */
+  paths: string[]
+}
+
+const pinsSchema = z.object({
+  revision: z.number().int().min(1),
+  digest: z.string(),
+  paths: z.array(z.string()),
+})
+
+/** What the config file pinned, or null when no file has been applied. */
+export async function readConfigFilePins(
+  client: ConfigClient
+): Promise<ConfigFilePins | null> {
+  const row = await client.config.findUnique({ where: { key: PINS_KEY } })
+  return row ? pinsSchema.parse(row.value) : null
+}
+
+/** Records what the config file pinned; null forgets it. Hold the settings lock. */
+export async function writeConfigFilePins(
+  tx: Prisma.TransactionClient,
+  pins: ConfigFilePins | null
+) {
+  if (!pins) {
+    await tx.config.deleteMany({ where: { key: PINS_KEY } })
+    return
+  }
+  await tx.config.upsert({
+    where: { key: PINS_KEY },
+    create: { key: PINS_KEY, value: pins as InputJsonValue },
+    update: { value: pins as InputJsonValue },
+  })
+}
+
+/** A save that would change a setting the config file holds. */
+export class PinnedSettingError extends HttpError {
+  constructor(readonly path: string) {
+    super(
+      409,
+      `${path} is set by the config file (FLARE_CONFIG_FILE), so it can't be changed here. Change it in the file instead.`,
+      { body: { code: 'pinned', path } }
+    )
+    this.name = 'PinnedSettingError'
+  }
+}
+
 /**
  * Save `config` as the whole settings document, replacing whatever is saved.
  * Every write of the settings comes through here, so this is where turning
  * administration through MCP off, or on, takes the administration scopes
- * from every credential, in the same transaction.
+ * from every credential, in the same transaction. It is also where a change
+ * to a setting the config file pinned is refused, whoever asks; repeating a
+ * pinned value is no change. Only applying the file itself may change one.
  */
 export async function replaceConfig(
   tx: Prisma.TransactionClient,
-  config: FlareConfig
+  config: FlareConfig,
+  { fromConfigFile = false }: { fromConfigFile?: boolean } = {}
 ): Promise<FlareConfig> {
   await lockSettings(tx)
   const next = configSchema.parse(config)
   const saved = await readSavedConfigValue(tx)
+  if (!fromConfigFile) {
+    const pins = await readConfigFilePins(tx)
+    if (pins?.paths.length) {
+      const current =
+        saved === null ? DEFAULT_CONFIG : configSchema.parse(saved)
+      const changed = pins.paths.find(
+        (path) =>
+          !deepEqual(
+            valueAt(current.settings, path),
+            valueAt(next.settings, path)
+          )
+      )
+      if (changed) throw new PinnedSettingError(changed)
+    }
+  }
   const wasOn = administrationSaved(saved)
   await tx.config.upsert({
     where: { key: CONFIG_KEY },

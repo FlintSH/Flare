@@ -89,7 +89,7 @@ Under **Profile → Uploads → Upload defaults**, you can set the values every 
 
 <Screenshot src="/screenshots/preferences/profile-upload-defaults.png" alt="Upload defaults in Profile for a new account: Vanity URL, then four rows each set to Instance default, naming Private, Original name, One week and Delete file" caption="A new account follows the instance's defaults until it chooses its own." />
 
-Each of the last four starts on **Instance default**, which names what your instance gives, for example **Instance default (Public)**. Your administrator sets those under [Settings → Storage](/hosting/storage#defaults-for-new-uploads), and a change there reaches every account still on **Instance default**. Choose a value to keep it whatever the instance's default becomes, or choose **Instance default** again to follow it.
+Each of the last four starts on **Instance default**, which names what your instance gives, for example **Instance default (Public)**. Your administrator sets those under [Settings → Storage](/hosting/storage#defaults-for-new-uploads), or in a [config file](/hosting/configuration#config-file) kept with the server, and a change reaches every account still on **Instance default**. Choose a value to keep it whatever the instance's default becomes, or choose **Instance default** again to follow it.
 
 Accounts that existed before instance defaults keep the values they had as their own choices, including **Public** for new uploads, because Flare can't tell a value someone chose from one they never touched. Nothing changes for them until they pick **Instance default**. New accounts start on **Instance default** for all four.
 

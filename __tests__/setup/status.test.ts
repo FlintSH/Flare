@@ -33,7 +33,11 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/lib/config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/config')>()
-  return { ...actual, getConfig: async () => actual.DEFAULT_CONFIG }
+  return {
+    ...actual,
+    getConfig: async () => actual.DEFAULT_CONFIG,
+    readConfigFilePins: async () => null,
+  }
 })
 vi.mock('@/components/setup/setup-wizard', () => ({ SetupWizard: () => null }))
 vi.mock('@/lib/email/config', () => ({

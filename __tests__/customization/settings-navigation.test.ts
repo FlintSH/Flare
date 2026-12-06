@@ -26,7 +26,10 @@ vi.mock('@/lib/database/prisma', () => ({
     role: { findUnique: async () => ({ permissions: [] }) },
   },
 }))
-vi.mock('@/lib/config', () => ({ getConfig: mocks.config }))
+vi.mock('@/lib/config', () => ({
+  getConfig: mocks.config,
+  readConfigFilePins: async () => null,
+}))
 vi.mock('@/lib/customization/recovery', () => ({
   isAppearanceRecovery: mocks.recovery,
 }))

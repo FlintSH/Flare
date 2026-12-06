@@ -28,6 +28,7 @@ import {
   HardDrive,
   Heart,
   InfoIcon,
+  Lock,
   Mail,
   Palette,
   Save,
@@ -49,6 +50,7 @@ import {
 } from '@/components/preferences/preferences-shell'
 import { InstanceVersion } from '@/components/settings/instance-version'
 import { SearchIndexing } from '@/components/settings/search-indexing'
+import { SettingsFileCard } from '@/components/settings/settings-file'
 import {
   destructiveActionClassName,
   numberFieldClassName,
@@ -90,6 +92,13 @@ import { Textarea } from '@/components/ui/textarea'
 import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { apiRequest } from '@/lib/client/request'
 import type { FlareConfig } from '@/lib/config'
+import {
+  PORTABLE_LABELS,
+  type PortablePath,
+  isPinnedPath,
+  withPortableValues,
+} from '@/lib/config/portable'
+import type { SettingsImportChange } from '@/lib/config/settings-file'
 import {
   FAVICON_TYPE,
   faviconProblem,
@@ -214,6 +223,58 @@ type SettingsForm = {
     section: keyof FlareConfig['settings'],
     fieldPath: string[]
   ) => string
+  /** Whether the config file holds this setting, so it can't change here. */
+  pinned: (path: PortablePath) => boolean
+}
+
+/**
+ * A setting's controls, read only while the config file holds it. Around a
+ * block of its own, `block` keeps the block's place in the card's spacing.
+ */
+function Pinned({
+  form,
+  path,
+  block = false,
+  children,
+}: {
+  form: SettingsForm
+  path: PortablePath
+  block?: boolean
+  children: React.ReactNode
+}) {
+  if (!form.pinned(path)) return children
+  return (
+    <fieldset disabled className={block ? 'min-w-0' : 'contents'}>
+      {children}
+    </fieldset>
+  )
+}
+
+/** Names the settings in a card that the config file holds. */
+function PinnedNote({
+  form,
+  paths,
+}: {
+  form: SettingsForm
+  paths: readonly PortablePath[]
+}) {
+  const held = paths.filter(form.pinned)
+  if (!held.length) return null
+  const names = held.map((path) => PORTABLE_LABELS[path])
+  const list =
+    names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return (
+    <p className="flex items-start gap-2 text-sm text-muted-foreground">
+      <Lock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+      <span>
+        {held.length === paths.length
+          ? 'Set by config file.'
+          : `${list} ${held.length === 1 ? 'is' : 'are'} set by config file.`}
+      </span>
+    </p>
+  )
 }
 
 function ChangeIndicator() {
@@ -407,6 +468,7 @@ export function InstanceSettings({
   initialEveryoneCanInvite = false,
   publicAddress = null,
   uploadDefaultsFollowers = null,
+  pinnedSettings = [],
 }: {
   initialConfig: FlareConfig
   initialSection: (typeof SETTINGS_SECTIONS)[number]
@@ -417,6 +479,8 @@ export function InstanceSettings({
   publicAddress?: string | null
   /** How many accounts leave every upload default to the instance. */
   uploadDefaultsFollowers?: { following: number; total: number } | null
+  /** Settings paths the config file holds. */
+  pinnedSettings?: string[]
 }) {
   const { can } = usePermissions()
   // Without a configured address, agents can only be told the one in use.
@@ -560,6 +624,13 @@ export function InstanceSettings({
     []
   )
 
+  // An import saved these; show them as saved, over any unsaved edits.
+  const handleImported = useCallback((changes: SettingsImportChange[]) => {
+    const values = new Map(changes.map((change) => [change.path, change.to]))
+    setSavedConfig((previous) => withPortableValues(previous, values))
+    setWorkingConfig((previous) => withPortableValues(previous, values))
+  }, [])
+
   const isFieldChanged = (
     section: keyof FlareConfig['settings'],
     fieldPath: string[]
@@ -579,6 +650,7 @@ export function InstanceSettings({
     handleSettingChange,
     isFieldChanged,
     getFieldClasses,
+    pinned: (path) => isPinnedPath(pinnedSettings, path),
   }
 
   const sections = settingsSections(savedConfig, workingConfig, {
@@ -611,6 +683,9 @@ export function InstanceSettings({
         <InstancePagesCard form={form} />
         <SearchCard form={form} />
         <CreditsCard form={form} />
+        {can('administrator') && (
+          <SettingsFileCard onImported={handleImported} />
+        )}
         <InstanceInfoCard buildInfo={buildInfo} />
       </EditablePanel>
       <EditablePanel
@@ -833,6 +908,10 @@ function SearchCard({ form }: { form: SettingsForm }) {
         <CardTitle>Search</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
+        <PinnedNote
+          form={form}
+          paths={['general.ocr.enabled', 'general.visualSearch.enabled']}
+        />
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-0.5">
             <Label>Read text in images</Label>
@@ -844,16 +923,18 @@ function SearchCard({ form }: { form: SettingsForm }) {
             {isFieldChanged('general', ['ocr', 'enabled']) && (
               <ChangeIndicator />
             )}
-            <Switch
-              aria-label="Read text in images"
-              checked={workingConfig.settings.general.ocr.enabled}
-              onCheckedChange={(checked) =>
-                handleSettingChange('general', {
-                  ocr: { enabled: checked },
-                })
-              }
-              className={getFieldClasses('general', ['ocr', 'enabled'])}
-            />
+            <Pinned form={form} path="general.ocr.enabled">
+              <Switch
+                aria-label="Read text in images"
+                checked={workingConfig.settings.general.ocr.enabled}
+                onCheckedChange={(checked) =>
+                  handleSettingChange('general', {
+                    ocr: { enabled: checked },
+                  })
+                }
+                className={getFieldClasses('general', ['ocr', 'enabled'])}
+              />
+            </Pinned>
           </div>
         </div>
         <div className="flex items-center justify-between gap-4">
@@ -872,20 +953,22 @@ function SearchCard({ form }: { form: SettingsForm }) {
             {isFieldChanged('general', ['visualSearch', 'enabled']) && (
               <ChangeIndicator />
             )}
-            <Switch
-              id="visual-search"
-              aria-describedby="visual-search-description"
-              checked={workingConfig.settings.general.visualSearch.enabled}
-              onCheckedChange={(checked) =>
-                handleSettingChange('general', {
-                  visualSearch: { enabled: checked },
-                })
-              }
-              className={getFieldClasses('general', [
-                'visualSearch',
-                'enabled',
-              ])}
-            />
+            <Pinned form={form} path="general.visualSearch.enabled">
+              <Switch
+                id="visual-search"
+                aria-describedby="visual-search-description"
+                checked={workingConfig.settings.general.visualSearch.enabled}
+                onCheckedChange={(checked) =>
+                  handleSettingChange('general', {
+                    visualSearch: { enabled: checked },
+                  })
+                }
+                className={getFieldClasses('general', [
+                  'visualSearch',
+                  'enabled',
+                ])}
+              />
+            </Pinned>
           </div>
         </div>
         <SearchIndexing
@@ -929,6 +1012,12 @@ function FeaturesCard({ form }: { form: SettingsForm }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <PinnedNote
+          form={form}
+          paths={FEATURES.map(
+            (feature) => `general.features.${feature}` as const
+          )}
+        />
         {FEATURES.map((feature) => (
           <div
             key={feature}
@@ -946,16 +1035,18 @@ function FeaturesCard({ form }: { form: SettingsForm }) {
               {isFieldChanged('general', ['features', feature]) && (
                 <ChangeIndicator />
               )}
-              <Switch
-                id={`feature-${feature}`}
-                checked={features[feature]}
-                onCheckedChange={(checked) =>
-                  handleSettingChange('general', {
-                    features: { ...features, [feature]: checked },
-                  })
-                }
-                className={getFieldClasses('general', ['features', feature])}
-              />
+              <Pinned form={form} path={`general.features.${feature}`}>
+                <Switch
+                  id={`feature-${feature}`}
+                  checked={features[feature]}
+                  onCheckedChange={(checked) =>
+                    handleSettingChange('general', {
+                      features: { ...features, [feature]: checked },
+                    })
+                  }
+                  className={getFieldClasses('general', ['features', feature])}
+                />
+              </Pinned>
             </div>
           </div>
         ))}
@@ -986,30 +1077,33 @@ function FrontDoorCard({ form }: { form: SettingsForm }) {
         <CardTitle>Front door</CardTitle>
       </CardHeader>
       <CardContent className="space-y-2">
+        <PinnedNote form={form} paths={['general.frontDoor']} />
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <Label htmlFor="front-door-choice">Signed-out visitors see</Label>
           <div className="flex items-center gap-2">
             {isFieldChanged('general', ['frontDoor']) && <ChangeIndicator />}
-            <Select
-              value={workingConfig.settings.general.frontDoor}
-              onValueChange={(frontDoor: 'signIn' | 'welcome') =>
-                handleSettingChange('general', { frontDoor })
-              }
-            >
-              <SelectTrigger
-                id="front-door-choice"
-                className={cn(
-                  'w-full sm:w-56',
-                  getFieldClasses('general', ['frontDoor'])
-                )}
+            <Pinned form={form} path="general.frontDoor">
+              <Select
+                value={workingConfig.settings.general.frontDoor}
+                onValueChange={(frontDoor: 'signIn' | 'welcome') =>
+                  handleSettingChange('general', { frontDoor })
+                }
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="signIn">Sign-in page</SelectItem>
-                <SelectItem value="welcome">Welcome page</SelectItem>
-              </SelectContent>
-            </Select>
+                <SelectTrigger
+                  id="front-door-choice"
+                  className={cn(
+                    'w-full sm:w-56',
+                    getFieldClasses('general', ['frontDoor'])
+                  )}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="signIn">Sign-in page</SelectItem>
+                  <SelectItem value="welcome">Welcome page</SelectItem>
+                </SelectContent>
+              </Select>
+            </Pinned>
           </div>
         </div>
         <p className="text-pretty text-sm text-muted-foreground">
@@ -1051,6 +1145,10 @@ function InstancePagesCard({ form }: { form: SettingsForm }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
+        <PinnedNote
+          form={form}
+          paths={INSTANCE_PAGES.map((page) => `general.pages.${page}` as const)}
+        />
         {INSTANCE_PAGES.map((page) => (
           <div key={page} className="space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -1061,18 +1159,20 @@ function InstancePagesCard({ form }: { form: SettingsForm }) {
                 <ChangeIndicator />
               )}
             </div>
-            <Textarea
-              id={`instance-page-${page}`}
-              rows={page === 'contact' ? 3 : 5}
-              maxLength={INSTANCE_PAGE_MAX}
-              value={pages[page]}
-              onChange={(event) =>
-                handleSettingChange('general', {
-                  pages: { ...pages, [page]: event.target.value },
-                })
-              }
-              className={getFieldClasses('general', ['pages', page])}
-            />
+            <Pinned form={form} path={`general.pages.${page}`}>
+              <Textarea
+                id={`instance-page-${page}`}
+                rows={page === 'contact' ? 3 : 5}
+                maxLength={INSTANCE_PAGE_MAX}
+                value={pages[page]}
+                onChange={(event) =>
+                  handleSettingChange('general', {
+                    pages: { ...pages, [page]: event.target.value },
+                  })
+                }
+                className={getFieldClasses('general', ['pages', page])}
+              />
+            </Pinned>
             {PAGE_HINTS[page] && (
               <p className="text-sm text-muted-foreground">
                 {PAGE_HINTS[page]}
@@ -1180,6 +1280,13 @@ function RegistrationCard({ form }: { form: SettingsForm }) {
         <CardTitle>Registration</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
+        <PinnedNote
+          form={form}
+          paths={[
+            'general.registrations.enabled',
+            'general.registrations.disabledMessage',
+          ]}
+        />
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-0.5">
             <Label>Allow registrations</Label>
@@ -1188,48 +1295,52 @@ function RegistrationCard({ form }: { form: SettingsForm }) {
             {isFieldChanged('general', ['registrations', 'enabled']) && (
               <ChangeIndicator />
             )}
-            <Switch
-              aria-label="Allow registrations"
-              checked={workingConfig.settings.general.registrations.enabled}
-              onCheckedChange={(checked) =>
-                handleSettingChange('general', {
-                  registrations: {
-                    ...workingConfig.settings.general.registrations,
-                    enabled: checked,
-                  },
-                })
-              }
-              className={getFieldClasses('general', [
-                'registrations',
-                'enabled',
-              ])}
-            />
+            <Pinned form={form} path="general.registrations.enabled">
+              <Switch
+                aria-label="Allow registrations"
+                checked={workingConfig.settings.general.registrations.enabled}
+                onCheckedChange={(checked) =>
+                  handleSettingChange('general', {
+                    registrations: {
+                      ...workingConfig.settings.general.registrations,
+                      enabled: checked,
+                    },
+                  })
+                }
+                className={getFieldClasses('general', [
+                  'registrations',
+                  'enabled',
+                ])}
+              />
+            </Pinned>
           </div>
         </div>
         {!workingConfig.settings.general.registrations.enabled && (
           <div className="space-y-2">
             <Label>Registration disabled message</Label>
             <div className="flex shrink-0 items-center gap-2">
-              <Input
-                aria-label="Registration disabled message"
-                placeholder="Registrations are currently disabled"
-                value={
-                  workingConfig.settings.general.registrations
-                    .disabledMessage || ''
-                }
-                onChange={(e) =>
-                  handleSettingChange('general', {
-                    registrations: {
-                      ...workingConfig.settings.general.registrations,
-                      disabledMessage: e.target.value,
-                    },
-                  })
-                }
-                className={getFieldClasses('general', [
-                  'registrations',
-                  'disabledMessage',
-                ])}
-              />
+              <Pinned form={form} path="general.registrations.disabledMessage">
+                <Input
+                  aria-label="Registration disabled message"
+                  placeholder="Registrations are currently disabled"
+                  value={
+                    workingConfig.settings.general.registrations
+                      .disabledMessage || ''
+                  }
+                  onChange={(e) =>
+                    handleSettingChange('general', {
+                      registrations: {
+                        ...workingConfig.settings.general.registrations,
+                        disabledMessage: e.target.value,
+                      },
+                    })
+                  }
+                  className={getFieldClasses('general', [
+                    'registrations',
+                    'disabledMessage',
+                  ])}
+                />
+              </Pinned>
               {isFieldChanged('general', [
                 'registrations',
                 'disabledMessage',
@@ -1313,6 +1424,14 @@ function InvitesCard({
               directly. Changes affect invites created afterward.
             </p>
           </div>
+          <PinnedNote
+            form={form}
+            paths={[
+              'general.registrations.inviteLimits.activeInvites',
+              'general.registrations.inviteLimits.usesPerInvite',
+              'general.registrations.inviteLimits.lifetimeDays',
+            ]}
+          />
           <div className="grid gap-4 sm:grid-cols-3">
             {(
               [
@@ -1324,40 +1443,44 @@ function InvitesCard({
               <div key={field} className="space-y-2">
                 <Label htmlFor={`invite-limit-${field}`}>{label}</Label>
                 <div className="flex shrink-0 items-center gap-2">
-                  <Input
-                    id={`invite-limit-${field}`}
-                    type="number"
-                    inputMode="numeric"
-                    min={min}
-                    max={max}
-                    value={
-                      workingConfig.settings.general.registrations.inviteLimits[
-                        field
-                      ]
-                    }
-                    onChange={(event) => {
-                      const value = Number.parseInt(event.target.value, 10)
-                      if (Number.isNaN(value)) return
-                      handleSettingChange('general', {
-                        registrations: {
-                          ...workingConfig.settings.general.registrations,
-                          inviteLimits: {
-                            ...workingConfig.settings.general.registrations
-                              .inviteLimits,
-                            [field]: Math.min(max, Math.max(min, value)),
+                  <Pinned
+                    form={form}
+                    path={`general.registrations.inviteLimits.${field}`}
+                  >
+                    <Input
+                      id={`invite-limit-${field}`}
+                      type="number"
+                      inputMode="numeric"
+                      min={min}
+                      max={max}
+                      value={
+                        workingConfig.settings.general.registrations
+                          .inviteLimits[field]
+                      }
+                      onChange={(event) => {
+                        const value = Number.parseInt(event.target.value, 10)
+                        if (Number.isNaN(value)) return
+                        handleSettingChange('general', {
+                          registrations: {
+                            ...workingConfig.settings.general.registrations,
+                            inviteLimits: {
+                              ...workingConfig.settings.general.registrations
+                                .inviteLimits,
+                              [field]: Math.min(max, Math.max(min, value)),
+                            },
                           },
-                        },
-                      })
-                    }}
-                    className={cn(
-                      numberFieldClassName,
-                      getFieldClasses('general', [
-                        'registrations',
-                        'inviteLimits',
-                        field,
-                      ])
-                    )}
-                  />
+                        })
+                      }}
+                      className={cn(
+                        numberFieldClassName,
+                        getFieldClasses('general', [
+                          'registrations',
+                          'inviteLimits',
+                          field,
+                        ])
+                      )}
+                    />
+                  </Pinned>
                   {isFieldChanged('general', [
                     'registrations',
                     'inviteLimits',
@@ -2082,58 +2205,73 @@ function MaxUploadSize({ form }: { form: SettingsForm }) {
   return (
     <div className="space-y-2">
       <Label>Maximum upload size</Label>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <div className="flex items-center gap-2">
-          <Input
-            aria-label="Maximum upload size"
-            type="number"
-            inputMode="numeric"
-            value={workingConfig.settings.general.storage.maxUploadSize.value}
-            onChange={(e) => handleMaxUploadSizeChange(e.target.value)}
-            placeholder="10"
-            className={cn(
-              numberFieldClassName,
-              getFieldClasses('general', ['storage', 'maxUploadSize', 'value'])
-            )}
-          />
-          {isFieldChanged('general', ['storage', 'maxUploadSize', 'value']) && (
-            <ChangeIndicator />
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Select
-            value={workingConfig.settings.general.storage.maxUploadSize.unit}
-            onValueChange={(value) =>
-              handleSettingChange('general', {
-                storage: {
-                  ...workingConfig.settings.general.storage,
-                  maxUploadSize: {
-                    ...workingConfig.settings.general.storage.maxUploadSize,
-                    unit: value as 'MB' | 'GB',
-                  },
-                },
-              })
-            }
-          >
-            <SelectTrigger
-              aria-label="Maximum upload size unit"
+      <PinnedNote form={form} paths={['general.storage.maxUploadSize']} />
+      <Pinned form={form} path="general.storage.maxUploadSize" block>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
+            <Input
+              aria-label="Maximum upload size"
+              type="number"
+              inputMode="numeric"
+              value={workingConfig.settings.general.storage.maxUploadSize.value}
+              onChange={(e) => handleMaxUploadSizeChange(e.target.value)}
+              placeholder="10"
               className={cn(
                 numberFieldClassName,
-                getFieldClasses('general', ['storage', 'maxUploadSize', 'unit'])
+                getFieldClasses('general', [
+                  'storage',
+                  'maxUploadSize',
+                  'value',
+                ])
               )}
+            />
+            {isFieldChanged('general', [
+              'storage',
+              'maxUploadSize',
+              'value',
+            ]) && <ChangeIndicator />}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Select
+              value={workingConfig.settings.general.storage.maxUploadSize.unit}
+              onValueChange={(value) =>
+                handleSettingChange('general', {
+                  storage: {
+                    ...workingConfig.settings.general.storage,
+                    maxUploadSize: {
+                      ...workingConfig.settings.general.storage.maxUploadSize,
+                      unit: value as 'MB' | 'GB',
+                    },
+                  },
+                })
+              }
             >
-              <SelectValue placeholder="Unit" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="MB">MB</SelectItem>
-              <SelectItem value="GB">GB</SelectItem>
-            </SelectContent>
-          </Select>
-          {isFieldChanged('general', ['storage', 'maxUploadSize', 'unit']) && (
-            <ChangeIndicator />
-          )}
+              <SelectTrigger
+                aria-label="Maximum upload size unit"
+                className={cn(
+                  numberFieldClassName,
+                  getFieldClasses('general', [
+                    'storage',
+                    'maxUploadSize',
+                    'unit',
+                  ])
+                )}
+              >
+                <SelectValue placeholder="Unit" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="MB">MB</SelectItem>
+                <SelectItem value="GB">GB</SelectItem>
+              </SelectContent>
+            </Select>
+            {isFieldChanged('general', [
+              'storage',
+              'maxUploadSize',
+              'unit',
+            ]) && <ChangeIndicator />}
+          </div>
         </div>
-      </div>
+      </Pinned>
       <p className="text-sm text-muted-foreground">
         No role can upload a larger file.
       </p>
@@ -2241,47 +2379,57 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="space-y-3">
-          <div className="flex items-center justify-between gap-4">
-            <Label htmlFor="everyone-file-limit">Limit file size</Label>
-            <div className="flex shrink-0 items-center gap-2">
-              {(fileLimit === null) !== (savedFileLimit === null) && (
-                <ChangeIndicator />
-              )}
-              <Switch
-                id="everyone-file-limit"
-                checked={fileLimit !== null}
-                onCheckedChange={(checked) =>
+        <PinnedNote
+          form={form}
+          paths={[
+            'general.storage.everyoneUploadSize',
+            'general.storage.quotas.enabled',
+            'general.storage.quotas.default',
+          ]}
+        />
+        <Pinned form={form} path="general.storage.everyoneUploadSize" block>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="everyone-file-limit">Limit file size</Label>
+              <div className="flex shrink-0 items-center gap-2">
+                {(fileLimit === null) !== (savedFileLimit === null) && (
+                  <ChangeIndicator />
+                )}
+                <Switch
+                  id="everyone-file-limit"
+                  checked={fileLimit !== null}
+                  onCheckedChange={(checked) =>
+                    setStorage({
+                      // Turning it back on starts from what was saved.
+                      everyoneUploadSize: checked
+                        ? (savedFileLimit ?? { value: 25, unit: 'MB' })
+                        : null,
+                    })
+                  }
+                />
+              </div>
+            </div>
+            {fileLimit ? (
+              <SizeField
+                label="Largest file"
+                limit={fileLimit}
+                onChange={(limit) =>
                   setStorage({
-                    // Turning it back on starts from what was saved.
-                    everyoneUploadSize: checked
-                      ? (savedFileLimit ?? { value: 25, unit: 'MB' })
-                      : null,
+                    everyoneUploadSize: {
+                      value: limit.value,
+                      unit: limit.unit === 'GB' ? 'GB' : 'MB',
+                    },
                   })
                 }
+                {...field(['everyoneUploadSize'])}
               />
-            </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Up to the maximum upload size.
+              </p>
+            )}
           </div>
-          {fileLimit ? (
-            <SizeField
-              label="Largest file"
-              limit={fileLimit}
-              onChange={(limit) =>
-                setStorage({
-                  everyoneUploadSize: {
-                    value: limit.value,
-                    unit: limit.unit === 'GB' ? 'GB' : 'MB',
-                  },
-                })
-              }
-              {...field(['everyoneUploadSize'])}
-            />
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Up to the maximum upload size.
-            </p>
-          )}
-        </div>
+        </Pinned>
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-4">
             <Label htmlFor="everyone-storage-limit">Limit storage</Label>
@@ -2289,29 +2437,33 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
               {isFieldChanged('general', ['storage', 'quotas', 'enabled']) && (
                 <ChangeIndicator />
               )}
-              <Switch
-                id="everyone-storage-limit"
-                checked={storage.quotas.enabled}
-                onCheckedChange={(enabled) =>
-                  setStorage({ quotas: { ...storage.quotas, enabled } })
-                }
-                className={getFieldClasses('general', [
-                  'storage',
-                  'quotas',
-                  'enabled',
-                ])}
-              />
+              <Pinned form={form} path="general.storage.quotas.enabled">
+                <Switch
+                  id="everyone-storage-limit"
+                  checked={storage.quotas.enabled}
+                  onCheckedChange={(enabled) =>
+                    setStorage({ quotas: { ...storage.quotas, enabled } })
+                  }
+                  className={getFieldClasses('general', [
+                    'storage',
+                    'quotas',
+                    'enabled',
+                  ])}
+                />
+              </Pinned>
             </div>
           </div>
           {storage.quotas.enabled ? (
-            <SizeField
-              label="Storage per account"
-              limit={storage.quotas.default}
-              onChange={(limit) =>
-                setStorage({ quotas: { ...storage.quotas, default: limit } })
-              }
-              {...field(['quotas', 'default'])}
-            />
+            <Pinned form={form} path="general.storage.quotas.default">
+              <SizeField
+                label="Storage per account"
+                limit={storage.quotas.default}
+                onChange={(limit) =>
+                  setStorage({ quotas: { ...storage.quotas, default: limit } })
+                }
+                {...field(['quotas', 'default'])}
+              />
+            </Pinned>
           ) : (
             <p className="text-sm text-muted-foreground">No storage limit.</p>
           )}
@@ -2784,6 +2936,12 @@ function UploadDefaultsCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <PinnedNote
+          form={form}
+          paths={UPLOAD_DEFAULT_FIELDS.map(
+            ({ key }) => `general.storage.uploadDefaults.${key}` as const
+          )}
+        />
         {UPLOAD_DEFAULT_FIELDS.map(({ key, label, options }) => {
           const path = ['storage', 'uploadDefaults', key]
           const id = `upload-default-${key}`
@@ -2794,37 +2952,42 @@ function UploadDefaultsCard({
             >
               <Label htmlFor={id}>{label}</Label>
               <div className="flex items-center gap-2 sm:w-56 sm:shrink-0">
-                <Select
-                  value={String(defaults[key])}
-                  onValueChange={(value) =>
-                    handleSettingChange('general', {
-                      storage: {
-                        ...storage,
-                        uploadDefaults: {
-                          ...defaults,
-                          [key]:
-                            key === 'randomizeFileUrls'
-                              ? value === 'true'
-                              : value,
-                        },
-                      },
-                    })
-                  }
+                <Pinned
+                  form={form}
+                  path={`general.storage.uploadDefaults.${key}`}
                 >
-                  <SelectTrigger
-                    id={id}
-                    className={cn('w-full', getFieldClasses('general', path))}
+                  <Select
+                    value={String(defaults[key])}
+                    onValueChange={(value) =>
+                      handleSettingChange('general', {
+                        storage: {
+                          ...storage,
+                          uploadDefaults: {
+                            ...defaults,
+                            [key]:
+                              key === 'randomizeFileUrls'
+                                ? value === 'true'
+                                : value,
+                          },
+                        },
+                      })
+                    }
                   >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {options.map(([value, text]) => (
-                      <SelectItem key={value} value={value}>
-                        {text}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                    <SelectTrigger
+                      id={id}
+                      className={cn('w-full', getFieldClasses('general', path))}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {options.map(([value, text]) => (
+                        <SelectItem key={value} value={value}>
+                          {text}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Pinned>
                 {isFieldChanged('general', path) && <ChangeIndicator />}
               </div>
             </div>

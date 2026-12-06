@@ -40,6 +40,7 @@ Each save checks the whole settings document, the saved values merged with the c
 | `FLARE_VISUAL_SEARCH_MODEL_DIR`       | `uploads/.models/clip-vit-b32-int8` in the working directory | A directory that already holds the [visual search](/admin/#visual-search) model's four files, for servers that can't reach Hugging Face. Flare uses it as it is and never downloads into it. Copy `vision_model_quantized.onnx`, `text_model_quantized.onnx`, `tokenizer.json` and `tokenizer_config.json` from a Flare that downloaded them, or from [the pinned revision](https://huggingface.co/Xenova/clip-vit-base-patch32/tree/6b7c523703ae26e39be4b03774966f8571c7f523) (the `.onnx` files are in its `onnx` folder)                                                                                                                                                                                                                               |
 | `FLARE_OCR_MODEL_DIR`                 | `uploads/.models/pp-ocrv6-small` in the working directory    | A directory that already holds the [OCR](/admin/#background-image-ocr) model's three files, for servers that can't reach Hugging Face. Flare uses it as it is and never downloads into it. Copy `detection.onnx`, `recognition.onnx` and `recognition.yml` from a Flare that downloaded them, or download them from the pinned revisions and rename them: [`inference.onnx` of the detector](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/tree/28fe5895c24fd108c19eb3e8479f4ab385fbfc62) becomes `detection.onnx`, and [`inference.onnx` and `inference.yml` of the recognizer](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/tree/b8f84f0b80c529de40b4fbb3544b84fa7233a513) become `recognition.onnx` and `recognition.yml` |
 | `FLARE_CORS_ORIGINS`                  | Unset (no cross-origin browser access)                       | Origins whose web apps may call the named-token API, read file content, and use the [MCP server](#mcp-server) from a browser, separated by commas or spaces, or `*` for any site; see [cross-origin browser access](#cross-origin-browser-access)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `FLARE_CONFIG_FILE`                   | Unset                                                        | Path to a JSON [config file](#config-file) of instance settings that Flare applies at startup and keeps from being changed in Settings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 Flare reads `NEXTAUTH_URL` as an `http` or `https` URL without a username or password. [Browser origin checks](/hosting/reverse-proxy#browser-origin-checks) explain which requests it lets through and what Flare does with any other value.
 
@@ -68,6 +69,51 @@ All replicas must use the same stable `NEXTAUTH_SECRET`, including for decryptin
 [Archive browsing, extraction, and creation](/guide/archives) use fixed limits rather than environment variables or instance switches. Browsing has no archive-size limit and lists up to 100,000 entries, reading at most a 64 MiB ZIP central directory and spending at most 2 minutes listing a TAR, TAR.GZ, or GZIP, or 64 GiB of uncompressed data for a TAR.GZ or GZIP. Each process reads two listings at once with 32 waiting, caps each listing at about 64 MiB of memory, caches about 128 MiB of finished listings, and streams up to 64 entry responses, 8 per account or IP address. Extraction and creation keep 256 MiB per input/output archive or member, 512 MiB expanded/selected total, 1,000 entries, 100 selected files, 20 path levels, 1,024 path characters, a 120-second deadline, and two concurrent operations per process with one per account. Shared requests first complete a separately limited body read (16 KiB, five seconds, 32 pending reads per process), schema validation, and file authorization before any archive data is read. Share pages allow 120 listing and 600 entry requests per IP per minute per process. Busy/rate-limited requests return `429`; expired deadlines return `408`. Upload-size and account-quota settings still apply when publishing new outputs and can impose lower limits. Protected-share previews sign their unlock cookie with a key derived from `NEXTAUTH_SECRET`. Review [archive resource requirements](./storage#archive-processing).
 
 Creation and extraction default to private/no expiration, bypassing the account's default upload profile. Users can explicitly select an owned profile for its visibility, tags, expiration, naming, and share style; this may make outputs public. Existing upload permissions and profile revision checks apply. The destination folder is chosen separately.
+
+### Config file
+
+`FLARE_CONFIG_FILE` names a JSON file of instance settings, so they live in version control beside your Compose file instead of only in the database. Flare applies it when it starts, and the settings it sets can't be changed in Settings, through the API or by an agent until the file stops setting them. The format is the [settings file](/admin/#settings-file) that **Settings → General → Export** downloads, with a `revision` added:
+
+```json
+{
+  "version": 1,
+  "revision": 1,
+  "settings": {
+    "general": {
+      "registrations": { "enabled": false },
+      "features": { "shortLinks": false, "folderSharing": false },
+      "frontDoor": "welcome",
+      "storage": {
+        "everyoneUploadSize": { "value": 100, "unit": "MB" },
+        "uploadDefaults": { "visibility": "PRIVATE" }
+      }
+    }
+  }
+}
+```
+
+Start from an export and delete what you don't want the file to hold. Setting paths are the ones the export uses; the [settings file](/admin/#settings-file) section lists what it can hold. Text such as the Terms page goes in as one JSON string, with `\n\n` between paragraphs. Secrets, the storage provider, single sign-on, email and appearance can't go in it: email has its [own variables](#email-environment-variables), and the rest is set up in Settings.
+
+**Revision.** A whole number from 1. Raise it every time you change the file. At startup Flare compares it with the revision it last applied:
+
+| The file's revision               | What happens                                                                                                         |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Higher, or nothing applied yet    | The file is applied and its settings are held. The log says `Applied the config file`.                               |
+| The same, with the same contents  | Nothing; it is already applied.                                                                                      |
+| The same, with different contents | Flare stops: `revision 2 was already applied with different contents. Raise the revision whenever the file changes.` |
+| Lower                             | Skipped with a warning, because a newer deployment already applied its own.                                          |
+
+So two replicas running different deployments can't take turns applying their files, and an old replica that restarts doesn't undo a newer file. Contents means the settings and their values: the order the file writes them or their keys in, and its spacing, don't count.
+
+**Held settings.** Each setting the file sets shows a lock and **Set by config file** in its Settings card, and its control is read only. Saving a change to it answers `409` with `code: "pinned"`, from Settings, `PATCH /api/settings`, a settings import or MCP. Saves that repeat its value, such as the legacy whole-settings form, still work. Settings the file leaves out stay editable. [Setup](/admin/setup) keeps what the file set.
+
+<Screenshot src="/screenshots/preferences/settings-pinned.png" alt="The Features card with a lock and the line Short links and Folder sharing are set by config file; their switches are dimmed and off, while Pastes and Webhooks stay on and can be changed" caption="Settings a config file holds are read only." />
+
+**Stop holding a setting.** Remove it from the file and raise the revision; it keeps the file's value and can be changed in Settings again. Unsetting `FLARE_CONFIG_FILE` releases every setting the same way when Flare next starts, and logs a warning that says so. If PostgreSQL isn't reachable then, Flare keeps trying in the background without holding up startup, and releases them once it answers.
+
+**When Flare won't start.** A file that can't be read, isn't valid JSON, sets something a settings file can't hold (including a mistyped key inside a value, such as `units` in a size), has a value Settings would refuse, or repeats a revision with different contents stops Flare at startup with the reason in the log, starting with `FLARE_CONFIG_FILE:`. Fix the file and start again; nothing from it was saved. While PostgreSQL is still starting, Flare waits up to two minutes for it before giving up. Without `FLARE_CONFIG_FILE`, startup never waits for the file.
+
+**Several replicas.** Mount the same file, with the same `FLARE_CONFIG_FILE`, on every replica. Before adding it, upgrade every replica to a version that understands it: older versions don't hold settings, so they would let people change them. A replica started without the variable releases every held setting.
 
 ### Cross-origin browser access
 

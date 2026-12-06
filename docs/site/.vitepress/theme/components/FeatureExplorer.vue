@@ -151,6 +151,12 @@ const features = [
     '/admin/index#front-door',
   ],
   [
+    'Host & administer',
+    'Settings file',
+    'Export registration, features, limits and upload defaults as JSON, import them elsewhere, or keep them in a config file Settings can’t change.',
+    '/hosting/configuration#config-file',
+  ],
+  [
     'Personalize',
     'Appearance studio',
     'Preview and publish your identity, light/dark palettes, typography, and shared-page layout.',

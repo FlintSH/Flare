@@ -220,8 +220,11 @@ export function SetupWizard({
   resumeStep,
   initialEmailEnabled = false,
   initialEmailRecoveryEnabled = false,
+  pinnedRegistrations = {},
 }: {
   documentationUrl: string
+  /** Registration choices the config file made, shown read only. */
+  pinnedRegistrations?: Partial<SetupData['registrations']>
   /** Set once the instance exists: the step to continue from. */
   resumeStep?: SetupResumeStep
   initialEmailEnabled?: boolean
@@ -230,7 +233,10 @@ export function SetupWizard({
   const router = useRouter()
   const markSetupComplete = useMarkSetupComplete()
   const [step, setStep] = useState<SetupStep>(resumeStep ?? 'account')
-  const [data, setData] = useState<SetupData>(initialData)
+  const [data, setData] = useState<SetupData>(() => ({
+    ...initialData,
+    registrations: { ...initialData.registrations, ...pinnedRegistrations },
+  }))
   const [created, setCreated] = useState(resumeStep !== undefined)
   const [busy, setBusy] = useState(false)
   const [needsSignIn, setNeedsSignIn] = useState(false)
@@ -404,6 +410,7 @@ export function SetupWizard({
                 {step === 'access' && (
                   <AccessStep
                     data={data}
+                    pinned={pinnedRegistrations}
                     busy={busy}
                     errorField={error?.field}
                     onRegistrationsChange={(registrations) =>
@@ -921,18 +928,20 @@ function StorageStep({
 
 function AccessStep({
   data,
+  pinned,
   busy,
   errorField,
   onRegistrationsChange,
 }: {
   data: SetupData
+  pinned: Partial<SetupData['registrations']>
   busy: boolean
   errorField?: string
   onRegistrationsChange: (
     registrations: Partial<SetupData['registrations']>
   ) => void
 }) {
-  const field = fieldRenderer(busy, errorField)
+  const field = fieldRenderer(busy || 'disabledMessage' in pinned, errorField)
   return (
     <>
       <Card>
@@ -945,7 +954,7 @@ function AccessStep({
             onValueChange={(value) =>
               onRegistrationsChange({ enabled: value === 'open' })
             }
-            disabled={busy}
+            disabled={busy || 'enabled' in pinned}
             aria-labelledby="setup-access-title"
             className="gap-3 sm:grid-cols-2"
           >
@@ -974,6 +983,9 @@ function AccessStep({
               description="Sign-ups closed. You create accounts or send invites."
             />
           </RadioGroup>
+          {Object.keys(pinned).length > 0 && (
+            <p className="text-sm text-muted-foreground">Set by config file.</p>
+          )}
           {!data.registrations.enabled &&
             field(
               'registrations.disabledMessage',

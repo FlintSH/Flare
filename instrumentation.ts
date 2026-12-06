@@ -7,6 +7,18 @@ export async function register() {
     const { loggers } = await import('./lib/logger')
     const logger = loggers.startup
 
+    // Outside the startup tasks, which log a failure and carry on: a config
+    // file that can't be applied must stop the server, not leave it running
+    // with settings the file didn't intend.
+    const { applyConfigFileAtStartup } =
+      await import('./lib/config/config-file')
+    try {
+      await applyConfigFileAtStartup()
+    } catch (error) {
+      logger.error('The config file could not be applied; stopping', error)
+      process.exit(1)
+    }
+
     await runStartupTasks()
     logger.debug('Startup tasks completed via instrumentation hook')
   }
