@@ -389,6 +389,10 @@ describe('virtual file library requests', () => {
       hook = render()
       hook.ensureRange([0])
       expect(requests).toHaveLength(2)
+      // Read as of the new timeline, so a file that replaced another counts.
+      expect(requests[1].url.searchParams.get('snapshot')).toBe(
+        '2026-10-06T12:05:00.000Z'
+      )
       expect(hook.getFile(0)?.id).toBe('kept-0')
       complete(requests[1], 'fresh-')
       await flush()
@@ -418,6 +422,20 @@ describe('virtual file library requests', () => {
       hook = render()
       expect(hook.error).toBe(false)
       expect(hook.getFile(0)?.id).toBe('kept-0')
+    })
+
+    it('drops a kept page the library moved under', async () => {
+      await leaveAfterLoading()
+      let hook = render()
+      requests[0].resolve(json({ data: summary }))
+      await flush()
+      hook = render()
+      hook.ensureRange([0])
+      requests[1].resolve(json({ data: [{ id: 'only-one' }] }))
+      await flush()
+      hook = render()
+      expect(hook.getFile(0)).toBeUndefined()
+      expect(hook.hasFailed(0)).toBe(true)
     })
 
     it('is replaced when the library moved since', async () => {

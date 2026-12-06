@@ -30,7 +30,9 @@ const PASSWORD = 'Perf-bench-only-2026!'
 // Runs in the page: records each visible loading state once.
 function watchLoadingStates() {
   window.__loadingStates = []
-  const seen = new WeakSet()
+  // Cleared at each step, so an element reused for a second loading state
+  // (a status line, say) counts again.
+  window.__loadingSeen = new WeakSet()
   const visible = (element) => {
     const box = element.getBoundingClientRect()
     if (!box.width || !box.height) return false
@@ -45,14 +47,18 @@ function watchLoadingStates() {
     for (const element of document.querySelectorAll(
       '[role=status], .animate-pulse, [aria-busy=true]'
     )) {
-      if (seen.has(element) || element.classList.contains('sr-only')) continue
+      if (
+        window.__loadingSeen.has(element) ||
+        element.classList.contains('sr-only')
+      )
+        continue
       const label =
         element.getAttribute('aria-label') || element.textContent || ''
       const loading =
         element.matches('.animate-pulse, [aria-busy=true]') ||
         /loading|opening/i.test(label)
       if (!loading || !visible(element)) continue
-      seen.add(element)
+      window.__loadingSeen.add(element)
       window.__loadingStates.push(
         element.matches('.animate-pulse')
           ? 'skeleton'
@@ -96,6 +102,7 @@ async function walk(browser, base, image) {
   const step = async (name, settled, action) => {
     await page.evaluate(() => {
       window.__loadingStates = []
+      window.__loadingSeen = new WeakSet()
     })
     await action()
     await page.waitForTimeout(1200)

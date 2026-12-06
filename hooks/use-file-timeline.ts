@@ -21,7 +21,14 @@ import {
   sameTimeline,
 } from '@/lib/library/timeline-memory'
 
-/** One page of a timeline's files, or an error if the library moved under it. */
+/** The library moved under a page: it no longer holds the files it should. */
+class LibraryMoved extends Error {
+  constructor() {
+    super('The library changed. Refresh to continue.')
+  }
+}
+
+/** One page of a timeline's files, or `LibraryMoved` if the library moved under it. */
 async function readPage(
   filters: LibraryFilters,
   timeline: FileTimeline,
@@ -39,7 +46,7 @@ async function readPage(
     signal,
   })
   if (!Array.isArray(files) || files.length !== request.length)
-    throw new Error('The library changed. Refresh to continue.')
+    throw new LibraryMoved()
   return files as FileType[]
 }
 
@@ -140,10 +147,12 @@ export function useFileTimeline(
           )
             return
           if (kept && sameTimeline(kept.data, data)) {
-            // Nothing moved: the kept view stays, and each of its pages is
-            // read again as it's shown, to catch renames and the like.
+            // The same counts in the same places: the kept cards stay, and
+            // each page is read again as it's shown, as of this timeline, to
+            // catch a file replaced by another, a rename and the like.
             cachedPages.forEach((_, key) => stale.add(key))
-            setRevision((value) => value + 1)
+            shown.current = data
+            setResult({ key: resultKey, data, generation: started })
             return
           }
           const adopt = (fresh: Map<string, FileType[]>) => {
@@ -310,15 +319,19 @@ export function useFileTimeline(
               pages.current.delete(evict)
             }
           })
-          .catch(() => {
+          .catch((failure: unknown) => {
             if (
               controller.signal.aborted ||
               generation.current !== started ||
               currentKey.current !== resultKey
             )
               return
-            // A kept page that couldn't be read again stays as it was.
-            if (stalePages.current.delete(key) && pages.current.has(key)) return
+            // A kept page that couldn't be read again (a dropped connection)
+            // stays as it was; one the library moved under goes.
+            if (stalePages.current.delete(key) && pages.current.has(key)) {
+              if (!(failure instanceof LibraryMoved)) return
+              pages.current.delete(key)
+            }
             failures.current.add(key)
           })
           .finally(() => {

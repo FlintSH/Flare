@@ -66,7 +66,7 @@ import {
 } from '@/lib/links/schema'
 import { cn } from '@/lib/utils'
 
-import { useKeptAccountData } from '@/hooks/use-account-query'
+import { useKeptAccountData, useSessionScope } from '@/hooks/use-account-query'
 import { useHydrated } from '@/hooks/use-hydrated'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
@@ -102,6 +102,13 @@ const loadProblem = (failure: unknown) =>
  * and find, copy, redirect or delete the ones you have.
  */
 export function LinksManager() {
+  // Drawn anew for each account and browser session, so nothing of one is
+  // shown, or kept, as another's.
+  const scope = useSessionScope()
+  return <AccountLinks key={scope?.key ?? ''} />
+}
+
+function AccountLinks() {
   const { can } = usePermissions()
   const canCreate = can('links.create')
   const canDelete = can('links.delete')
