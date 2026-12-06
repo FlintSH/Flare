@@ -25,6 +25,7 @@ import { textReadable } from '@/lib/ocr/readable'
 import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
+import { enqueuePluginRuns } from '@/lib/plugins/background'
 import {
   type CheckBudget,
   UploadRefused,
@@ -319,6 +320,7 @@ export async function publishPreparedUpload(input: PreparedUpload) {
     })
     if (publishedExpiry) await queueFileExpiration(tx, file, publishedExpiry)
     await enqueueFileReady(tx, file)
+    await enqueuePluginRuns(tx, file)
     return { file, created: true }
   }
   // The file is already stored, so a busy moment is worth waiting out: with

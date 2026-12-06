@@ -13,8 +13,8 @@
  *
  * Plugin code can't reach anything here directly. It sees `ctx`, built by
  * the boot script below, whose calls arrive as messages to the server
- * (`call`), which checks each against what the plugin was granted. Dry runs
- * answer those calls here instead, with nothing behind them.
+ * (`call`), which checks each against what the plugin was granted. For a dry
+ * run the server answers them from a simulation, with nothing behind them.
  *
  * Messages in: `{ type: 'run', id, ... }`, `{ type: 'reply', id, call, ... }`,
  * `{ type: 'cancel', id }`. Out: `{ ready }`, `{ type: 'call', id, call, name,
@@ -154,8 +154,13 @@ const BOOT = `(() => {
         })
       },
       store: freeze({
-        get: (key) => host('store.get', { key }),
-        set: (key, value) => host('store.set', { key, value: plain(value, 'a stored value') }),
+        async get(key) {
+          const found = await host('store.get', { key })
+          return found === null ? undefined : found.value
+        },
+        // Without a value, Flare refuses it; null is a value like any other.
+        set: (key, value) =>
+          host('store.set', value === undefined ? { key } : { key, value: plain(value, 'a stored value') }),
         delete: (key) => host('store.delete', { key }),
       }),
       file: freeze({
@@ -341,12 +346,6 @@ class Run {
     this.calls.set(id, deferred)
     const send = () => {
       this.inFlight++
-      if (this.message.mode === 'dry') {
-        queueMicrotask(() =>
-          this.settle(id, fake(this, name, JSON.parse(args)))
-        )
-        return
-      }
       process.send({ type: 'call', id: this.id, call: id, name, args })
     }
     // More calls than this wait inside the sandbox until one returns.
@@ -466,64 +465,9 @@ class Run {
         logs: this.logs,
         logsCut: this.logsCut,
         cpuMs: Math.round(this.cpu),
-        ...(this.message.mode === 'dry' && { simulated: this.simulated ?? {} }),
       },
     })
   }
-}
-
-/**
- * What a dry run's calls get: nothing is sent and nothing is kept. A request
- * answers the status its test names for that host, 200 otherwise.
- */
-function fake(run, name, args) {
-  const simulated = (run.simulated ??= { requests: [], updates: [], store: {} })
-  const limits = run.limits
-  if (name === 'fetch') {
-    if (!run.message.allow?.fetch)
-      return { error: { message: 'fetch is not available here' } }
-    if (simulated.requests.length >= limits.requests)
-      return {
-        error: {
-          message: `A run can send at most ${limits.requests} requests`,
-        },
-      }
-    let host
-    try {
-      const url = args.target.secret
-        ? run.message.secretUrls?.[args.target.secret]
-        : args.target.url
-      host = new URL(url).hostname
-    } catch {
-      return { error: { message: 'fetch needs an https:// URL' } }
-    }
-    const status = Number(run.message.respond?.[host] ?? 200)
-    simulated.requests.push({
-      method: String(args.method ?? 'GET').toUpperCase(),
-      host,
-      status,
-      ...(args.json !== undefined && { json: args.json }),
-      ...(args.body !== undefined && { body: args.body }),
-    })
-    if (status < 200 || status > 299) return { error: { status, host } }
-    return { value: { status, ok: true } }
-  }
-  if (name === 'file.update') {
-    if (!run.message.allow?.update)
-      return { error: { message: 'file.update is not available here' } }
-    simulated.updates.push(args)
-    return { value: null }
-  }
-  if (name.startsWith('store.')) {
-    if (!run.message.allow?.store)
-      return { error: { message: 'store is not available here' } }
-    if (name === 'store.get')
-      return { value: simulated.store[args.key] ?? null }
-    if (name === 'store.set') simulated.store[args.key] = args.value
-    else delete simulated.store[args.key]
-    return { value: null }
-  }
-  return { error: { message: `Unknown call ${name}` } }
 }
 
 async function start(message) {

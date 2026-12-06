@@ -24,15 +24,16 @@ export const PLUGIN_PERMISSIONS = [
 export type PluginPermission = (typeof PLUGIN_PERMISSIONS)[number]
 
 /** Hooks this version of Flare runs. */
-export const PLUGIN_HOOKS = ['onUpload'] as const
+export const PLUGIN_HOOKS = ['onUpload', 'onFileReady'] as const
 export type PluginHook = (typeof PLUGIN_HOOKS)[number]
 
 /** Fields a later Flare adds, refused with that reason rather than as unknown. */
 const LATER: Record<string, string> = {
-  onFileReady: 'onFileReady needs a newer version of Flare.',
   actions: 'actions need a newer version of Flare.',
-  network: 'network needs a newer version of Flare.',
 }
+
+/** Hosts a plugin can name in `network`. */
+export const NETWORK_HOSTS = 10
 
 export interface PluginProblem {
   message: string
@@ -89,6 +90,12 @@ const settingSchema = z.discriminatedUnion('type', [
     ...settingBase,
     default: text(80).optional(),
   }),
+  // A URL with a secret in it, such as a webhook. It has no default: a
+  // value written in the source isn't secret.
+  z.strictObject({
+    type: z.literal('secret'),
+    ...settingBase,
+  }),
 ])
 export type SettingField = z.infer<typeof settingSchema>
 
@@ -107,16 +114,30 @@ const changesSchema = z.strictObject({
   visibility: z.literal('private').optional(),
 })
 
-const testSchema = z.strictObject({
+/**
+ * A host name as `network` and a test's `respond` name it: exact, lowercase,
+ * with a dot. No wildcards, ports or IP addresses.
+ */
+const hostSchema = z
+  .string()
+  .max(253)
+  .regex(
+    /^(?=.*[a-z])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
+    'Name each host exactly, like discord.com'
+  )
+
+const sampleFile = {
+  name: text(255),
+  type: text(255),
+  size: z.number().int().nonnegative().optional(),
+  folder: z.string().nullable().optional(),
+  visibility: z.enum(['public', 'private']).optional(),
+  hasPassword: z.boolean().optional(),
+}
+
+const uploadTestSchema = z.strictObject({
   name: text(120).optional(),
-  upload: z.strictObject({
-    name: text(255),
-    type: text(255),
-    size: z.number().int().nonnegative().optional(),
-    folder: z.string().nullable().optional(),
-    visibility: z.enum(['public', 'private']).optional(),
-    hasPassword: z.boolean().optional(),
-  }),
+  upload: z.strictObject(sampleFile),
   settings: z.record(z.string(), z.unknown()).optional(),
   expect: z
     .strictObject({
@@ -125,7 +146,64 @@ const testSchema = z.strictObject({
     })
     .nullable(),
 })
-export type PluginTestCase = z.infer<typeof testSchema>
+
+const fileTestSchema = z.strictObject({
+  name: text(120).optional(),
+  file: z.strictObject(sampleFile),
+  settings: z.record(z.string(), z.unknown()).optional(),
+  /** The status each host answers in this case; 200 for any other. */
+  respond: z.record(hostSchema, z.number().int().min(100).max(599)).optional(),
+  expect: z
+    .strictObject({
+      requests: z
+        .array(
+          z.strictObject({
+            method: z
+              .enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
+              .default('GET'),
+            host: hostSchema,
+          })
+        )
+        .max(20)
+        .optional(),
+      changes: changesSchema.omit({ name: true }).optional(),
+      outcome: z.enum(['done', 'retry', 'failed']).optional(),
+    })
+    .nullable(),
+})
+
+export type UploadTestCase = z.infer<typeof uploadTestSchema>
+export type FileTestCase = z.infer<typeof fileTestSchema>
+export type PluginTestCase = UploadTestCase | FileTestCase
+
+/**
+ * A case for `onUpload` names an `upload`, one for `onFileReady` a `file`.
+ * Each is read by its own schema, so a mistake is reported in its own words
+ * rather than as matching neither.
+ */
+const testSchema = z.unknown().transform((value, context): PluginTestCase => {
+  const schema =
+    value && typeof value === 'object' && 'file' in value
+      ? fileTestSchema
+      : uploadTestSchema
+  const parsed = schema.safeParse(value)
+  if (parsed.success) return parsed.data
+  for (const issue of parsed.error.issues)
+    context.addIssue({
+      code: 'custom',
+      path: issue.path,
+      message:
+        issue.code === 'unrecognized_keys'
+          ? `unknown field ${issue.keys.join(', ')}`
+          : issue.message,
+    })
+  return z.NEVER
+})
+
+/** Whether a test case is for `onFileReady`. */
+export function isFileCase(test: PluginTestCase): test is FileTestCase {
+  return 'file' in test
+}
 
 const manifestSchema = z
   .strictObject({
@@ -166,11 +244,45 @@ const manifestSchema = z
         message: 'A plugin has at most 20 settings',
       })
       .optional(),
+    network: z
+      .array(hostSchema)
+      .max(NETWORK_HOSTS, `network names at most ${NETWORK_HOSTS} hosts`)
+      .refine((list) => new Set(list).size === list.length, {
+        message: 'network lists a host twice',
+      })
+      .optional(),
     onUpload: z.literal(true).optional(),
+    onFileReady: z.literal(true).optional(),
     tests: z.array(testSchema).max(DRY_RUNS.cases).optional(),
   })
   .refine((manifest) => PLUGIN_HOOKS.some((hook) => manifest[hook]), {
-    message: 'A plugin needs onUpload',
+    message: 'A plugin needs onUpload or onFileReady',
+  })
+  .superRefine((manifest, context) => {
+    for (const [index, test] of (manifest.tests ?? []).entries()) {
+      const hook = 'file' in test ? 'onFileReady' : 'onUpload'
+      if (!manifest[hook])
+        context.addIssue({
+          code: 'custom',
+          path: ['tests', index],
+          message: `tests: a case with ${'file' in test ? 'file' : 'upload'} needs ${hook}`,
+        })
+    }
+    const secrets = Object.entries(manifest.settings ?? {}).filter(
+      ([, field]) => field.type === 'secret'
+    )
+    if (secrets.length && !manifest.network?.length)
+      context.addIssue({
+        code: 'custom',
+        path: ['settings', secrets[0][0]],
+        message: `settings.${secrets[0][0]}: a secret is a URL fetch sends to, so name its host in network`,
+      })
+    if (manifest.network?.length && !manifest.onFileReady)
+      context.addIssue({
+        code: 'custom',
+        path: ['network'],
+        message: 'network: only onFileReady can fetch',
+      })
   })
 
 export interface PluginManifest {
@@ -183,6 +295,8 @@ export interface PluginManifest {
   icon?: (typeof PLUGIN_ICONS)[number]
   requires?: { flare: string }
   permissions: PluginPermission[]
+  /** Hosts `fetch` may send to, exactly as named. */
+  network: string[]
   settings: Record<string, SettingField>
   /**
    * The settings' names in the order the author wrote them. A stored
@@ -199,6 +313,7 @@ export function storedManifest(value: unknown): PluginManifest {
   const order = manifest.settingOrder ?? Object.keys(manifest.settings)
   return {
     ...manifest,
+    network: manifest.network ?? [],
     settingOrder: order,
     settings: Object.fromEntries(
       order
@@ -537,6 +652,7 @@ export function readPlugin(source: string): ReadPlugin {
       ...(data.icon && { icon: data.icon }),
       ...(data.requires && { requires: data.requires }),
       permissions: data.permissions ?? [],
+      network: data.network ?? [],
       settings,
       settingOrder: Object.keys(settings),
       hooks: PLUGIN_HOOKS.filter((hook) => data[hook]),

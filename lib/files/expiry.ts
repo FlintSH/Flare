@@ -231,6 +231,42 @@ export async function cancelFileExpiration(
 }
 
 /**
+ * Gives an owned file an expiry only when none is pending, in the caller's
+ * transaction, which holds the owner's lock. False when it already expires.
+ * Plugins set expiries this way: they never replace one.
+ */
+export async function addFileExpiration(
+  tx: Prisma.TransactionClient,
+  file: {
+    id: string
+    userId: string
+    name: string
+    uploadOptions: Prisma.JsonValue
+  },
+  expiry: FileExpiry
+): Promise<boolean> {
+  const pending = await tx.$queryRaw<{ found: number }[]>`
+    SELECT 1 AS found FROM "Event"
+    WHERE payload ->> 'fileId' = ${file.id}
+      AND type = ANY(${JOB_TYPES})
+      AND status::text = ANY(${[...ACTIVE]})
+    LIMIT 1
+  `
+  if (pending.length) return false
+  await tx.file.update({
+    where: { id: file.id },
+    data: {
+      uploadOptions: {
+        ...jsonObject(file.uploadOptions),
+        ...storedExpiry(expiry),
+      },
+    },
+  })
+  await queueFileExpiration(tx, file, expiry)
+  return true
+}
+
+/**
  * Each file's earliest pending expiry and what it does, for a page of files in
  * one query; null for a job without a time.
  */

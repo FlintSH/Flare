@@ -1,27 +1,33 @@
 ---
 title: Plugins
-description: Install plugins that check every upload before Flare saves it, set them up, put them in order, and see what they did.
+description: Install plugins that check uploads before Flare saves them or act on new files afterwards, set them up, put them in order, and see what they did.
 ---
 
 # Plugins
 
-A plugin is a short program that checks each upload before Flare saves it. Depending on what it was allowed at install, it can sort the upload into a folder, tag it, rename it, make it private, set it to expire, or refuse it with its own message. Plugins run for every account's uploads, in a sandbox on your server.
+A plugin is a short program that runs for every account's files, in a sandbox on your server. It can do two things, depending on how it was written:
+
+- **Check each upload before Flare saves it.** It can sort the upload into a folder, tag it, rename it, make it private, set it to expire, or refuse it with its own message.
+- **Act on each new file after it's saved**, in the background. It can tag or move the file, make it private, set it to expire, and send the file's details to the websites it names, such as a Discord channel.
+
+What a plugin may do is fixed when it's installed, and the review shows it first.
 
 This version installs the plugins that come with Flare:
 
-| Plugin               | What it does                                                                                                            | Settings                                                                          |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| **Sort screenshots** | Moves files whose names start with `Screenshot`, `Screen Shot` or `CleanShot` into a folder, and tags them `screenshot` | **Folder**, `Screenshots` unless you change it                                    |
-| **Block file types** | Refuses uploads whose extension is on its list                                                                          | **Extensions to refuse**, `exe msi bat cmd com scr`; **Message**, what people see |
+| Plugin               | What it does                                                                                                            | Settings                                                                                    |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| **Sort screenshots** | Moves files whose names start with `Screenshot`, `Screen Shot` or `CleanShot` into a folder, and tags them `screenshot` | **Folder**, `Screenshots` unless you change it                                              |
+| **Block file types** | Refuses uploads whose extension is on its list                                                                          | **Extensions to refuse**, `exe msi bat cmd com scr`; **Message**, what people see           |
+| **Post to Discord**  | Posts the link to each new public image in a Discord channel                                                            | **Discord webhook URL**, required and kept secret; **Only images**, on unless you change it |
 
-Plugins live in **Admin → Plugins** (`/dashboard/plugins`). The page and everything on it need the `plugins.manage` permission, which only Administrator has until you [give it to a role](./roles#permission-reference). Give it only to people you would trust with the server: a plugin acts on everyone's uploads.
+Plugins live in **Admin → Plugins** (`/dashboard/plugins`). The page and everything on it need the `plugins.manage` permission, which only Administrator has until you [give it to a role](./roles#permission-reference). Give it only to people you would trust with the server: a plugin acts on everyone's files.
 
 ## Install a plugin
 
 1. Open **Admin → Plugins** and choose **Add plugin**, or **Review** on a plugin under **No plugins yet**.
 2. Read the review. **What it can do** says when the plugin runs and what it sees and can change, in Flare's words, from the permissions the plugin asks for. Fill in **Settings** if you want something other than the defaults.
-3. Optionally choose **Run tests**. The plugin's own tests run as a simulation, with the settings you entered: nothing is uploaded, changed or saved. Each test shows the upload it tries and what it expects, then a check mark or what the plugin did instead.
-4. Choose **Install and turn on**, or **Install off** to set it up first. Flare opens the plugin's page and confirms, for example **Sort screenshots installed**.
+3. Optionally choose **Run tests**. The plugin's own tests run as a simulation, with the settings you entered: nothing is uploaded, changed, saved or sent. Each test shows the upload it tries and what it expects, then a check mark or what the plugin did instead.
+4. Choose **Install and turn on**, or **Install off** to set it up first. Flare opens the plugin's page and confirms, for example **Sort screenshots installed**. For a plugin that only acts on new files, it adds **It runs for new files from now on.** Files already in Flare aren't sent to it.
 
 <Screenshot src="/screenshots/plugins/review.webp" alt="The review screen for Sort screenshots: What it can do says it runs for everyone's uploads before each upload is saved, sees the name, type, size, folder and visibility of every upload, and can rename, tag and move it but not into shared folders; Settings has Folder set to Screenshots; Tests says All 3 passed with Moves a screenshot, Uses the folder you set and Leaves other files alone; a bar at the bottom offers Install off and Install and turn on" caption="The review before installing, after Run tests, on a disposable demonstration instance." />
 
@@ -29,32 +35,63 @@ Installing records `plugin.create` in the [audit log](./audit). A plugin can be 
 
 Opening the review runs nothing. **Run tests** runs one plugin's tests at a time for each person, for at most 10 seconds and 50 tests. Flare runs one simulation at a time with up to 8 waiting; past that, it answers **Flare is testing other plugins. Try again in a moment.**
 
+### Post to Discord
+
+1. In Discord, open the channel's settings, then **Integrations → Webhooks**. Create a webhook, or open one, and choose **Copy Webhook URL**.
+2. In Flare, open **Admin → Plugins → Add plugin**, and **Review** on **Post to Discord**.
+3. Paste the URL into **Discord webhook URL**. Turn off **Only images** to post every new public file, not just images.
+4. Choose **Install and turn on**.
+
+From then on, each new file that anyone with the link can open is posted to the channel as its link, which Discord shows with Flare's [embed](/guide/embeds). Private files and files with a password aren't posted, since there is no link to share. Mentions in a file name never ping anyone. Activity shows **Sent to discord.com** for each post. Flare needs its public address (`NEXTAUTH_URL`) to build links; without it, nothing is posted.
+
+<Screenshot src="/screenshots/plugins/discord-review.webp" alt="The review screen for Post to Discord: What it can do says it runs for everyone's uploads, after each new file is ready, in the background; it sees the name, type, size, folder and visibility of each new file and its link if anyone with the link can open it, can send these details to discord.com, and keeps its own data for each person; Settings has the Discord webhook URL masked, with Discord's directions under it, and Only images switched on; Tests says All 7 passed; a bar at the bottom offers Install off and Install and turn on" caption="Reviewing Post to Discord after Run tests, on a disposable demonstration instance." />
+
+### Secret settings
+
+A setting like **Discord webhook URL** is a secret: a web address that works like a password. Flare keeps it encrypted and shows only **Saved** once it's set. It never appears on the plugin's page, in Activity or in the audit log. To change it, type a new one; to keep it, leave the field as it is. The plugin can send requests to it but can't read it, print it or store it.
+
+A secret must start with `https://`, have no user name, password or port, and be on a website the plugin names. Otherwise saving says why, for example **Discord webhook URL: this plugin can only send to discord.com, not example.com**.
+
 ## What a plugin can do
 
-A plugin can do only what the permissions it was installed with allow, and the review lists them before you install. The permissions, and what each lets a plugin do to an upload:
+A plugin can do only what it was installed with, and the review lists it before you install, under each place it runs:
 
-| Permission       | Lets the plugin                                                                                                                                                       |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `files:organize` | Rename the upload, keeping its extension; tag it, with up to 20 tags; and move it into a folder at the top of the uploader's library, created if it doesn't exist yet |
-| `files:share`    | Make the upload private. No plugin can make an upload more public. With `files:organize`, set it to become private after a time, up to 366 days                       |
-| `files:delete`   | With `files:organize`, set it to be deleted after a time, up to 366 days                                                                                              |
-| `uploads:refuse` | Refuse the upload with its own message, up to 300 characters                                                                                                          |
+| Where it runs                                       | When                                                                                |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| **Before each upload is saved** (an upload check)   | While the upload waits. Its answer decides the upload; the uploader sees the result |
+| **After each new file is ready, in the background** | Seconds after the file is saved, on its own. The uploader never waits for it        |
 
-Every plugin sees the upload's name, type, size, folder and visibility, and whether it has a password. No plugin sees the file's contents, its password, the uploader's other files, or anything about other accounts, and no plugin can reach the network or the server's files.
+The permissions, and what each lets a plugin do to a file:
 
-The uploader's role still applies. When it doesn't allow something a plugin asked for, the upload is saved without that change and the plugin's Activity says why:
+| Permission       | Lets the plugin                                                                                                                                                                          |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `files:organize` | Rename the upload, keeping its extension, before it's saved; tag it, with up to 20 tags; and move it into a folder at the top of the uploader's library, created if it doesn't exist yet |
+| `files:share`    | Make the upload private. No plugin can make an upload more public. With `files:organize`, set it to become private after a time, up to 366 days                                          |
+| `files:delete`   | With `files:organize`, set it to be deleted after a time, up to 366 days                                                                                                                 |
+| `uploads:refuse` | Refuse the upload with its own message, up to 300 characters                                                                                                                             |
+
+Every plugin sees the file's name, type, size, folder and visibility, and whether it has a password. In the background it also gets the file's link when anyone with the link can open it, meaning a public file without a password. No plugin sees the file's contents, its password, the uploader's other files, or anything about other accounts, and no plugin can read the server's files.
+
+A background plugin can also:
+
+- **Send requests to the websites it names**, and no others. The review says, for example, **Can send these details to discord.com**. Requests go over HTTPS to the exact names listed, never to a private or local address, and nothing they answer reaches the plugin except the status code.
+- **Keep its own data for each person**, up to 1 MB each, such as a count or the last thing it sent. It sees only the data it kept for the file's owner.
+
+Upload checks can't send requests or keep data.
+
+The uploader's role still applies, as it is when the plugin runs. When it doesn't allow something a plugin asked for, the file is saved, or stays, without that change and the plugin's Activity says why:
 
 - **Folders** need `folders.manage`, and a plugin never moves a file into a shared folder: **Not moved: folder is shared**.
 - **Tags** need `tags.manage`.
 - **An expiry** needs `files.delete` to delete or `files.share` to make private, and applies only to an upload that doesn't already expire.
-- **Uploads whose settings were fixed in advance** keep their folder, visibility and expiry: an upload URL an [agent](/guide/agents) made, and uploads with a [token bound to an upload profile](/api/authentication#bind-uploads-to-a-profile). Plugins can still rename, tag or refuse them.
+- **Uploads whose settings were fixed in advance** keep their folder, visibility and expiry through upload checks: an upload URL an [agent](/guide/agents) made, and uploads with a [token bound to an upload profile](/api/authentication#bind-uploads-to-a-profile). Upload checks can still rename, tag or refuse them. Once saved, they are the owner's to change like any file, and a background plugin can change them as the owner could.
 - **Files from an archive** keep the archive's folders. Each extracted file is checked on its own, and all of an archive's files share 30 seconds of checking.
 
 A rename changes the file's name, and its link name follows unless [Randomize file URLs](/guide/upload-profiles#account-upload-defaults) gave the upload a random one.
 
 ## Put plugins in order
 
-Upload checks run in the order of the list, numbered on each row. Each one sees the upload as the plugins before it left it, so a plugin that renames comes before one that sorts by name. When two plugins set the same thing, the later one wins; tags add up. The first refusal stops the rest.
+Upload checks run in the order of the list, numbered on each row. Background plugins each run on their own once the file is saved, after every upload check, so their order doesn't matter. Each one sees the upload as the plugins before it left it, so a plugin that renames comes before one that sorts by name. When two plugins set the same thing, the later one wins; tags add up. The first refusal stops the rest.
 
 To change the order, open a plugin, choose **⋯**, then **Move up** or **Move down**.
 
@@ -70,15 +107,18 @@ Saving records `plugin.update` with the names of the settings that changed, not 
 
 **Activity**, on each plugin's page, lists its recent runs, newest first: what came of each, the file's name and owner, when, and how long it took. Choose **Failed** to see failures only, and **Show older** for more.
 
-| Mark   | Means                                                                                                                |
-| ------ | -------------------------------------------------------------------------------------------------------------------- |
-| Green  | It changed the upload, for example **Moved and tagged**                                                              |
-| Grey   | **No change**                                                                                                        |
-| Blue   | **Refused**                                                                                                          |
-| Red    | **Failed**, with the reason, for example **Failed: ran too long**. The upload was saved without the plugin's changes |
-| Yellow | **Not checked: busy** or **Not checked: time limit**. The upload was saved without this plugin's check               |
+| Mark        | Means                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Green       | It changed the file, for example **Moved and tagged**, or sent it on, for example **Sent to discord.com**                                   |
+| Grey        | **No change**                                                                                                                               |
+| Blue        | **Refused**                                                                                                                                 |
+| Red         | **Failed**, with the reason, for example **Failed: ran too long** or **Failed: discord.com answered 404**. The file has none of the changes |
+| Yellow      | Skipped: **Not checked: busy** or **Not checked: time limit** for an upload check, saved without it; **Not run: …** in the background       |
+| Hollow ring | Not finished: **Waiting**, **Running**, **Retrying in 5 min: discord.com answered 429**, or **Held**                                        |
 
-A change Flare didn't apply is noted under the run, for example **Not moved: folder is shared** or **Not tagged: the uploader’s role doesn’t allow it**.
+A change Flare didn't apply is noted under the run, for example **Not moved: folder is shared** or **Not tagged: the uploader’s role doesn’t allow it**. A background run also lists each request it sent, for example `POST discord.com · 204`: the method, the website and its answer, never the address or what was sent.
+
+A background run is skipped as **Not run: the file was deleted** when the file is deleted before or while it runs (this never counts as a failure), **Not run: too many waiting** when the queue is full (see the limits below), and **Not run: skipped while held** or **Not run: held for over 7 days** for held runs.
 
 <Screenshot src="/screenshots/plugins/plugins.webp" alt="Admin Plugins on desktop: the list on the left says Upload checks, in the order they run, with 1 Sort screenshots selected and 2 Block file types; the page shows Sort screenshots switched On, its Folder setting, and Activity with No change for setup.exe by Sam Rivera and harbour-dawn.png by Alex Morgan, then Moved and tagged for a CleanShot by Alex Morgan, opened to Moved to Screenshots, tagged screenshot" caption="A plugin's page. Alex opened a run on their own upload, which shows what the plugin chose." />
 
@@ -90,44 +130,88 @@ A change Flare didn't apply is noted under the run, for example **Not moved: fol
 
 ### What Activity shows to whom
 
-Activity names files and their owners, never their contents. What the plugin chose (the folder and tag names, a new name, its refusal message) and anything it logged appear only on runs for your own uploads; open one to see them. On someone else's run you see what kind of change it was, like **Moved and tagged**, and **What it chose and logged is shown only to** the uploader.
+Activity names files and their owners, never their contents. What the plugin chose (the folder and tag names, a new name, its refusal message) and anything it logged appear only on runs for your own files; open one to see them. On someone else's run you see what kind of change it was, like **Moved and tagged**, and **What it chose and logged is shown only to** the uploader.
 
-Flare keeps each plugin's runs for 14 days, and at most its last 500. Removing a plugin deletes its runs.
+Flare keeps each plugin's finished runs for 14 days, and at most its last 500; runs still waiting or held are kept until they finish. Removing a plugin deletes its runs.
 
 ## When a plugin fails
 
-A plugin that throws an error, runs too long, uses too much memory or returns something Flare can't use fails that run, and the upload is saved as if the plugin weren't there. Uploads never wait on a broken plugin. If Flare can't start the sandbox the plugins run in, each check fails with **Failed: the plugin host stopped** and uploads go ahead; Flare tries to start it again 30 seconds later.
+A plugin that throws an error, runs too long, uses too much memory or returns something Flare can't use fails that run. A plugin with failures in the last day says so on its row, for example **3 failed today**. Open **Failed** in Activity to see why.
 
-A plugin with failures in the last day says so on its row, for example **3 failed today**. After 10 failures in a row, the row says **Failing: uploads aren’t being checked** and the page says its last checks failed. Each run that works, or turning it off and on, starts the count again. Open **Failed** in Activity to see why.
+### Upload checks
 
-Limits on each run:
+A failed check leaves the upload as if the plugin weren't there: it's saved, without the plugin's changes. Uploads never wait on a broken plugin. If Flare can't start the sandbox the plugins run in, each check fails with **Failed: the plugin host stopped** and uploads go ahead; Flare tries to start it again 30 seconds later.
 
-| Limit                                               | Value                                                    |
-| --------------------------------------------------- | -------------------------------------------------------- |
-| Processor time for one check                        | 1 second                                                 |
-| Time for all of one file's checks, waiting included | 10 seconds                                               |
-| Time spent checking all the files of one archive    | 30 seconds, not counting the time to save each file      |
-| Memory                                              | 32 MB for the plugin, 48 MB for its whole sandbox        |
-| Checks running at once, in each Flare process       | 3, with up to 32 waiting; more are **Not checked: busy** |
-| What it logs                                        | 200 lines and 64 KB                                      |
-| Its answer                                          | 64 KB                                                    |
+After 10 failed checks in a row, the row says **Failing: uploads aren’t being checked** and the page says its last checks failed. The plugin keeps running, so it recovers on its own once it works again. Each check that works, or turning it off and on, starts the count again.
+
+### In the background
+
+A background run that fails for a reason that may pass is tried again, 5 times in all: after 1 minute, 5 minutes, 30 minutes and 2 hours. These are retried: an error the plugin throws, running out of time, a website that doesn't answer, and an answer of 408, 429 or 500 and above. When a website answers 429 with `Retry-After`, Flare waits at least that long, up to 2 hours. Meanwhile Activity says, for example, **Retrying in 10 min: discord.com answered 429**.
+
+These fail at once, since trying again would give the same result: any other 400-range answer, such as **Failed: discord.com answered 404** for a deleted webhook; a request or change Flare refused; and the plugin ending the run itself.
+
+Trying again means a request can repeat. If Flare stops, or a run runs out of time, after the plugin sent its request, the next try sends it again, so a channel can now and then get the same post twice.
+
+After 10 background runs in a row fail for good, Flare pauses the plugin's background part, so a broken webhook doesn't pile up failures:
+
+- The row says **Paused**, and the page says **Paused after its last 10 runs failed.** with **Resume**. Its upload check, if it has one, still runs.
+- New files are **Held**: Flare keeps their runs, at most 7 days, until you decide.
+
+Fix the cause, for example by pasting a new webhook URL in the plugin's settings, then choose **Resume**. Flare asks **Send N held runs?**: choose **Send** to run them now, or **Skip them**.
+
+<Screenshot src="/screenshots/plugins/paused.webp" alt="Post to Discord on the Plugins page: the list on the left, under In the background, marks it Paused; a warning says Paused after its last 10 runs failed. 1 run is held until you resume it, with a Resume button; its settings show the Discord webhook URL as Saved; Activity lists a Held run for low-tide.png, then Failed: discord.com answered 404 for the files before it" caption="A paused plugin, after Discord refused a made-up webhook 10 times. Its Activity shows why it stopped." />
+
+::: details The same page on a phone
+<div style="max-width: 390px; margin-inline: auto">
+<Screenshot src="/screenshots/plugins/paused-phone.webp" alt="Post to Discord paused, on a phone: a dot on the menu button, a Plugins back link, the plugin with its switch and menu, the warning Paused after its last 10 runs failed. 1 run is held until you resume it. with Resume under it, its settings, and the start of Activity" caption="On a phone, Resume sits under the warning." />
+</div>
+:::
+
+### Who hears about it
+
+When a plugin's upload check starts failing, or its background part pauses, Flare tells everyone who manages plugins:
+
+- **A dot** by **Admin** in the dashboard bar and by **Plugins** in its menu, saying **A plugin needs attention**, until the plugin works again or is resumed.
+- **An email**, when [account email](./email#plugin-notices) is on: **Sort screenshots is failing** or **Post to Discord paused itself**, with a link to the plugin. Flare sends one per streak, not one per failure.
+
+<Screenshot src="/screenshots/plugins/attention.webp" alt="The dashboard bar with a warning dot on Admin, and the Admin menu open: Users, Roles, Audit log, then Plugins with a dot on its icon and the line A plugin needs attention, then Settings" caption="The dot shows everyone who can manage plugins that one needs them." />
+
+### Limits
+
+| Limit                                            | Upload checks                                             | In the background                                                                                 |
+| ------------------------------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Processor time for one run                       | 1 second                                                  | 5 seconds                                                                                         |
+| Time for one run                                 | 10 seconds for all of one file's checks, waiting included | 60 seconds                                                                                        |
+| Time spent checking all the files of one archive | 30 seconds, not counting the time to save each file       | No limit; each file is its own run                                                                |
+| Memory                                           | 32 MB for the plugin, 48 MB for its whole sandbox         | The same                                                                                          |
+| Running at once, in each Flare process           | 3, with up to 32 waiting; more are **Not checked: busy**  | 3; the rest wait in the database                                                                  |
+| Waiting runs                                     | None                                                      | 200 for each person, 1,000 for each plugin, 10,000 in all; more are **Not run: too many waiting** |
+| Requests in one run                              | None                                                      | 20, each up to 256 KB, answered within 15 seconds                                                 |
+| Changes to the file in one run                   | Its one answer                                            | 10                                                                                                |
+| Kept data                                        | None                                                      | 1 MB for each person, 100 writes in one run                                                       |
+| What it logs                                     | 200 lines and 64 KB                                       | The same                                                                                          |
+| Its answer                                       | 64 KB                                                     | The same                                                                                          |
 
 ## Turn a plugin off or remove it
 
-The switch on a plugin's page turns it on and off, with no other change. **⋯ → Download** saves its source as a `.ts` file. **⋯ → Remove** asks first: the plugin stops checking uploads, and its settings and Activity are deleted. Files it already changed stay as they are. Each change is recorded as `plugin.update` or `plugin.delete`.
+The switch on a plugin's page turns it on and off, with no other change. **⋯ → Download** saves its source as a `.ts` file. **⋯ → Remove** asks first: the plugin stops running, and its settings, kept data and Activity are deleted, waiting runs included. Files it already changed stay as they are. Each change is recorded as `plugin.update` or `plugin.delete`.
+
+Turning a background plugin off holds the runs that were waiting, and new files aren't queued for it while it's off. When you turn it back on, the page asks **Send N held runs?**, as after a pause.
 
 An upload that was being checked when you turned a plugin off or removed it gets none of that plugin's changes and isn't refused by it. The plugins after it still check the upload.
 
 ## Turn every plugin off
 
-To stop all plugins without the dashboard, for example while you investigate a problem, set the environment variable `FLARE_PLUGINS=off` and restart Flare. No plugin runs, not even **Run tests**, and **Admin → Plugins** says **Plugins are off on this server**. You can still look at plugins, change their settings, install them off, turn them off and remove them, but not turn them on. Remove the variable and restart to go back. See [configuration](/hosting/configuration#plugins).
+To stop all plugins without the dashboard, for example while you investigate a problem, set the environment variable `FLARE_PLUGINS=off` and restart Flare. No plugin runs, not even **Run tests**, and no new file is queued for a background plugin. Runs already waiting stay waiting and go ahead when plugins run again, and **Admin → Plugins** says **Plugins are off on this server**. You can still look at plugins, change their settings, install them off, turn them off and remove them, but not turn them on. Remove the variable and restart to go back. See [configuration](/hosting/configuration#plugins).
 
 <Screenshot src="/screenshots/plugins/plugins-off.webp" alt="Admin Plugins with a warning above the list: Plugins are off on this server. FLARE_PLUGINS is set to off, so none run and none can be turned on" caption="With FLARE_PLUGINS=off, the page says so above every plugin." />
 
 ## In the audit log
 
-Filter **Category** to `plugins` for installs, setting changes, turning on and off, moves and removals: `plugin.create`, `plugin.update` and `plugin.delete`, attributed to the administrator who made them. A folder or tag a plugin creates, and a tag it adds to a file, are recorded in their usual categories (`folder.create`, `tag.create`, `file_tag.createMany`) with the plugin's ID and name in the details, and without the folder or tag name. See [audit log](./audit#plugins).
+Filter **Category** to `plugins` for installs, setting changes, turning on and off, resuming, moves and removals: `plugin.create`, `plugin.update` and `plugin.delete`, attributed to the administrator who made them. A pause is `plugin.updateMany` by **System**. A folder or tag a plugin creates, a tag it adds to a file, and a file it makes private or sets to expire are recorded in their usual categories (`folder.create`, `tag.create`, `file_tag.createMany`, `file.update`) with the plugin's ID and name in the details, attributed to the file's owner, and without the folder or tag name. See [audit log](./audit#plugins).
 
 ## Upgrading from an earlier version
 
-Upgrading adds the Plugins page and two tables, and changes nothing else: no plugin is installed until someone installs one, and uploads are saved as before. Administrator holds `plugins.manage` from the start. Add it to another role in **Admin → Roles** to delegate plugins.
+Upgrading adds the Plugins page and its tables, and changes nothing else: no plugin is installed until someone installs one, and uploads are saved as before. Administrator holds `plugins.manage` from the start. Add it to another role in **Admin → Roles** to delegate plugins.
+
+Plugins installed before background plugins arrived keep working as they were. **Post to Discord** appears under **Add plugin**. A plugin written for a newer Flare, for example one with actions, can't be installed and says what it needs.

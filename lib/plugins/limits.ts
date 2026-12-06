@@ -63,3 +63,42 @@ export const ACTIVITY = { days: 14, runs: 500 } as const
 
 /** Failures in a row before a part of a plugin is reported failing. */
 export const FAILURE_STREAK = 10
+
+/** Background hooks (`onFileReady`). */
+export const BACKGROUND = {
+  wallMs: 60_000,
+  cpuMs: 5_000,
+  /** Runs at once in each Flare process. The queue in the database is the only waiting room. */
+  slots: 3,
+  /** Tries before a run has failed, and the wait before each retry. */
+  attempts: 5,
+  retryDelaysMs: [60_000, 5 * 60_000, 30 * 60_000, 2 * 60 * 60_000],
+  /** The longest a `Retry-After` from a 429 is honoured for. */
+  maxRetryAfterMs: 2 * 60 * 60_000,
+  /** How long a worker holds a run; past it, another may take it over. */
+  leaseMs: 90_000,
+  /** Runs waiting or held: for each plugin, for everything, for each person. */
+  pending: { plugin: 1_000, total: 10_000, person: 200 },
+  /** Held runs older than this are dropped. */
+  heldDays: 7,
+  /** Host calls in one run. */
+  requests: 20,
+  updates: 10,
+  storeWrites: 100,
+} as const
+
+/** What a background hook keeps for each person (`ctx.store`). */
+export const STORE = {
+  bytes: 1 * MiB,
+  keyLength: 200,
+} as const
+
+/** `ctx.fetch`. */
+export const FETCH = {
+  timeoutMs: 15_000,
+  /** The most of an answer read; its body is never kept or handed back. */
+  responseBytes: 1 * MiB,
+  bodyBytes: 256 * 1024,
+  headers: 50,
+  headerBytes: 8 * 1024,
+} as const

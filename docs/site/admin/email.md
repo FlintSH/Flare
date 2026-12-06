@@ -97,6 +97,17 @@ Advanced branding includes instance name, logo URL, accent color, support addres
 
 Use sender-domain SPF, DKIM, and DMARC settings as provided by your mail service. Flare does not receive provider bounce webhooks in this release, so investigate provider logs when mail is accepted but does not arrive.
 
+## Plugin notices
+
+When a [plugin](./plugins#who-hears-about-it) starts failing, Flare emails the people who can fix it: everyone whose role holds **Manage plugins** (`plugins.manage`) or **Administrator** and who has an address, oldest accounts first, at most 25.
+
+| Subject                           | Sent when                                                              |
+| --------------------------------- | ---------------------------------------------------------------------- |
+| **Sort screenshots is failing**   | A plugin's upload check failed 10 times in a row                       |
+| **Post to Discord paused itself** | A plugin's background part failed 10 runs in a row and Flare paused it |
+
+Each message names the plugin and links to it, through the public Flare URL. Flare sends one per streak: the next comes only after the plugin works again, is resumed or is turned back on, and then fails 10 times in a row. The messages use your branding and count toward the daily cap like any other; once it's reached, the rest aren't sent that day. Without email, or when sending fails, the dot by **Admin** in the dashboard bar still shows. Notices have no unsubscribe link: remove `plugins.manage` from someone to stop theirs.
+
 ## Limits and delivery history
 
 Defaults are a 60-second resend interval, 5 messages per address per hour, 20 per IP per hour, and a daily admission cap of 500. Rate-limit accounting is stored in PostgreSQL. Your reverse proxy must supply trusted client-IP headers for IP limits to work as intended; the per-IP limit uses the same client address as sign-in and request limits, described in [client addresses and rate limits](/hosting/reverse-proxy#client-addresses-and-rate-limits). A request over the resend interval or an hourly limit gets `429` with `Retry-After` set to the seconds until that limit's window ends. Once the daily cap is used up, registration, account email requests and accounts created by administrators that would send mail are refused with `400` and _The daily email sending limit has been reached. Try again tomorrow or contact your administrator._; earlier versions answered _Unable to complete this email request. Please try again._ Each window opens with the first request it counts, and refused requests don't extend it. Earlier versions always sent `Retry-After: 60`, so a client that waited that long could be refused again until the hour ended.

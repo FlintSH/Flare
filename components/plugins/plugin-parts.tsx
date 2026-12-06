@@ -10,9 +10,12 @@ import {
   Ban,
   Check,
   Circle,
+  Database,
   Eye,
+  FileCheck,
   Loader2,
   Play,
+  Send,
   ShieldCheck,
   Upload,
   Users,
@@ -50,33 +53,40 @@ export function PluginPowers({
         <Users className="h-3.5 w-3.5" aria-hidden="true" />
         {runsFor}
       </p>
-      {powers.map((block) => (
-        <div key={block.trigger} className="space-y-2.5">
-          <h3 className="flex items-start gap-2.5 text-sm font-medium leading-snug">
-            <Upload className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            {block.title}
-          </h3>
-          <ul className="ml-2 space-y-2 border-l border-border/70 pl-4">
-            {block.lines.map((line, index) => {
-              const Icon =
-                index === 0
-                  ? Eye
-                  : line.startsWith('Can refuse')
-                    ? Ban
-                    : ShieldCheck
-              return (
-                <li key={line} className="flex gap-2.5 text-sm leading-snug">
-                  <Icon
-                    className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                  <span className="text-muted-foreground">{line}</span>
-                </li>
-              )
-            })}
-          </ul>
-        </div>
-      ))}
+      {powers.map((block) => {
+        const Trigger = block.trigger === 'onUpload' ? Upload : FileCheck
+        return (
+          <div key={block.trigger} className="space-y-2.5">
+            <h3 className="flex items-start gap-2.5 text-sm font-medium leading-snug">
+              <Trigger className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              {block.title}
+            </h3>
+            <ul className="ml-2 space-y-2 border-l border-border/70 pl-4">
+              {block.lines.map((line, index) => {
+                const Icon =
+                  index === 0
+                    ? Eye
+                    : line.startsWith('Can refuse')
+                      ? Ban
+                      : line.startsWith('Can send')
+                        ? Send
+                        : line.startsWith('Keeps')
+                          ? Database
+                          : ShieldCheck
+                return (
+                  <li key={line} className="flex gap-2.5 text-sm leading-snug">
+                    <Icon
+                      className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    <span className="text-muted-foreground">{line}</span>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -96,7 +106,7 @@ export function SettingsFields({
 }) {
   return (
     <div className="space-y-5">
-      {rows.map(({ name, field }) => {
+      {rows.map(({ name, field, value: saved }) => {
         const id = `${idPrefix}-${name}`
         const help = field.help && (
           <p id={`${id}-help`} className="text-xs text-muted-foreground">
@@ -153,8 +163,19 @@ export function SettingsFields({
                 value={value}
                 onChange={(event) => onChange(name, event.target.value)}
                 inputMode={field.type === 'number' ? 'decimal' : undefined}
+                // A secret is typed, never shown: a saved one stays put
+                // until someone types a new one.
+                type={field.type === 'secret' ? 'password' : undefined}
+                autoComplete={field.type === 'secret' ? 'off' : undefined}
+                spellCheck={field.type === 'secret' ? false : undefined}
                 placeholder={
-                  field.type === 'text' ? field.placeholder : undefined
+                  field.type === 'text'
+                    ? field.placeholder
+                    : field.type === 'secret'
+                      ? saved === true
+                        ? 'Saved'
+                        : 'https://'
+                      : undefined
                 }
                 aria-describedby={described}
                 disabled={disabled}
@@ -307,9 +328,9 @@ export function AuthorTests({
                 <span className="min-w-0 flex-1">
                   <span className="block">{test.name}</span>
                   <span className="mt-0.5 block break-words text-xs text-muted-foreground">
-                    {test.upload === test.name
+                    {test.input === test.name
                       ? test.expected
-                      : `${test.upload} → ${test.expected}`}
+                      : `${test.input} → ${test.expected}`}
                   </span>
                   {result && !result.pass && (
                     <span className="mt-1 block break-words text-xs text-destructive">

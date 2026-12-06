@@ -52,6 +52,7 @@ vi.mock('@/lib/security/file-validation', () => ({
 vi.mock('@/lib/integrations/webhooks', () => ({
   enqueueFileReady: mocks.enqueueFileReady,
 }))
+vi.mock('@/lib/plugins/background', () => ({ enqueuePluginRuns: vi.fn() }))
 vi.mock('@/lib/ocr', () => ({ ocrQueue: { add: vi.fn() } }))
 
 const user: AuthenticatedUser = {

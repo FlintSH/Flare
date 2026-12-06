@@ -88,6 +88,7 @@ vi.mock('@/lib/tags/service', () => ({
   TagError: class extends Error {},
 }))
 vi.mock('@/lib/integrations/webhooks', () => ({ enqueueFileReady: vi.fn() }))
+vi.mock('@/lib/plugins/background', () => ({ enqueuePluginRuns: vi.fn() }))
 // Images are queued for OCR once published; the queue answers with a promise.
 vi.mock('@/lib/ocr', () => ({ ocrQueue: { add: vi.fn(async () => {}) } }))
 

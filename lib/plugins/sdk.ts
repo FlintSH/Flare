@@ -37,6 +37,31 @@ export interface UploadInfo {
   hasPassword: boolean
 }
 
+/**
+ * A new file a background hook (`onFileReady`) sees, once it's published. No
+ * other detail of it reaches a plugin.
+ */
+export interface FileInfo {
+  /** The file's name, extension included. */
+  name: string
+  /** Its MIME type: `image/png`. */
+  type: string
+  /** Its size in bytes. */
+  size: number
+  /** The name of its folder, or null for none. */
+  folder: string | null
+  visibility: 'public' | 'private'
+  /** Whether it has a password. The password never reaches a plugin. */
+  hasPassword: boolean
+  /**
+   * Its share page, when anyone with the link can open it: null for a
+   * private or password-protected file.
+   */
+  url: string | null
+  /** A direct link to its bytes, under the same rule as `url`. */
+  rawUrl: string | null
+}
+
 /** When a file expires and what happens then. */
 export interface Expiry {
   /** How long after the upload: `1h`, `1d`, `1w` or `30d`. */
@@ -64,6 +89,12 @@ export interface UploadChanges {
   /** Make the file private. The only value plugins can set. Needs `files:share`. */
   visibility?: 'private'
 }
+
+/**
+ * What a background hook can change on its file with `ctx.file.update`:
+ * anything an upload check can, but its name.
+ */
+export type FileChange = Omit<UploadChanges, 'name'>
 
 /** What `onUpload` returns: changes, a refusal, or nothing. */
 export interface UploadResult extends UploadChanges {
@@ -95,6 +126,12 @@ export type SettingField =
     })
   | (SettingBase & { type: 'list'; default?: readonly string[] })
   | (SettingBase & { type: 'folder'; default?: string })
+  /**
+   * A URL with a secret in it, such as a webhook. The plugin gets a handle it
+   * can pass to `fetch` as the whole URL and nothing else; logging it prints
+   * `[secret name]`. Its host must be in `network`.
+   */
+  | (SettingBase & { type: 'secret' })
 
 interface SettingBase {
   /** The form label. */
@@ -105,15 +142,22 @@ interface SettingBase {
   required?: boolean
 }
 
+/** A secret setting: pass it to `fetch` as the URL. Its value never reaches the plugin. */
+export interface Secret {
+  readonly __secret: unique symbol
+}
+
 type SettingValue<F> = F extends { type: 'number' }
   ? number
-  : F extends { type: 'boolean' }
-    ? boolean
-    : F extends { type: 'list' }
-      ? string[]
-      : F extends { type: 'select'; options: readonly (infer O)[] }
-        ? O
-        : string
+  : F extends { type: 'secret' }
+    ? Secret
+    : F extends { type: 'boolean' }
+      ? boolean
+      : F extends { type: 'list' }
+        ? string[]
+        : F extends { type: 'select'; options: readonly (infer O)[] }
+          ? O
+          : string
 
 /** The values a plugin gets for its settings. Unfilled ones without a default are undefined. */
 export type SettingValues<S> = {
@@ -129,33 +173,114 @@ export interface PluginContext<S> {
   /** Write to the run's log, shown to the person it ran for. `console.log` is the same. */
   log(...values: unknown[]): void
   run: {
-    /** Unique to this run. */
+    /**
+     * Unique to this run, and the same on each retry of a background run:
+     * send it as an idempotency key.
+     */
     id: string
-    /** What started it: `upload`. */
-    trigger: 'upload'
+    /** What started it: `upload` or `fileReady`. */
+    trigger: 'upload' | 'fileReady'
   }
   /** The Flare it runs on: its address (`https://files.example.com`) and version. */
   instance: { url: string; version: string }
 }
 
-/** A sample input and what the plugin should do with it. */
-export interface PluginTest<S = Record<string, SettingField>> {
+/** A request `fetch` sends. */
+export interface FetchInit {
+  /** `GET` unless given. */
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  /**
+   * Application headers, such as `Content-Type` or `X-Title`. Flare sets
+   * `Host`, `Content-Length` and the other transport headers itself.
+   */
+  headers?: Record<string, string>
+  /** A value sent as JSON, with `Content-Type: application/json`. */
+  json?: unknown
+  /** A body sent as it is. Use `json` or `body`, not both. */
+  body?: string
+}
+
+/** What a background hook (`onFileReady`) gets besides its file. */
+export interface FileReadyContext<S> extends PluginContext<S> {
+  /**
+   * Sends a request to a host in `network`, over HTTPS. Redirects aren't
+   * followed. Answers with the status only; a status outside 200 to 299
+   * throws a `FetchError`, which ends the run as retried (408, 429, 5xx) or
+   * failed (any other) unless the plugin catches it. At most 20 a run.
+   */
+  fetch(
+    url: string | Secret,
+    init?: FetchInit
+  ): Promise<{ status: number; ok: boolean }>
+  /**
+   * The plugin's own data for the person it runs for, kept between runs: up
+   * to 1 MB each. Cleared when an update lets the plugin send to a new host.
+   */
+  store: {
+    get<T = unknown>(key: string): Promise<T | undefined>
+    set(key: string, value: unknown): Promise<void>
+    delete(key: string): Promise<void>
+  }
+  /** The file this run is for. */
+  file: {
+    /**
+     * Changes the file, as far as the plugin's permissions and its owner's
+     * role allow; a change they don't is left out and noted in Activity.
+     */
+    update(change: FileChange): Promise<void>
+  }
+}
+
+/** A sample file for a test case. */
+export interface SampleFile {
+  name: string
+  type: string
+  size?: number
+  folder?: string | null
+  visibility?: 'public' | 'private'
+  hasPassword?: boolean
+}
+
+/** Settings for a test case, over the defaults. A secret is given as its URL. */
+type TestSettings<S> = Partial<{
+  [K in keyof S]: S[K] extends { type: 'secret' } ? string : SettingValue<S[K]>
+}>
+
+/** A sample upload for `onUpload` and what the plugin should do with it. */
+export interface UploadTest<S = Record<string, SettingField>> {
   /** Shown in results; defaults to the upload's name. */
   name?: string
-  /** A sample upload for `onUpload`. */
-  upload: {
-    name: string
-    type: string
-    size?: number
-    folder?: string | null
-    visibility?: 'public' | 'private'
-    hasPassword?: boolean
-  }
-  /** Settings for this case, over the defaults. */
-  settings?: Partial<SettingValues<S>>
+  upload: SampleFile
+  settings?: TestSettings<S>
   /** `null`: no change and no refusal. */
   expect: null | { changes?: UploadChanges; refuse?: string | true }
 }
+
+/** A sample new file for `onFileReady` and what the plugin should do with it. */
+export interface FileReadyTest<S = Record<string, SettingField>> {
+  /** Shown in results; defaults to the file's name. */
+  name?: string
+  file: SampleFile
+  /**
+   * In this case, a secret setting without a value here stands for a URL on
+   * the first host in `network`.
+   */
+  settings?: TestSettings<S>
+  /** The status each host answers in this case: `{ 'discord.com': 429 }`. 200 otherwise. */
+  respond?: Record<string, number>
+  /**
+   * `null`: sends nothing, changes nothing and ends as done. `outcome` is
+   * how the run ends: `done`, `retry` or `failed`.
+   */
+  expect: null | {
+    requests?: Array<{ method?: FetchInit['method']; host: string }>
+    changes?: FileChange
+    outcome?: 'done' | 'retry' | 'failed'
+  }
+}
+
+export type PluginTest<S = Record<string, SettingField>> =
+  UploadTest<S> | FileReadyTest<S>
 
 /** A plugin. Everything but the functions must be written as literal values. */
 export interface Plugin<S extends Record<string, SettingField>> {
@@ -173,6 +298,8 @@ export interface Plugin<S extends Record<string, SettingField>> {
   /** The oldest Flare it works with: `{ flare: '3.2' }`. */
   requires?: { flare: string }
   permissions?: readonly PluginPermission[]
+  /** Hosts `fetch` may send to, exactly: `['discord.com']`. */
+  network?: readonly string[]
   settings?: S
   /**
    * Runs before each upload is saved, after its type is checked. Return
@@ -183,6 +310,12 @@ export interface Plugin<S extends Record<string, SettingField>> {
     upload: UploadInfo,
     ctx: PluginContext<S>
   ): UploadResult | void | Promise<UploadResult | void>
+  /**
+   * Runs in the background after each new file is published. It can `fetch`,
+   * keep data in `store` and change the file with `file.update`. Retried
+   * when it throws, up to 5 tries; throw `Fail` to stop.
+   */
+  onFileReady?(file: FileInfo, ctx: FileReadyContext<S>): void | Promise<void>
   tests?: readonly PluginTest<NoInfer<S>>[]
 }
 
@@ -191,7 +324,12 @@ export declare function definePlugin<
   const S extends Record<string, SettingField> = Record<never, SettingField>,
 >(plugin: Plugin<S>): Plugin<S>
 
-/** Throw to end a run as failed, with this message. */
+/** Throw to end a run as failed, with this message. It isn't retried. */
 export declare class Fail extends Error {
   constructor(message: string)
+}
+
+/** What `fetch` throws for a status outside 200 to 299. */
+export declare class FetchError extends Error {
+  readonly status: number
 }

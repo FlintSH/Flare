@@ -20,7 +20,9 @@ describe('reading a plugin without running it', () => {
     for (const example of await listExamples()) {
       expect(example.read.ok, example.key).toBe(true)
       if (!example.read.ok) continue
-      expect(example.read.manifest.hooks).toEqual(['onUpload'])
+      expect(example.read.manifest.hooks).toEqual(
+        example.key === 'post-to-discord' ? ['onFileReady'] : ['onUpload']
+      )
       expect(example.read.manifest.tests.length).toBeGreaterThan(0)
     }
   })
@@ -102,15 +104,17 @@ describe('reading a plugin without running it', () => {
     expect(problem(plugin("  colour: 'red',\n  onUpload() {},")).message).toBe(
       'unknown field colour'
     )
-    expect(problem(plugin('')).message).toBe('A plugin needs onUpload')
+    expect(problem(plugin('')).message).toBe(
+      'A plugin needs onUpload or onFileReady'
+    )
     expect(problem(plugin("  version: '1.0',\n  onUpload() {},")).message).toBe(
       'version is written twice'
     )
   })
 
   it('says when a field needs a newer Flare', () => {
-    expect(problem(plugin('  async onFileReady() {},')).message).toBe(
-      'onFileReady needs a newer version of Flare.'
+    expect(problem(plugin('  actions: {},\n  onUpload() {},')).message).toBe(
+      'actions need a newer version of Flare.'
     )
     expect(
       problem(plugin("  requires: { flare: '99' },\n  onUpload() {},")).message

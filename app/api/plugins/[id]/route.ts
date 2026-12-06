@@ -27,6 +27,10 @@ const updateSchema = z
     settings: z.record(z.string(), z.unknown()).optional(),
     /** Upload checks run in order; move this one a place. */
     move: z.enum(['up', 'down']).optional(),
+    /** Lets a paused background hook run again; held runs stay held. */
+    resume: z.literal(true).optional(),
+    /** Sends or skips the background runs held while it was off or paused. */
+    held: z.enum(['send', 'skip']).optional(),
   })
   .refine((body) => Object.keys(body).length > 0, 'Nothing to change.')
 

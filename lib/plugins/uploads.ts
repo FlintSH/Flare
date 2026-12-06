@@ -31,6 +31,7 @@ import {
   type PluginPermission,
   storedManifest,
 } from './manifest'
+import { countFailure, countSuccess, notifyFailing } from './notices'
 import {
   type UploadChanges,
   type UploadView,
@@ -277,7 +278,6 @@ async function runChecks(
         },
         cpuMs: UPLOAD_CHECKS.cpuMs,
         wallMs: Math.max(1, Math.round(deadline - performance.now())),
-        mode: 'live',
       })
     } catch (error) {
       // Flare's own failure, not the plugin's: the upload goes ahead.
@@ -386,7 +386,8 @@ async function runChecks(
   await recordRuns(
     on ? rows.filter((row) => on.has(row.pluginId)) : rows,
     failed,
-    succeeded
+    succeeded,
+    plugins
   )
   return on ? withoutGone(verdict, steps, on) : verdict
 }
@@ -450,25 +451,28 @@ export function parseAnswer(value: unknown): unknown {
 async function recordRuns(
   rows: RunRow[],
   failed: Set<string>,
-  succeeded: Set<string>
+  succeeded: Set<string>,
+  plugins: CheckPlugin[]
 ) {
   if (!rows.length) return
   try {
     await prisma.pluginRun.createMany({ data: rows })
-    // A success ends a streak; each failure adds to it.
-    await Promise.all([
-      ...[...failed].map((id) =>
-        prisma.plugin.updateMany({
-          where: { id },
-          data: { uploadFailures: { increment: 1 } },
-        })
+    // A success ends a streak; each failure adds to it, and the one that
+    // makes it tells administrators.
+    const [streaks] = await Promise.all([
+      Promise.all(
+        [...failed].map(async (id) =>
+          (await countFailure(id, 'upload')) ? id : null
+        )
       ),
-      succeeded.size &&
-        prisma.plugin.updateMany({
-          where: { id: { in: [...succeeded] }, uploadFailures: { gt: 0 } },
-          data: { uploadFailures: 0 },
-        }),
+      countSuccess([...succeeded], 'upload'),
     ])
+    const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]))
+    for (const id of streaks) {
+      const plugin = id && byId.get(id)
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- at most one per plugin, and rare
+      if (plugin) await notifyFailing(plugin, 'upload')
+    }
   } catch (error) {
     loggers.plugins.warn('Could not record upload checks', {
       error: error instanceof Error ? error.message : String(error),
@@ -571,7 +575,8 @@ export async function resolveUploadChanges(
   return resolved
 }
 
-async function tagIdsFor(
+/** The IDs of an account's tags by name, creating those it doesn't have. */
+export async function tagIdsFor(
   tx: Prisma.TransactionClient,
   userId: string,
   names: string[]

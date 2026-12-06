@@ -36,6 +36,35 @@ vi.mock('@/lib/security/rate-limit', async (original) => ({
   rateLimit: async () => null,
 }))
 vi.mock('@/lib/storage', () => ({ getStorageProvider: async () => storage }))
+// Background hooks send through a stand-in for the network: every name
+// resolves to a public address and each request gets `network.status`.
+const network = vi.hoisted(() => ({
+  sent: [] as Array<{
+    url: URL
+    method: string
+    headers: Record<string, string | number>
+    body?: string | Buffer
+  }>,
+  status: 204,
+  headers: {} as Record<string, string>,
+  /** Runs while a request is "in flight". */
+  during: null as null | (() => Promise<unknown>),
+}))
+vi.mock('@/lib/integrations/security', async (original) => ({
+  ...(await original<typeof import('@/lib/integrations/security')>()),
+  resolveWebhookTarget: async (value: string) => ({
+    url: new URL(value),
+    address: { address: '203.0.113.10', family: 4 },
+  }),
+}))
+vi.mock('@/lib/integrations/transport', async (original) => ({
+  ...(await original<typeof import('@/lib/integrations/transport')>()),
+  sendPinned: async (request: (typeof network.sent)[number]) => {
+    network.sent.push(request)
+    await network.during?.()
+    return { status: network.status, headers: network.headers, bytes: 0 }
+  },
+}))
 
 const storage = {
   kind: 'local' as const,
@@ -113,6 +142,10 @@ suite('plugins against disposable PostgreSQL', () => {
   beforeEach(async () => {
     state.userId = 'plugin-owner'
     state.objects.clear()
+    network.sent = []
+    network.status = 204
+    network.headers = {}
+    network.during = null
     vi.stubEnv('FLARE_PLUGINS', '')
     await prisma.pluginRun.deleteMany()
     await prisma.plugin.deleteMany()
@@ -170,10 +203,18 @@ suite('plugins against disposable PostgreSQL', () => {
     })
   const context = (id: string) => ({ params: Promise.resolve({ id }) })
 
-  async function install(example: 'sort-screenshots' | 'block-file-types') {
+  async function install(
+    example: 'sort-screenshots' | 'block-file-types' | 'post-to-discord',
+    settings?: Record<string, unknown>
+  ) {
     const { sourceHash } = await examples.readExample(example)
     const response = await plugins.POST(
-      json('/api/plugins', 'POST', { example, sourceHash, enabled: true }),
+      json('/api/plugins', 'POST', {
+        example,
+        sourceHash,
+        enabled: true,
+        ...(settings && { settings }),
+      }),
       {} as never
     )
     expect(response.status).toBe(201)
@@ -193,7 +234,10 @@ suite('plugins against disposable PostgreSQL', () => {
         sourceHash: examples.hashSource(source),
         origin: { kind: 'example', example: 'sort-screenshots' },
         manifest: read.manifest as never,
-        granted: { permissions: permissions ?? read.manifest.permissions },
+        granted: {
+          permissions: permissions ?? read.manifest.permissions,
+          network: read.manifest.network,
+        },
         status: 'ON',
         position: 10,
       },
@@ -630,6 +674,603 @@ suite('plugins against disposable PostgreSQL', () => {
     expect(await prisma.pluginRun.findFirst()).toMatchObject({
       status: 'FAILED',
       errorCode: 'crashed',
+    })
+  })
+
+  describe('background hooks', () => {
+    const WEBHOOK = 'https://discord.com/api/webhooks/1/abc'
+    const discord = () => install('post-to-discord', { webhook: WEBHOOK })
+
+    /** One poll of the worker: claims what's due and runs it. */
+    async function work() {
+      const { claimRuns, executeRun } = await import('@/lib/plugins/background')
+      const claimed = await claimRuns(3)
+      await Promise.all(claimed.map(executeRun))
+      return claimed.length
+    }
+    /** Makes every waiting run due now. */
+    const due = () =>
+      prisma.pluginRun.updateMany({
+        where: { status: 'PENDING' },
+        data: { availableAt: new Date() },
+      })
+    const activity = async (id: string) => {
+      const response = await runs.GET(
+        new Request(`http://localhost/api/plugins/${id}/runs`),
+        context(id)
+      )
+      return (await response.json()) as {
+        runs: Array<{ summary: string; status: string; requests: unknown[] }>
+      }
+    }
+    const patch = async (id: string, body: unknown) => {
+      const response = await plugin.PATCH(
+        json(`/api/plugins/${id}`, 'PATCH', body),
+        context(id)
+      )
+      return { status: response.status, body: await response.json() }
+    }
+
+    it('posts a new public image once it’s published, with the secret only on the wire', async () => {
+      const installed = await discord()
+      const detail = await (
+        await plugin.GET(
+          json(`/api/plugins/${installed.id}`, 'GET'),
+          context(installed.id)
+        )
+      ).json()
+      expect(detail.settings).toContainEqual(
+        expect.objectContaining({ name: 'webhook', value: true })
+      )
+      expect(JSON.stringify(detail)).not.toContain('api/webhooks')
+      expect((await upload('harbour.png')).status).toBe(200)
+      const file = await prisma.file.findFirstOrThrow()
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'PENDING',
+        trigger: 'fileReady',
+        fileId: file.id,
+        attempts: 0,
+      })
+      expect(await work()).toBe(1)
+      const run = await prisma.pluginRun.findFirstOrThrow()
+      expect(run).toMatchObject({
+        status: 'DONE',
+        attempts: 1,
+        leaseId: null,
+        requests: [
+          { method: 'POST', host: 'discord.com', status: 204, bytes: 0 },
+        ],
+      })
+      expect(JSON.stringify(run)).not.toContain('api/webhooks')
+      expect(network.sent).toHaveLength(1)
+      expect(network.sent[0].url.href).toBe(WEBHOOK)
+      expect(JSON.parse(String(network.sent[0].body))).toEqual({
+        content: `http://localhost${file.urlPath}`,
+        allowed_mentions: { parse: [] },
+      })
+      expect((await activity(installed.id)).runs[0]).toMatchObject({
+        status: 'done',
+        summary: 'Sent to discord.com',
+      })
+    })
+
+    it('posts nothing for a private file and queues nothing while off', async () => {
+      const installed = await discord()
+      await upload('harbour.png')
+      await prisma.file.updateMany({ data: { visibility: 'PRIVATE' } })
+      await work()
+      expect(network.sent).toHaveLength(0)
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'DONE',
+      })
+      await patch(installed.id, { enabled: false })
+      await upload('second.png')
+      expect(await prisma.pluginRun.count()).toBe(1)
+      vi.stubEnv('FLARE_PLUGINS', 'off')
+      await patch(installed.id, { enabled: true }).catch(() => null)
+      await upload('third.png')
+      expect(await prisma.pluginRun.count()).toBe(1)
+    })
+
+    it('refuses a webhook on a host the plugin wasn’t granted', async () => {
+      const { sourceHash } = await examples.readExample('post-to-discord')
+      const response = await plugins.POST(
+        json('/api/plugins', 'POST', {
+          example: 'post-to-discord',
+          sourceHash,
+          enabled: true,
+          settings: { webhook: 'https://example.com/hook' },
+        }),
+        {} as never
+      )
+      expect(response.status).toBe(400)
+      expect(await response.json()).toMatchObject({
+        error: expect.stringContaining('not example.com'),
+        field: 'webhook',
+      })
+    })
+
+    it('retries after Retry-After, and fails a 4xx at once', async () => {
+      const installed = await discord()
+      await upload('harbour.png')
+      network.status = 429
+      network.headers = { 'retry-after': '600' }
+      await work()
+      const waiting = await prisma.pluginRun.findFirstOrThrow()
+      expect(waiting).toMatchObject({ status: 'PENDING', attempts: 1 })
+      expect(waiting.availableAt!.getTime() - Date.now()).toBeGreaterThan(
+        590_000
+      )
+      expect((await activity(installed.id)).runs[0].summary).toMatch(
+        /^Retrying in 10 min: discord.com answered 429$/
+      )
+      // Nothing is due yet.
+      expect(await work()).toBe(0)
+      await due()
+      network.status = 403
+      network.headers = {}
+      await work()
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'FAILED',
+        errorCode: 'http',
+        attempts: 2,
+      })
+      const failed = (await activity(installed.id)).runs[0] as unknown as {
+        summary: string
+        detail: { error: string | null }
+      }
+      expect(failed.summary).toBe('Failed: discord.com answered 403')
+      // The answer is in the summary; it isn't repeated as the plugin's error.
+      expect(failed.detail.error).toBeNull()
+      expect(
+        await prisma.plugin.findUniqueOrThrow({ where: { id: installed.id } })
+      ).toMatchObject({ backgroundFailures: 1 })
+    })
+
+    it('fails a run after its fifth attempt', async () => {
+      await discord()
+      await upload('harbour.png')
+      network.status = 503
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one attempt after another
+        await due()
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one attempt after another
+        await work()
+      }
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'FAILED',
+        attempts: 5,
+      })
+      expect(network.sent).toHaveLength(5)
+    })
+
+    it('pauses after 10 failures in a row, holds new files, and resumes when asked', async () => {
+      const installed = await discord()
+      network.status = 403
+      for (let index = 0; index < 10; index++)
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each upload in turn
+        await upload(`image-${index}.png`)
+      while (await work());
+      const paused = await prisma.plugin.findUniqueOrThrow({
+        where: { id: installed.id },
+      })
+      expect(paused.pausedAt).not.toBeNull()
+      expect(paused.backgroundFailures).toBe(10)
+      const { pluginsNeedAttention } = await import('@/lib/plugins/notices')
+      expect(await pluginsNeedAttention()).toBe(true)
+      await vi.waitFor(async () =>
+        expect(
+          await prisma.auditEvent.findFirst({
+            where: { action: 'plugin.updateMany', actorId: null },
+          })
+        ).toMatchObject({ actorName: 'System' })
+      )
+      // While paused, new files wait.
+      network.status = 204
+      await upload('later.png')
+      expect(await work()).toBe(0)
+      const { body: detail } = await patch(installed.id, { resume: true })
+      expect(detail).toMatchObject({ pausedAt: null, held: 1, enabled: true })
+      expect(await work()).toBe(0)
+      const { body: sent } = await patch(installed.id, { held: 'send' })
+      expect(sent.held).toBe(0)
+      expect(await work()).toBe(1)
+      expect(network.sent.at(-1)?.url.href).toBe(WEBHOOK)
+      expect(
+        await prisma.plugin.findUniqueOrThrow({ where: { id: installed.id } })
+      ).toMatchObject({ backgroundFailures: 0 })
+    })
+
+    it('holds runs while off and skips them when asked', async () => {
+      const installed = await discord()
+      await upload('harbour.png')
+      await patch(installed.id, { enabled: false })
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'HELD',
+      })
+      expect(await patch(installed.id, { held: 'send' })).toMatchObject({
+        status: 409,
+      })
+      const { body } = await patch(installed.id, { enabled: true })
+      expect(body.held).toBe(1)
+      expect(await work()).toBe(0)
+      await patch(installed.id, { held: 'skip' })
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'SKIPPED',
+        errorCode: 'held-skipped',
+      })
+      expect((await activity(installed.id)).runs[0].summary).toBe(
+        'Not run: skipped while held'
+      )
+    })
+
+    it('skips a run whose file was deleted, and a run past the queue’s limits', async () => {
+      await discord()
+      await upload('harbour.png')
+      await prisma.file.deleteMany()
+      await work()
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'SKIPPED',
+        errorCode: 'gone',
+      })
+      const { BACKGROUND } = await import('@/lib/plugins/limits')
+      const limits = BACKGROUND.pending as { person: number }
+      const before = limits.person
+      limits.person = 1
+      try {
+        await upload('one.png')
+        await upload('two.png')
+      } finally {
+        limits.person = before
+      }
+      expect(
+        await prisma.pluginRun.findMany({
+          where: { fileName: { in: ['one.png', 'two.png'] } },
+          orderBy: { createdAt: 'asc' },
+          select: { status: true, errorCode: true },
+        })
+      ).toEqual([
+        { status: 'PENDING', errorCode: null },
+        { status: 'SKIPPED', errorCode: 'queue' },
+      ])
+    })
+
+    it('changes the file within the owner’s role, audited for the plugin', async () => {
+      await prisma.role.updateMany({
+        where: { systemKey: 'everyone' },
+        data: {
+          permissions: catalog.DEFAULT_PERMISSIONS.filter(
+            (key) => key !== 'tags.manage'
+          ),
+        },
+      })
+      const installed = await installSource(
+        `import { definePlugin } from 'flare-plugin'
+export default definePlugin({
+  name: 'Mark posted',
+  version: '1.0.0',
+  permissions: ['files:organize', 'files:share'],
+  async onFileReady(file, ctx) {
+    await ctx.file.update({ tags: ['posted'], folder: 'Posted', visibility: 'private' })
+  },
+})`
+      )
+      await upload('harbour.png')
+      await work()
+      const file = await prisma.file.findFirstOrThrow({
+        include: { folder: true, tags: true },
+      })
+      expect(file.folder?.name).toBe('Posted')
+      expect(file.visibility).toBe('PRIVATE')
+      // The owner's role can't tag files, so that part is left out.
+      expect(file.tags).toEqual([])
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'DONE',
+        changes: {
+          fields: ['visibility', 'folder'],
+          dropped: [{ field: 'tags', reason: 'role' }],
+        },
+      })
+      await vi.waitFor(async () =>
+        expect(
+          await prisma.auditEvent.findFirst({
+            where: { action: 'folder.create' },
+          })
+        ).toMatchObject({
+          actorId: 'plugin-owner',
+          details: { plugin: { id: installed.id, name: 'Mark posted' } },
+        })
+      )
+      const event = await prisma.auditEvent.findFirstOrThrow({
+        where: { action: 'folder.create' },
+      })
+      expect(JSON.stringify(event.details)).not.toContain('Posted')
+    })
+
+    it('sets an expiry on a file that has none, and leaves one that does', async () => {
+      await installSource(
+        `import { definePlugin } from 'flare-plugin'
+export default definePlugin({
+  name: 'Expire',
+  version: '1.0.0',
+  permissions: ['files:organize', 'files:delete'],
+  async onFileReady(file, ctx) {
+    await ctx.file.update({ expires: { after: '7d', then: 'delete' } })
+  },
+})`
+      )
+      await upload('harbour.png')
+      await work()
+      const file = await prisma.file.findFirstOrThrow()
+      const jobs = () =>
+        prisma.event.findMany({
+          where: {
+            type: 'file.schedule-expiration',
+            payload: { path: ['fileId'], equals: file.id },
+          },
+        })
+      expect(await jobs()).toHaveLength(1)
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'DONE',
+        changes: { fields: ['expires'] },
+      })
+      // A second run finds the expiry and leaves it.
+      const { executeRun } = await import('@/lib/plugins/background')
+      const run = await prisma.pluginRun.findFirstOrThrow()
+      await prisma.pluginRun.update({
+        where: { id: run.id },
+        data: { status: 'PENDING', availableAt: new Date(), attempts: 0 },
+      })
+      const { claimRuns } = await import('@/lib/plugins/background')
+      await Promise.all((await claimRuns(1)).map(executeRun))
+      expect(await jobs()).toHaveLength(1)
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        changes: {
+          fields: [],
+          dropped: [{ field: 'expires', reason: 'expires' }],
+        },
+      })
+    })
+
+    it('keeps a store for each person and refuses writes from a cleared one', async () => {
+      const installed = await installSource(
+        `import { definePlugin } from 'flare-plugin'
+export default definePlugin({
+  name: 'Count',
+  version: '1.0.0',
+  async onFileReady(file, ctx) {
+    const count = ((await ctx.store.get('count')) ?? 0) + 1
+    await ctx.store.set('count', count)
+    ctx.log('count', count)
+  },
+})`
+      )
+      await upload('one.png')
+      await work()
+      await upload('two.png')
+      await work()
+      const latest = await prisma.pluginRun.findFirstOrThrow({
+        where: { fileName: 'two.png' },
+      })
+      expect(latest.authorText).toMatchObject({ logs: ['count 2'] })
+      expect(
+        await prisma.pluginStore.findMany({
+          select: { key: true, value: true },
+        })
+      ).toEqual([{ key: 'count', value: 2 }])
+      const { RunCalls } = await import('@/lib/plugins/calls')
+      const calls = new RunCalls({
+        plugin: {
+          id: installed.id,
+          name: 'Count',
+          permissions: [],
+          network: [],
+        },
+        storeGen: 0,
+        actor: { id: 'plugin-owner', name: null },
+        fileId: latest.fileId!,
+        view: {
+          name: 'two.png',
+          type: 'image/png',
+          size: 1,
+          folder: null,
+          visibility: 'public',
+          hasPassword: false,
+        },
+        secrets: {},
+      })
+      await prisma.plugin.update({
+        where: { id: installed.id },
+        data: { storeGen: 1 },
+      })
+      expect(
+        await calls.answer('store.set', { key: 'count', value: 9 })
+      ).toEqual({
+        error: {
+          message: 'The store was cleared by an update since this run started',
+        },
+      })
+      expect(calls.refused).toBe(true)
+    })
+
+    it('leaves a run another process took over to it, and fails one whose last lease ran out', async () => {
+      await discord()
+      await upload('harbour.png')
+      const { claimRuns, executeRun } = await import('@/lib/plugins/background')
+      const [claimed] = await claimRuns(1)
+      await prisma.pluginRun.update({
+        where: { id: claimed.id },
+        data: { leaseId: 'another-process' },
+      })
+      await executeRun(claimed)
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'RUNNING',
+        leaseId: 'another-process',
+      })
+      await prisma.pluginRun.update({
+        where: { id: claimed.id },
+        data: { attempts: 5, leaseUntil: new Date(Date.now() - 1000) },
+      })
+      expect(await claimRuns(3)).toEqual([])
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'FAILED',
+        errorCode: 'crashed',
+      })
+    })
+
+    it('keeps null in the store and refuses a set without a value', async () => {
+      await installSource(
+        `import { definePlugin } from 'flare-plugin'
+export default definePlugin({
+  name: 'Nulls',
+  version: '1.0.0',
+  async onFileReady(file, ctx) {
+    await ctx.store.set('empty', null)
+    ctx.log('kept', JSON.stringify(await ctx.store.get('empty')))
+    try {
+      await ctx.store.set('missing')
+    } catch (error) {
+      ctx.log(error.message)
+    }
+  },
+})`
+      )
+      await upload('one.png')
+      await work()
+      const run = await prisma.pluginRun.findFirstOrThrow()
+      expect(run).toMatchObject({ status: 'DONE', errorAt: null })
+      expect(run.authorText).toMatchObject({
+        logs: ['kept null', 'store.set needs a value; use store.delete'],
+      })
+      expect(
+        await prisma.pluginStore.findMany({ select: { key: true } })
+      ).toEqual([{ key: 'empty' }])
+    })
+
+    it('clears the error line of a run that worked on a later try', async () => {
+      await installSource(
+        `import { definePlugin } from 'flare-plugin'
+export default definePlugin({
+  name: 'Flaky',
+  version: '1.0.0',
+  async onFileReady(file, ctx) {
+    if (!(await ctx.store.get('tried'))) {
+      await ctx.store.set('tried', true)
+      throw new Error('not yet')
+    }
+  },
+})`
+      )
+      await upload('one.png')
+      await work()
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'PENDING',
+        errorAt: { line: expect.any(Number) },
+      })
+      await due()
+      await work()
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'DONE',
+        errorCode: null,
+        errorAt: null,
+      })
+    })
+
+    it('skips a run whose file is deleted while it runs, without counting a failure', async () => {
+      const installed = await installSource(
+        `import { definePlugin } from 'flare-plugin'
+export default definePlugin({
+  name: 'Tag later',
+  version: '1.0.0',
+  permissions: ['files:organize'],
+  network: ['example.com'],
+  async onFileReady(file, ctx) {
+    await ctx.fetch('https://example.com/', { method: 'POST' })
+    await ctx.file.update({ tags: ['late'] })
+  },
+})`
+      )
+      await upload('one.png')
+      network.during = () => prisma.file.deleteMany()
+      await work()
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'SKIPPED',
+        errorCode: 'gone',
+      })
+      expect(
+        await prisma.plugin.findUniqueOrThrow({ where: { id: installed.id } })
+      ).toMatchObject({ backgroundFailures: 0 })
+    })
+
+    it('fails a run that stopped on its last try, even once its plugin is off', async () => {
+      const installed = await discord()
+      await upload('harbour.png')
+      const { claimRuns, holdRuns, sweepQueue } =
+        await import('@/lib/plugins/background')
+      const [claimed] = await claimRuns(1)
+      await prisma.pluginRun.update({
+        where: { id: claimed.id },
+        data: { attempts: 5, leaseUntil: new Date(Date.now() - 1000) },
+      })
+      await patch(installed.id, { enabled: false })
+      await prisma.$transaction((tx) => holdRuns(tx, installed.id))
+      await sweepQueue()
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'RUNNING',
+      })
+      await claimRuns(3)
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'FAILED',
+        errorCode: 'crashed',
+      })
+    })
+
+    it('shows the Admin dot for a failing check only while it’s on', async () => {
+      const installed = await discord()
+      const { pluginsNeedAttention } = await import('@/lib/plugins/notices')
+      await prisma.plugin.update({
+        where: { id: installed.id },
+        data: { uploadFailures: 10 },
+      })
+      expect(await pluginsNeedAttention()).toBe(true)
+      await prisma.plugin.update({
+        where: { id: installed.id },
+        data: { status: 'OFF' },
+      })
+      expect(await pluginsNeedAttention()).toBe(false)
+    })
+
+    it('keeps waiting runs out of Activity’s pruning and drops runs held a week', async () => {
+      const installed = await discord()
+      const old = new Date(Date.now() - 30 * 24 * 60 * 60_000)
+      const base = {
+        pluginId: installed.id,
+        sourceHash: 'x',
+        version: '1.0.0',
+        trigger: 'fileReady',
+        createdAt: old,
+      }
+      await prisma.pluginRun.createMany({
+        data: [
+          { ...base, status: 'PENDING', availableAt: old },
+          { ...base, status: 'HELD' },
+          { ...base, status: 'DONE', finishedAt: old },
+        ],
+      })
+      const { pruneRuns } = await import('@/lib/plugins/service')
+      await pruneRuns()
+      expect(
+        (await prisma.pluginRun.findMany({ select: { status: true } }))
+          .map((run) => run.status)
+          .sort()
+      ).toEqual(['HELD', 'PENDING'])
+      const { sweepQueue } = await import('@/lib/plugins/background')
+      await sweepQueue()
+      expect(
+        await prisma.pluginRun.findFirstOrThrow({
+          where: { status: 'SKIPPED' },
+        })
+      ).toMatchObject({ errorCode: 'held-expired' })
     })
   })
 })

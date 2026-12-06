@@ -9,7 +9,11 @@ import { type ReadPlugin, readPlugin } from './manifest'
  * handbook's examples and the tests' fixtures too, and each is checked
  * against the `flare-plugin` types.
  */
-export const EXAMPLES = ['sort-screenshots', 'block-file-types'] as const
+export const EXAMPLES = [
+  'sort-screenshots',
+  'block-file-types',
+  'post-to-discord',
+] as const
 export type ExampleKey = (typeof EXAMPLES)[number]
 
 export function isExample(key: unknown): key is ExampleKey {

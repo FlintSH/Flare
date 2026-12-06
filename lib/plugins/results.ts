@@ -7,7 +7,16 @@
 import { folderNameSchema } from '@/lib/folders/schema'
 import { tagNameSchema } from '@/lib/tags/schema'
 
-import type { PluginPermission, PluginTestCase, SettingField } from './manifest'
+import type { RunEnding } from './background'
+import type { RequestRecord } from './fetch'
+import {
+  type FileTestCase,
+  type PluginPermission,
+  type PluginTestCase,
+  type SettingField,
+  type UploadTestCase,
+  isFileCase,
+} from './manifest'
 
 export type Expiry = { after: string; then: 'delete' | 'private' }
 
@@ -88,18 +97,32 @@ function need(
 export function readUploadResult(
   value: unknown,
   upload: UploadView,
-  permissions: readonly PluginPermission[]
+  permissions: readonly PluginPermission[],
+  /** What the value came from, for messages: a hook's answer or `file.update`. */
+  source: 'onUpload' | 'file.update' = 'onUpload'
 ): { ok: true; outcome: UploadOutcome } | { ok: false; message: string } {
   try {
     if (value === null || value === undefined)
       return { ok: true, outcome: { changes: {} } }
     if (typeof value !== 'object' || Array.isArray(value))
-      throw new Invalid('onUpload must return an object or nothing')
+      throw new Invalid(
+        source === 'onUpload'
+          ? 'onUpload must return an object or nothing'
+          : 'file.update needs an object of changes'
+      )
     const result = value as Record<string, unknown>
     const changes: UploadChanges = {}
     for (const field of Object.keys(result)) {
+      if (source === 'file.update' && field === 'name')
+        throw new Invalid('file.update can’t rename a file; onUpload can')
+      if (source === 'file.update' && field === 'refuse')
+        throw new Invalid('Only onUpload can refuse')
       if (!(field in NEEDS))
-        throw new Invalid(`onUpload returned an unknown field, ${field}`)
+        throw new Invalid(
+          source === 'onUpload'
+            ? `onUpload returned an unknown field, ${field}`
+            : `file.update got an unknown field, ${field}`
+        )
       if (result[field] === undefined) continue
       need(permissions, NEEDS[field as keyof typeof NEEDS], field)
     }
@@ -250,40 +273,70 @@ export function describeChangedFields(fields: readonly string[]): string {
   return sentence[0].toUpperCase() + sentence.slice(1)
 }
 
-/** A test case in words, before it runs: what it uploads and what it expects. */
+/** A test case in words, before it runs: what it uses and what it expects. */
 export interface CaseView {
   name: string
-  upload: string
+  /** The sample upload or file, and anything the case sets. */
+  input: string
   expected: string
+}
+
+/** A request in words: `POST to discord.com`. */
+function requestWords(request: { method?: string; host: string }) {
+  return `${request.method ?? 'GET'} to ${request.host}`
+}
+
+const OUTCOME_WORDS = { done: 'done', retry: 'retried', failed: 'failed' }
+
+function expectedForFile(expect: FileTestCase['expect']) {
+  if (expect === null) return 'Nothing sent, no change'
+  const parts = [
+    ...(expect.requests ?? []).map(requestWords),
+    ...(expect.changes ? [describeChanges(expect.changes)] : []),
+    OUTCOME_WORDS[expect.outcome ?? 'done'],
+  ]
+  const sentence = parts.join(', ')
+  return sentence[0].toUpperCase() + sentence.slice(1)
+}
+
+function expectedForUpload(expect: UploadTestCase['expect']) {
+  if (expect === null) return 'No change'
+  if (expect.refuse !== undefined)
+    return expect.refuse === true ? 'Refused' : `Refused: ${expect.refuse}`
+  return describeChanges(expect.changes ?? {})
 }
 
 export function describeCase(
   test: PluginTestCase,
   fields: Record<string, SettingField>
 ): CaseView {
-  const { upload, expect } = test
+  const sample = isFileCase(test) ? test.file : test.upload
   const words = (value: unknown) =>
     Array.isArray(value) ? value.join(', ') : String(value)
   const where = [
-    upload.folder && `in ${upload.folder}`,
-    upload.visibility === 'private' && 'private',
-    upload.hasPassword && 'with a password',
-    ...Object.entries(test.settings ?? {}).map(
-      ([name, value]) =>
-        `with ${fields[name]?.label ?? name} set to ${words(value)}`
+    sample.folder && `in ${sample.folder}`,
+    sample.visibility === 'private' && 'private',
+    sample.hasPassword && 'with a password',
+    ...Object.entries(test.settings ?? {}).map(([name, value]) =>
+      // A secret's stand-in is still a URL someone may have pasted.
+      fields[name]?.type === 'secret'
+        ? `with ${fields[name].label} set`
+        : fields[name]?.type === 'boolean' && typeof value === 'boolean'
+          ? `with ${fields[name].label} ${value ? 'on' : 'off'}`
+          : `with ${fields[name]?.label ?? name} set to ${words(value)}`
     ),
+    ...(isFileCase(test)
+      ? Object.entries(test.respond ?? {}).map(
+          ([host, status]) => `${host} answers ${status}`
+        )
+      : []),
   ].filter(Boolean)
   return {
-    name: test.name ?? upload.name,
-    upload: [upload.name, ...where].join(', '),
-    expected:
-      expect === null
-        ? 'No change'
-        : expect.refuse !== undefined
-          ? expect.refuse === true
-            ? 'Refused'
-            : `Refused: ${expect.refuse}`
-          : describeChanges(expect.changes ?? {}),
+    name: test.name ?? sample.name,
+    input: [sample.name, ...where].join(', '),
+    expected: isFileCase(test)
+      ? expectedForFile(test.expect)
+      : expectedForUpload(test.expect),
   }
 }
 
@@ -291,6 +344,17 @@ export function describeCase(
 export type CaseRun =
   | { status: 'ok'; outcome: UploadOutcome; logs: string[] }
   | { status: 'error'; message: string; line?: number; logs: string[] }
+  | {
+      /** An `onFileReady` case: how the run would end, and what it did. */
+      status: 'background'
+      ending: RunEnding
+      /** Why it failed or would be retried. */
+      message?: string
+      line?: number
+      requests: RequestRecord[]
+      changes: UploadChanges
+      logs: string[]
+    }
 
 export interface CaseResult {
   name: string
@@ -319,9 +383,41 @@ function sameChanges(expected: UploadChanges, got: UploadChanges) {
   )
 }
 
+function sameRequests(
+  expected: Array<{ method: string; host: string }>,
+  got: RequestRecord[]
+) {
+  return (
+    expected.length === got.length &&
+    expected.every(
+      (request, index) =>
+        request.method === got[index].method && request.host === got[index].host
+    )
+  )
+}
+
 function gotWords(run: CaseRun) {
   if (run.status === 'error')
     return `Failed: ${run.message}${run.line ? ` (line ${run.line})` : ''}`
+  if (run.status === 'background') {
+    const parts = [
+      ...run.requests.map(
+        (request) => `${requestWords(request)} (${request.status})`
+      ),
+      ...(changedFields(run.changes).length
+        ? [describeChanges(run.changes)]
+        : []),
+    ]
+    const at = run.line ? ` (line ${run.line})` : ''
+    const end =
+      run.ending.status === 'done'
+        ? parts.length
+          ? 'done'
+          : 'Nothing sent, no change'
+        : `${OUTCOME_WORDS[run.ending.status]}${run.message ? `: ${run.message}${at}` : ''}`
+    const sentence = [...parts, end].join(', ')
+    return sentence[0].toUpperCase() + sentence.slice(1)
+  }
   if (run.outcome.refuse !== undefined)
     return run.outcome.refuse === true
       ? 'Refused'
@@ -329,9 +425,32 @@ function gotWords(run: CaseRun) {
   return describeChanges(run.outcome.changes)
 }
 
+/** Whether an `onFileReady` case did what it said it would. */
+function judgeFileCase(
+  expect: FileTestCase['expect'],
+  run: Extract<CaseRun, { status: 'background' }>
+): string | undefined {
+  if (expect === null)
+    return run.ending.status === 'done' &&
+      !run.requests.length &&
+      !changedFields(run.changes).length
+      ? undefined
+      : 'Expected nothing sent and no change'
+  const outcome = expect.outcome ?? 'done'
+  if (run.ending.status !== outcome)
+    return `Expected it to end ${OUTCOME_WORDS[outcome]}`
+  if (expect.requests && !sameRequests(expect.requests, run.requests))
+    return expect.requests.length
+      ? `Expected: ${expect.requests.map(requestWords).join(', ')}`
+      : 'Expected no requests'
+  if (expect.changes && !sameChanges(expect.changes, run.changes))
+    return `Expected: ${describeChanges(expect.changes)}`
+  return undefined
+}
+
 /** Whether a test case did what it said it would. */
 export function judgeCase(test: PluginTestCase, run: CaseRun): CaseResult {
-  const name = test.name ?? test.upload.name
+  const name = test.name ?? (isFileCase(test) ? test.file : test.upload).name
   const got = gotWords(run)
   const result = (pass: boolean, detail?: string): CaseResult => ({
     name,
@@ -341,6 +460,12 @@ export function judgeCase(test: PluginTestCase, run: CaseRun): CaseResult {
     ...(detail && !pass && { detail }),
   })
   if (run.status === 'error') return result(false, got)
+  if (run.status === 'background') {
+    if (!isFileCase(test)) return result(false, 'Expected an upload check')
+    const problem = judgeFileCase(test.expect, run)
+    return result(!problem, problem)
+  }
+  if (isFileCase(test)) return result(false, 'Expected a background run')
   const expect = test.expect
   if (expect === null)
     return result(

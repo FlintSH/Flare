@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
-import { readExample } from '@/lib/plugins/examples'
+import { EXAMPLES, readExample } from '@/lib/plugins/examples'
 import {
+  type CallAnswer,
   PluginsBusy,
   type RunOutcome,
   runInHost,
@@ -42,7 +43,6 @@ async function run(source: string, cpuMs = 500): Promise<RunOutcome> {
       },
       cpuMs,
       wallMs: 5_000,
-      mode: 'live',
     })
   } finally {
     release()
@@ -224,9 +224,139 @@ describe('the plugin sandbox', () => {
   })
 })
 
+/** Runs a background hook, answering its host calls with `answer`. */
+async function background(
+  source: string,
+  answer: (name: string, args: unknown) => CallAnswer,
+  settings: Record<string, unknown> = {
+    webhook: { secret: true, label: 'webhook' },
+  }
+) {
+  const calls: Array<{ name: string; args: unknown }> = []
+  const release = await takeSlot('background')
+  try {
+    const outcome = await runInHost('background', {
+      code: source,
+      kind: 'hook',
+      name: 'onFileReady',
+      input: { ...upload, url: 'https://files.example.test/a.png' },
+      context: {
+        settings,
+        run: { id: 'run-1', trigger: 'fileReady' },
+        instance: { url: 'https://files.example.test', version: '3.1.0' },
+      },
+      cpuMs: 500,
+      wallMs: 5_000,
+      onCall: async (name, args) => {
+        calls.push({ name, args })
+        return answer(name, args)
+      },
+    })
+    return { outcome, calls }
+  } finally {
+    release()
+  }
+}
+
+describe('host calls from a background hook', () => {
+  const ok = () => ({ value: { status: 204, ok: true } })
+
+  it('sends a secret as a handle the plugin can’t read', async () => {
+    const { outcome, calls } = await background(
+      hook(
+        "async onFileReady(file, ctx) { console.log(ctx.settings.webhook, String(ctx.settings.webhook), JSON.stringify({ w: ctx.settings.webhook })); await ctx.fetch(ctx.settings.webhook, { method: 'POST', json: { content: file.url } }) }"
+      ),
+      ok
+    )
+    expect(outcome).toMatchObject({
+      status: 'ok',
+      logs: ['[secret webhook] [secret webhook] {"w":"[secret webhook]"}'],
+    })
+    expect(calls).toEqual([
+      {
+        name: 'fetch',
+        args: {
+          target: { secret: 'webhook' },
+          method: 'POST',
+          headers: null,
+          json: { content: 'https://files.example.test/a.png' },
+        },
+      },
+    ])
+  })
+
+  it('keeps a secret out of headers, bodies, the store and answers', async () => {
+    for (const body of [
+      "await ctx.fetch('https://discord.com/x', { headers: { authorization: ctx.settings.webhook } })",
+      "await ctx.fetch('https://discord.com/x', { method: 'POST', json: { to: ctx.settings.webhook } })",
+      "await ctx.store.set('k', { w: ctx.settings.webhook })",
+    ]) {
+      const { outcome, calls } = await background(
+        hook(`async onFileReady(file, ctx) { ${body} }`),
+        ok
+      )
+      expect(outcome, body).toMatchObject({
+        status: 'error',
+        error: {
+          name: 'TypeError',
+          message: expect.stringContaining('A secret setting can only be'),
+        },
+      })
+      expect(calls).toEqual([])
+    }
+    const { outcome } = await background(
+      hook('onFileReady(file, ctx) { return { w: ctx.settings.webhook } }'),
+      ok
+    )
+    expect(outcome).toMatchObject({
+      status: 'error',
+      error: { message: "A plugin can't return a secret setting" },
+    })
+  })
+
+  it('throws a FetchError with the status for an answer outside 2xx', async () => {
+    const { outcome } = await background(
+      hook(
+        "async onFileReady(file, ctx) { try { await ctx.fetch('https://discord.com/x') } catch (error) { console.log(error.name, error.status, error instanceof Error); throw error } }"
+      ),
+      () => ({
+        error: {
+          message: 'Request to discord.com failed with status 403',
+          status: 403,
+          host: 'discord.com',
+        },
+      })
+    )
+    expect(outcome).toMatchObject({
+      status: 'error',
+      logs: ['FetchError 403 true'],
+      error: {
+        name: 'FetchError',
+        status: 403,
+        message: 'Request to discord.com failed with status 403',
+      },
+    })
+  })
+
+  it('reads a missing stored value as undefined and a stored null as null', async () => {
+    const { outcome } = await background(
+      hook(
+        "async onFileReady(file, ctx) { const a = await ctx.store.get('a'); const b = await ctx.store.get('b'); return { tags: [String(a), String(b)] } }"
+      ),
+      (_name, args) => ({
+        value: (args as { key: string }).key === 'b' ? { value: null } : null,
+      })
+    )
+    expect(outcome).toMatchObject({ status: 'ok' })
+    expect(JSON.parse((outcome as { value: string }).value)).toEqual({
+      tags: ['undefined', 'null'],
+    })
+  })
+})
+
 describe('running a plugin’s own tests', () => {
   it('passes every example’s tests', async () => {
-    for (const key of ['sort-screenshots', 'block-file-types'] as const) {
+    for (const key of EXAMPLES) {
       const example = await readExample(key)
       if (!example.read.ok) throw new Error(key)
       const report = await runPluginTests({

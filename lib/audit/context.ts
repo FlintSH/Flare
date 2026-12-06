@@ -66,10 +66,22 @@ export function setAuditOutcome(outcome: AuditOutcome) {
  */
 export function withPluginAudit<T>(
   plugin: { id: string; name: string } | undefined,
-  work: () => Promise<T>
+  work: () => Promise<T>,
+  /**
+   * The person the plugin acted for, when it runs outside their request: a
+   * background hook acts for a file's owner.
+   */
+  actor?: { id: string; name?: string | null }
 ): Promise<T> {
   const context = auditContext.getStore()
-  if (!plugin || !context) return work()
+  if (!plugin || (!context && !actor)) return work()
   // Awaited inside: a Prisma query runs when it is awaited, not when made.
-  return auditContext.run({ ...context, plugin }, async () => await work())
+  return auditContext.run(
+    {
+      ...context,
+      ...(actor && { actorId: actor.id, actorName: actor.name ?? actor.id }),
+      plugin,
+    },
+    async () => await work()
+  )
 }

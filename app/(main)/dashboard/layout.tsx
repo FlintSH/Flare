@@ -5,6 +5,7 @@ import { getPageSession } from '@/lib/auth/page-session'
 import { getConfig } from '@/lib/config'
 import { maxUploadBytes } from '@/lib/config/limits'
 import { hasPermission } from '@/lib/permissions/catalog'
+import { pluginsNeedAttention } from '@/lib/plugins/notices'
 import { savedUploadSettings } from '@/lib/uploads/saved-settings'
 
 export default async function DashboardLayout({
@@ -20,6 +21,12 @@ export default async function DashboardLayout({
     session?.user && hasPermission(session.user, 'files.upload')
       ? await savedUploadSettings(session.user.id)
       : null
+  // A paused or failing plugin puts a dot by Plugins in the Admin menu.
+  const attention = Boolean(
+    session?.user &&
+    hasPermission(session.user, 'plugins.manage') &&
+    (await pluginsNeedAttention().catch(() => false))
+  )
 
   return (
     <>
@@ -29,6 +36,7 @@ export default async function DashboardLayout({
         maxUploadSize={maxSizeBytes}
         saved={saved}
         features={{ agents: config.settings.general.mcp.enabled }}
+        attention={attention}
       >
         {children}
       </DashboardWrapper>

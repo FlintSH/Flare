@@ -57,15 +57,25 @@ export function isPublicAddress(address: string): boolean {
   return false
 }
 
-export function parseWebhookUrl(value: string): URL {
+/**
+ * Whether the operator lets webhooks reach private networks
+ * (`FLARE_WEBHOOK_ALLOW_PRIVATE_NETWORK`). Plugins never can, whatever it
+ * says: they pass `false`.
+ */
+export function webhookPrivateNetworkAllowed() {
+  return process.env.FLARE_WEBHOOK_ALLOW_PRIVATE_NETWORK === 'true'
+}
+
+export function parseWebhookUrl(
+  value: string,
+  privateAllowed = webhookPrivateNetworkAllowed()
+): URL {
   let url: URL
   try {
     url = new URL(value)
   } catch {
     throw new WebhookTargetError('Enter a valid webhook URL.')
   }
-  const privateAllowed =
-    process.env.FLARE_WEBHOOK_ALLOW_PRIVATE_NETWORK === 'true'
   if (
     url.protocol !== 'https:' &&
     !(privateAllowed && url.protocol === 'http:')
@@ -85,9 +95,16 @@ export function parseWebhookUrl(value: string): URL {
   return url
 }
 
-/** Re-resolve every delivery, inspect all results and pin the actual connection. */
-export async function resolveWebhookTarget(value: string) {
-  const url = parseWebhookUrl(value)
+/**
+ * Re-resolve every delivery, inspect all results and pin the actual
+ * connection. `allowPrivate` is the operator's setting unless the caller
+ * passes its own; plugins pass `false`.
+ */
+export async function resolveWebhookTarget(
+  value: string,
+  { allowPrivate = webhookPrivateNetworkAllowed() } = {}
+) {
+  const url = parseWebhookUrl(value, allowPrivate)
   const hostname = url.hostname.replace(/^\[|\]$/g, '')
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -109,7 +126,7 @@ export async function resolveWebhookTarget(value: string) {
     ])
     if (
       !addresses.length ||
-      (process.env.FLARE_WEBHOOK_ALLOW_PRIVATE_NETWORK !== 'true' &&
+      (!allowPrivate &&
         addresses.some(({ address }) => !isPublicAddress(address)))
     )
       throw new WebhookTargetError(

@@ -1,26 +1,121 @@
 import { z } from 'zod'
 
+import { decryptSecret, encryptSecret } from '@/lib/security/secret-box'
+
 import type { SettingField } from './manifest'
 
 export type SettingValues = Record<string, unknown>
 
-/** A setting's value as entered, or its default. */
-function valueOf(field: SettingField, saved: unknown) {
-  return saved === undefined ? field.default : saved
+/** What the secret box binds a saved secret setting to. */
+const SECRET_PURPOSE = 'plugins.secret.v1'
+const SECRET_MAX_LENGTH = 2048
+
+/** A secret setting as saved: its value, encrypted. */
+type SavedSecret = { secret: string }
+
+function isSavedSecret(value: unknown): value is SavedSecret {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as SavedSecret).secret === 'string'
+  )
 }
 
-/** What a run gets: every field, saved values over defaults. */
+/** A setting's value as entered, or its default. */
+function valueOf(field: SettingField, saved: unknown) {
+  return saved === undefined && 'default' in field ? field.default : saved
+}
+
+/**
+ * What a run gets: every field, saved values over defaults. A saved secret
+ * becomes a marker the sandbox turns into a handle; its value stays here
+ * (`secretValues`).
+ */
 export function settingsForRun(
   fields: Record<string, SettingField>,
   saved: SettingValues
 ): SettingValues {
   const output: SettingValues = {}
   for (const [name, field] of Object.entries(fields)) {
+    if (field.type === 'secret') {
+      if (isSavedSecret(saved[name]))
+        output[name] = { secret: true, label: name }
+      continue
+    }
     const value = valueOf(field, saved[name])
     if (value !== undefined) output[name] = value
   }
   return output
 }
+
+/**
+ * What the settings form shows: saved values over defaults, and `true` for a
+ * secret that has a value, never the value.
+ */
+export function settingsForView(
+  fields: Record<string, SettingField>,
+  saved: SettingValues
+): SettingValues {
+  const output: SettingValues = {}
+  for (const [name, field] of Object.entries(fields)) {
+    if (field.type === 'secret') {
+      if (isSavedSecret(saved[name])) output[name] = true
+      continue
+    }
+    const value = valueOf(field, saved[name])
+    if (value !== undefined) output[name] = value
+  }
+  return output
+}
+
+/** The saved secrets' values, for the requests a run sends. */
+export function secretValues(
+  fields: Record<string, SettingField>,
+  saved: SettingValues
+): Record<string, string> {
+  const output: Record<string, string> = {}
+  for (const [name, field] of Object.entries(fields)) {
+    const value = saved[name]
+    if (field.type === 'secret' && isSavedSecret(value))
+      output[name] = decryptSecret(value.secret, SECRET_PURPOSE)
+  }
+  return output
+}
+
+/**
+ * A secret setting is a URL `fetch` sends to, such as a webhook. It must be
+ * HTTPS, carry no user name or password, and be on a host the plugin may
+ * send to, so a mistyped one is caught when it's saved.
+ */
+function readSecretUrl(
+  field: SettingField,
+  value: unknown,
+  network: readonly string[]
+): string {
+  const invalid = (reason: string) =>
+    new SettingsInvalidReason(`${field.label}: ${reason}`)
+  if (typeof value !== 'string' || !value.trim()) throw invalid('enter a URL')
+  const text = value.trim()
+  if (text.length > SECRET_MAX_LENGTH) throw invalid('this URL is too long')
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    throw invalid('enter a full URL, starting with https://')
+  }
+  if (url.protocol !== 'https:')
+    throw invalid('enter a full URL, starting with https://')
+  if (url.username || url.password)
+    throw invalid('use a URL without a user name or password')
+  if (url.port) throw invalid('use a URL without a port')
+  if (!network.includes(url.hostname))
+    throw invalid(
+      `this plugin can only send to ${network.join(', ')}, not ${url.hostname}`
+    )
+  return url.href
+}
+
+class SettingsInvalidReason extends Error {}
 
 function fieldSchema(field: SettingField) {
   switch (field.type) {
@@ -40,6 +135,8 @@ function fieldSchema(field: SettingField) {
       return z.enum(field.options as [string, ...string[]])
     case 'list':
       return z.array(z.string().trim().min(1).max(200)).max(100)
+    case 'secret':
+      throw new Error('Secrets are read by readSecretUrl')
   }
 }
 
@@ -54,18 +151,35 @@ export class SettingsInvalid extends Error {
 
 /**
  * Checks values entered for a plugin's settings. Unknown fields are refused;
- * a field left out keeps its saved value. Returns the values to save.
+ * a field left out keeps its saved value. Returns the values to save, with
+ * secrets encrypted.
  */
 export function readSettings(
   fields: Record<string, SettingField>,
   saved: SettingValues,
-  entered: SettingValues
+  entered: SettingValues,
+  network: readonly string[] = []
 ): SettingValues {
   const output: SettingValues = {}
   for (const [name, value] of Object.entries(entered)) {
     const field = fields[name]
     if (!field) throw new SettingsInvalid(`Unknown setting ${name}.`, name)
     if (value === null) continue
+    if (field.type === 'secret') {
+      try {
+        output[name] = {
+          secret: encryptSecret(
+            readSecretUrl(field, value, network),
+            SECRET_PURPOSE
+          ),
+        } satisfies SavedSecret
+      } catch (error) {
+        if (error instanceof SettingsInvalidReason)
+          throw new SettingsInvalid(error.message, name)
+        throw error
+      }
+      continue
+    }
     const parsed = fieldSchema(field).safeParse(value)
     if (!parsed.success)
       throw new SettingsInvalid(

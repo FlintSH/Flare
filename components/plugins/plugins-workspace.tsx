@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 
 import { formatDistanceToNowStrict } from 'date-fns'
 import {
@@ -18,6 +19,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Info,
   Loader2,
   MoreHorizontal,
   Plus,
@@ -97,6 +99,7 @@ export function PluginsWorkspace({
   // Used once: a plugin picked later, or picked again, loads its own.
   const [firstRuns, setFirstRuns] = useState(initialRuns)
   const [adding, setAdding] = useState(false)
+  const router = useRouter()
   const { plugins } = list
   const shown =
     plugins.find((plugin) => plugin.id === picked) ?? plugins[0] ?? null
@@ -122,6 +125,14 @@ export function PluginsWorkspace({
   }
 
   function replace(plugin: PluginDetail) {
+    const before = plugins.find((item) => item.id === plugin.id)
+    // The dot on Admin comes from the layout, which only a refresh reads again.
+    if (
+      before &&
+      (before.enabled !== plugin.enabled ||
+        Boolean(before.pausedAt) !== Boolean(plugin.pausedAt))
+    )
+      router.refresh()
     setList((current) => ({
       ...current,
       plugins: current.plugins.map((item) =>
@@ -182,6 +193,7 @@ export function PluginsWorkspace({
               onReload={reload}
               onRemoved={async () => {
                 pick(null)
+                router.refresh()
                 await reload()
               }}
             />
@@ -233,7 +245,7 @@ function InstalledList({
   return (
     <aside className={cn('min-w-0 space-y-6', className)}>
       {group('plugins-checks', 'Upload checks, in the order they run', checks)}
-      {group('plugins-others', 'Other plugins', others)}
+      {group('plugins-others', 'In the background', others)}
     </aside>
   )
 }
@@ -310,26 +322,41 @@ function PluginPanel({
 }) {
   const { toast } = useToast()
   const [switching, setSwitching] = useState(false)
-  const failing = plugin.problem?.startsWith('Failing') ?? false
+  const [activity, setActivity] = useState(0)
 
-  async function turn(enabled: boolean) {
+  async function change(
+    body: Record<string, unknown>,
+    failed: string
+  ): Promise<boolean> {
     setSwitching(true)
     try {
       onChange(
         await apiRequest<PluginDetail>(`/api/plugins/${plugin.id}`, {
           method: 'PATCH',
-          body: { enabled },
+          body,
           fallback: 'Could not change this plugin.',
         })
       )
+      setSwitching(false)
+      return true
     } catch (error) {
       toast({
         variant: 'destructive',
-        title: enabled ? 'Not turned on' : 'Not turned off',
+        title: failed,
         description: message(error, 'Could not change this plugin.'),
       })
+      setSwitching(false)
+      return false
     }
-    setSwitching(false)
+  }
+
+  const turn = (enabled: boolean) =>
+    change({ enabled }, enabled ? 'Not turned on' : 'Not turned off')
+
+  async function release(held: 'send' | 'skip') {
+    // Activity shows the runs as they are now.
+    if (await change({ held }, held === 'send' ? 'Not sent' : 'Not skipped'))
+      setActivity((count) => count + 1)
   }
 
   return (
@@ -384,22 +411,24 @@ function PluginPanel({
             </p>
           </div>
         </div>
-        {failing && plugin.enabled && (
-          <Alert variant="warning" className="mt-5">
-            <AlertTriangle aria-hidden="true" />
-            <AlertDescription>
-              Its last {FAILURE_STREAK} checks failed. Uploads are still saved,
-              without its changes, until it works again.
-            </AlertDescription>
-          </Alert>
-        )}
+        <PluginNotices
+          plugin={plugin}
+          busy={switching}
+          off={off}
+          onResume={() => void change({ resume: true }, 'Not resumed')}
+          onRelease={(held) => void release(held)}
+        />
       </section>
 
       {plugin.settings.length > 0 && (
         <PluginSettings plugin={plugin} onChange={onChange} />
       )}
 
-      <Activity plugin={plugin} initial={runs} />
+      <Activity
+        key={activity}
+        plugin={plugin}
+        initial={activity ? null : runs}
+      />
 
       <section className={pagePanelClassName} aria-labelledby="plugin-powers">
         <h2 id="plugin-powers" className="mb-4 text-base font-semibold">
@@ -407,6 +436,86 @@ function PluginPanel({
         </h2>
         <PluginPowers runsFor={plugin.runsFor} powers={plugin.powers} />
       </section>
+    </>
+  )
+}
+
+/** What needs the administrator now: a failing check, a pause, held runs. */
+function PluginNotices({
+  plugin,
+  busy,
+  off,
+  onResume,
+  onRelease,
+}: {
+  plugin: PluginDetail
+  busy: boolean
+  off: boolean
+  onResume: () => void
+  onRelease: (held: 'send' | 'skip') => void
+}) {
+  const failing = plugin.problem?.startsWith('Failing') ?? false
+  return (
+    <>
+      {failing && plugin.enabled && (
+        <Alert variant="warning" className="mt-5">
+          <AlertTriangle aria-hidden="true" />
+          <AlertDescription>
+            Its last {FAILURE_STREAK} checks failed. Uploads are still saved,
+            without its changes, until it works again.
+          </AlertDescription>
+        </Alert>
+      )}
+      {plugin.pausedAt && (
+        <Alert variant="warning" className="mt-5">
+          <AlertTriangle aria-hidden="true" />
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <span>
+              Paused after its last {FAILURE_STREAK} runs failed.
+              {checksUploads(plugin) && ' Its upload check still runs.'}{' '}
+              {plugin.held > 0
+                ? `${runWords(plugin.held)} ${plugin.held === 1 ? 'is' : 'are'} held until you resume it.`
+                : 'New files are held until you resume it.'}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={onResume}
+              disabled={busy || off}
+            >
+              Resume
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {!plugin.pausedAt && plugin.enabled && plugin.held > 0 && (
+        <Alert variant="info" className="mt-5">
+          <Info aria-hidden="true" />
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <span>
+              Send {plugin.held.toLocaleString()} held{' '}
+              {plugin.held === 1 ? 'run' : 'runs'}?
+            </span>
+            <span className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onRelease('skip')}
+                disabled={busy}
+              >
+                {plugin.held === 1 ? 'Skip it' : 'Skip them'}
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => onRelease('send')}
+                disabled={busy || off}
+              >
+                Send
+              </Button>
+            </span>
+          </AlertDescription>
+        </Alert>
+      )}
     </>
   )
 }
@@ -510,8 +619,10 @@ function PluginMenu({
           <AlertDialogHeader>
             <AlertDialogTitle>Remove {plugin.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              It stops checking uploads, and its settings and activity are
-              deleted. Files it already changed stay as they are.
+              {plugin.hooks.includes('onFileReady')
+                ? 'It stops running, and its settings, activity, waiting runs and the data it keeps are deleted.'
+                : 'It stops checking uploads, and its settings and activity are deleted.'}{' '}
+              Files it already changed stay as they are.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -622,7 +733,13 @@ const tone: Record<RunView['outcome'], string> = {
   refused: 'bg-info',
   skipped: 'bg-warning',
   failed: 'bg-danger',
+  // Not finished: an open ring.
+  waiting: 'border border-muted-foreground/70',
 }
+
+/** "1 run", "12 runs". */
+const runWords = (count: number) =>
+  `${count.toLocaleString()} ${count === 1 ? 'run' : 'runs'}`
 
 /** "Just now", then "5 minutes ago". */
 function ago(at: string) {
@@ -814,6 +931,7 @@ function RunRow({
 }) {
   const more =
     run.status === 'failed' ||
+    run.requests.length > 0 ||
     Boolean(run.detail && (run.detail.text || run.detail.logs.length))
   const grid =
     'grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 text-left'
@@ -896,12 +1014,22 @@ function RunSummary({
 }
 
 /**
- * An opened run: where it failed, and what the plugin chose and logged,
- * which only the uploader sees.
+ * An opened run: the requests it sent, where it failed, and what the plugin
+ * chose and logged, which only the file's owner sees.
  */
 function RunDetail({ run }: { run: RunView }) {
   return (
     <div className="ml-5 mt-3 space-y-2">
+      {run.requests.length > 0 && (
+        <ul className="space-y-0.5 font-mono text-xs text-muted-foreground">
+          {run.requests.map((request, index) => (
+            // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- requests are listed in the order they were sent
+            <li key={index} className="break-words">
+              {request.method} {request.host} · {request.status ?? 'no answer'}
+            </li>
+          ))}
+        </ul>
+      )}
       {run.errorAt && (
         <p className="text-sm text-destructive">
           At line {run.errorAt.line}
@@ -975,8 +1103,8 @@ function NoPlugins({ examples }: { examples: ExampleSummary[] }) {
         No plugins yet
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        A plugin checks each upload before it’s saved, and can sort, tag or
-        refuse it. Start with one that comes with Flare.
+        A plugin can sort, tag or refuse uploads, or post new files somewhere.
+        Start with one that comes with Flare.
       </p>
       <ul className="mt-5 grid gap-3 sm:grid-cols-2">
         {examples.map((example) => (

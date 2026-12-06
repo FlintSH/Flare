@@ -1,7 +1,5 @@
 import { type File, Prisma, type WebhookDelivery } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
-import { request as httpRequest } from 'node:http'
-import { request as httpsRequest } from 'node:https'
 
 import {
   lockWebhookDeliveryClaims,
@@ -12,6 +10,7 @@ import { decryptSecret } from '@/lib/security/secret-box'
 import { bytesToMB, mbToBytes } from '@/lib/utils/size'
 
 import { resolveWebhookTarget, signWebhook } from './security'
+import { TransportError, sendPinned } from './transport'
 
 export const WEBHOOK_SECRET_PURPOSE = 'integrations.webhook.v1'
 export const WEBHOOK_MAX_ATTEMPTS = 5
@@ -190,56 +189,32 @@ export async function sendWebhook(
   if (Buffer.byteLength(body) > 64 * 1024)
     throw new Error('Webhook payload exceeds 64 KiB.')
   const timestamp = Math.floor(Date.now() / 1000).toString()
-  return new Promise((resolve, reject) => {
-    const requester = url.protocol === 'https:' ? httpsRequest : httpRequest
-    const request = requester(
-      url,
-      {
-        method: 'POST',
-        agent: false,
-        maxHeaderSize: 8192,
-        lookup: (_hostname, options, callback) =>
-          options.all
-            ? callback(null, [address])
-            : callback(null, address.address, address.family),
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(body),
-          'user-agent': 'Flare-Webhooks/1',
-          'x-flare-event-id': eventId,
-          'x-flare-timestamp': timestamp,
-          'x-flare-signature': signWebhook(secret, timestamp, body),
-        },
-      },
-      (response) => {
-        let received = 0
-        response.on('data', (chunk: Buffer) => {
-          received += chunk.length
-          if (received > 32 * 1024) {
-            const error = new Error('Webhook response exceeds 32 KiB.')
-            clearTimeout(timer)
-            reject(error)
-            request.destroy(error)
-          }
-        })
-        response.on('error', reject)
-        response.on('end', () => {
-          clearTimeout(timer)
-          resolve(response.statusCode ?? 500)
-        })
-      }
-    )
-    const timer = setTimeout(() => {
-      const error = new Error('Webhook delivery timed out.')
-      reject(error)
-      request.destroy(error)
-    }, 10_000)
-    request.on('error', (error) => {
-      clearTimeout(timer)
-      reject(error)
-    })
-    request.end(body)
+  const response = await sendPinned({
+    url,
+    address,
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'content-length': Buffer.byteLength(body),
+      'user-agent': 'Flare-Webhooks/1',
+      'x-flare-event-id': eventId,
+      'x-flare-timestamp': timestamp,
+      'x-flare-signature': signWebhook(secret, timestamp, body),
+    },
+    body,
+    timeoutMs: 10_000,
+    maxResponseBytes: 32 * 1024,
+  }).catch((error: unknown) => {
+    // A delivery's last error keeps the wording it has always had.
+    if (error instanceof TransportError && error.reason !== 'network')
+      throw new Error(
+        error.reason === 'timeout'
+          ? 'Webhook delivery timed out.'
+          : 'Webhook response exceeds 32 KiB.'
+      )
+    throw error
   })
+  return response.status
 }
 
 export async function deliverWebhook(delivery: WebhookDelivery): Promise<void> {

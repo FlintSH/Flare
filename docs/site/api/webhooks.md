@@ -200,4 +200,4 @@ The durable queue lives in PostgreSQL and the worker runs inside the application
 | Event cancelled                             | Source file removed or changed visibility/password protection, or webhook paused.                        |
 | Some uploads have no delivery record        | Check enabled state at upload time and queue capacity; `file.ready` only covers newly finalized uploads. |
 
-Flare offers HTTP APIs and outbound events. There is no server plugin loader or stable in-process extension SDK implied by these integrations.
+Webhooks send a signed event to a receiver you run. To post new files to a service such as Discord without running a receiver, an administrator can install a [plugin](/admin/plugins#post-to-discord) instead; plugins send from Flare to the websites they name, without a webhook signature.

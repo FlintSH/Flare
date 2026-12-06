@@ -7,9 +7,14 @@ export interface RenderedEmail {
   html: string
 }
 
-/** Each link's own message, and the notices that carry no link. */
+/** Each link's own message, and the notices that carry no single-use link. */
 export type AccountEmailKind =
-  EmailTokenPurpose | 'password_changed' | 'email_changed' | 'test'
+  | EmailTokenPurpose
+  | 'password_changed'
+  | 'email_changed'
+  | 'test'
+  | 'plugin_failing'
+  | 'plugin_paused'
 
 export interface AccountEmailInput {
   kind: AccountEmailKind
@@ -18,6 +23,8 @@ export interface AccountEmailInput {
   username?: string
   oldEmail?: string
   newEmail?: string
+  /** The plugin a plugin notice is about. */
+  pluginName?: string
 }
 
 function escapeHtml(value: string): string {
@@ -55,29 +62,42 @@ export function renderAccountEmail(
 ): RenderedEmail {
   const { branding } = config
   const instance = branding.instanceName || config.fromName || 'Flare'
+  const plugin = input.pluginName ?? 'A plugin'
   const messages: Record<
     AccountEmailKind,
-    { subject: string; body: string; action?: string }
+    {
+      subject: string
+      body: string
+      action?: string
+      /** The link is an account link that works once. */
+      once?: boolean
+      /** A notice's link is optional: without the instance's address there is none. */
+      optional?: boolean
+    }
   > = {
     verify: {
       subject: branding.verificationSubject || 'Verify your email address',
       body: `Confirm this email address for your ${instance} account. This link can only be used once and will expire.`,
       action: 'Verify email address',
+      once: true,
     },
     reset: {
       subject: branding.resetSubject || 'Reset your password',
       body: `A password reset was requested for your ${instance} account. If this was you, use the link below to choose a new password. If you did not request it, you can ignore this email.`,
       action: 'Reset password',
+      once: true,
     },
     change: {
       subject: branding.changeSubject || 'Confirm your new email address',
       body: `Confirm this address to use it for your ${instance} account. Your current email address remains active until the change is complete.`,
       action: 'Confirm new email address',
+      once: true,
     },
     change_approval: {
       subject: branding.changeSubject || 'Approve your email address change',
       body: `An email address change${input.newEmail ? ` to ${input.newEmail}` : ''} was requested for your ${instance} account. Approve the change only if you requested it and recognize the new address.`,
       action: 'Approve email change',
+      once: true,
     },
     password_changed: {
       subject: 'Your password was changed',
@@ -91,9 +111,21 @@ export function renderAccountEmail(
       subject: 'Email delivery test',
       body: `This test message confirms that ${instance} successfully submitted an email using your configured mail server. Receiving it also confirms delivery to this inbox.`,
     },
+    plugin_failing: {
+      subject: `${plugin} is failing`,
+      body: `The plugin ${plugin} failed 10 times in a row on ${instance}, so it isn't checking uploads. Its Activity on the Plugins page shows why. You'll hear again only if it fails 10 times in a row after a success.`,
+      action: 'Open Plugins',
+      optional: true,
+    },
+    plugin_paused: {
+      subject: `${plugin} paused itself`,
+      body: `The plugin ${plugin} failed 10 times in a row on ${instance}, so Flare paused its background hook. New files are held until you resume it on the Plugins page, where its Activity shows why.`,
+      action: 'Open Plugins',
+      optional: true,
+    },
   }
   const message = messages[input.kind]
-  if (message.action && !input.url)
+  if (message.action && !message.optional && !input.url)
     throw new Error('An account action email requires a URL.')
   const url = input.url ? safeUrl(input.url) : undefined
   const subject = [branding.subjectPrefix, message.subject]
@@ -109,7 +141,9 @@ export function renderAccountEmail(
     branding.introText,
     message.body,
     url,
-    url ? 'Account links are single-use. Do not share them.' : '',
+    url && message.once
+      ? 'Account links are single-use. Do not share them.'
+      : '',
     support,
     branding.footer,
   ]
@@ -125,6 +159,6 @@ export function renderAccountEmail(
     url && message.action
       ? `<p style="margin:28px 0"><a href="${escapeHtml(url)}" style="background:${accent};color:#111827;padding:12px 20px;border-radius:8px;display:inline-block;text-decoration:none;font-weight:bold">${escapeHtml(message.action)}</a></p><p style="font-size:12px;word-break:break-all">Or open this link: <a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`
       : ''
-  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"></head><body style="margin:0;background:#f5f5f5;font-family:Arial,sans-serif;color:#171717"><main style="max-width:560px;margin:32px auto;padding:32px;background:#fff;border-radius:12px">${logo}<h1 style="font-size:24px">${escapeHtml(instance)}</h1><p>${escapeHtml(greeting)}</p>${branding.introText ? `<p>${escapeHtml(branding.introText)}</p>` : ''}<p style="line-height:1.6">${escapeHtml(message.body)}</p>${action}${url ? '<p style="font-size:12px;color:#666">Account links are single-use. Do not share them.</p>' : ''}${support ? `<p>${escapeHtml(support)}</p>` : ''}${branding.footer ? `<hr style="border:0;border-top:1px solid #e5e5e5"><p style="font-size:12px;color:#666">${escapeHtml(branding.footer)}</p>` : ''}</main></body></html>`
+  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"></head><body style="margin:0;background:#f5f5f5;font-family:Arial,sans-serif;color:#171717"><main style="max-width:560px;margin:32px auto;padding:32px;background:#fff;border-radius:12px">${logo}<h1 style="font-size:24px">${escapeHtml(instance)}</h1><p>${escapeHtml(greeting)}</p>${branding.introText ? `<p>${escapeHtml(branding.introText)}</p>` : ''}<p style="line-height:1.6">${escapeHtml(message.body)}</p>${action}${url && message.once ? '<p style="font-size:12px;color:#666">Account links are single-use. Do not share them.</p>' : ''}${support ? `<p>${escapeHtml(support)}</p>` : ''}${branding.footer ? `<hr style="border:0;border-top:1px solid #e5e5e5"><p style="font-size:12px;color:#666">${escapeHtml(branding.footer)}</p>` : ''}</main></body></html>`
   return { subject, text, html }
 }

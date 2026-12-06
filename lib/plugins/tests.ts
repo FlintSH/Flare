@@ -1,16 +1,26 @@
 /**
- * A plugin's own `tests`, run as a simulation in the dry-run host: no
- * settings but the ones a case names, nothing stored, nothing sent, no file
- * touched. Only someone who manages plugins can start one, and only when
- * they ask (Run tests); reading a plugin never runs anything.
+ * A plugin's own `tests`, run as a simulation in the dry-run host: nothing
+ * stored, nothing sent, no file touched. A request answers the status the
+ * case names (200 otherwise), and a secret setting stands for the case's
+ * own value or `https://` and the first host in `network`, never a saved
+ * one. Only someone who manages plugins can start one, and only when they
+ * ask (Run tests); reading a plugin never runs anything.
  */
-import { PluginsBusy, runInHost, takeSlot } from './host'
+import { runEnding } from './background'
+import { RunCalls } from './calls'
+import { PluginsBusy, type RunOutcome, runInHost, takeSlot } from './host'
 import { instanceInfo } from './instance'
 import { DRY_RUNS } from './limits'
-import type { PluginManifest } from './manifest'
+import {
+  type FileTestCase,
+  type PluginManifest,
+  type PluginTestCase,
+  isFileCase,
+} from './manifest'
 import {
   type CaseResult,
   type CaseRun,
+  type UploadView,
   judgeCase,
   readUploadResult,
 } from './results'
@@ -62,56 +72,34 @@ export async function runPluginTests(input: {
         report.notRun = cases.length - index
         break
       }
-      const view = {
-        name: test.upload.name,
-        type: test.upload.type,
-        size: test.upload.size ?? 1024,
-        folder: test.upload.folder ?? null,
-        visibility: test.upload.visibility ?? 'public',
-        hasPassword: test.upload.hasPassword ?? false,
-      } as const
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- cases share the one dry-run slot, in order
-      const outcome = await runInHost('dry', {
+      const sample = isFileCase(test) ? test.file : test.upload
+      const view: UploadView = {
+        name: sample.name,
+        type: sample.type,
+        size: sample.size ?? 1024,
+        folder: sample.folder ?? null,
+        visibility: sample.visibility ?? 'public',
+        hasPassword: sample.hasPassword ?? false,
+      }
+      const { settings, secrets } = caseSettings(input, test)
+      const request = {
         code: input.code,
-        kind: 'hook',
-        name: 'onUpload',
-        input: view,
+        kind: 'hook' as const,
         context: {
-          settings: settingsForRun(input.manifest.settings, {
-            ...input.settings,
-            ...test.settings,
-          }),
-          run: { id: `test-${index + 1}`, trigger: 'upload' },
+          settings,
+          run: {
+            id: `test-${index + 1}`,
+            trigger: isFileCase(test) ? 'fileReady' : 'upload',
+          },
           instance: instanceInfo(),
         },
         cpuMs: DRY_RUNS.cpuMs,
         wallMs: Math.min(DRY_RUNS.wallMs, left),
-        mode: 'dry',
-      })
-      let run: CaseRun
-      if (outcome.status === 'error')
-        run = {
-          status: 'error',
-          message: outcome.error.message,
-          line: outcome.error.line,
-          logs: outcome.logs,
-        }
-      else if (outcome.status === 'missing')
-        run = {
-          status: 'error',
-          message: 'onUpload is not a function',
-          logs: outcome.logs,
-        }
-      else {
-        const read = readUploadResult(
-          parseAnswer(outcome.value),
-          view,
-          input.manifest.permissions
-        )
-        run = read.ok
-          ? { status: 'ok', outcome: read.outcome, logs: outcome.logs }
-          : { status: 'error', message: read.message, logs: outcome.logs }
       }
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- cases share the one dry-run slot, in order
+      const run = await (isFileCase(test)
+        ? fileCase(input.manifest, test, view, secrets, request)
+        : uploadCase(input.manifest, view, request))
       const result = judgeCase(test, run)
       report.results.push(result)
       if (result.pass) report.passed++
@@ -121,5 +109,114 @@ export async function runPluginTests(input: {
   } finally {
     release()
     people.delete(input.userId)
+  }
+}
+
+type CaseRequest = Omit<Parameters<typeof runInHost>[1], 'name' | 'input'>
+
+/**
+ * A case's settings: the ones being tested over the saved ones, the case's
+ * own over both. Every secret becomes a handle for a stand-in URL.
+ */
+function caseSettings(
+  input: { manifest: PluginManifest; settings: Record<string, unknown> },
+  test: PluginTestCase
+) {
+  const { manifest } = input
+  const settings = settingsForRun(manifest.settings, {
+    ...input.settings,
+    ...test.settings,
+  })
+  const secrets: Record<string, string> = {}
+  for (const [name, field] of Object.entries(manifest.settings)) {
+    if (field.type !== 'secret') continue
+    settings[name] = { secret: true, label: name }
+    const given = test.settings?.[name]
+    secrets[name] =
+      typeof given === 'string' ? given : `https://${manifest.network[0]}/`
+  }
+  return { settings, secrets }
+}
+
+function failure(outcome: RunOutcome & { status: 'error' }) {
+  return { message: outcome.error.message, line: outcome.error.line }
+}
+
+async function uploadCase(
+  manifest: PluginManifest,
+  view: UploadView,
+  request: CaseRequest
+): Promise<CaseRun> {
+  const outcome = await runInHost('dry', {
+    ...request,
+    name: 'onUpload',
+    input: view,
+  })
+  if (outcome.status === 'error')
+    return { status: 'error', ...failure(outcome), logs: outcome.logs }
+  if (outcome.status === 'missing')
+    return {
+      status: 'error',
+      message: 'onUpload is not a function',
+      logs: outcome.logs,
+    }
+  const read = readUploadResult(
+    parseAnswer(outcome.value),
+    view,
+    manifest.permissions
+  )
+  return read.ok
+    ? { status: 'ok', outcome: read.outcome, logs: outcome.logs }
+    : { status: 'error', message: read.message, logs: outcome.logs }
+}
+
+/** The link a sample file has: one on this instance, when anyone could open it. */
+function sampleLink(view: UploadView, path: string) {
+  if (view.visibility !== 'public' || view.hasPassword) return null
+  const origin = instanceInfo().url || 'https://flare.example'
+  return `${origin}/test/${encodeURIComponent(view.name)}${path}`
+}
+
+async function fileCase(
+  manifest: PluginManifest,
+  test: FileTestCase,
+  view: UploadView,
+  secrets: Record<string, string>,
+  request: CaseRequest
+): Promise<CaseRun> {
+  const calls = new RunCalls({
+    plugin: {
+      id: manifest.id,
+      name: manifest.name,
+      permissions: manifest.permissions,
+      network: manifest.network,
+    },
+    storeGen: 0,
+    actor: { id: 'test', name: null },
+    fileId: 'test',
+    view,
+    secrets,
+    dry: { respond: test.respond ?? {} },
+  })
+  const outcome = await runInHost('dry', {
+    ...request,
+    name: 'onFileReady',
+    input: {
+      ...view,
+      url: sampleLink(view, ''),
+      rawUrl: sampleLink(view, '/raw'),
+    },
+    onCall: calls.answer,
+  })
+  return {
+    status: 'background',
+    ending: runEnding(outcome, calls),
+    ...(outcome.status === 'error' && failure(outcome)),
+    ...(outcome.status === 'missing' && {
+      message: 'onFileReady is not a function',
+    }),
+    requests: calls.requests,
+    changes: calls.applied,
+    logs: outcome.logs,
   }
 }

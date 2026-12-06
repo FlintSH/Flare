@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
 
-import { DRY_RUNS, SANDBOX, UPLOAD_CHECKS } from './limits'
+import { BACKGROUND, DRY_RUNS, SANDBOX, UPLOAD_CHECKS } from './limits'
 
 /**
  * The processes plugins run in (`scripts/plugins/host.mjs`), one for each
@@ -21,7 +21,7 @@ export type HostKind = 'upload' | 'background' | 'dry'
 
 const HOSTS: Record<HostKind, { slots: number; waiting: number }> = {
   upload: { slots: UPLOAD_CHECKS.slots, waiting: UPLOAD_CHECKS.waiting },
-  background: { slots: 3, waiting: 0 },
+  background: { slots: BACKGROUND.slots, waiting: 0 },
   dry: { slots: DRY_RUNS.slots, waiting: DRY_RUNS.waiting },
 }
 
@@ -33,6 +33,19 @@ const START_MS = 15_000
 const STUCK_MS = 3_000
 /** After a host fails to start, runs fail at once for this long instead of starting another. */
 const RETRY_START_MS = 30_000
+
+/** What a host call answers: a value, or an error the plugin sees thrown. */
+export type CallAnswer =
+  | { value: unknown }
+  | {
+      error: {
+        message: string
+        name?: string
+        /** A `FetchError`'s status and host. */
+        status?: number
+        host?: string
+      }
+    }
 
 export interface RunRequest {
   code: string
@@ -47,7 +60,12 @@ export interface RunRequest {
   }
   cpuMs: number
   wallMs: number
-  mode: 'live' | 'dry'
+  /**
+   * Answers the run's host calls (`fetch`, `store`, `file.update`) in this
+   * process, for real or, in a dry run, from a simulation. Without it every
+   * call is refused, as for upload checks.
+   */
+  onCall?: (name: string, args: unknown) => Promise<CallAnswer>
 }
 
 export interface RunError {
@@ -58,6 +76,8 @@ export interface RunError {
    * `stalled`, `crashed` when the host stopped.
    */
   code?: string
+  /** A `FetchError`'s status. */
+  status?: number
   line?: number
   column?: number
 }
@@ -89,6 +109,7 @@ type Running = {
   child: ChildProcess
   resolve: (outcome: RunOutcome) => void
   timer: ReturnType<typeof setTimeout>
+  onCall?: RunRequest['onCall']
 }
 
 type HostState = {
@@ -222,15 +243,7 @@ function start(kind: HostKind): Promise<ChildProcess> {
         clearTimeout(run.timer)
         run.resolve(message.outcome as RunOutcome)
       } else if (message.type === 'call') {
-        // Upload checks have no host calls; anything asked is refused.
-        child.send({
-          type: 'reply',
-          id: message.id,
-          call: message.call,
-          answer: {
-            error: { message: `${String(message.name)} is not available here` },
-          },
-        })
+        void answerCall(host, child, message)
       }
     })
     child.on('error', (error) => {
@@ -264,6 +277,43 @@ function start(kind: HostKind): Promise<ChildProcess> {
     })
   })
   return host.ready
+}
+
+/**
+ * Answers one host call with its run's handler. Upload checks have none, so
+ * anything they ask is refused. The reply carries the call's own number, so
+ * one from a run that has ended is dropped by the sandbox.
+ */
+async function answerCall(
+  host: HostState,
+  child: ChildProcess,
+  message: Record<string, unknown>
+) {
+  const run = host.runs.get(message.id as number)
+  let answer: CallAnswer
+  if (!run?.onCall || run.child !== child)
+    answer = {
+      error: { message: `${String(message.name)} is not available here` },
+    }
+  else {
+    let args: unknown
+    try {
+      args = JSON.parse(String(message.args))
+    } catch {
+      args = null
+    }
+    try {
+      answer = await run.onCall(String(message.name), args)
+    } catch (error) {
+      loggers.plugins.warn('A plugin host call failed', {
+        call: String(message.name),
+        error: error instanceof Error ? error.message : String(error),
+      })
+      answer = { error: { message: 'Flare could not complete this call' } }
+    }
+  }
+  if (!child.connected) return
+  child.send({ type: 'reply', id: message.id, call: message.call, answer })
 }
 
 function scheduleIdleStop(kind: HostKind) {
@@ -365,6 +415,7 @@ export async function runInHost(
   const child = started
   scheduleIdleStop(kind)
   const id = host.nextId++
+  const { onCall, ...message } = request
   return new Promise<RunOutcome>((resolve) => {
     const timer = setTimeout(() => {
       // The sandbox stops a run at its wall time; one that hasn't answered
@@ -372,12 +423,12 @@ export async function runInHost(
       loggers.plugins.warn('A plugin host stopped answering', { kind })
       child.kill('SIGKILL')
     }, wallMs + STUCK_MS)
-    host.runs.set(id, { child, resolve, timer })
+    host.runs.set(id, { child, resolve, timer, onCall })
     child.send(
       {
         type: 'run',
         id,
-        ...request,
+        ...message,
         wallMs,
         limits: {
           ...SANDBOX,

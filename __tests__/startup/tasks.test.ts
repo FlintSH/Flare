@@ -15,30 +15,36 @@ vi.mock('@/lib/logger', () => ({
   loggers: { startup: mocks.startup },
 }))
 // The file expiry worker stays real, to show startup never waits for a poll.
-for (const [path, name] of [
+for (const [path, ...names] of [
   ['@/lib/audit/retention', 'startAuditRetentionWorker'],
   ['@/lib/auth/security/worker', 'startSecurityCleanupWorker'],
   ['@/lib/email/worker', 'startMailWorker'],
   ['@/lib/integrations/worker', 'startWebhookWorker'],
   ['@/lib/mcp/worker', 'startTransferCleanupWorker'],
-  ['@/lib/plugins/worker', 'startPluginActivityWorker'],
+  ['@/lib/plugins/worker', 'startPluginActivityWorker', 'startPluginRunWorker'],
   ['@/lib/storage/deletion-worker', 'startStorageDeletionWorker'],
   ['@/lib/tags/worker', 'startOcrTagWorker'],
   ['@/lib/search/visual/indexer', 'startSearchIndexWorker'],
   ['@/lib/startup/memory-monitor', 'startMemoryMonitor'],
 ])
-  vi.doMock(path, () => ({
-    [name]: () => {
-      if (mocks.failing === name) throw new Error(`${name} failed`)
-      mocks.started.push(name)
-    },
-  }))
+  vi.doMock(path, () =>
+    Object.fromEntries(
+      names.map((name) => [
+        name,
+        () => {
+          if (mocks.failing === name) throw new Error(`${name} failed`)
+          mocks.started.push(name)
+        },
+      ])
+    )
+  )
 
 const workers = [
   'startAuditRetentionWorker',
   'startMailWorker',
   'startOcrTagWorker',
   'startPluginActivityWorker',
+  'startPluginRunWorker',
   'startSearchIndexWorker',
   'startSecurityCleanupWorker',
   'startStorageDeletionWorker',

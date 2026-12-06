@@ -44,7 +44,11 @@ export function ReviewPlugin({
   const { toast } = useToast()
   const { manifest } = review
   const rows: SettingRow[] = Object.entries(manifest.settings).map(
-    ([name, field]) => ({ name, field, value: field.default ?? null })
+    ([name, field]) => ({
+      name,
+      field,
+      value: 'default' in field ? (field.default ?? null) : null,
+    })
   )
   const [draft, setDraft] = useState(() => draftFor(rows))
   const [showSource, setShowSource] = useState(false)
@@ -69,7 +73,9 @@ export function ReviewPlugin({
       toast({
         title: `${plugin.name} installed`,
         description: enabled
-          ? 'It checks uploads from now on.'
+          ? manifest.hooks.includes('onUpload')
+            ? 'It checks uploads from now on.'
+            : 'It runs for new files from now on.'
           : 'Turn it on from its page when you’re ready.',
       })
       router.push(`/dashboard/plugins?plugin=${plugin.id}`)

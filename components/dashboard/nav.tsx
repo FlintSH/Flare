@@ -49,12 +49,31 @@ const sheetItemClassName =
 const sheetHeadingClassName =
   'mb-2 px-4 text-[11px] font-medium uppercase tracking-[.2em] text-muted-foreground'
 
+const ATTENTION = 'A plugin needs attention'
+/** The page a dot marks when a plugin is paused or failing. */
+const PLUGINS = '/dashboard/plugins'
+
+/** A warning dot on a place that needs someone. */
+function AttentionDot({ className }: { className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'absolute h-2 w-2 rounded-full bg-warning ring-2 ring-background',
+        className
+      )}
+    />
+  )
+}
+
 function NavPill({
   item,
   pathname,
+  flagged = false,
 }: {
   item: NavigationItem
   pathname: string | null
+  flagged?: boolean
 }) {
   const isActive = isCurrentPage(pathname, item.href)
   return (
@@ -69,6 +88,12 @@ function NavPill({
           aria-hidden="true"
         />
         {item.label}
+        {flagged && (
+          <>
+            <AttentionDot className="right-1 top-1" />
+            <span className="sr-only">: {ATTENTION}</span>
+          </>
+        )}
         <PendingHint />
       </IntentLink>
     </Button>
@@ -79,11 +104,14 @@ function NavPill({
 function AdminMenu({
   items,
   pathname,
+  attention,
 }: {
   items: readonly AdminNavigationItem[]
   pathname: string | null
+  attention: boolean
 }) {
   const inside = items.some((item) => isCurrentPage(pathname, item.href))
+  const flagged = attention && items.some((item) => item.href === PLUGINS)
   const hintId = useId()
   return (
     // Not modal, so one click on another place in the bar closes the menu
@@ -107,6 +135,12 @@ function AdminMenu({
             aria-hidden="true"
           />
           Admin
+          {flagged && (
+            <>
+              <AttentionDot className="right-1 top-1" />
+              <span className="sr-only">: {ATTENTION}</span>
+            </>
+          )}
           <ChevronDown
             className="!-ml-1 !size-3.5 opacity-60 transition-transform duration-200 group-data-[state=open]:rotate-180 motion-reduce:transition-none"
             aria-hidden="true"
@@ -116,6 +150,7 @@ function AdminMenu({
       <DropdownMenuContent {...barMenuProps}>
         {items.map((item, index) => {
           const isActive = isCurrentPage(pathname, item.href)
+          const needs = attention && item.href === PLUGINS
           return (
             <DropdownMenuItem
               key={item.href}
@@ -132,12 +167,13 @@ function AdminMenu({
                 {/* The current page's tile is raised like its pill would be. */}
                 <span
                   className={cn(
-                    'flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border/60 bg-background/60 text-muted-foreground',
+                    'relative flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border/60 bg-background/60 text-muted-foreground',
                     isActive &&
                       'border-border bg-background text-primary shadow-sm'
                   )}
                 >
                   <item.icon className="h-4 w-4" aria-hidden="true" />
+                  {needs && <AttentionDot className="-right-0.5 -top-0.5" />}
                 </span>
                 <span className="flex min-w-0 flex-col">
                   <span className="font-medium text-foreground">
@@ -146,9 +182,12 @@ function AdminMenu({
                   <span
                     id={`${hintId}-${index}`}
                     aria-hidden="true"
-                    className="truncate text-xs text-muted-foreground"
+                    className={cn(
+                      'truncate text-xs',
+                      needs ? 'text-warning' : 'text-muted-foreground'
+                    )}
                   >
-                    {item.hint}
+                    {needs ? ATTENTION : item.hint}
                   </span>
                 </span>
               </IntentLink>
@@ -164,13 +203,16 @@ function SheetLinks({
   items,
   pathname,
   onNavigate,
+  attention = false,
 }: {
   items: readonly NavigationItem[]
   pathname: string | null
   onNavigate: () => void
+  attention?: boolean
 }) {
   return items.map((item) => {
     const isActive = isCurrentPage(pathname, item.href)
+    const needs = attention && item.href === PLUGINS
     return (
       <Button
         key={item.href}
@@ -191,13 +233,27 @@ function SheetLinks({
             aria-hidden="true"
           />
           {item.label}
+          {needs && (
+            <>
+              <span
+                aria-hidden="true"
+                className="ml-auto h-2 w-2 rounded-full bg-warning"
+              />
+              <span className="sr-only">: {ATTENTION}</span>
+            </>
+          )}
         </IntentLink>
       </Button>
     )
   })
 }
 
-export function DashboardNav() {
+export function DashboardNav({
+  attention = false,
+}: {
+  /** A plugin is paused or failing: a dot marks Plugins and the Admin menu. */
+  attention?: boolean
+} = {}) {
   const pathname = usePathname()
   const [open, setOpen] = useState(false)
   const { data: session, status } = useSession()
@@ -237,8 +293,18 @@ export function DashboardNav() {
         >
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Open navigation">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={
+                  attention
+                    ? `Open navigation: ${ATTENTION}`
+                    : 'Open navigation'
+                }
+                className="relative"
+              >
                 <Menu className="h-5 w-5" />
+                {attention && <AttentionDot className="right-1.5 top-1.5" />}
               </Button>
             </SheetTrigger>
             <SheetContent
@@ -291,6 +357,7 @@ export function DashboardNav() {
                       items={admin}
                       pathname={pathname}
                       onNavigate={close}
+                      attention={attention}
                     />
                   </section>
                 )}
@@ -342,10 +409,18 @@ export function DashboardNav() {
               <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
             )}
             {admin.length === 1 ? (
-              <NavPill item={admin[0]} pathname={pathname} />
+              <NavPill
+                item={admin[0]}
+                pathname={pathname}
+                flagged={attention && admin[0].href === PLUGINS}
+              />
             ) : (
               admin.length > 1 && (
-                <AdminMenu items={admin} pathname={pathname} />
+                <AdminMenu
+                  items={admin}
+                  pathname={pathname}
+                  attention={attention}
+                />
               )
             )}
           </div>

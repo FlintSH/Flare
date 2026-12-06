@@ -21,6 +21,8 @@ interface DashboardWrapperProps {
   /** What a plain upload gets, which drop and paste say before they start. */
   saved: SavedUploadSettings | null
   features: InstanceFeatures
+  /** A plugin is paused or failing: a dot marks Plugins in the Admin menu. */
+  attention: boolean
 }
 
 export function DashboardWrapper({
@@ -29,6 +31,7 @@ export function DashboardWrapper({
   maxUploadSize,
   saved,
   features,
+  attention,
 }: DashboardWrapperProps) {
   return (
     <FindHost features={features}>
@@ -58,7 +61,7 @@ export function DashboardWrapper({
           />
           <div className="relative mx-auto max-w-7xl px-4">
             <div className="flex h-16 items-center gap-3 rounded-2xl border border-border/60 bg-background/85 px-4 shadow-sm backdrop-blur-xl sm:px-6">
-              <DashboardNav />
+              <DashboardNav attention={attention} />
               <div className="ml-auto flex shrink-0 items-center">
                 <UserNav />
               </div>

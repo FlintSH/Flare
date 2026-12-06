@@ -92,7 +92,7 @@ const ADMIN_ITEMS = [
   {
     href: '/dashboard/plugins',
     label: 'Plugins',
-    hint: 'Code that checks uploads',
+    hint: 'Code that runs on uploads',
     icon: Puzzle,
     permissions: ['plugins.manage'],
   },

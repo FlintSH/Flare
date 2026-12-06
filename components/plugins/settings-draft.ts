@@ -7,6 +7,7 @@ import type { SettingField } from '@/lib/plugins/manifest'
 export interface SettingRow {
   name: string
   field: SettingField
+  /** For a secret, `true` when one is saved: its value never reaches the page. */
   value: unknown
 }
 
@@ -19,18 +20,21 @@ export function draftFor(rows: SettingRow[]): SettingsDraft {
       name,
       field.type === 'boolean'
         ? value === true
-        : Array.isArray(value)
-          ? value.join(', ')
-          : value === null || value === undefined
-            ? ''
-            : String(value),
+        : field.type === 'secret'
+          ? ''
+          : Array.isArray(value)
+            ? value.join(', ')
+            : value === null || value === undefined
+              ? ''
+              : String(value),
     ])
   )
 }
 
 /**
  * The values to send for a draft. An emptied text, folder or number goes
- * back to its default; an emptied list stays empty.
+ * back to its default; an emptied list stays empty. A secret is sent only
+ * when someone typed a new one, so a saved one stays as it is.
  */
 export function valuesFor(rows: SettingRow[], draft: SettingsDraft) {
   const values: Record<string, unknown> = {}
@@ -41,6 +45,10 @@ export function valuesFor(rows: SettingRow[], draft: SettingsDraft) {
       continue
     }
     const text = entered.trim()
+    if (field.type === 'secret') {
+      if (text) values[name] = text
+      continue
+    }
     if (field.type === 'list')
       values[name] = text
         .split(/[,\n]/)

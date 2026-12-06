@@ -5,16 +5,17 @@ import { lockPluginChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 
+import { type Grant, WAITING, holdRuns, releaseHeld } from './background'
 import {
   type ExampleKey,
   hashSource,
   listExamples,
   readExample,
 } from './examples'
+import type { RequestRecord } from './fetch'
 import { ACTIVITY, FAILURE_STREAK } from './limits'
 import {
   type PluginManifest,
-  type PluginPermission,
   type SettingField,
   storedManifest,
 } from './manifest'
@@ -29,7 +30,7 @@ import {
   SettingsInvalid,
   missingSettings,
   readSettings,
-  settingsForRun,
+  settingsForView,
 } from './settings'
 import { pluginsOn } from './switch'
 import { type TestReport, runPluginTests } from './tests'
@@ -71,12 +72,19 @@ export interface ExampleSummary {
 export interface PluginDetail extends PluginSummary {
   runsFor: string
   powers: PowerBlock[]
+  /** A secret's value is `true` when one is saved; it is never sent back. */
   settings: Array<{ name: string; field: SettingField; value: unknown }>
   missingSettings: string[]
   installedAt: string
   installedBy: string | null
   sourceHash: string
   tests: number
+  /** Hosts its background hook may send to. */
+  network: string[]
+  /** When its background hook paused itself, or null. */
+  pausedAt: string | null
+  /** Background runs held until someone sends or skips them. */
+  held: number
 }
 
 const select = {
@@ -91,6 +99,7 @@ const select = {
   origin: true,
   settings: true,
   uploadFailures: true,
+  pausedAt: true,
   sourceHash: true,
   createdAt: true,
   installedBy: { select: { name: true } },
@@ -100,12 +109,15 @@ type Row = Prisma.PluginGetPayload<{ select: typeof select }>
 
 const manifestOf = (row: { manifest: Prisma.JsonValue }) =>
   storedManifest(row.manifest)
-const grantedOf = (row: { granted: Prisma.JsonValue }) =>
-  row.granted as unknown as { permissions: PluginPermission[] }
+const grantedOf = (row: { granted: Prisma.JsonValue }) => {
+  const grant = row.granted as unknown as Grant
+  return { permissions: grant.permissions, network: grant.network ?? [] }
+}
 const settingsOf = (row: { settings: Prisma.JsonValue }) =>
   (row.settings ?? {}) as Record<string, unknown>
 
 function problem(row: Row, failedToday: number): string | null {
+  if (row.pausedAt) return 'Paused'
   if (row.uploadFailures >= FAILURE_STREAK)
     return 'Failing: uploads aren’t being checked'
   if (failedToday) return `${failedToday} failed today`
@@ -150,14 +162,20 @@ async function orderedRows() {
   })
 }
 
-function detail(row: Row, order: number, failedToday: number): PluginDetail {
+function detail(
+  row: Row,
+  order: number,
+  failedToday: number,
+  held: number
+): PluginDetail {
   const manifest = manifestOf(row)
   const saved = settingsOf(row)
-  const values = settingsForRun(manifest.settings, saved)
+  const values = settingsForView(manifest.settings, saved)
+  const grant = grantedOf(row)
   return {
     ...summary(row, order, failedToday),
     runsFor: RUNS_FOR,
-    powers: powers(manifest.hooks, grantedOf(row).permissions),
+    powers: powers(manifest.hooks, grant.permissions, grant.network),
     settings: Object.entries(manifest.settings).map(([name, field]) => ({
       name,
       field,
@@ -168,15 +186,29 @@ function detail(row: Row, order: number, failedToday: number): PluginDetail {
     installedBy: row.installedBy?.name ?? null,
     sourceHash: row.sourceHash,
     tests: manifest.tests.length,
+    network: grant.network,
+    pausedAt: row.pausedAt?.toISOString() ?? null,
+    held,
   }
+}
+
+async function heldRuns(ids: string[]) {
+  if (!ids.length) return new Map<string, number>()
+  const counts = await prisma.pluginRun.groupBy({
+    by: ['pluginId'],
+    where: { pluginId: { in: ids }, status: 'HELD' },
+    _count: { _all: true },
+  })
+  return new Map(counts.map((count) => [count.pluginId, count._count._all]))
 }
 
 /** Every installed plugin in run order, with what the Plugins page shows of each. */
 export async function listPlugins() {
   const [rows, examples] = await Promise.all([orderedRows(), listExamples()])
-  const failed = await failuresToday(rows.map((row) => row.id))
+  const ids = rows.map((row) => row.id)
+  const [failed, held] = await Promise.all([failuresToday(ids), heldRuns(ids)])
   const plugins = rows.map((row, index) =>
-    detail(row, index + 1, failed.get(row.id) ?? 0)
+    detail(row, index + 1, failed.get(row.id) ?? 0, held.get(row.id) ?? 0)
   )
   return {
     plugins,
@@ -209,8 +241,11 @@ export async function getPlugin(id: string): Promise<PluginDetail> {
   const rows = await orderedRows()
   const index = rows.findIndex((row) => row.id === id)
   if (index < 0) throw new PluginError('Plugin not found.', 404)
-  const failed = await failuresToday([id])
-  return detail(rows[index], index + 1, failed.get(id) ?? 0)
+  const [failed, held] = await Promise.all([
+    failuresToday([id]),
+    heldRuns([id]),
+  ])
+  return detail(rows[index], index + 1, failed.get(id) ?? 0, held.get(id) ?? 0)
 }
 
 /** The review of an example: what it is and can do, read without running it. */
@@ -231,7 +266,7 @@ export async function reviewExample(key: ExampleKey) {
     sourceHash: example.sourceHash,
     manifest,
     runsFor: RUNS_FOR,
-    powers: powers(manifest.hooks, manifest.permissions),
+    powers: powers(manifest.hooks, manifest.permissions, manifest.network),
     tests: manifest.tests.map((test) => describeCase(test, manifest.settings)),
     installedId: installed?.id ?? null,
   }
@@ -282,7 +317,12 @@ export async function installExample(
     throw new PluginError('Plugins are turned off on this server.', 409)
   let values: Record<string, unknown> = {}
   try {
-    values = readSettings(manifest.settings, {}, input.settings ?? {})
+    values = readSettings(
+      manifest.settings,
+      {},
+      input.settings ?? {},
+      manifest.network
+    )
   } catch (error) {
     settingsError(error)
   }
@@ -301,7 +341,10 @@ export async function installExample(
           sourceHash: hashSource(example.source),
           origin: { kind: 'example', example: input.example },
           manifest: manifest as unknown as Prisma.InputJsonObject,
-          granted: { permissions: manifest.permissions },
+          granted: {
+            permissions: manifest.permissions,
+            network: manifest.network,
+          },
           status: input.enabled ? 'ON' : 'OFF',
           position: (last._max.position ?? 0) + 1,
           settings: values as Prisma.InputJsonObject,
@@ -331,6 +374,10 @@ export async function updatePlugin(
     enabled?: boolean
     settings?: Record<string, unknown>
     move?: 'up' | 'down'
+    /** Lets a paused background hook run again. Its held runs stay held. */
+    resume?: true
+    /** Sends or skips the background runs held while it was off or paused. */
+    held?: 'send' | 'skip'
   }
 ) {
   await prisma.$transaction(async (tx) => {
@@ -344,7 +391,12 @@ export async function updatePlugin(
     let values = settingsOf(row)
     if (input.settings) {
       try {
-        values = readSettings(manifest.settings, values, input.settings)
+        values = readSettings(
+          manifest.settings,
+          values,
+          input.settings,
+          grantedOf(row).network
+        )
       } catch (error) {
         settingsError(error)
       }
@@ -375,7 +427,16 @@ export async function updatePlugin(
             })
       }
     }
-    if (input.settings || input.enabled !== undefined)
+    if (input.resume && row.pausedAt && !pluginsOn())
+      throw new PluginError('Plugins are turned off on this server.', 409)
+    const resume = input.resume && row.pausedAt !== null
+    // Sent while it can't run, they would only be held again.
+    if (input.held === 'send' && (!enabled || (row.pausedAt && !resume)))
+      throw new PluginError(
+        'Turn this plugin on, and resume it if it’s paused, before sending its held runs.',
+        409
+      )
+    if (input.settings || input.enabled !== undefined || resume)
       await tx.plugin.update({
         where: { id },
         data: {
@@ -387,8 +448,12 @@ export async function updatePlugin(
             // Turning it back on starts a fresh streak.
             ...(input.enabled && { uploadFailures: 0 }),
           }),
+          ...(resume && { pausedAt: null, backgroundFailures: 0 }),
         },
       })
+    // Its waiting runs wait for someone to send or skip them.
+    if (input.enabled === false) await holdRuns(tx, id)
+    if (input.held) await releaseHeld(tx, id, input.held)
   })
   return getPlugin(id)
 }
@@ -436,7 +501,12 @@ export async function testPlugin(
   } else throw new PluginError('Choose a plugin to test.')
   if (input.settings) {
     try {
-      saved = readSettings(manifest.settings, saved, input.settings)
+      saved = readSettings(
+        manifest.settings,
+        saved,
+        input.settings,
+        manifest.network
+      )
     } catch (error) {
       settingsError(error)
     }
@@ -453,9 +523,10 @@ export async function testPlugin(
 export interface RunView {
   id: string
   trigger: string
-  status: 'done' | 'failed' | 'skipped'
+  status: 'done' | 'failed' | 'skipped' | 'waiting' | 'running' | 'held'
   /** What came of it, for its mark in Activity. */
-  outcome: 'changed' | 'unchanged' | 'refused' | 'failed' | 'skipped'
+  outcome:
+    'changed' | 'unchanged' | 'refused' | 'failed' | 'skipped' | 'waiting'
   at: string
   durationMs: number | null
   file: { id: string | null; name: string } | null
@@ -466,6 +537,11 @@ export interface RunView {
   notes: string[]
   /** Where the plugin threw, a fact Flare records. */
   errorAt: { line: number; column: number | null } | null
+  /**
+   * A background run's requests: method, host and the status that came
+   * back. Never a path, query or body.
+   */
+  requests: Array<{ method: string; host: string; status: number | null }>
   /** What the plugin chose and wrote: only for the person it ran for. */
   mine: boolean
   detail: { text: string | null; logs: string[]; error: string | null } | null
@@ -479,13 +555,89 @@ const ERROR_WORDS: Record<string, string> = {
   stalled: 'waited for something that never finished',
   crashed: 'the plugin host stopped',
   result: 'returned something Flare can’t use',
-  missing: 'onUpload is missing',
   error: 'threw an error',
+  fail: 'the plugin ended it',
+  refused: 'Flare refused one of its calls',
+  secret: 'a secret setting can’t be read',
 }
 
 const SKIP_WORDS: Record<string, string> = {
   busy: 'Not checked: busy',
   time: 'Not checked: time limit',
+  queue: 'Not run: too many waiting',
+  gone: 'Not run: the file was deleted',
+  'held-skipped': 'Not run: skipped while held',
+  'held-expired': 'Not run: held for over 7 days',
+}
+
+/** What went wrong, in Flare's words. */
+function failureWords(
+  code: string | null,
+  trigger: string,
+  requests: RequestRecord[]
+) {
+  if (code === 'missing')
+    return `${trigger === 'fileReady' ? 'onFileReady' : 'onUpload'} is missing`
+  if (code === 'http') {
+    const answered = requests.findLast(
+      (request) => request.status !== null && request.status >= 400
+    )
+    if (answered) return `${answered.host} answered ${answered.status}`
+  }
+  const failed = requests.findLast((request) => request.error)
+  if (failed && (code === 'error' || code === 'wall'))
+    return failed.error === 'timeout'
+      ? `${failed.host} didn’t answer in time`
+      : failed.error === 'address'
+        ? `${failed.host} isn’t a public address`
+        : `couldn’t reach ${failed.host}`
+  const status = requests.findLast(
+    (request) => request.status !== null && request.status >= 400
+  )
+  if (status && code === 'error')
+    return `${status.host} answered ${status.status}`
+  return ERROR_WORDS[code ?? ''] ?? 'stopped'
+}
+
+/** "in 5 min", "in 2 h". */
+function waitWords(until: Date) {
+  const minutes = Math.max(
+    1,
+    Math.round((until.getTime() - Date.now()) / 60_000)
+  )
+  return minutes < 60 ? `in ${minutes} min` : `in ${Math.round(minutes / 60)} h`
+}
+
+/** A line for any run: what came of it, the same for everyone. */
+function runSummary(
+  run: {
+    status: string
+    errorCode: string | null
+    trigger: string
+    attempts: number
+    availableAt: Date | null
+  },
+  changes: StoredChanges,
+  requests: RequestRecord[]
+) {
+  switch (run.status) {
+    case 'PENDING':
+      return run.attempts && run.availableAt
+        ? `Retrying ${waitWords(run.availableAt)}: ${failureWords(run.errorCode, run.trigger, requests)}`
+        : 'Waiting'
+    case 'RUNNING':
+      return 'Running'
+    case 'HELD':
+      return 'Held'
+    case 'SKIPPED':
+      return SKIP_WORDS[run.errorCode ?? ''] ?? 'Not checked'
+    case 'FAILED':
+      return `Failed: ${failureWords(run.errorCode, run.trigger, requests)}`
+  }
+  if (changes.refused) return 'Refused'
+  if (!changes.fields?.length && requests.length)
+    return `Sent to ${[...new Set(requests.map((request) => request.host))].join(', ')}`
+  return describeChangedFields(changes.fields ?? [])
 }
 
 const NOT_DONE: Record<string, string> = {
@@ -515,6 +667,15 @@ function noteWords(
     case 'role':
       return `${not}: the uploader’s role doesn’t allow it`
   }
+}
+
+const STATUS_VIEW: Record<string, RunView['status']> = {
+  DONE: 'done',
+  FAILED: 'failed',
+  SKIPPED: 'skipped',
+  PENDING: 'waiting',
+  RUNNING: 'running',
+  HELD: 'held',
 }
 
 type StoredChanges = {
@@ -564,29 +725,24 @@ export async function pluginRuns(
     runs: page.map((run): RunView => {
       const changes = (run.changes ?? {}) as StoredChanges
       const text = (run.authorText ?? {}) as AuthorText
+      const requests = (run.requests ?? []) as unknown as RequestRecord[]
       const mine = run.actorId === viewerId
-      const status = run.status.toLowerCase() as RunView['status']
-      const summary =
-        run.status === 'SKIPPED'
-          ? (SKIP_WORDS[run.errorCode ?? ''] ?? 'Not checked')
-          : run.status === 'FAILED'
-            ? `Failed: ${ERROR_WORDS[run.errorCode ?? ''] ?? 'stopped'}`
-            : changes.refused
-              ? 'Refused'
-              : describeChangedFields(changes.fields ?? [])
+      const status = STATUS_VIEW[run.status]
       const name = run.fileId ? files.get(run.fileId) : undefined
       return {
         id: run.id,
         trigger: run.trigger,
         status,
         outcome:
-          status !== 'done'
-            ? status
-            : changes.refused
-              ? 'refused'
-              : changes.fields?.length
-                ? 'changed'
-                : 'unchanged',
+          status === 'waiting' || status === 'running' || status === 'held'
+            ? 'waiting'
+            : status !== 'done'
+              ? status
+              : changes.refused
+                ? 'refused'
+                : changes.fields?.length || requests.length
+                  ? 'changed'
+                  : 'unchanged',
         at: run.createdAt.toISOString(),
         durationMs: run.durationMs,
         file:
@@ -599,11 +755,16 @@ export async function pluginRuns(
         owner: run.actor
           ? { id: run.actor.id, name: run.actor.name ?? 'Someone' }
           : null,
-        summary,
+        summary: runSummary(run, changes, requests),
         notes: (changes.dropped ?? []).map((drop) =>
           noteWords(drop, mine ? text.values?.folder : undefined)
         ),
         errorAt: (run.errorAt as RunView['errorAt']) ?? null,
+        requests: requests.map(({ method, host, status }) => ({
+          method,
+          host,
+          status,
+        })),
         mine,
         detail: mine
           ? {
@@ -624,8 +785,10 @@ export async function pluginRuns(
 
 /** Keeps each plugin's last runs: within 14 days, and at most 500. */
 export async function pruneRuns() {
+  // Waiting, running and held runs follow the queue's own limits.
   await prisma.pluginRun.deleteMany({
     where: {
+      status: { notIn: WAITING },
       createdAt: {
         lt: new Date(Date.now() - ACTIVITY.days * 24 * 60 * 60 * 1000),
       },
@@ -638,6 +801,7 @@ export async function pruneRuns() {
           PARTITION BY "pluginId" ORDER BY "createdAt" DESC, "id" DESC
         ) AS "rank"
         FROM "PluginRun"
+        WHERE "status" NOT IN ('PENDING', 'RUNNING', 'HELD')
       ) AS "ranked"
       WHERE "rank" > ${ACTIVITY.runs}
     )`

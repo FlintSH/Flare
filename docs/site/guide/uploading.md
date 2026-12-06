@@ -146,7 +146,9 @@ Your administrator can install [plugins](/admin/plugins) that check each upload 
 
 You always see the file as it was saved: its card, link and place in **Files** follow what the plugin changed. A plugin uses only what your role allows. It never moves a file into a shared folder, and it never sees the file's contents or its password.
 
-Plugins see the upload's name, type, size, folder and visibility, and whether it has a password. An administrator who manages plugins can see the names of your files each plugin changed or refused, and what kind of change it made, such as **Moved and tagged**. The plugin's page doesn't show them the folder or tag names it chose for you or its message to you, and the [audit log](/admin/audit#plugins) leaves those out too.
+Some plugins act a few seconds after a file is saved instead, in the background. Your upload never waits for them. They can tag or move the file, make it private or set it to expire, and send its details to a website your administrator approved, such as a team's Discord channel. That includes the file's link only when anyone with the link can open it: a private file, or one with a password, has no link to send. If you change a file in the meantime, the plugin works with it as it is when it runs.
+
+Plugins see the file's name, type, size, folder and visibility, and whether it has a password. An administrator who manages plugins can see the names of your files each plugin changed, refused or sent, and what kind of change it made, such as **Moved and tagged** or **Sent to discord.com**. The plugin's page doesn't show them the folder or tag names it chose for you or its message to you, and the [audit log](/admin/audit#plugins) leaves those out too.
 
 ## If Upload is missing or refuses
 

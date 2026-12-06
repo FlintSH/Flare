@@ -21,10 +21,21 @@ export const PERMISSION_WORDS: Record<PluginPermission, string> = {
   'uploads:refuse': 'Refuse uploads',
 }
 
-/** One block per trigger the plugin has, each with what it gets and can do there. */
+/** `a.com`, `a.com and b.com`, `a.com, b.com and c.com`. */
+function hostList(hosts: readonly string[]) {
+  return hosts.length < 2
+    ? (hosts[0] ?? '')
+    : `${hosts.slice(0, -1).join(', ')} and ${hosts.at(-1)}`
+}
+
+/**
+ * One block per trigger the plugin has, each with what it gets and can do
+ * there. `network` is what it may send to, which only background hooks use.
+ */
 export function powers(
   hooks: readonly PluginHook[],
-  permissions: readonly PluginPermission[]
+  permissions: readonly PluginPermission[],
+  network: readonly string[] = []
 ): PowerBlock[] {
   const has = (permission: PluginPermission) => permissions.includes(permission)
   const blocks: PowerBlock[] = []
@@ -43,6 +54,26 @@ export function powers(
     blocks.push({
       trigger: 'onUpload',
       title: 'Before each upload is saved',
+      lines,
+    })
+  }
+  if (hooks.includes('onFileReady')) {
+    const lines = [
+      'Sees the name, type, size, folder and visibility of each new file, and its link if anyone with the link can open it',
+    ]
+    if (network.length)
+      lines.push(`Can send these details to ${hostList(network)}`)
+    if (has('files:organize'))
+      lines.push('Can tag and move it (not into shared folders)')
+    if (has('files:organize') && has('files:delete'))
+      lines.push('Can set it to expire and be deleted, if it has no expiry')
+    if (has('files:share')) lines.push('Can make it private')
+    if (has('files:organize') && has('files:share'))
+      lines.push('Can set it to become private later, if it has no expiry')
+    lines.push('Keeps its own data for each person')
+    blocks.push({
+      trigger: 'onFileReady',
+      title: 'After each new file is ready, in the background',
       lines,
     })
   }

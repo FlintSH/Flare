@@ -91,3 +91,17 @@ export async function tryLockAuditRetention(tx: RowTx): Promise<boolean> {
 export async function lockPluginChanges(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347220)`
 }
+
+/** One account's queued plugin background runs, while runs are added for it. */
+export async function lockPluginQueue(tx: Tx, userId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347222, hashtext(${userId}))`
+}
+
+/** What one plugin keeps for one account (`ctx.store`), while it is written. */
+export async function lockPluginStore(
+  tx: Tx,
+  pluginId: string,
+  userId: string
+) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347221, hashtext(${`${pluginId}:${userId}`}))`
+}
