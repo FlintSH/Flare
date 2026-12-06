@@ -1,7 +1,8 @@
 import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
+import type { PermissionSubject } from '@/lib/permissions/catalog'
 
-import { accountUploadOptions } from './effective-settings'
+import { accountUploadOptions, withUsableExpiry } from './effective-settings'
 import {
   UPLOAD_DEFAULTS,
   type UploadProfileOptions,
@@ -36,7 +37,9 @@ export type SavedUploadSettings = {
  * show it to every role, including roles that can't list upload profiles.
  */
 export async function savedUploadSettings(
-  userId: string
+  userId: string,
+  /** The account's permissions, which decide an expiry it can't use. */
+  access: PermissionSubject
 ): Promise<SavedUploadSettings | null> {
   const account = await prisma.user.findUnique({
     where: { id: userId },
@@ -49,7 +52,7 @@ export async function savedUploadSettings(
     },
   })
   if (!account) return null
-  const own = {
+  const { expiryFromInstance, ...own } = {
     ...UPLOAD_DEFAULTS,
     ...accountUploadOptions(account, await getConfig()),
   }
@@ -64,12 +67,29 @@ export async function savedUploadSettings(
     prisma.vaultFolder.count({ where: { userId } }),
     prisma.vaultTag.count({ where: { userId } }),
   ])
+  const chosen = profile
+    ? uploadProfileOptionsSchema.parse(profile.options)
+    : {}
+  // Shown as uploads will get it: the instance's expiry, where nothing chose
+  // another, is none for a role that can't use its action.
+  const usable = <Options extends Required<UploadProfileOptions>>(
+    options: Options,
+    fromInstance: boolean | undefined
+  ) => {
+    const { expiryFromInstance: _, ...settled } = withUsableExpiry(
+      { ...options, expiryFromInstance: fromInstance },
+      access
+    )
+    return settled
+  }
   return {
-    effective: {
-      ...own,
-      ...(profile ? uploadProfileOptionsSchema.parse(profile.options) : {}),
-    },
-    account: own,
+    effective: usable(
+      { ...own, ...chosen },
+      expiryFromInstance &&
+        chosen.expiration === undefined &&
+        chosen.expiryAction === undefined
+    ),
+    account: usable(own, expiryFromInstance),
     profile: profile && { id: profile.id, name: profile.name },
     has: { profiles: profiles > 0, folders: folders > 0, tags: tags > 0 },
   }

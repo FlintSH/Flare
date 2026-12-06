@@ -13,6 +13,7 @@ import { validateOwnedTagIds } from '@/lib/tags/service'
 import {
   accountUploadOptions,
   effectiveUploadRevision,
+  withUsableExpiry,
 } from './effective-settings'
 import {
   type UploadProfileInput,
@@ -95,15 +96,18 @@ export async function listProfiles(user: PermissionSubject & { id: string }) {
     }),
   ])
   if (!account) throw new HttpError(401, 'Account no longer exists.')
-  const accountOptions = accountUploadOptions(account, await getConfig(), user)
+  const accountOptions = accountUploadOptions(account, await getConfig())
   const canShare = hasPermission(user, 'files.share')
   const selected = profiles.find(
     (profile) => profile.id === account.defaultUploadProfileId
   )
-  const effective = mergeUploadOptions(
-    accountOptions,
-    selected ? uploadProfileOptionsSchema.parse(selected.options) : {},
-    {}
+  const effective = withUsableExpiry(
+    mergeUploadOptions(
+      accountOptions,
+      selected ? uploadProfileOptionsSchema.parse(selected.options) : {},
+      {}
+    ),
+    user
   )
   return {
     profiles: profiles.map((profile) => {

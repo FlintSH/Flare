@@ -433,7 +433,7 @@ describe('upload-time expiration', () => {
         {
           expiration: 'DAY',
           expiryAction: 'DELETE',
-          expirationFromInstance: true,
+          expiryFromInstance: true,
         },
         {},
         {}

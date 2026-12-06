@@ -489,7 +489,7 @@ export async function uploadProof(
   effects: UploadEffects,
   change: (state: UploadState) => UploadState
 ): Promise<ProfileCheck> {
-  return uploadCheck(context, effects, await getConfig(), change)
+  return uploadCheck(context, effects, change)
 }
 
 /**

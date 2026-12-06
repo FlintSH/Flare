@@ -21,7 +21,7 @@ export default async function DashboardLayout({
   // Drop and paste say what an upload will get before it starts.
   const saved =
     session?.user && hasPermission(session.user, 'files.upload')
-      ? await savedUploadSettings(session.user.id)
+      ? await savedUploadSettings(session.user.id, session.user)
       : null
 
   return (

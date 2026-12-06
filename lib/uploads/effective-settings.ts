@@ -6,6 +6,7 @@ import type { PermissionSubject } from '@/lib/permissions/catalog'
 
 import {
   type AccountUploadOptions,
+  type ResolvedUploadOptions,
   UPLOAD_DEFAULTS,
   type UploadProfileOptions,
 } from './schema'
@@ -26,29 +27,45 @@ export type AccountUploadDefaults = {
  */
 export function accountUploadOptions(
   account: AccountUploadDefaults,
-  config: FlareConfig,
-  access?: PermissionSubject | null
+  config: FlareConfig
 ): AccountUploadOptions {
   const instance = config.settings.general.storage.uploadDefaults
-  const expirationFromInstance = account.defaultFileExpiration === null
-  const expiryAction =
-    account.defaultFileExpirationAction ?? instance.expiryAction
-  const expiration =
-    // The instance's expiry with an action this account can't use means no
-    // expiry for it. An expiry someone chose is refused instead, later.
-    expirationFromInstance &&
-    access &&
-    !allows(access, EXPIRY_EFFECTS[expiryAction])
-      ? 'DISABLED'
-      : (account.defaultFileExpiration ?? instance.expiration)
   return {
     shareStyle: config.settings.customization.published.sharing.defaultStyle,
     visibility: account.defaultFileVisibility ?? instance.visibility,
     randomizeFileUrls: account.randomizeFileUrls ?? instance.randomizeFileUrls,
-    expiration,
-    expiryAction,
-    expirationFromInstance,
+    expiration: account.defaultFileExpiration ?? instance.expiration,
+    expiryAction: account.defaultFileExpirationAction ?? instance.expiryAction,
+    // Only when neither its length nor its action is the account's own.
+    expiryFromInstance:
+      account.defaultFileExpiration === null &&
+      account.defaultFileExpirationAction === null,
   }
+}
+
+type ExpiryFields = Pick<
+  ResolvedUploadOptions,
+  'expiration' | 'expiryAction' | 'expiresAt' | 'expiryFromInstance'
+>
+
+/**
+ * The instance's expiry, which nobody chose for this upload, with an action
+ * the uploader can't use means no expiry, as publishing decides. Apply it
+ * after every layer is merged: a profile, request or account that chose the
+ * length or the action makes the expiry theirs, refused when not allowed.
+ */
+export function withUsableExpiry<Options extends Partial<ExpiryFields>>(
+  options: Options,
+  access: PermissionSubject | null | undefined
+): Options {
+  if (
+    !options.expiryFromInstance ||
+    !options.expiration ||
+    options.expiration === 'DISABLED' ||
+    allows(access, EXPIRY_EFFECTS[options.expiryAction ?? 'DELETE'])
+  )
+    return options
+  return { ...options, expiration: 'DISABLED', expiresAt: null }
 }
 
 /** Hash exactly the reviewable settings, excluding the clock-derived deadline. */

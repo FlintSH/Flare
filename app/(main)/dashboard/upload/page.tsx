@@ -24,7 +24,7 @@ export default async function UploadPage({
   const session = await requireDashboardPage('/dashboard/upload')
   const requested = (await searchParams).folder
   const [saved, config, folder, hidden] = await Promise.all([
-    savedUploadSettings(session.user.id),
+    savedUploadSettings(session.user.id, session.user),
     getConfig(),
     ownFolder(
       session.user.id,

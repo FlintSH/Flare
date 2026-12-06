@@ -93,7 +93,7 @@ Each of the last four starts on **Instance default**, which names what your inst
 
 Accounts that existed before instance defaults keep the values they had as their own choices, including **Public** for new uploads, because Flare can't tell a value someone chose from one they never touched. Nothing changes for them until they pick **Instance default**. New accounts start on **Instance default** for all four.
 
-If the instance's default expires files with an action your role can't use, such as deleting without `files.delete`, your uploads get no expiry from it rather than being refused, and Upload shows **Never**. An expiry you, a profile or the upload chose is refused as before, so nothing set to expire is kept by accident.
+If the instance's default expires files with an action your role can't use, such as deleting without `files.delete`, your uploads get no expiry from it rather than being refused, and Upload shows **Never**. A profile or upload that picks only an action your role can use, such as **Make it private**, keeps the instance's length with that action. An expiry you, a profile or the upload chose is refused as before, so nothing set to expire is kept by accident.
 
 The vanity path is account-wide and is separate from profiles. Changing or clearing it can stop older vanity links from resolving. Generated account-ID file paths remain a separate way to resolve the files. The links shown after an upload use the vanity path. **Copy link** in the library and on a file's page copies the account-ID path, which keeps working when you change or clear the vanity path.
 

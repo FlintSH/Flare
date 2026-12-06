@@ -5,6 +5,7 @@ import { DEFAULT_CONFIG, type FlareConfig } from '@/lib/config'
 import {
   type AccountUploadDefaults,
   accountUploadOptions,
+  withUsableExpiry,
 } from '@/lib/uploads/effective-settings'
 import { describeUploadDefaults } from '@/lib/uploads/instance-defaults'
 import { applyUploadOverrides } from '@/lib/uploads/options'
@@ -48,15 +49,14 @@ describe('the instance’s upload defaults', () => {
           randomizeFileUrls: true,
           expiration: 'WEEK',
           expiryAction: 'SET_PRIVATE',
-        }),
-        sharer
+        })
       )
     ).toMatchObject({
       visibility: 'PRIVATE',
       randomizeFileUrls: true,
       expiration: 'WEEK',
       expiryAction: 'SET_PRIVATE',
-      expirationFromInstance: true,
+      expiryFromInstance: true,
     })
   })
 
@@ -68,34 +68,82 @@ describe('the instance’s upload defaults', () => {
           defaultFileVisibility: 'PUBLIC',
           defaultFileExpiration: 'DISABLED',
         },
-        config({ visibility: 'PRIVATE', expiration: 'WEEK' }),
-        deleter
+        config({ visibility: 'PRIVATE', expiration: 'WEEK' })
       )
     ).toMatchObject({
       visibility: 'PUBLIC',
       expiration: 'DISABLED',
-      expirationFromInstance: false,
+      expiryFromInstance: false,
     })
   })
 
-  it('mean no expiry for an account whose role can’t use the instance’s action', () => {
-    // Deleting needs files.delete, which this role lacks.
-    expect(
-      accountUploadOptions(following, config({ expiration: 'DAY' }), sharer)
-    ).toMatchObject({ expiration: 'DISABLED', expirationFromInstance: true })
-    expect(
-      accountUploadOptions(following, config({ expiration: 'DAY' }), deleter)
-    ).toMatchObject({ expiration: 'DAY' })
-  })
-
-  it('keep an expiry the account chose, so publishing can refuse it as before', () => {
+  it('count an expiry as the account’s once it chose either its length or its action', () => {
     expect(
       accountUploadOptions(
-        { ...following, defaultFileExpiration: 'DAY' },
-        config(),
+        { ...following, defaultFileExpirationAction: 'DELETE' },
+        config({ expiration: 'WEEK' })
+      ).expiryFromInstance
+    ).toBe(false)
+  })
+})
+
+describe('an instance expiry the uploader can’t use', () => {
+  const now = new Date('2026-12-06T12:00:00.000Z')
+  const weekDelete = accountUploadOptions(
+    following,
+    config({ expiration: 'WEEK', expiryAction: 'DELETE' })
+  )
+  const settle = (
+    profile: Parameters<typeof mergeUploadOptions>[1],
+    request: Parameters<typeof mergeUploadOptions>[2],
+    access: { permissions: string[] }
+  ) =>
+    withUsableExpiry(
+      mergeUploadOptions(weekDelete, profile, request, now),
+      access
+    )
+
+  it('means no expiry while nothing chose another', () => {
+    // Deleting needs files.delete, which this role lacks.
+    expect(settle({}, {}, sharer)).toMatchObject({
+      expiration: 'DISABLED',
+      expiresAt: null,
+    })
+    expect(settle({}, {}, deleter)).toMatchObject({ expiration: 'WEEK' })
+  })
+
+  it('keeps its length when a profile or request chooses only an action this role can use', () => {
+    // A week, then made private: sharing is enough.
+    expect(settle({ expiryAction: 'SET_PRIVATE' }, {}, sharer)).toMatchObject({
+      expiration: 'WEEK',
+      expiryAction: 'SET_PRIVATE',
+      expiryFromInstance: false,
+    })
+    expect(settle({}, { expiryAction: 'SET_PRIVATE' }, sharer)).toMatchObject({
+      expiration: 'WEEK',
+      expiryAction: 'SET_PRIVATE',
+    })
+  })
+
+  it('stays when someone chose it, so publishing refuses it as before', () => {
+    expect(settle({}, { expiryAction: 'DELETE' }, sharer)).toMatchObject({
+      expiration: 'WEEK',
+      expiryAction: 'DELETE',
+      expiryFromInstance: false,
+    })
+    expect(settle({ expiration: 'DAY' }, {}, sharer)).toMatchObject({
+      expiration: 'DAY',
+      expiryFromInstance: false,
+    })
+    expect(
+      withUsableExpiry(
+        accountUploadOptions(
+          { ...following, defaultFileExpiration: 'DAY' },
+          config()
+        ),
         sharer
       )
-    ).toMatchObject({ expiration: 'DAY', expirationFromInstance: false })
+    ).toMatchObject({ expiration: 'DAY' })
   })
 })
 
@@ -103,30 +151,24 @@ describe('where an upload’s expiry came from', () => {
   const now = new Date('2026-12-06T12:00:00.000Z')
   const fromInstance = accountUploadOptions(
     following,
-    config({ expiration: 'WEEK' }),
-    deleter
+    config({ expiration: 'WEEK' })
   )
 
   it('is the instance only while no profile or request chose one', () => {
     expect(
       mergeUploadOptions(fromInstance, {}, {}, now).expiryFromInstance
     ).toBe(true)
-    expect(
-      mergeUploadOptions(fromInstance, { expiration: 'DAY' }, {}, now)
-        .expiryFromInstance
-    ).toBe(false)
-    expect(
-      mergeUploadOptions(fromInstance, {}, { expiration: 'HOUR' }, now)
-        .expiryFromInstance
-    ).toBe(false)
-    expect(
-      mergeUploadOptions(
-        fromInstance,
-        {},
-        { expiresAt: '2026-12-07T12:00:00.000Z' },
-        now
-      ).expiryFromInstance
-    ).toBe(false)
+    for (const [profile, request] of [
+      [{ expiration: 'DAY' }, {}],
+      [{ expiryAction: 'SET_PRIVATE' }, {}],
+      [{}, { expiration: 'HOUR' }],
+      [{}, { expiryAction: 'DELETE' }],
+      [{}, { expiresAt: '2026-12-07T12:00:00.000Z' }],
+    ] as const)
+      expect(
+        mergeUploadOptions(fromInstance, profile, request, now)
+          .expiryFromInstance
+      ).toBe(false)
   })
 
   it('stays the instance through form fields that leave the expiry alone', () => {
@@ -136,10 +178,13 @@ describe('where an upload’s expiry came from', () => {
       applyUploadOverrides(user, resolved, { visibility: 'PRIVATE' })
         .expiryFromInstance
     ).toBe(true)
-    expect(
-      applyUploadOverrides(user, resolved, { expiration: 'DAY' })
-        .expiryFromInstance
-    ).toBe(false)
+    for (const override of [
+      { expiration: 'DAY' },
+      { expiryAction: 'DELETE' },
+    ] as const)
+      expect(
+        applyUploadOverrides(user, resolved, override).expiryFromInstance
+      ).toBe(false)
   })
 })
 

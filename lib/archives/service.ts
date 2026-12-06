@@ -288,7 +288,7 @@ async function lockPublication(
     const revision = effectiveUploadRevision(
       actor.user.id,
       options.profileId,
-      accountUploadOptions(user, config, access),
+      accountUploadOptions(user, config),
       uploadProfileOptionsSchema.parse(profile.options),
       hasPermission(access, 'files.share')
     )

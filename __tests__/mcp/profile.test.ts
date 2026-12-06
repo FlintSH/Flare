@@ -67,6 +67,10 @@ const tx = {
   uploadProfile: {
     findMany: (...args: unknown[]) => mocks.profiles(...args),
   },
+  // The instance's settings, read inside the same transaction.
+  config: {
+    findUnique: async () => ({ value: structuredClone(DEFAULT_CONFIG) }),
+  },
   // The one statement written out in SQL: the avatar's file, as it is now.
   $queryRaw: (...args: unknown[]) => mocks.fileNow(...args),
 }

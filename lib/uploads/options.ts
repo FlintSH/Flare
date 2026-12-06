@@ -130,7 +130,7 @@ export async function resolveUploadOptions(
     ? uploadProfileOptionsSchema.parse(profile.options)
     : {}
   const config = await getConfig()
-  const defaults = accountUploadOptions(account, config, user)
+  const defaults = accountUploadOptions(account, config)
   if (boundProfile) {
     const bound = mergeUploadOptions(defaults, profileOptions, {}, now)
     for (const key of Object.keys(
@@ -233,6 +233,7 @@ export function applyUploadOverrides(
     expiryFromInstance:
       resolved.expiryFromInstance === true &&
       request.expiration === undefined &&
-      request.expiresAt === undefined,
+      request.expiresAt === undefined &&
+      request.expiryAction === undefined,
   }
 }

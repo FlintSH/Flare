@@ -36,7 +36,7 @@ export type UploadProfileOptions = z.infer<typeof uploadProfileOptionsSchema>
  * is the instance's default rather than a choice of the account's own.
  */
 export type AccountUploadOptions = UploadProfileOptions & {
-  expirationFromInstance?: boolean
+  expiryFromInstance?: boolean
 }
 
 /**
@@ -156,7 +156,7 @@ export function mergeUploadOptions(
   request: UploadRequestOptions,
   now = new Date()
 ): ResolvedUploadOptions {
-  const { expirationFromInstance, ...own } = account
+  const { expiryFromInstance, ...own } = account
   // In-flight chunk uploads may still carry the retired field in their snapshot.
   const { copyFormat: _copyFormat, ...merged } = {
     copyFormat: undefined,
@@ -178,10 +178,14 @@ export function mergeUploadOptions(
     profileRevision: null,
     password: request.password || null,
     expiresAt,
+    // Still the instance's while no profile or request chose its length,
+    // its moment or its action.
     expiryFromInstance:
-      expirationFromInstance === true &&
+      expiryFromInstance === true &&
       profile.expiration === undefined &&
+      profile.expiryAction === undefined &&
       request.expiration === undefined &&
-      request.expiresAt === undefined,
+      request.expiresAt === undefined &&
+      request.expiryAction === undefined,
   }
 }

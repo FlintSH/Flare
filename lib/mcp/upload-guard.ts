@@ -1,10 +1,13 @@
 import type { Prisma } from '@prisma/client'
 
-import type { FlareConfig } from '@/lib/config'
+import { type FlareConfig, readConfig } from '@/lib/config'
 import { hasPermission } from '@/lib/permissions/catalog'
 import type { PermissionSubject } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
-import { accountUploadOptions } from '@/lib/uploads/effective-settings'
+import {
+  accountUploadOptions,
+  withUsableExpiry,
+} from '@/lib/uploads/effective-settings'
 import {
   type UploadProfileOptions,
   mergeUploadOptions,
@@ -80,13 +83,12 @@ export function uploadOutcomes(
   state: UploadState,
   config: FlareConfig
 ): Map<string, { path: UploadPath } & Upload> {
-  const account = accountUploadOptions(state.account, config, state.access)
+  const account = accountUploadOptions(state.account, config)
   // The upload code's own precedence: its defaults, the account, the profile.
   const upload = (profile: UploadProfileOptions): Upload => {
-    const { expiration, expiryAction, visibility } = mergeUploadOptions(
-      account,
-      profile,
-      {}
+    const { expiration, expiryAction, visibility } = withUsableExpiry(
+      mergeUploadOptions(account, profile, {}),
+      state.access
     )
     return {
       outcome: expiration === 'DISABLED' ? null : expiryAction,
@@ -311,10 +313,13 @@ export function uploadCheck(
     requireEffect,
   }: Pick<ToolContext, 'principal' | 'requireEffect'>,
   effects: UploadEffects,
-  config: FlareConfig,
   change: (state: UploadState) => UploadState
 ): (tx: Prisma.TransactionClient) => Promise<void> {
   return async (tx) => {
+    // The instance's defaults as this transaction sees them: the services
+    // that run this hold the settings lock, so a change to them can't land
+    // between this check and the save.
+    const config = await readConfig(tx)
     const before = await readUploadState(tx, principal.user.id)
     const after = change(before)
     /** Requires the effect for `kind`, or refuses saying which uploads and why. */

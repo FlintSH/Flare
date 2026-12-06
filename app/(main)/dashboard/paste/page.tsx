@@ -10,7 +10,7 @@ import { requireDashboardPage } from '../page-access'
 
 export default async function PastePage() {
   const session = await requireDashboardPage('/dashboard/paste')
-  const saved = await savedUploadSettings(session.user.id)
+  const saved = await savedUploadSettings(session.user.id, session.user)
   if (!saved) redirect(SIGN_IN_PATH)
 
   return (

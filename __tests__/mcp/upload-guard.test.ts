@@ -260,6 +260,7 @@ describe('the check a service runs', () => {
         }),
       },
       uploadProfile: { findMany: async () => of.profiles },
+      config: { findUnique: async () => ({ value: config }) },
     }) as never
 
   const context = (allowed: string[]) => ({
@@ -277,12 +278,11 @@ describe('the check a service runs', () => {
 
   it('passes what needs nothing, and what the call may do', async () => {
     const off = state({})
-    await uploadCheck(context([]), EFFECTS, config, (s) => s)(transaction(off))
+    await uploadCheck(context([]), EFFECTS, (s) => s)(transaction(off))
     // A new length needs what either action needs: see below.
     await uploadCheck(
       context(['delete', 'hide']),
       EFFECTS,
-      config,
       on
     )(transaction(off))
   })
@@ -303,7 +303,6 @@ describe('the check a service runs', () => {
       uploadCheck(
         context(allowed),
         EFFECTS,
-        config,
         change
       )(transaction(of)).then(
         () => 'passed',
@@ -440,7 +439,7 @@ describe('the check a service runs', () => {
   })
 
   it('refuses in the words of the paths, with the missing effect after them', async () => {
-    const check = uploadCheck(context(['hide']), EFFECTS, config, on)
+    const check = uploadCheck(context(['hide']), EFFECTS, on)
     const error = await check(
       transaction(
         state({ defaultFileExpirationAction: 'SET_PRIVATE' }, [
@@ -457,7 +456,7 @@ describe('the check a service runs', () => {
   })
 
   it('judges hiding as well as deleting', async () => {
-    const check = uploadCheck(context(['delete']), EFFECTS, config, on)
+    const check = uploadCheck(context(['delete']), EFFECTS, on)
     await expect(
       check(transaction(state({ defaultFileExpirationAction: 'SET_PRIVATE' })))
     ).rejects.toThrow(
@@ -473,7 +472,7 @@ describe('the check a service runs', () => {
       },
     }
     await expect(
-      uploadCheck(failing, EFFECTS, config, on)(transaction(state({})))
+      uploadCheck(failing, EFFECTS, on)(transaction(state({})))
     ).rejects.toThrow('broken')
   })
 })
@@ -560,6 +559,7 @@ describe('the check, for visibility', () => {
         }),
       },
       uploadProfile: { findMany: async () => of.profiles },
+      config: { findUnique: async () => ({ value: config }) },
     }) as never
   const context = (allowed: string[]) => ({
     principal: { user: { id: 'owner' } } as never,
@@ -581,7 +581,6 @@ describe('the check, for visibility', () => {
       uploadCheck(
         context([]),
         effects,
-        config,
         unhide
       )(transaction(state({}, [hidden], 'hidden')))
     ).rejects.toThrow(
@@ -590,7 +589,6 @@ describe('the check, for visibility', () => {
     await uploadCheck(
       context(['share']),
       effects,
-      config,
       unhide
     )(transaction(state({}, [hidden], 'hidden')))
   })
@@ -600,7 +598,6 @@ describe('the check, for visibility', () => {
     await uploadCheck(
       context([]),
       effects,
-      config,
       unhide
     )(transaction(state({}, [hidden], 'hidden')))
   })
@@ -610,7 +607,6 @@ describe('the check, for visibility', () => {
       uploadCheck(
         context([]),
         { DELETE: 'delete', SET_PRIVATE: 'hide' },
-        config,
         unhide
       )(transaction(state({}, [hidden], 'hidden')))
     ).rejects.toThrow('This tool has no effect for a change to PUBLIC')

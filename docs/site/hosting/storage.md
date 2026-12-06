@@ -103,7 +103,7 @@ For a team that shares on purpose, set **New uploads are** to **Private**: scree
 
 Each account can keep the instance's value or choose its own under [Profile → Uploads](/guide/upload-profiles#account-upload-defaults), field by field. The line under the card says how many accounts follow all four, for example **12 of 40 accounts follow all of these**. A change reaches only accounts on **Instance default** for that field, and only uploads made afterwards: existing files keep their visibility and expiry.
 
-If the default expiry uses an action an account's role can't use (deleting needs `files.delete`, setting to private needs `files.share`), that account's uploads get no expiry from it instead of being refused. An account without `files.share` still uploads privately, whatever the default.
+If the default expiry uses an action an account's role can't use (deleting needs `files.delete`, setting to private needs `files.share`), that account's uploads get no expiry from it instead of being refused. This applies only while nothing else chose the length or the action: a profile or upload that picks an action the role can use keeps the default length, and an expiry the account, a profile or the upload chose is refused as before. An account without `files.share` still uploads privately, whatever the default.
 
 The Everyone role shows these defaults, read-only, beside its limits.
 
