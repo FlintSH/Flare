@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { randomBytes } from 'node:crypto'
 
+import { readConfig } from '@/lib/config'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { assertFeature } from '@/lib/features/server'
@@ -116,8 +117,10 @@ export async function updateFolder(
     })
     if (!current) throw new FolderError('Folder not found.', 404)
     // Revoking a link is always allowed; making a new one needs the feature.
+    // The settings are read through this transaction, which already holds a
+    // connection, so a small pool can't wait on itself.
     if (input.sharing && !current.shareToken)
-      await assertFeature('folderSharing')
+      await assertFeature('folderSharing', await readConfig(tx))
     const folder = await tx.vaultFolder.update({
       where: { id, userId },
       data: {

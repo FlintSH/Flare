@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   transaction: vi.fn(),
 }))
+const settingsRead = vi.hoisted(() => ({ clients: [] as unknown[] }))
 const features = vi.hoisted(() => ({
   pastes: true,
   shortLinks: true,
@@ -33,6 +34,10 @@ vi.mock('@/lib/config', async (importOriginal) => {
   return {
     ...actual,
     getConfig: async () => ({ settings: { general: { features } } }),
+    readConfig: async (client: unknown) => {
+      settingsRead.clients.push(client)
+      return { settings: { general: { features } } }
+    },
   }
 })
 vi.mock('@/lib/database/prisma', () => ({
@@ -237,6 +242,8 @@ describe('owner-isolated folder mutations', () => {
         message: 'Folder sharing is turned off on this instance.',
       })
       expect(mocks.vaultFolder.update).not.toHaveBeenCalled()
+      // Read through the folder's own transaction, not a second connection.
+      expect(settingsRead.clients.at(-1)).toBe(mocks)
       // A folder already shared keeps its link and can turn it off.
       mocks.vaultFolder.findFirst.mockResolvedValue({
         ...folder,
