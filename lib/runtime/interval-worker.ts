@@ -4,6 +4,8 @@ import type { Logger } from '@/lib/logger'
 export interface IntervalWorker {
   /** Clears the worker's timers. A run already in progress finishes. */
   stop(): void
+  /** Runs it now rather than at the next interval, unless a run is going. */
+  wake(): void
 }
 
 export interface IntervalWorkerOptions {
@@ -84,6 +86,7 @@ export function startIntervalWorker({
   if (firstRunAfterMs !== undefined) controls.runAgainIn(firstRunAfterMs)
 
   const worker: IntervalWorker = {
+    wake: () => controls.runAgainIn(0),
     stop() {
       stopped = true
       clearInterval(interval)
@@ -94,4 +97,9 @@ export function startIntervalWorker({
   }
   workers.set(key, worker)
   return worker
+}
+
+/** Wakes the worker named `key` if this process runs it. */
+export function wakeIntervalWorker(key: string) {
+  workers.get(key)?.wake()
 }

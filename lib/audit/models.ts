@@ -231,6 +231,9 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
   SearchIndexActivity: null,
   // Short-lived transfer URLs; the request that makes or uses one is audited.
   AgentTransfer: null,
+  // A worker saves an export's progress every second; the requests that
+  // start, cancel and download one are audited.
+  DataExport: null,
   // Agent sign-in. A registration is recorded by the request that made it,
   // and codes and token pairs are credentials: only their connection is
   // audited, above.

@@ -359,7 +359,7 @@ async function main() {
       ['/api/upload-profiles', 'POST', {}],
       ['/api/profile/upload-token', 'GET'],
       ['/api/profile/export', 'GET'],
-      ['/api/profile/export/progress', 'GET'],
+      ['/api/profile/export/prepared', 'GET'],
       ['/api/profile/sharex', 'GET'],
       ['/api/profile', 'PUT', { name: 'Denied' }],
       ['/api/profile/avatar', 'POST'],

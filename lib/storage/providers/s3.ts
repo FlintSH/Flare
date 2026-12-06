@@ -5,6 +5,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListMultipartUploadsCommand,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
@@ -22,9 +23,32 @@ import type { RangeOptions, S3Config, StorageProvider } from '../types'
 
 const logger = loggers.storage.getChildLogger('s3')
 
+const MIN_PART_SIZE = 5 * 1024 * 1024
+/** S3 refuses a multipart upload of more parts than this. */
+const MAX_PARTS = 10_000
+
+/**
+ * 5 MiB parts, or larger ones for a stream expected to need more than about
+ * 9,000 of them: the margin covers a hint that runs short.
+ */
+export function uploadPartSize(sizeHint: number): number {
+  const needed = Math.ceil(sizeHint / (MAX_PARTS * 0.9))
+  return Math.max(MIN_PART_SIZE, Math.ceil(needed / 1024 / 1024) * 1024 * 1024)
+}
+
+/** Parts in flight at once: four, fewer as parts grow, so their buffers stay near 64 MiB. */
+const UPLOAD_BUDGET = 64 * 1024 * 1024
+export const uploadQueueSize = (partSize: number) =>
+  Math.min(4, Math.max(1, Math.floor(UPLOAD_BUDGET / partSize)))
+
 export class S3StorageProvider implements StorageProvider {
   readonly kind = 's3' as const
   readonly target: Readonly<Extract<StorageTarget, { provider: 's3' }>>
+
+  /** How long a cancelled upload may take to settle before it is given up on. */
+  cancelGraceMs = 30_000
+  /** How long a data export's cleanup waits for S3 to list its unfinished uploads. */
+  cleanupDeadlineMs = 30_000
 
   private client: S3Client
   private bucket: string
@@ -76,7 +100,8 @@ export class S3StorageProvider implements StorageProvider {
     stream: Readable,
     path: string,
     mimeType: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    sizeHint = 0
   ): Promise<{ size: number }> {
     const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
 
@@ -112,38 +137,140 @@ export class S3StorageProvider implements StorageProvider {
         ContentType: mimeType,
         ACL: key.startsWith('avatars/') ? 'public-read' : undefined,
       },
-      queueSize: 4,
-      partSize: 5 * 1024 * 1024,
+      queueSize: uploadQueueSize(uploadPartSize(sizeHint)),
+      partSize: uploadPartSize(sizeHint),
     })
 
-    const abort = () => {
+    // Cancelling fails the body rather than calling `upload.abort()`, which
+    // only stops waiting: requests already sent, a completing upload among
+    // them, would carry on after this returned. A failed body lets every
+    // request settle and gives the uploaded parts back first, unless S3 takes
+    // longer than the grace period below to answer.
+    const abort = () =>
       stream.destroy(
         signal?.reason instanceof Error
           ? signal.reason
           : new Error('Upload cancelled')
       )
-      void upload.abort().catch(() => {})
-    }
+    // The SDK can't interrupt a request it has sent; one S3 never answers
+    // would hold the caller forever, so a cancelled upload is given up on
+    // after a grace period. Its requests carry on, and if one completes the
+    // object after all, it is deleted then.
+    const done = upload.done()
+    let giveUp: ReturnType<typeof setTimeout> | undefined
+    let startGrace = () => {}
+    const gaveUp = new Promise<never>((_, reject) => {
+      startGrace = () => {
+        giveUp = setTimeout(() => {
+          done.then(
+            () =>
+              this.deleteFile(path).catch((error: unknown) =>
+                logger.error(
+                  'Could not delete a data export ZIP that landed after it was cancelled',
+                  error as Error,
+                  { key }
+                )
+              ),
+            () => {}
+          )
+          reject(signal?.reason)
+        }, this.cancelGraceMs)
+      }
+    })
+    gaveUp.catch(() => {})
     signal?.addEventListener('abort', abort, { once: true })
-    if (signal?.aborted) abort()
+    signal?.addEventListener('abort', startGrace, { once: true })
     try {
-      await upload.done()
+      await Promise.race([done, gaveUp])
     } finally {
+      clearTimeout(giveUp)
       signal?.removeEventListener('abort', abort)
+      signal?.removeEventListener('abort', startGrace)
+    }
+    // Cancelled as it completed: the object exists, but nobody wants it.
+    if (signal?.aborted) {
+      await this.deleteFile(path).catch(() => {})
+      signal.throwIfAborted()
     }
 
     return { size }
   }
 
-  async deleteFile(path: string): Promise<void> {
+  async deleteFile(path: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
     const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
 
-    await this.client.send(
-      new DeleteObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
+    // A data export's ZIP is written as it is built, so a process that
+    // stopped part-way leaves uploaded parts that no object owns.
+    // Best effort: some S3-compatible services can't list uploads, and the
+    // object itself must still go.
+    // Only a caller that will try again sets a deadline: one that can't,
+    // like deleting a file, waits for S3's answer.
+    if (!key.startsWith('.exports/')) {
+      await this.client.send(
+        new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+        signal && { abortSignal: signal }
+      )
+      return
+    }
+    // Requests S3 never answers mustn't hold up the deletion queue or the
+    // export worker: the SDK is asked to stop them, and this stops waiting
+    // either way. Tidying unfinished uploads gets its own time, so it can't
+    // use up the deletion's; a deletion that times out is tried again.
+    await this.abortUnfinishedUploads(
+      key,
+      this.withCleanupDeadline(signal)
+    ).catch((error: unknown) =>
+      logger.warn('Could not abort unfinished uploads of a data export', {
+        key,
+        error: error instanceof Error ? error.name : 'unknown',
       })
     )
+    signal?.throwIfAborted()
+    await this.withCleanupDeadline(signal)((abortSignal) =>
+      this.client.send(
+        new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+        { abortSignal }
+      )
+    )
+  }
+
+  private withCleanupDeadline(signal?: AbortSignal) {
+    const timeout = AbortSignal.timeout(this.cleanupDeadlineMs)
+    const abortSignal = signal ? AbortSignal.any([timeout, signal]) : timeout
+    const timedOut = new Promise<never>((_, reject) =>
+      abortSignal.addEventListener('abort', () => reject(abortSignal.reason), {
+        once: true,
+      })
+    )
+    timedOut.catch(() => {})
+    return <T>(request: (abortSignal: AbortSignal) => Promise<T>) =>
+      Promise.race([request(abortSignal), timedOut])
+  }
+
+  private async abortUnfinishedUploads(
+    key: string,
+    send: ReturnType<S3StorageProvider['withCleanupDeadline']>
+  ): Promise<void> {
+    const { Uploads = [] } = await send((abortSignal) =>
+      this.client.send(
+        new ListMultipartUploadsCommand({ Bucket: this.bucket, Prefix: key }),
+        { abortSignal }
+      )
+    )
+    for (const { Key, UploadId } of Uploads)
+      if (Key === key && UploadId)
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- there is at most one upload per export key; each abort shares the cleanup deadline
+        await send((abortSignal) =>
+          this.client.send(
+            new AbortMultipartUploadCommand({
+              Bucket: this.bucket,
+              Key,
+              UploadId,
+            }),
+            { abortSignal }
+          )
+        )
   }
 
   async getFileStream(
@@ -215,7 +342,9 @@ export class S3StorageProvider implements StorageProvider {
   async getDownloadUrl(
     path: string,
     filename?: string,
-    contentType?: string
+    contentType?: string,
+    expiresIn = 21600,
+    signedAt?: Date
   ): Promise<string> {
     const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
 
@@ -226,9 +355,16 @@ export class S3StorageProvider implements StorageProvider {
         ? contentDisposition(filename, 'attachment')
         : undefined,
       ResponseContentType: contentType,
+      // A whole account's data: nothing on the way may keep a copy.
+      ResponseCacheControl: key.startsWith('.exports/')
+        ? 'private, no-store'
+        : undefined,
     })
 
-    return await getSignedUrl(this.client, command, { expiresIn: 21600 })
+    return await getSignedUrl(this.client, command, {
+      expiresIn,
+      signingDate: signedAt,
+    })
   }
 
   async getFileSize(path: string): Promise<number> {

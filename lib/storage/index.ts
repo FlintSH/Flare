@@ -24,6 +24,15 @@ export class StorageSettingsError extends Error {
   }
 }
 
+/**
+ * Whether `error` is a {@link StorageSettingsError}. Checked by name: the
+ * provider cache is shared across route bundles, each with its own copy of
+ * the class, so `instanceof` misses an error another bundle cached.
+ */
+export function isStorageSettingsError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'StorageSettingsError'
+}
+
 /** Settings it can't use throw; no other backend stands in. */
 export function createStorageProvider(storage: SavedStorage): StorageProvider {
   const settings = storageSettingsSchema.safeParse(storage)

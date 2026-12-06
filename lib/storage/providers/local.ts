@@ -1,13 +1,15 @@
 import { createReadStream, createWriteStream } from 'fs'
-import { mkdir, open, rm, stat, unlink, writeFile } from 'fs/promises'
+import { chmod, mkdir, open, rm, stat, unlink, writeFile } from 'fs/promises'
 import { Transform } from 'node:stream'
 import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { join } from 'path'
 
+import { loggers } from '@/lib/logger'
 import { validateStoragePath } from '@/lib/security/paths'
 
 import type { RandomAccessFile, RangeOptions, StorageProvider } from '../types'
+import { ensureLocalCallsAnswered, untilAborted } from '../unanswered'
 
 // Stored files are found from the working directory at request time. The
 // comment stops Turbopack from tracing the whole checkout, uploads included,
@@ -127,8 +129,29 @@ export class LocalStorageProvider implements StorageProvider {
     const validPath = validateStoragePath(path)
     const fullPath = workingPath(validPath)
     const dir = fullPath.substring(0, fullPath.lastIndexOf('/'))
-    await mkdir(dir, { recursive: true })
+    // Data exports hold a whole account: only Flare's own user may read them.
+    const exported = validPath.startsWith('uploads/.exports/')
+    // A call given up on that never returns means the volume isn't
+    // answering: another export would only tie up another thread, so it
+    // fails and is tried again later.
+    if (exported) await ensureLocalCallsAnswered(signal)
+    signal?.throwIfAborted()
+    // A cancel stops waiting on a volume that doesn't answer.
+    await untilAborted(mkdir(dir, { recursive: true }), signal)
+    // The ZIP itself is private either way; a folder Flare doesn't own
+    // can't be tightened, but it mustn't stop the export.
+    if (exported)
+      await untilAborted(
+        chmod(dir, 0o700).catch((error: NodeJS.ErrnoException) =>
+          loggers.storage.warn(
+            'Could not make the data exports folder private',
+            { code: error.code }
+          )
+        ),
+        signal
+      )
 
+    signal?.throwIfAborted()
     let size = 0
     const counter = new Transform({
       transform(chunk, _encoding, callback) {
@@ -137,7 +160,16 @@ export class LocalStorageProvider implements StorageProvider {
       },
     })
 
-    await pipeline(stream, counter, createWriteStream(fullPath), { signal })
+    const written = pipeline(
+      stream,
+      counter,
+      createWriteStream(fullPath, exported ? { mode: 0o600 } : undefined),
+      { signal }
+    )
+    // A write the volume never answers holds the pipeline even after an
+    // abort. An export stops waiting on it, since its ZIP is deleted again a
+    // day later; other writes wait, so a late open can't outlive cleanup.
+    await (exported ? untilAborted(written, signal) : written)
 
     return { size }
   }
@@ -154,9 +186,10 @@ export class LocalStorageProvider implements StorageProvider {
     await writeFile(fullPath, file)
   }
 
-  async deleteFile(path: string): Promise<void> {
+  async deleteFile(path: string, signal?: AbortSignal): Promise<void> {
     const validPath = validateStoragePath(path)
     const fullPath = workingPath(validPath)
+    signal?.throwIfAborted()
     await unlink(fullPath)
   }
 

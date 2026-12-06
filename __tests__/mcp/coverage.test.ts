@@ -227,11 +227,14 @@ describe('archives and account settings', () => {
     ['DELETE /api/profile/sessions', 'sign-in'],
     ['DELETE /api/profile/sessions/{id}', 'sign-in'],
     ['GET /api/profile/login-history', 'sign-in'],
-    // Visitors of a shared archive, and the export page's own progress.
+    // Visitors of a shared archive, and the export page's own exports.
     ['POST /api/files/{id}/archive/share', 'browser'],
     ['GET /api/files/{id}/archive/share/entry', 'browser'],
     ['POST /api/files/{id}/archive/share/entry', 'browser'],
-    ['GET /api/profile/export/progress', 'browser'],
+    ['GET /api/profile/export/prepared', 'browser'],
+    ['POST /api/profile/export/prepared', 'browser'],
+    ['DELETE /api/profile/export/prepared', 'browser'],
+    ['GET /api/profile/export/prepared/download', 'browser'],
   ])('%s stays without a tool: %s', (operation, reason) => {
     expect(table.get(operation)).toEqual({ reason })
   })

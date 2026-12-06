@@ -18,6 +18,7 @@ import { HttpError } from '@/lib/http/errors'
 import { setEveryoneCanInvite } from '@/lib/invites/service'
 import { checkForUpdates, getBuildInfo } from '@/lib/releases'
 import { s3StorageTarget, sameStorageTarget } from '@/lib/storage/targets'
+import { EXPORT_LIFETIME_MAX_HOURS } from '@/lib/users/export-shared'
 
 import { everyoneHoldsKey } from '../key-permissions'
 import { compact } from '../results'
@@ -190,6 +191,15 @@ export const settingsInput = z.strictObject({
         .optional()
         .describe('Storage each account may use while quotas are on'),
       max_upload_size: size.optional(),
+      export_lifetime_hours: z
+        .number()
+        .int()
+        .min(1)
+        .max(EXPORT_LIFETIME_MAX_HOURS)
+        .optional()
+        .describe(
+          'Hours a finished data export stays downloadable; exports finished afterward use it'
+        ),
     })
     .optional(),
   credits: z
@@ -271,6 +281,7 @@ export const ALLOWED_PATHS = [
   'general.storage.quotas.default.unit',
   'general.storage.maxUploadSize.value',
   'general.storage.maxUploadSize.unit',
+  'general.storage.exportLifetimeHours',
   'general.credits.showFooter',
   'general.ocr.enabled',
   'general.visualSearch.enabled',
@@ -338,6 +349,7 @@ export function settingsPatchFor(args: SettingsInput): SettingsPatch {
             default: s.default_quota && { ...s.default_quota },
           },
           maxUploadSize: s.max_upload_size && { ...s.max_upload_size },
+          exportLifetimeHours: s.export_lifetime_hours,
         },
         credits: credits && { showFooter: credits.show_footer },
         ocr: ocr && { enabled: ocr.enabled },

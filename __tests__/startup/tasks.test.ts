@@ -24,6 +24,7 @@ for (const [path, name] of [
   ['@/lib/storage/deletion-worker', 'startStorageDeletionWorker'],
   ['@/lib/tags/worker', 'startOcrTagWorker'],
   ['@/lib/search/visual/indexer', 'startSearchIndexWorker'],
+  ['@/lib/users/export-worker', 'startDataExportWorker'],
   ['@/lib/startup/memory-monitor', 'startMemoryMonitor'],
 ])
   vi.doMock(path, () => ({
@@ -35,6 +36,7 @@ for (const [path, name] of [
 
 const workers = [
   'startAuditRetentionWorker',
+  'startDataExportWorker',
   'startMailWorker',
   'startOcrTagWorker',
   'startSearchIndexWorker',

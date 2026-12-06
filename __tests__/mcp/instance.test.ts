@@ -598,6 +598,7 @@ describe('update_instance_settings', () => {
         quotas_enabled: true,
         default_quota: { value: 5, unit: 'GB' },
         max_upload_size: { value: 200, unit: 'MB' },
+        export_lifetime_hours: 168,
       },
       credits: { show_footer: false },
       ocr: { enabled: false },
@@ -616,6 +617,7 @@ describe('update_instance_settings', () => {
             storage: {
               quotas: { enabled: true, default: { value: 5, unit: 'GB' } },
               maxUploadSize: { value: 200, unit: 'MB' },
+              exportLifetimeHours: 168,
             },
             credits: { showFooter: false },
             ocr: { enabled: false },

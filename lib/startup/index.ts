@@ -9,6 +9,7 @@ import { startTransferCleanupWorker } from '@/lib/mcp/worker'
 import { startSearchIndexWorker } from '@/lib/search/visual/indexer'
 import { startStorageDeletionWorker } from '@/lib/storage/deletion-worker'
 import { startOcrTagWorker } from '@/lib/tags/worker'
+import { startDataExportWorker } from '@/lib/users/export-worker'
 
 import { startMemoryMonitor } from './memory-monitor'
 import { sessionSecretWarnings } from './secrets'
@@ -45,6 +46,7 @@ export async function runStartupTasks() {
     ['OCR tag retries', startOcrTagWorker],
     ['search indexing', startSearchIndexWorker],
     ['transfer URL cleanup', startTransferCleanupWorker],
+    ['data exports', startDataExportWorker],
   ]
   if (process.env.NODE_ENV === 'production')
     tasks.push(['memory monitor', startMemoryMonitor])
