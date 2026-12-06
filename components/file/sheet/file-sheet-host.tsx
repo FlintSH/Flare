@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 
+import { FileSheet } from '@/components/file/sheet/file-sheet-code'
 import { onDemand } from '@/components/shared/on-demand'
 import { Button } from '@/components/ui/button'
 import {
@@ -24,12 +25,6 @@ import {
   returnToOpener,
 } from '@/lib/client/file-sheet'
 import { HISTORY_POSITION } from '@/lib/library/position'
-
-const FileSheet = onDemand(() =>
-  import('./file-sheet').then((module) => module.FileSheet)
-)
-/** Fetches the file sheet's code ahead of a click, from a card's hover or focus. */
-export const preloadFileSheet = () => FileSheet.preload()
 
 const LinkSheet = onDemand(() =>
   import('@/components/links/link-sheet').then((module) => module.LinkSheet)

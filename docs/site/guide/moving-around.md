@@ -123,7 +123,7 @@ What you've already seen is drawn at once when you come back to it:
 
 - **Files and Links** show your library and your links as you left them, including after a trip to another page, while Flare checks them. If something changed meanwhile, such as an upload from another device, the new files load first and then replace the old view in one step; a rename or tag change shows on the card it belongs to.
 - **Profile** shows your sessions, sign-in history and security settings straight away, then refreshes them.
-- **A file's sheet** opened from **Files** shows the card's file immediately and checks it in the background, and <kbd>←</kbd>/<kbd>→</kbd> step without an "Opening…" wait. Closing the sheet or the full-screen viewer, including with **Back**, returns to the library exactly where it was, with nothing loaded again.
+- **A file's sheet** opened from **Files** shows the card's file immediately and checks it in the background (pointing at or focusing a card also fetches the sheet itself, so even the first one opens without a wait), and <kbd>←</kbd>/<kbd>→</kbd> step without an "Opening…" wait. Closing the sheet or the full-screen viewer, including with **Back**, returns to the library exactly where it was, with nothing loaded again.
 
 The first time something is fetched it can still need a loading outline. Those in **Files**, **Links**, **Paste**, **Profile**, a sheet and the full-screen viewer wait about a quarter of a second before fading in, so a quick answer never flashes one. What's kept lasts up to five minutes, belongs to one account and browser session, and is dropped as soon as you sign out or another account signs in here. Reloading the page starts fresh.
 

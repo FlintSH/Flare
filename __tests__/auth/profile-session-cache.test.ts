@@ -189,6 +189,7 @@ describe('profile activity query ownership', () => {
   it('keeps a page’s own copy of account data for its session only', () => {
     let probe: ReturnType<typeof useKeptAccountData<string[]>> | undefined
     function Probe() {
+      // eslint-disable-next-line react-hooks/globals -- a test probe records what the hook returned in one static render
       probe = useKeptAccountData<string[]>('kept-probe')
       return null
     }
