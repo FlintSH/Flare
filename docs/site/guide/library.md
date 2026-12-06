@@ -171,23 +171,31 @@ When you confirm **Delete file**, the file's size stops counting toward your sto
 
 Choose **Select**, then select individual cards or **Select visible files**. The latter selects loaded cards currently on screen, up to the selection limit; it does not select your whole library or files loaded just beyond the screen. Scroll to add files from another part of the library. Your selection stays selected as cards leave the screen, and the selection bar remains available while you scroll.
 
-You can select up to **100 files** at a time, then choose **Edit tags**, **Move**, or **Create archive** where your permissions allow. Deselect individual files to make room, or finish the current batch before starting another.
+You can select up to **100 files** at a time, then choose **Edit tags**, **Move**, **Create archive**, or **Delete** where your permissions allow. Deselect individual files to make room, or finish the current batch before starting another.
 
 The selection bar counts your selection against that limit, for example **2 selected · up to 100**. **Select visible files** shows a dash when only some of the files on screen are selected; choose it to add the others. When it is checked, choosing it again removes the files on screen from your selection and keeps the rest.
 
-The image viewer, the archive browser, the date filter's calendar, and the tag, move, expiration and archive dialogs are downloaded the first time you use one, usually while the pointer or keyboard focus is already on its button, instead of with the library. A dialog still on its way doesn't open once you have chosen another action, changed the selected files or the filters, or pressed **Done**. If the download fails, a notification says **Couldn’t open that**; choose the action again.
+The image viewer, the archive browser, the date filter's calendar, and the tag, move, expiration, archive and delete dialogs are downloaded the first time you use one, usually while the pointer or keyboard focus is already on its button, instead of with the library. A dialog still on its way doesn't open once you have chosen another action, changed the selected files or the filters, or pressed **Done**. If the download fails, a notification says **Couldn’t open that**; choose the action again.
 
-Before **Edit tags**, **Move**, or **Create archive** opens, Flare fetches current details for every selected file, including cards outside the visible window. If that check fails, retry the action. If a selected file is no longer available, choose **Done** and select the remaining files again.
+Before **Edit tags**, **Move**, **Create archive**, or **Delete** opens, Flare fetches current details for every selected file, including cards outside the visible window. If that check fails, retry the action. If a selected file is no longer available, choose **Done** and select the remaining files again.
 
 Changing the search, filters, folder, sort, or grouping clears the selection. **Done** leaves selection mode and clears it too.
 
-**Select** is available when your role allows at least one bulk action, and the selection bar shows only those: **Create archive** needs `files.read` and `files.upload`, **Move** needs `files.update` and `folders.manage`, and **Edit tags** needs `files.update` and `tags.manage`.
+**Select** is available when your role allows at least one bulk action, and the selection bar shows only those: **Create archive** needs `files.read` and `files.upload`, **Move** needs `files.update` and `folders.manage`, **Edit tags** needs `files.update` and `tags.manage`, and **Delete** needs `files.delete`.
 
 **Edit tags** reloads current tag assignments for the whole selection before enabling edits, including selected files outside the visible window. See [bulk tagging](./tags#tag-several-files-together) for checkbox meanings and loading recovery.
 
-<Screenshot src="/screenshots/timeline/library-selection.webp" alt="Library selection mode scrolled down: the selection bar stays under the navigation with Select visible files, 8 selected up to 100, Create archive, Move, Edit tags and Done, above selected file cards with checked boxes" caption="Keep a selection while scrolling; bulk actions apply to the selected files, up to 100 at a time." />
+<Screenshot src="/screenshots/timeline/library-selection.webp" alt="Library selection mode scrolled down: the selection bar stays under the navigation with Select visible files, 8 selected up to 100, Create archive, Move, Edit tags, Delete and Done, above selected file cards with checked boxes" caption="Keep a selection while scrolling; bulk actions apply to the selected files, up to 100 at a time." />
 
 With `files.read` and `files.upload`, **Create archive** packages up to 100 selected owned files into a new ZIP or TAR.GZ. It defaults to private/no expiration; explicitly choosing an upload profile applies that profile’s settings. Saving into a folder also requires `folders.manage`. The originals remain unchanged; [archive limits and defaults](./archives#create-an-archive-from-selected-files) apply separately from ordinary uploads.
+
+### Delete several files
+
+Select the files, then choose **Delete** in the selection bar. The confirmation lists every selected file, including ones whose cards have scrolled away, and says how many will go: **Delete 3 files?** Choose **Delete 3 files** to remove them permanently, or **Keep files** to close without changes. There is no trash; deleted files and their links can't be recovered.
+
+While Flare works, the button counts through the files, for example **Deleting 2 of 3…**, and the dialog stays open until it finishes. Each file is deleted the same way as **Delete file** on a single card, so storage use drops for each one and a storage-service failure is handled as described above. When every file is gone you see **3 files deleted** and the selection clears.
+
+If some files can't be deleted, the rest still are. The dialog stays open with the files that are left, says how many were deleted and why the others failed (for example **Deleted 2 of 3. This file couldn’t be deleted: Please try again.**), and keeps only those files selected. Choose **Try again** to retry them, or **Keep file** to leave them. Earlier versions could only delete files one at a time from each card's menu or sheet.
 
 ## Read text in images with OCR
 

@@ -42,7 +42,7 @@ A selection can include up to 100 files and stays selected as you scroll. **Sele
 
 Choose **Unfiled** to remove files from their current folder. Moving a file preserves its share link, tags, password, visibility, and expiration.
 
-<Screenshot src="/screenshots/timeline/library-selection.webp" alt="A library selection retained while scrolling: 8 selected up to 100, with Select visible files, Create archive, Move, Edit tags and Done in the selection bar" caption="Select visible files, scroll to add others, then choose Move to pick a destination for the selection." />
+<Screenshot src="/screenshots/timeline/library-selection.webp" alt="A library selection retained while scrolling: 8 selected up to 100, with Select visible files, Create archive, Move, Edit tags, Delete and Done in the selection bar" caption="Select visible files, scroll to add others, then choose Move to pick a destination for the selection." />
 
 ::: tip Moving changes collection membership
 When a folder has a share link, moving a public file into it adds that file to the collection. Moving it out removes it from the collection. Its separate file link continues to follow its own access settings.

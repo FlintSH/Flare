@@ -110,6 +110,7 @@ describe('action permissions', () => {
     expect(canSelect('files.read', 'files.upload')).toBe(true)
     expect(canSelect('files.update', 'folders.manage')).toBe(true)
     expect(canSelect('files.update', 'tags.manage')).toBe(true)
+    expect(canSelect('files.read', 'files.delete')).toBe(true)
     expect(canSelect('folders.manage', 'tags.manage')).toBe(false)
   })
 })

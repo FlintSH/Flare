@@ -35,6 +35,7 @@ import { SortMenu } from '@/components/dashboard/file-grid/sort-menu'
 import {
   ArchiveBrowserDialog,
   CreateArchiveDialog,
+  DeleteFilesDialog,
   FileTagsDialog,
   ImageLightbox,
   MoveFilesDialog,
@@ -64,6 +65,7 @@ const BATCH_DIALOGS: Record<BatchAction, { preload: () => void }> = {
   editTags: FileTagsDialog,
   move: MoveFilesDialog,
   createArchive: CreateArchiveDialog,
+  delete: DeleteFilesDialog,
 }
 
 function emptyFolderHint(user: User) {
@@ -223,6 +225,11 @@ export function SelectionBar({
               key={action}
               size="sm"
               variant="outline"
+              className={
+                action === 'delete'
+                  ? 'text-destructive hover:text-destructive'
+                  : undefined
+              }
               disabled={!selectedFiles.length || libraryLoading || refreshing}
               onClick={() => onAction(action)}
               // Fetched while the pointer travels to the button.
@@ -503,9 +510,11 @@ interface LibraryDialogState {
   setBrowsingArchive: (file: ArchiveFileRef | null) => void
   creatingArchive: FileType[] | null
   setCreatingArchive: (files: FileType[] | null) => void
+  deletingFiles: FileType[] | null
+  setDeletingFiles: (files: FileType[] | null) => void
 }
 
-/** The library's dialogs: tags, moving, archives. */
+/** The library's dialogs: tags, moving, archives, deleting. */
 export function LibraryDialogs({
   dialogs,
   filters,
@@ -560,6 +569,19 @@ export function LibraryDialogs({
               sameLibrary()
             )
           }
+        />
+      )}
+      {dialogs.deletingFiles && (
+        <DeleteFilesDialog
+          files={dialogs.deletingFiles}
+          onRemaining={(remaining) => {
+            dialogs.setDeletingFiles(remaining)
+            onSelectedFilesChange(remaining)
+          }}
+          onClose={() => {
+            dialogs.setDeletingFiles(null)
+            onDone()
+          }}
         />
       )}
       {dialogs.taggingFiles && (
