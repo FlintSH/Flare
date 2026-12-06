@@ -219,7 +219,8 @@ These defaults describe a new instance before your setup choices. Existing insta
 | Storage provider                | Local                                                                 | [Storage](/hosting/storage)                                       |
 | S3 credentials / endpoint       | Empty; force path style off                                           | [S3](/hosting/storage#s3-compatible-storage)                      |
 | Maximum file size               | 100 MB                                                                | [Limits](/hosting/storage#maximum-upload-size)                    |
-| Ordinary-user quota             | Disabled; 10 GB when enabled                                          | [Quotas](/hosting/storage#user-quotas)                            |
+| Everyone's storage limit        | Disabled; 10 GB when enabled                                          | [Limits for everyone](/hosting/storage#limits-for-everyone)       |
+| Everyone's file size limit      | Off: up to the maximum file size                                      | [Limits for everyone](/hosting/storage#limits-for-everyone)       |
 | OIDC                            | Disabled                                                              | [SSO](/admin/sso)                                                 |
 | OIDC auto-provision             | Enabled                                                               | [SSO](/admin/sso)                                                 |
 | OIDC verified-email requirement | Enabled                                                               | [SSO](/admin/sso)                                                 |
@@ -250,11 +251,12 @@ The following paths are relative to `settings` in Flare's saved configuration. T
 | `general.storage.s3.secretAccessKey`               | Empty string       | Configured S3 credential secret; protect database backups                                                                     |
 | `general.storage.s3.endpoint`                      | Empty string       | Optional custom S3 API endpoint; saved settings normalize a missing scheme to HTTPS and remove trailing slashes               |
 | `general.storage.s3.forcePathStyle`                | `false`            | Use path-style addressing with a custom endpoint                                                                              |
-| `general.storage.quotas.enabled`                   | `false`            | Apply the shared allowance to accounts without `quotas.bypass` or Administrator                                               |
-| `general.storage.quotas.default.value`             | `10`               | Allowance amount per account without quota bypass                                                                             |
+| `general.storage.quotas.enabled`                   | `false`            | Everyone's **Limit storage**: apply the allowance below unless another role or `quotas.bypass` lifts it                       |
+| `general.storage.quotas.default.value`             | `10`               | Everyone's **Storage per account**; a role can set its own                                                                    |
 | `general.storage.quotas.default.unit`              | `GB`               | Dashboard choices are MB or GB, using binary units; any unit other than `GB` is read as MB                                    |
-| `general.storage.maxUploadSize.value`              | `100`              | Maximum size of one file an upload or archive creates, for every account                                                      |
+| `general.storage.maxUploadSize.value`              | `100`              | Maximum size of one file an upload or archive creates; no role can allow more                                                 |
 | `general.storage.maxUploadSize.unit`               | `MB`               | Dashboard choices are MB or GB, using binary units; any unit other than `GB` is read as MB                                    |
+| `general.storage.everyoneUploadSize`               | `null`             | Everyone's **Largest file** as `{ value, unit }`; `null` allows up to the maximum upload size                                 |
 | `general.credits.showFooter`                       | `true`             | Show the instance's Flare credit footer                                                                                       |
 | `general.ocr.enabled`                              | `true`             | Queue background image text extraction                                                                                        |
 | `general.visualSearch.enabled`                     | `false`            | Download the [visual search](/admin/#visual-search) model, index new images and videos, and match searches by what files show |

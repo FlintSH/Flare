@@ -263,6 +263,12 @@ async function call(
   return { structured: structured as Record<string, never>, audit }
 }
 
+const NO_LIMITS = {
+  maxUploadMb: null,
+  storageQuotaMb: null,
+  unlimitedStorage: false,
+}
+
 const input = (name: ToolName) =>
   (usersTools as ToolDefinition[]).find((tool) => tool.name === name)!.input
 
@@ -279,8 +285,9 @@ const response = (
       ...state.roles.find((role) => role.id === id)!,
       description: '',
       color: '#64748b',
+      ...NO_LIMITS,
     })),
-    { ...EVERYONE, description: '', color: '#64748b' },
+    { ...EVERYONE, description: '', color: '#64748b', ...NO_LIMITS },
   ],
   urlId: 'Sam01',
   vanityId: null,

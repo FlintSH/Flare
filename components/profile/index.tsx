@@ -98,6 +98,7 @@ export function ProfileClient({
   formattedQuota,
   formattedUsed,
   usagePercentage,
+  limitsNote,
   initialSection,
   initialPreference,
   initialEmbed,
@@ -307,6 +308,7 @@ export function ProfileClient({
                 formattedQuota={formattedQuota}
                 formattedUsed={formattedUsed}
                 usagePercentage={usagePercentage}
+                limitsNote={limitsNote}
                 fileCount={user.fileCount}
                 shortUrlCount={user.shortUrlCount}
               />

@@ -37,7 +37,10 @@ A role has this shape; this example is demonstration data:
     "content.read",
     "content.update",
     "content.delete"
-  ]
+  ],
+  "maxUploadMb": null,
+  "storageQuotaMb": 20480,
+  "unlimitedStorage": false
 }
 ```
 
@@ -45,15 +48,20 @@ A role has this shape; this example is demonstration data:
 
 ### Write validation
 
-| Field         | Create default and rules                                           |
-| ------------- | ------------------------------------------------------------------ |
-| `name`        | Required, trimmed, 1–50 characters.                                |
-| `description` | Empty string by default; trimmed, at most 300 characters.          |
-| `color`       | `#64748b` by default; exactly `#` plus six hex digits.             |
-| `position`    | `1` by default; integer from 1 through 1,000,000. Higher is above. |
-| `permissions` | Empty array by default; unique keys from the permission catalog.   |
+| Field              | Create default and rules                                                                               |
+| ------------------ | ------------------------------------------------------------------------------------------------------ |
+| `name`             | Required, trimmed, 1–50 characters.                                                                    |
+| `description`      | Empty string by default; trimmed, at most 300 characters.                                              |
+| `color`            | `#64748b` by default; exactly `#` plus six hex digits.                                                 |
+| `position`         | `1` by default; integer from 1 through 1,000,000. Higher is above.                                     |
+| `permissions`      | Empty array by default; unique keys from the permission catalog.                                       |
+| `maxUploadMb`      | `null` by default; the largest file in MB, 1 to 1,073,741,824, or `null` to leave it to Everyone's.    |
+| `storageQuotaMb`   | `null` by default; storage per account in MB, 1 to 1,073,741,824, or `null` to leave it to Everyone's. |
+| `unlimitedStorage` | `false` by default; `true` lifts the storage limit and saves `storageQuotaMb` as `null`.               |
 
 PATCH accepts a nonempty subset of these fields and leaves omitted fields unchanged; the defaults above apply only when creating a role. Unknown fields, duplicate permissions, unknown permission keys, and invalid values produce `400`. The maximum is **100 roles**, including built-in roles. Everyone's position is zero and cannot change; only it can use zero. Its name is fixed, it cannot be deleted, and it cannot receive `administrator`. Sending Everyone's current `name` or `position: 0` is accepted, because neither value changes.
+
+The three limit fields are the role's [upload limits](/admin/roles#upload-limits). Only an administrator can change them; anyone else who sends different values gets `403` with `Only an administrator can change a role’s upload limits`, and sending the current values is accepted. Everyone's are always `null` and `false`: its limits are instance settings, and a change answers `403` with `Everyone’s limits are set in Settings, under Storage`. Roles saved before these fields existed read as `null`, `null`, `false`.
 
 `systemKey` identifies the built-in roles and is server-owned. The initial Admin role can be renamed, recolored, reordered, edited, or deleted subject to the administrator recovery safeguard. Permission checks use its grants, not its system key or name.
 
@@ -74,6 +82,8 @@ The role rules answer with these `error` strings:
 | `400`  | `This instance has reached the limit of 100 roles`                                  | Creating a role when 100 exist.                                                              |
 | `403`  | `You can only manage roles below your highest role`                                 | The role is at or above your highest role, or holds `administrator`.                         |
 | `403`  | `You can only grant permissions you already have`                                   | The role's current or proposed permissions include one you lack.                             |
+| `403`  | `Only an administrator can change a role’s upload limits`                           | A non-administrator sent limit fields that differ from the role's.                           |
+| `403`  | `Everyone’s limits are set in Settings, under Storage`                              | Limit fields that differ from Everyone's `null`, `null`, `false`.                            |
 | `404`  | `Role not found`                                                                    | No role has that ID.                                                                         |
 | `409`  | `Keep at least one administrator who can sign in and meets the email access policy` | The change would leave no accessible administrator.                                          |
 

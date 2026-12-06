@@ -80,7 +80,7 @@ export async function directUpload(
     fixed ? fixed.options : requestUploadOptions(request)
   )
   const capacity = uploadCapacity(await getConfig(), user, user.storageUsed)
-  if (capacity.quotaBytes <= 0) throw overCapacity('quota')
+  if (capacity.quotaBytes <= 0) throw overCapacity('quota', capacity)
   const storage = await getStorageProvider()
   let filePath = ''
   try {
@@ -99,7 +99,7 @@ export async function directUpload(
         return destination
       },
     })
-    if (limitHit) throw overCapacity(limitHit)
+    if (limitHit) throw overCapacity(limitHit, capacity)
     if (!upload) throw new UploadError('No file provided.')
     const file = await finalizeUpload({
       user,

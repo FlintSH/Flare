@@ -6,7 +6,13 @@ import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 
 import type { Permission, RoleSummary } from './catalog'
-import { EVERYONE_POSITION, isEveryoneRole, roleCanHold } from './policy'
+import {
+  EVERYONE_POSITION,
+  isEveryoneRole,
+  normalizeRoleLimits,
+  roleCanHold,
+  roleLimitsRefusal,
+} from './policy'
 import { roleCreateSchema, roleUpdateSchema } from './schema'
 import {
   PermissionError,
@@ -37,6 +43,22 @@ function assertMayChange(
 ) {
   assertCanManageRole(actor, role)
   assertCanGrantPermissions(actor, role.permissions)
+}
+
+const NO_LIMITS = {
+  maxUploadMb: null,
+  storageQuotaMb: null,
+  unlimitedStorage: false,
+}
+
+function assertMayChangeLimits(
+  actor: UserAccess,
+  role: Pick<RoleSummary, 'systemKey'>,
+  before: Parameters<typeof roleLimitsRefusal>[2],
+  after: Parameters<typeof roleLimitsRefusal>[3]
+) {
+  const refusal = roleLimitsRefusal(actor, role, before, after)
+  if (refusal) throw new PermissionError(refusal)
 }
 
 async function findRole(tx: Prisma.TransactionClient, id: string) {
@@ -76,11 +98,13 @@ export async function createRole(
   body: unknown,
   check?: RoleChangeCheck
 ) {
-  const role = parseRole(roleCreateSchema, body)
+  const parsed = parseRole(roleCreateSchema, body)
+  const role = { ...parsed, ...normalizeRoleLimits(parsed) }
   return prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)
     const actor = await requireActorPermission(tx, actorId, 'roles.manage')
     assertMayChange(actor, role)
+    assertMayChangeLimits(actor, { systemKey: null }, NO_LIMITS, role)
     await check?.(tx, { before: [], after: role.permissions })
     if ((await tx.role.count()) >= MAX_ROLES)
       throw new PermissionError(
@@ -104,6 +128,7 @@ export async function updateRole(
     const current = await findRole(tx, id)
     assertMayChange(actor, current)
     const next = { ...current, ...changes }
+    assertMayChangeLimits(actor, current, current, next)
     if (isEveryoneRole(current)) {
       if (
         next.name !== current.name ||
@@ -122,7 +147,7 @@ export async function updateRole(
     await check?.(tx, { before: current.permissions, after: next.permissions })
     const updated = await tx.role.update({
       where: { id },
-      data: changes,
+      data: { ...changes, ...normalizeRoleLimits(next) },
       select: roleSelect,
     })
     await assertAccessibleAdministrator(tx)

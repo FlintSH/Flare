@@ -143,6 +143,16 @@ const roleRowSchema = z.object({
     .describe(
       'It holds a key permission, so no agent can give it to an account or an invite'
     ),
+  limits: z
+    .object({
+      max_upload_mb: z.number().optional(),
+      storage_mb: z.number().optional(),
+      unlimited_storage: z.literal(true).optional(),
+    })
+    .optional()
+    .describe(
+      'Upload limits the role sets, in MB. A limit left out is Everyone’s, which get_instance_settings shows under storage; when an account holds several roles that set one, the most generous wins'
+    ),
 })
 type RoleRow = z.infer<typeof roleRowSchema>
 
@@ -154,7 +164,15 @@ function roleRow(role: {
   position: number
   systemKey: string | null
   permissions: string[]
+  maxUploadMb: number | null
+  storageQuotaMb: number | null
+  unlimitedStorage: boolean
 }): RoleRow {
+  const limits = compact({
+    max_upload_mb: role.maxUploadMb,
+    storage_mb: role.unlimitedStorage ? null : role.storageQuotaMb,
+    unlimited_storage: role.unlimitedStorage || undefined,
+  })
   return compact({
     id: role.id,
     name: role.name,
@@ -167,6 +185,7 @@ function roleRow(role: {
         ? role.systemKey
         : undefined,
     holds_key_permission: holdsKeyPermission(role.permissions) || undefined,
+    limits: Object.keys(limits).length ? limits : undefined,
   }) as RoleRow
 }
 
@@ -245,6 +264,9 @@ const ROLE_FIELDS = {
   color: 'color',
   position: 'position',
   permissions: 'permissions',
+  maxUploadMb: 'limits.max_upload_mb',
+  storageQuotaMb: 'limits.storage_mb',
+  unlimitedStorage: 'limits.unlimited_storage',
 } as const
 
 /**
@@ -297,6 +319,33 @@ const saveRoleTool = defineTool({
       .describe(
         'The complete list of permission keys from list_roles; [] holds none'
       ),
+    limits: z
+      .strictObject({
+        max_upload_mb: z
+          .number()
+          .int()
+          .min(1)
+          .max(ROLE_LIMITS.sizeMb)
+          .nullable()
+          .optional()
+          .describe('The largest file, in MB; null leaves it to Everyone'),
+        storage_mb: z
+          .number()
+          .int()
+          .min(1)
+          .max(ROLE_LIMITS.sizeMb)
+          .nullable()
+          .optional()
+          .describe('Storage per account, in MB; null leaves it to Everyone'),
+        unlimited_storage: z
+          .boolean()
+          .optional()
+          .describe('true lifts the storage limit for accounts with the role'),
+      })
+      .optional()
+      .describe(
+        'Upload limits. Fields left out stay as they are. Only an administrator can set them, and Everyone’s are instance settings (update_instance_settings, storage). No file can be larger than the instance’s maximum upload size'
+      ),
   }),
   output: z.object({
     role: roleRowSchema,
@@ -310,15 +359,31 @@ const saveRoleTool = defineTool({
       position: args.position,
       permissions: args.permissions,
     }
+    // Null is a value here, clearing a limit, so these skip `compact`.
+    const limits = Object.fromEntries(
+      Object.entries({
+        maxUploadMb: args.limits?.max_upload_mb,
+        storageQuotaMb: args.limits?.storage_mb,
+        unlimitedStorage: args.limits?.unlimited_storage,
+      }).filter(([, value]) => value !== undefined)
+    )
     const actorId = principal.user.id
     if (args.role === undefined) {
-      const body = serviceInput(roleCreateSchema, fields, ROLE_FIELDS)
+      const body = serviceInput(
+        roleCreateSchema,
+        { ...fields, ...limits },
+        ROLE_FIELDS
+      )
       const role = await createRole(actorId, body, addsNoKey)
       setAuditTarget({ type: 'role', id: role.id, name: role.name })
       return { structured: { role: roleRow(role), created: true as const } }
     }
     const { id } = await pickRole(args.role)
-    const body = serviceInput(roleUpdateSchema, compact(fields), ROLE_FIELDS)
+    const body = serviceInput(
+      roleUpdateSchema,
+      { ...compact(fields), ...limits },
+      ROLE_FIELDS
+    )
     const role = await updateRole(actorId, id, body, addsNoKey)
     setAuditTarget({ type: 'role', id: role.id, name: role.name })
     return { structured: { role: roleRow(role) } }

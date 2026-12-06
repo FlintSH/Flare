@@ -57,7 +57,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 
 import { apiRequest } from '@/lib/client/request'
-import { PERMISSION_GROUPS } from '@/lib/permissions/catalog'
+import { PERMISSION_GROUPS, hasPermission } from '@/lib/permissions/catalog'
 import {
   ROLE_LIMITS,
   canGrantPermissions,
@@ -77,6 +77,7 @@ import {
   maxRolePosition,
   rolePositionProblem,
 } from './role-editor'
+import { type EveryoneLimits, RoleLimits } from './role-limits'
 
 /** The editable copy of a role, or a blank one for a new role. */
 function draftFor(role: Role | 'new'): Draft {
@@ -87,6 +88,9 @@ function draftFor(role: Role | 'new'): Draft {
     color: role.color,
     position: role.position,
     permissions: [...role.permissions],
+    maxUploadMb: role.maxUploadMb,
+    storageQuotaMb: role.storageQuotaMb,
+    unlimitedStorage: role.unlimitedStorage,
   }
 }
 
@@ -96,7 +100,7 @@ async function saveRole(
   isEveryone: boolean,
   draft: Draft
 ) {
-  // Everyone keeps its name and position.
+  // Everyone keeps its name and position, and its limits are settings.
   const body = isEveryone
     ? {
         description: draft.description,
@@ -150,7 +154,7 @@ function revealEditor(
   else if (stacked) heading?.focus({ preventScroll: true })
 }
 
-export function RoleManager() {
+export function RoleManager({ everyone }: { everyone: EveryoneLimits }) {
   const { data: session, update } = useSession()
   const actor = session?.user
   const router = useRouter()
@@ -365,6 +369,24 @@ export function RoleManager() {
                   positionProblem={positionProblem}
                   nameRef={nameRef}
                   headingRef={headingRef}
+                />
+                <RoleLimits
+                  key={selectedId ?? 'new'}
+                  limits={draft}
+                  onChange={(limits) => setDraft({ ...draft, ...limits })}
+                  isEveryone={isEveryone}
+                  everyone={everyone}
+                  storageExempt={
+                    granted.has('administrator')
+                      ? 'Administrator'
+                      : granted.has('quotas.bypass')
+                        ? 'Bypass storage quota'
+                        : null
+                  }
+                  editable={
+                    editable && !busy && hasPermission(actor, 'administrator')
+                  }
+                  canOpenSettings={hasPermission(actor, 'settings.read')}
                 />
                 <PermissionsEditor
                   granted={granted}

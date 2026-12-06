@@ -242,6 +242,9 @@ describe('save_role', () => {
         color: '#64748b',
         position: 1,
         permissions: ['files.update'],
+        maxUploadMb: null,
+        storageQuotaMb: null,
+        unlimitedStorage: false,
       },
       expect.any(Function)
     )

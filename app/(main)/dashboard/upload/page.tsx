@@ -7,10 +7,10 @@ import { UploadForm } from '@/components/upload/upload-form'
 
 import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { getConfig } from '@/lib/config'
-import { maxUploadBytes } from '@/lib/config/limits'
 import { folderDestination } from '@/lib/library/contract'
 import { allows } from '@/lib/permissions/actions'
 import { hasPermission } from '@/lib/permissions/catalog'
+import { accountLimits } from '@/lib/uploads/limits'
 import { ownFolder, savedUploadSettings } from '@/lib/uploads/saved-settings'
 import { hiddenTips } from '@/lib/users/tips'
 
@@ -51,7 +51,7 @@ export default async function UploadPage({
       />
       <Suspense>
         <UploadForm
-          maxSize={maxUploadBytes(config)}
+          maxSize={accountLimits(config, session.user).fileBytes}
           saved={saved}
           folder={folder}
           tips={

@@ -282,6 +282,70 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     ).rejects.toMatchObject({ status: 403 })
   })
 
+  it('lets only an administrator set role limits and keeps Everyone’s in settings', async () => {
+    const manager = await role('Limit manager', ['roles.manage'], 50)
+    const lower = await role('Guests', [], 10)
+    await assign('member', manager.id)
+    authentication.userId = 'member'
+    authentication.permissions = ['roles.manage']
+    const created = await collection.POST(
+      request('POST', { name: 'Roomy', unlimitedStorage: true })
+    )
+    expect(created.status).toBe(403)
+    expect((await created.json()).error).toMatch(/Only an administrator/)
+    // A delegate can still save a role's other fields.
+    expect(
+      (
+        await detail.PATCH(
+          request('PATCH', { description: 'Visitors' }),
+          context(lower.id)
+        )
+      ).status
+    ).toBe(200)
+    expect(
+      (
+        await detail.PATCH(
+          request('PATCH', { maxUploadMb: 500 }),
+          context(lower.id)
+        )
+      ).status
+    ).toBe(403)
+
+    authentication.userId = 'admin'
+    authentication.permissions = ['administrator']
+    const saved = await detail.PATCH(
+      request('PATCH', {
+        maxUploadMb: 500,
+        storageQuotaMb: 2048,
+        unlimitedStorage: true,
+      }),
+      context(lower.id)
+    )
+    expect(saved.status).toBe(200)
+    // Unlimited storage wins, so the size it replaces is not kept.
+    expect(await saved.json()).toMatchObject({
+      maxUploadMb: 500,
+      storageQuotaMb: null,
+      unlimitedStorage: true,
+    })
+    const everyone = await prisma.role.findUniqueOrThrow({
+      where: { systemKey: 'everyone' },
+    })
+    const refused = await detail.PATCH(
+      request('PATCH', { storageQuotaMb: 10 }),
+      context(everyone.id)
+    )
+    expect(refused.status).toBe(403)
+    expect((await refused.json()).error).toMatch(/Settings/)
+    expect(
+      (
+        await collection.POST(
+          request('POST', { name: 'Huge', maxUploadMb: 1024 ** 3 + 1 })
+        )
+      ).status
+    ).toBe(400)
+  })
+
   it('rejects Everyone assignment, unknown roles, duplicates, and reserved role mutations', async () => {
     const everyone = await prisma.role.findUniqueOrThrow({
       where: { systemKey: 'everyone' },
@@ -1744,8 +1808,13 @@ suite.sequential('roles against disposable PostgreSQL', () => {
         .map((sql) => sql.trim())
         .filter(Boolean))
         await legacy.$executeRawUnsafe(sql)
+      // Only columns that migration made: later ones aren't there yet.
       const roles = await legacy.role.findMany({
-        include: { users: { select: { id: true } } },
+        select: {
+          systemKey: true,
+          permissions: true,
+          users: { select: { id: true } },
+        },
       })
       expect(
         roles.find((role) => role.systemKey === 'administrator')?.users

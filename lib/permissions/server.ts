@@ -37,6 +37,9 @@ export const roleSelect = {
   position: true,
   systemKey: true,
   permissions: true,
+  maxUploadMb: true,
+  storageQuotaMb: true,
+  unlimitedStorage: true,
 } as const
 export interface UserAccess {
   roles: RoleSummary[]

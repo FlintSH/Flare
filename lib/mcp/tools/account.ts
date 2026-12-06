@@ -4,6 +4,7 @@ import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 import { getBuildInfo } from '@/lib/releases'
 import { storageQuotaBytes, uploadCapacity } from '@/lib/uploads/capacity'
+import { limitSourceJson } from '@/lib/uploads/limits'
 import { profileView } from '@/lib/uploads/profiles'
 import { mbToBytes } from '@/lib/utils/size'
 
@@ -16,6 +17,16 @@ import {
   uploadProfileRow,
   uploadProfileSchema,
 } from './upload-profiles'
+
+/** Where an upload limit comes from, as `limitSourceJson` writes it. */
+const limitSourceSchema = z.object({
+  kind: z
+    .enum(['instance', 'everyone', 'role', 'exempt'])
+    .describe(
+      'instance: the maximum upload size; everyone: the Everyone role; role: one of the account’s roles; exempt: a permission lifts the limit'
+    ),
+  role: z.string().optional().describe('The role, when kind is role'),
+})
 
 /** Every upload profile of the account, with its settings and revision. */
 async function managedProfiles(
@@ -72,11 +83,15 @@ const getAccount = defineTool({
       .object({
         used_bytes: z.number(),
         quota_bytes: z.number().optional().describe('Absent without a quota'),
+        quota_from: limitSourceSchema.describe('Where the quota comes from'),
       })
       .optional(),
     uploads: z
       .object({
         max_file_bytes: z.number(),
+        max_file_from: limitSourceSchema.describe(
+          'Where the file size limit comes from'
+        ),
         remaining_bytes: z
           .number()
           .optional()
@@ -174,11 +189,13 @@ const getAccount = defineTool({
           ? compact({
               used_bytes: Math.round(mbToBytes(usedMb)),
               quota_bytes: quota ?? undefined,
+              quota_from: limitSourceJson(capacity.quotaSource),
             })
           : undefined,
         uploads: allows('upload_limits')
           ? compact({
               max_file_bytes: capacity.fileBytes,
+              max_file_from: limitSourceJson(capacity.fileSource),
               remaining_bytes: Number.isFinite(capacity.quotaBytes)
                 ? Math.max(0, Math.round(capacity.quotaBytes))
                 : undefined,

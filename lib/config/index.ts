@@ -81,6 +81,13 @@ export const configSchema = z.object({
           value: z.number(),
           unit: z.string(),
         }),
+        // The largest file the Everyone role allows. Null follows the
+        // instance's maximum upload size; settings saved before it existed
+        // read as null, so upgrading changes nothing.
+        everyoneUploadSize: z
+          .object({ value: z.number().positive(), unit: z.enum(['MB', 'GB']) })
+          .nullable()
+          .default(null),
       }),
       credits: z.object({
         showFooter: z.boolean(),

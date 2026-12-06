@@ -6,7 +6,7 @@ description: Choose local or S3-compatible storage, configure limits and quotas,
 
 Choose a storage backend during setup or under **Settings → Storage**. Changing this section requires `settings.storage`; navigating Settings also uses `settings.read`. This controls where file bytes live. PostgreSQL remains required for both backends.
 
-<Screenshot src="/screenshots/preferences/settings-storage.png" alt="Flare Storage settings showing the storage provider and upload limits" caption="Storage and quota controls live together in Settings." />
+<Screenshot src="/screenshots/preferences/settings-storage.png" alt="Storage settings with Local storage, a 1 GB maximum upload size that no role can exceed, and the Everyone card limiting file size to 25 MB and storage to 10 GB" caption="The instance maximum and Everyone's limits live together under Settings → Storage." />
 
 Session records, login history, and [audit events](/admin/audit) are stored in PostgreSQL, independently of local/S3 file bytes. They do not count toward a user's uploaded-file quota. Monitor database growth and preserve these records in [backups](./maintenance#sessions-and-audit-log-migration); deleting an uploaded object does not remove its historical audit metadata.
 
@@ -59,17 +59,32 @@ AWS S3's default bucket-owner-enforced mode disables ACLs. Plan for this compati
 
 ## Maximum upload size
 
-The default maximum is **100 MB per file**. The setting supports MB or GB and uses powers of 1024. It applies to every role, including Administrator and roles with quota bypass. Your reverse proxy and host may impose additional request limits; [align them](/hosting/reverse-proxy#align-all-upload-limits).
+The default maximum is **100 MB per file**. The setting supports MB or GB and uses powers of 1024. It is the ceiling for every account: no role can allow a larger file, including Administrator and roles with quota bypass. Your reverse proxy and host may impose additional request limits; [align them](/hosting/reverse-proxy#align-all-upload-limits).
 
 This limit is checked during upload and finalization. It does not shrink or remove files uploaded before you lower it.
 
 Avatars don't use this setting. For every role, an avatar must be a PNG, JPEG, GIF, or WebP image of at most 2 MB, and Flare stops reading a larger upload rather than holding the whole request in memory, as earlier versions did for an avatar of any size. An avatar must also fit in the account's remaining quota, but its bytes aren't added to the account's recorded usage. Avatars uploaded before this limit existed stay as they are.
 
-## User quotas
+## Limits for everyone
 
-Quotas are **disabled by default**. Enabling them applies a shared per-user allowance; its starting value is **10 GB**. Each account's recorded storage usage is checked against that allowance unless its roles grant `quotas.bypass` or Administrator. Grant quota bypass independently of administration when appropriate.
+The **Everyone** card under **Settings → Storage** sets the limits every account starts with. They are the [Everyone role's](/admin/roles#upload-limits) limits, stored with the instance settings so whoever holds `settings.storage` can change them.
 
-This is one default quota for accounts without bypass. Flare does not currently expose separate per-account or per-role numeric quota values, shared group quotas, or reserved disk capacity. If you lower the allowance below a user's existing usage, their files remain, but further uploads are blocked until enough space is freed or the limit is raised.
+| Control             | Default | What it does                                                                                                            |
+| ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| **Limit file size** | Off     | Off, accounts can upload files up to the maximum upload size. On, **Largest file** sets a smaller size for everyone.    |
+| **Limit storage**   | Off     | Off, accounts have no storage limit. On, **Storage per account** sets each account's allowance; it starts at **10 GB**. |
+
+Any other role can replace either limit for the accounts that hold it, higher or lower. When an account holds several roles that set a limit, the most generous one applies, and a file can never be larger than the maximum upload size. Administrator and `quotas.bypass` lift the storage limit but not the file limit. See [Upload limits](/admin/roles#upload-limits) for setting a role's own limits.
+
+For example, a community instance can set Everyone to 25 MB and 1 GB, then give a **Trusted** role 500 MB and 20 GB. Nobody needs a Guests role: Everyone is the guest tier.
+
+If you lower a limit below what an account already stores, its files remain, but further uploads are refused until enough space is freed or the limit is raised. Flare has no shared group quotas or reserved disk capacity.
+
+Each person sees their own limits, and the role they come from, under **Profile → Your data**. An upload over a limit is refused with `413` and the fields described in [Upload limits in API responses](/api/files#upload-limits).
+
+### Upgrading from one shared quota
+
+Earlier versions had one switch, **User quotas**, and one **Data quota per user**. Upgrading keeps both: they are now **Limit storage** and **Storage per account** on the Everyone card, with the same values. **Limit file size** starts off, so every account keeps the maximum upload size. No role sets its own limits until an administrator gives it some, so nothing changes until you change it.
 
 ## Archive processing
 

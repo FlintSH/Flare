@@ -289,6 +289,12 @@ export interface RoleSummary {
   position: number
   systemKey: string | null
   permissions: string[]
+  /** The largest file the role allows, in MB, or null to leave it to Everyone's. */
+  maxUploadMb: number | null
+  /** The storage the role allows, in MB, or null to leave it to Everyone's. */
+  storageQuotaMb: number | null
+  /** Whether the role lifts the storage limit; it wins over `storageQuotaMb`. */
+  unlimitedStorage: boolean
 }
 export interface PermissionSubject {
   permissions?: readonly string[]

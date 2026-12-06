@@ -329,7 +329,7 @@
             "description": "File size, quota, or part-size limit exceeded.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
+                "schema": { "$ref": "#/components/schemas/UploadLimitError" }
               }
             }
           },
@@ -520,7 +520,7 @@
             "description": "File size, quota, or part-size limit exceeded.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
+                "schema": { "$ref": "#/components/schemas/UploadLimitError" }
               }
             }
           },
@@ -756,7 +756,7 @@
             "description": "File size, quota, or part-size limit exceeded.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
+                "schema": { "$ref": "#/components/schemas/UploadLimitError" }
               }
             }
           },
@@ -930,7 +930,7 @@
             "description": "File size, quota, or part-size limit exceeded.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
+                "schema": { "$ref": "#/components/schemas/UploadLimitError" }
               }
             }
           },
@@ -1040,7 +1040,7 @@
             "description": "File size, quota, or part-size limit exceeded.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
+                "schema": { "$ref": "#/components/schemas/UploadLimitError" }
               }
             }
           },
@@ -1757,6 +1757,37 @@
         "properties": { "error": { "type": "string" } },
         "required": ["error"],
         "description": "Upload/authentication failures use this shape; no success property is required."
+      },
+      "UploadLimitError": {
+        "type": "object",
+        "properties": {
+          "error": { "type": "string" },
+          "code": {
+            "type": "string",
+            "enum": ["file_too_large", "storage_quota_exceeded"],
+            "description": "Which limit refused the upload. Absent for a chunk part over the part-size limit."
+          },
+          "limit": {
+            "type": ["integer", "null"],
+            "description": "The limit in bytes: the largest file, or the whole storage allowance."
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["instance", "everyone", "role", "exempt"]
+              },
+              "role": {
+                "type": "string",
+                "description": "The role the limit comes from, when kind is role."
+              }
+            },
+            "required": ["kind"]
+          }
+        },
+        "required": ["error"],
+        "description": "An upload over the account's file size limit or storage quota. The error message is the same for every account; code, limit and source say which limit it was and where it comes from."
       },
       "ApiError": {
         "type": "object",

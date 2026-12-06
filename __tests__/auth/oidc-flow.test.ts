@@ -80,6 +80,9 @@ vi.mock('@/lib/database/prisma', async () => {
       position: 0,
       systemKey: 'everyone',
       permissions: [...DEFAULT_PERMISSIONS],
+      maxUploadMb: null,
+      storageQuotaMb: null,
+      unlimitedStorage: false,
     },
     {
       id: 'admin',
@@ -89,6 +92,9 @@ vi.mock('@/lib/database/prisma', async () => {
       position: 100,
       systemKey: 'administrator',
       permissions: ['administrator'],
+      maxUploadMb: null,
+      storageQuotaMb: null,
+      unlimitedStorage: false,
     },
   ]
   const role = {
@@ -367,6 +373,9 @@ function makeUser(overrides: Partial<StoredUser> = {}): StoredUser {
         position: 100,
         systemKey: 'administrator',
         permissions: ['administrator'],
+        maxUploadMb: null,
+        storageQuotaMb: null,
+        unlimitedStorage: false,
       },
     ],
     sessionVersion: 1,
@@ -524,6 +533,9 @@ describe.sequential('OIDC protocol and application sign-in', () => {
         position: 20,
         systemKey: null,
         permissions: ['users.read'],
+        maxUploadMb: null,
+        storageQuotaMb: null,
+        unlimitedStorage: false,
       },
     ]
     expect((await client.request('session')).body?.user).toMatchObject({

@@ -189,7 +189,15 @@ export const settingsInput = z.strictObject({
       default_quota: size
         .optional()
         .describe('Storage each account may use while quotas are on'),
-      max_upload_size: size.optional(),
+      max_upload_size: size
+        .optional()
+        .describe('The largest file anyone may upload; no role goes above it'),
+      everyone_max_upload_size: size
+        .nullable()
+        .optional()
+        .describe(
+          'The largest file the Everyone role allows; null follows max_upload_size. A role can set its own with save_role'
+        ),
     })
     .optional(),
   credits: z
@@ -271,6 +279,9 @@ export const ALLOWED_PATHS = [
   'general.storage.quotas.default.unit',
   'general.storage.maxUploadSize.value',
   'general.storage.maxUploadSize.unit',
+  'general.storage.everyoneUploadSize',
+  'general.storage.everyoneUploadSize.value',
+  'general.storage.everyoneUploadSize.unit',
   'general.credits.showFooter',
   'general.ocr.enabled',
   'general.visualSearch.enabled',
@@ -338,6 +349,9 @@ export function settingsPatchFor(args: SettingsInput): SettingsPatch {
             default: s.default_quota && { ...s.default_quota },
           },
           maxUploadSize: s.max_upload_size && { ...s.max_upload_size },
+          everyoneUploadSize: s.everyone_max_upload_size && {
+            ...s.everyone_max_upload_size,
+          },
         },
         credits: credits && { showFooter: credits.show_footer },
         ocr: ocr && { enabled: ocr.enabled },

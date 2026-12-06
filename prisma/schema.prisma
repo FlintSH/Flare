@@ -150,17 +150,22 @@ model LoginAttempt {
 }
 
 model Role {
-  id          String   @id @default(cuid())
-  name        String
-  description String   @default("")
-  color       String   @default("#64748b")
-  position    Int      @default(1)
-  permissions String[]
-  systemKey   String?  @unique
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  users       User[]
-  invites     Invite[]
+  id               String   @id @default(cuid())
+  name             String
+  description      String   @default("")
+  color            String   @default("#64748b")
+  position         Int      @default(1)
+  permissions      String[]
+  systemKey        String?  @unique
+  // Upload limits. Null leaves the limit to Everyone's, which lives in the
+  // instance settings; Everyone's own row never sets them.
+  maxUploadMb      Int?
+  storageQuotaMb   Int?
+  unlimitedStorage Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  users            User[]
+  invites          Invite[]
 
   @@index([position])
 }

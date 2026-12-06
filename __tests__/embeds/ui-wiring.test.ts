@@ -164,6 +164,7 @@ describe('profile', () => {
     formattedQuota: '',
     formattedUsed: '',
     usagePercentage: 0,
+    limitsNote: 'Files up to 100 MB · no storage limit',
     initialSection: 'embeds' as const,
     initialPreference: { themeMode: 'inherit' as const },
     initialEmbed: DEFAULT_PERSONAL_EMBED,
