@@ -32,7 +32,7 @@ An invite link looks like `https://files.example.com/auth/register?invite=…`, 
 
 Selecting a role that includes **Administrator** shows a warning: anyone who uses that link becomes a full administrator of the instance.
 
-An [AI agent you connected](./agents#invite-people) with **Manage invites** can list, create, and revoke your invites too, within the same limits. It never attaches a role that holds **Administrator**, **Security settings**, or **Email settings**, the [key permissions](/admin/roles#key-permissions), and it never sees the link of such an invite.
+An [AI agent you connected](./agents#invite-people) with **Manage invites** can list, create, and revoke your invites too, within the same limits. It never attaches a role that holds **Administrator**, **Security settings**, **Email settings**, or **Manage plugins**, the [key permissions](/admin/roles#key-permissions), and it never sees the link of such an invite.
 
 ## What the invited person sees
 

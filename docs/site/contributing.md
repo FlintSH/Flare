@@ -613,6 +613,20 @@ The screenshots under `docs/images/agents/` and the recording `.github/assets/ag
 - **Make the audit events first.** `audit-mcp.webp` shows the `mcp` category after two demonstration tokens worked on the files: reads, an upload, a move, tagging, a sharing change, and one deletion the read-only token was refused.
 - **Review each image** for stale labels, clipped text, and anything private, and every frame of the recording, then update the transcript in [Demos](/demos#connect-an-agent) if the recorded steps change. `settings-mcp-server.webp` is the whole card, with the note under the **Server URL** that only an address that is not a public HTTPS one shows.
 
+## Plugin checks and captures
+
+The plugin suites live in `__tests__/plugins`. `manifest.test.ts`, `results.test.ts` and `sandbox.test.ts` need no database: they read plugin sources, judge test cases, and run real code in the plugin host, including the memory, time and output limits. The database suite runs uploads through real routes and PostgreSQL with the plugins that come with Flare: sorting, refusing, failing open, what an uploader's role drops, the audit entries, who sees what in Activity, and `FLARE_PLUGINS=off`. It needs its own disposable database, named exactly `flare_plugins_test_local` or `flare_plugins_test_ci` on `localhost` or `127.0.0.1`, and deletes every plugin, account and file there before each case:
+
+```sh
+export FLARE_PLUGINS_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_plugins_test_local'
+DATABASE_URL="$FLARE_PLUGINS_DATABASE_URL" pnpm exec prisma migrate deploy
+pnpm exec vitest run __tests__/plugins
+```
+
+Without `FLARE_PLUGINS_DATABASE_URL` the database suite is skipped; CI supplies it. The plugin host is `scripts/plugins/host.mjs`, started by `lib/plugins/host.ts`; the suites start and stop it themselves.
+
+The screenshots under `docs/images/plugins/` come from a development server on a disposable instance with two demonstration accounts, an administrator and a member, in the dark scheme at 1440×1000. Install both plugins through **Admin → Plugins** in the browser, then upload a screenshot, a photo and a program as each account, so Activity holds real runs. Open the administrator's own run before capturing the plugin page, so the picture shows what is visible only to the uploader. Pages with the **Install** bar are viewport captures: a full-page capture paints the sticky bar in the wrong place.
+
 ## Navigation browser checks
 
 The [dashboard bar](/guide/#find-your-way-around) follows each account's permissions. `scripts/navigation/verify-ui.cjs` checks the real bar on the same disposable instance as the [role regression scripts](/admin/roles#reproduce-the-permission-checks-locally): Flare on `http://127.0.0.1:3060`, set up with the name **Alex**, the email `alex@example.test`, and the public fixture password `Roles-demo-only-2026!`. Everyone must keep its default grants. Run it after the role scripts finish, not alongside them:

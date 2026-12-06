@@ -137,7 +137,7 @@ export const settingsInput = z.strictObject({
         .boolean()
         .optional()
         .describe(
-          'Let anyone create an account. Opening it is refused while the Everyone role holds administrator, settings.security or settings.email'
+          'Let anyone create an account. Opening it is refused while the Everyone role holds administrator, settings.security, settings.email or plugins.manage'
         ),
       disabled_message: z
         .string()
@@ -429,7 +429,7 @@ export const EVERYONE_CAN_INVITE_ALONE =
 
 const everyoneHoldsKeyRefusal = (what: string) =>
   new ToolError(
-    `Refused: ${what} is not allowed through MCP while the Everyone role holds administrator, settings.security or settings.email, because every account, new ones included, would receive it. Nothing was saved. An administrator can take that permission off Everyone under Roles, or make this change in the browser.`,
+    `Refused: ${what} is not allowed through MCP while the Everyone role holds administrator, settings.security, settings.email or plugins.manage, because every account, new ones included, would receive it. Nothing was saved. An administrator can take that permission off Everyone under Roles, or make this change in the browser.`,
     'denied'
   )
 

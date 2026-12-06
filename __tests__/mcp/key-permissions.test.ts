@@ -25,11 +25,12 @@ vi.mock('@/lib/database/prisma', () => ({
 beforeEach(() => vi.resetAllMocks())
 
 describe('the key permissions', () => {
-  it('are administrator, Security settings and Email settings', () => {
+  it('are administrator, Security settings, Email settings and Manage plugins', () => {
     expect(KEY_PERMISSIONS).toEqual([
       'administrator',
       'settings.security',
       'settings.email',
+      'plugins.manage',
     ])
     for (const permission of KEY_PERMISSIONS)
       expect(ALL_PERMISSIONS).toContain(permission)
@@ -54,6 +55,7 @@ describe('the key permissions', () => {
     expect(roleCanHold(everyone, 'administrator')).toBe(false)
     expect(roleCanHold(everyone, 'settings.security')).toBe(true)
     expect(roleCanHold(everyone, 'settings.email')).toBe(true)
+    expect(roleCanHold(everyone, 'plugins.manage')).toBe(true)
   })
 
   it('count as added only when a change gives a key the role did not have', () => {

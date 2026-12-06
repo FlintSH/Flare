@@ -30,6 +30,7 @@ Everything Flare does. Pick one to see how it works.
 | Connect your own software                                      | [API](./api/) → [signed webhooks](./api/webhooks)                                                                                                         |
 | Let an AI agent work with your files, archives, and settings   | [Connect an agent](./guide/agents) → [MCP server reference](./api/mcp)                                                                                    |
 | Let an AI agent help administer the instance                   | [Administration through MCP](./admin/agents#administration-through-mcp) → [administration tools](./api/mcp#administration)                                |
+| Sort, tag or refuse uploads automatically                      | [Plugins](./admin/plugins)                                                                                                                                |
 | Build a web app or PWA on top of your files                    | [Call Flare from a web app](./api/authentication#call-flare-from-a-web-app) → [`FLARE_CORS_ORIGINS`](./hosting/configuration#cross-origin-browser-access) |
 
 ## Before you choose Flare {#know-what-you-are-choosing}

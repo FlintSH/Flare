@@ -4,7 +4,7 @@ description: A practical map of Flare's instance settings, administrator respons
 
 # Administer your instance
 
-Flare gives administrators control over who can join, how files are stored, what the site looks like, and how account recovery works. Open the **Admin** menu at the end of the dashboard bar and choose **Settings** for instance-wide choices, **Users** for account management, **Roles** for reusable permission groups, or **Audit log** for instance activity. The menu lists only the pages your roles allow; when they allow just one, that page appears in the bar by itself. Each area and action follows your assigned permissions. Your own upload defaults, tokens, and account preferences remain in **Profile**, in the account menu under your avatar. [Find your way around](/guide/#find-your-way-around) shows both menus.
+Flare gives administrators control over who can join, how files are stored, what the site looks like, and how account recovery works. Open the **Admin** menu at the end of the dashboard bar and choose **Settings** for instance-wide choices, **Users** for account management, **Roles** for reusable permission groups, **Audit log** for instance activity, or **Plugins** for code that checks uploads. The menu lists only the pages your roles allow; when they allow just one, that page appears in the bar by itself. Each area and action follows your assigned permissions. Your own upload defaults, tokens, and account preferences remain in **Profile**, in the account menu under your avatar. [Find your way around](/guide/#find-your-way-around) shows both menus.
 
 ## Find the right control
 
@@ -17,9 +17,10 @@ Flare gives administrators control over who can join, how files are stored, what
 | **Settings → Email**      | Configure SMTP, test delivery, enable recovery and verification, inspect the outbox                                                                                       | [Email](/admin/email)                                                   |
 | **Roles**                 | Create, organize, and combine permission groups; delegate account, content, or settings work                                                                              | [Roles and permissions](/admin/roles)                                   |
 | **Audit log**             | Search instance events and inspect actors, filenames, processing outcomes, and administrative changes; requires `audit.read`                                              | [Audit log](/admin/audit)                                               |
+| **Plugins**               | Install plugins that check every upload before it's saved, set them up, order them, and see what they did; requires `plugins.manage`                                      | [Plugins](/admin/plugins)                                               |
 | **Users**                 | Create/edit accounts, change roles, moderate content, remove avatars, inspect email access, review and revoke invite links                                                | [Users and roles](/admin/users)                                         |
 
-Settings lives at `/dashboard/settings`; Users at `/dashboard/users`; Roles at `/dashboard/roles`; Audit log at `/dashboard/audit`. Settings links can open a section directly, for example `/dashboard/settings?section=storage`. Older `section=about` links lead to General's instance information; `section=advanced` leads to Appearance's custom styles.
+Settings lives at `/dashboard/settings`; Users at `/dashboard/users`; Roles at `/dashboard/roles`; Audit log at `/dashboard/audit`; Plugins at `/dashboard/plugins`. Settings links can open a section directly, for example `/dashboard/settings?section=storage`. Older `section=about` links lead to General's instance information; `section=advanced` leads to Appearance's custom styles.
 
 On phones and narrow windows, use the section menu at the top to see every Settings section. On desktop the section rail stays beside the form as you scroll. Switching sections keeps unfinished edits; sections with changes are marked **Unsaved changes** in the menu. This does not save or publish them.
 

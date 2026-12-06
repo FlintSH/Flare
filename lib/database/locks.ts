@@ -86,3 +86,8 @@ export async function tryLockAuditRetention(tx: RowTx): Promise<boolean> {
   `
   return Boolean(row?.locked)
 }
+
+/** Installing, reordering and removing plugins, one change at a time. */
+export async function lockPluginChanges(tx: Tx) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347220)`
+}

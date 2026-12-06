@@ -18,6 +18,7 @@ import { prisma } from '@/lib/database/prisma'
 import { hashFilePassword } from '@/lib/files/password-hash'
 import { parseInput, readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
+import { UploadRefused, checkUpload } from '@/lib/plugins/uploads'
 import { safeJoin, validatePathSegment } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import {
@@ -329,6 +330,34 @@ export async function completeChunkUpload(
       password: metadata.password,
     }))
   const options = applyUploadOverrides(user, initial, overrides)
+  // A retried completion answers with the file it already made, without
+  // checking the upload again.
+  const finished = await prisma.file.findFirst({
+    where: { userId: user.id, path: metadata.fileKey },
+  })
+  if (finished) return uploadLinks(finished, user)
+  // Plugins check the upload before the lock is taken, from what it was
+  // started with; its type and size are checked against the bytes after.
+  const plugins = await checkUpload({
+    userId: user.id,
+    name: metadata.filename,
+    type: metadata.mimeType,
+    size: metadata.totalSize,
+    options,
+    hasPassword: Boolean(
+      overrides.password !== undefined
+        ? options.password
+        : metadata.passwordHash
+    ),
+  })
+  if (plugins.refusal !== undefined) {
+    await abandonChunkUpload(user, id).catch((error) =>
+      loggers.files.warn('Could not remove a refused chunked upload', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+    )
+    throw new UploadRefused(plugins.refusal)
+  }
   // Resolve the provider before entering the lock: its lazy initialization reads
   // configuration through the global client, which may have only one connection.
   const storage = await getUploadStorage(metadata)
@@ -361,6 +390,7 @@ export async function completeChunkUpload(
         options,
         passwordHash:
           overrides.password !== undefined ? undefined : metadata.passwordHash,
+        plugins,
       })
       return { file, created: true }
     })

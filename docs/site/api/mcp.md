@@ -890,8 +890,8 @@ Moderation adds no tools. Seven tools take an `account` argument, a user ID, ema
 Some changes could create access that outlives the agent's connection. MCP refuses them whatever scopes a connection holds and whatever its account's role allows. A client can rely on these rules:
 
 1. **How anyone signs in.** No tool sets or changes a password or an email address, for the acting account or any other. Single sign-on settings, passkeys, two-factor authentication, and recovery codes are out of reach. `update_user` cannot sign out the account the connection acts as, or require it to verify its email.
-2. **The key permissions**: `administrator`, `settings.security`, and `settings.email`, which decide who administers the instance, how people get in, and where account mail goes. No MCP call grants one. A role that holds one cannot be newly given to a user or attached to an invite, and `save_role` cannot add one to any role, Everyone included; keeping a grant is not refused, and removing one follows the usual rules. `update_user` refuses `email_verification: "exempt"` for an account that holds one. `list_roles` marks these roles and permissions.
-3. **The Everyone role.** A person can give Everyone `settings.security` or `settings.email` in the browser. While it holds one, every new account would receive it, so `create_user`, `create_invite`, opening registration, and turning `everyone_can_invite` on are refused, and `list_invites` returns no links at all. `list_invites` never returns the link of an invite whose roles, or Everyone, hold a key permission at that moment. These checks read the roles under the same lock as the change, so a role edited in the browser in the meantime is seen.
+2. **The key permissions**: `administrator`, `settings.security`, `settings.email`, and `plugins.manage`, which decide who administers the instance, how people get in, where account mail goes, and what code runs on uploads. No MCP call grants one. A role that holds one cannot be newly given to a user or attached to an invite, and `save_role` cannot add one to any role, Everyone included; keeping a grant is not refused, and removing one follows the usual rules. `update_user` refuses `email_verification: "exempt"` for an account that holds one. `list_roles` marks these roles and permissions.
+3. **The Everyone role.** A person can give Everyone `settings.security`, `settings.email`, or `plugins.manage` in the browser. While it holds one, every new account would receive it, so `create_user`, `create_invite`, opening registration, and turning `everyone_can_invite` on are refused, and `list_invites` returns no links at all. `list_invites` never returns the link of an invite whose roles, or Everyone, hold a key permission at that moment. These checks read the roles under the same lock as the change, so a role edited in the browser in the meantime is seen.
 4. **Code that runs in visitors' browsers.** Custom head HTML and CSS cannot be read or changed. Logo and favicon uploads and importing an appearance pack stay in the browser.
 5. **Where account mail goes.** No part of the SMTP connection, and not the public address put in emailed links.
 6. **The MCP settings.** No tool turns the MCP server or administration through MCP on or off.
@@ -1275,17 +1275,18 @@ A tool does what its route does by calling the same code inside Flare, with the 
 
 The third column is either tool names or one of these:
 
-| Marker                                | Meaning                                                                          |
-| ------------------------------------- | -------------------------------------------------------------------------------- |
-| **Never: credentials**                | An agent must not create, read or change credentials.                            |
-| **Never: sign-in**                    | How people sign in and prove who they are stays in the browser.                  |
-| **Never: full control**               | Full control of the instance stays in the browser.                               |
-| **Never: mail delivery**              | Diagnosing and retrying mail delivery stays in the browser.                      |
-| **Never: logos and favicon**          | Logos and the favicon are uploaded and removed only in the browser.              |
-| **Not applicable: Flare's own pages** | It serves Flare's own pages and visitors.                                        |
-| **The MCP server itself**             | It is the MCP server itself.                                                     |
-| **Never: maintenance**                | Starting and stopping background work across every account stays in the browser. |
-| `OPTIONS` handlers, not listed below  | It answers a CORS preflight for browser apps and carries no data.                |
+| Marker                                | Meaning                                                                                             |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **Never: credentials**                | An agent must not create, read or change credentials.                                               |
+| **Never: sign-in**                    | How people sign in and prove who they are stays in the browser.                                     |
+| **Never: full control**               | Full control of the instance stays in the browser.                                                  |
+| **Never: mail delivery**              | Diagnosing and retrying mail delivery stays in the browser.                                         |
+| **Never: logos and favicon**          | Logos and the favicon are uploaded and removed only in the browser.                                 |
+| **Not applicable: Flare's own pages** | It serves Flare's own pages and visitors.                                                           |
+| **The MCP server itself**             | It is the MCP server itself.                                                                        |
+| **Never: maintenance**                | Starting and stopping background work across every account stays in the browser.                    |
+| **Never: plugins**                    | Plugins run code on every account’s uploads, so they are installed and changed only in the browser. |
+| `OPTIONS` handlers, not listed below  | It answers a CORS preflight for browser apps and carries no data.                                   |
 
 ### Files
 
@@ -1472,6 +1473,16 @@ These tools exist for an account whose role allows them, and the administration 
 | `/api/customization`              | POST              | `update_instance_appearance` | update_instance_appearance imports no appearance pack and takes no logo; a command that would change a logo is refused.                                        |
 | `/api/customization/assets`       | POST              | Never: logos and favicon     |                                                                                                                                                                |
 | `/api/settings/favicon`           | POST, DELETE      | Never: logos and favicon     |                                                                                                                                                                |
+
+[Plugins](/admin/plugins) run code on every account's uploads, so their routes stay in the browser.
+
+| Route                      | Methods            | Tools or reason |
+| -------------------------- | ------------------ | --------------- |
+| `/api/plugins`             | GET, POST          | Never: plugins  |
+| `/api/plugins/try`         | POST               | Never: plugins  |
+| `/api/plugins/{id}`        | GET, PATCH, DELETE | Never: plugins  |
+| `/api/plugins/{id}/runs`   | GET                | Never: plugins  |
+| `/api/plugins/{id}/source` | GET                | Never: plugins  |
 
 The legacy `POST /api/settings` replaces every setting at once, sign-in and custom code included, so it stays out for good. Logo and favicon uploads, and importing an appearance pack, stay in the browser, and so do the delivery diagnostics and retries of the **Email** tab.
 

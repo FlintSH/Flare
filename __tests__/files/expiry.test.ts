@@ -53,7 +53,7 @@ vi.mock('@/lib/storage', () => ({
 }))
 vi.mock('@/lib/logger', () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn() }),
-  loggers: { files: { error: vi.fn() } },
+  loggers: { files: { error: vi.fn() }, plugins: { warn: vi.fn() } },
 }))
 vi.mock('@/lib/tags/service', () => ({
   applyProfileTags: vi.fn(),

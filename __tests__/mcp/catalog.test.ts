@@ -687,6 +687,7 @@ const ADMIN_ROUTE_PERMISSIONS: Record<string, readonly Permission[]> = {
   setEveryoneCanInvite: ['settings.security'],
   manageEmailSettings: ['settings.email'],
   manageAppearance: ['appearance.manage'],
+  managePlugins: ['plugins.manage'],
   readAuditLog: ['audit.read'],
   readSearchIndex: ['settings.read'],
   manageSearchIndex: ['settings.general'],

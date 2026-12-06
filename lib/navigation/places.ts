@@ -129,6 +129,15 @@ const PLACES: readonly PlaceRule[] = [
     allowed: can('audit.read'),
   },
   {
+    id: 'plugins',
+    title: 'Plugins',
+    where: 'Admin',
+    href: '/dashboard/plugins',
+    group: 'Pages',
+    keywords: ['extensions', 'add-ons', 'automation', 'upload rules'],
+    allowed: can('plugins.manage'),
+  },
+  {
     id: 'settings',
     title: 'Settings',
     where: 'Admin',

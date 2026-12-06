@@ -520,7 +520,7 @@ curl -sS -F "file=@./screenshot.png" "https://files.example.com/api/mcp/transfer
 The bytes go straight from your computer to Flare. They never pass through the model, so a large file costs nothing extra, arrives intact, and is not sent to the model's provider.
 
 - **The URL works once and for 15 minutes.** If the upload fails, the agent can run the same command again until then.
-- **The file's settings are fixed when the URL is made.** Visibility, password, expiry, folder, and tags are what you asked the agent for, and anything you left out comes from your account defaults and upload profile as they are at that moment. The command cannot change them, and neither does editing the profile a minute later. A token you bound to an upload profile yourself is the exception: its uploads follow that profile as it is when they happen.
+- **The file's settings are fixed when the URL is made.** Visibility, password, expiry, folder, and tags are what you asked the agent for, and anything you left out comes from your account defaults and upload profile as they are at that moment. The command cannot change them, and neither does editing the profile a minute later. A token you bound to an upload profile yourself is the exception: its uploads follow that profile as it is when they happen. [Plugins](./uploading#when-a-plugin-checks-your-uploads) your administrator installed keep these settings too, but can still rename the file, add tags or refuse it.
 - **Size.** One file up to your instance's maximum upload size, or what your storage quota has left if that is smaller. The agent is told the limit. A new instance allows 100 MB.
 - **Type.** Flare works out what kind of file it is from its contents, so the command needs nothing extra for a video or an archive.
 

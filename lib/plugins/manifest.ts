@@ -1,0 +1,546 @@
+/**
+ * Reads a plugin without running it. The types are stripped (amaro, the
+ * engine behind Node's own type stripping, pinned), the file is parsed
+ * (acorn), and the object passed to `definePlugin` is read as data: every
+ * field except the functions must be written as a literal value. So
+ * installing, reviewing and inspecting a plugin never execute its code, and
+ * the review screen can show a plugin that would crash.
+ */
+import pkg from '@/package.json'
+import { parse } from 'acorn'
+import { transformSync } from 'amaro'
+import { z } from 'zod'
+
+import { PLUGIN_ICONS } from './icons'
+import { DRY_RUNS, SOURCE_BYTES } from './limits'
+import { compareVersions, parseVersion } from './version'
+
+export const PLUGIN_PERMISSIONS = [
+  'files:organize',
+  'files:share',
+  'files:delete',
+  'uploads:refuse',
+] as const
+export type PluginPermission = (typeof PLUGIN_PERMISSIONS)[number]
+
+/** Hooks this version of Flare runs. */
+export const PLUGIN_HOOKS = ['onUpload'] as const
+export type PluginHook = (typeof PLUGIN_HOOKS)[number]
+
+/** Fields a later Flare adds, refused with that reason rather than as unknown. */
+const LATER: Record<string, string> = {
+  onFileReady: 'onFileReady needs a newer version of Flare.',
+  actions: 'actions need a newer version of Flare.',
+  network: 'network needs a newer version of Flare.',
+}
+
+export interface PluginProblem {
+  message: string
+  line?: number
+  column?: number
+}
+
+const text = (max: number) => z.string().trim().min(1).max(max)
+
+const settingBase = {
+  label: text(80),
+  help: text(300).optional(),
+  required: z.boolean().optional(),
+}
+
+const settingSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('text'),
+    ...settingBase,
+    default: z.string().max(2000).optional(),
+    placeholder: text(120).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('number'),
+    ...settingBase,
+    default: z.number().optional(),
+    min: z.number().optional(),
+    max: z.number().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('boolean'),
+    ...settingBase,
+    default: z.boolean().optional(),
+  }),
+  z
+    .strictObject({
+      type: z.literal('select'),
+      ...settingBase,
+      options: z.array(text(80)).min(1).max(50),
+      default: z.string().optional(),
+    })
+    .refine(
+      (field) =>
+        field.default === undefined || field.options.includes(field.default),
+      { message: 'default must be one of options', path: ['default'] }
+    ),
+  z.strictObject({
+    type: z.literal('list'),
+    ...settingBase,
+    default: z.array(z.string().max(200)).max(100).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('folder'),
+    ...settingBase,
+    default: text(80).optional(),
+  }),
+])
+export type SettingField = z.infer<typeof settingSchema>
+
+const SETTING_KEY = /^[a-zA-Z][a-zA-Z0-9_]{0,39}$/
+const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/
+
+const expirySchema = z.strictObject({
+  after: z.string(),
+  then: z.enum(['delete', 'private']),
+})
+const changesSchema = z.strictObject({
+  name: z.string().optional(),
+  tags: z.array(z.string()).optional(),
+  folder: z.string().optional(),
+  expires: expirySchema.optional(),
+  visibility: z.literal('private').optional(),
+})
+
+const testSchema = z.strictObject({
+  name: text(120).optional(),
+  upload: z.strictObject({
+    name: text(255),
+    type: text(255),
+    size: z.number().int().nonnegative().optional(),
+    folder: z.string().nullable().optional(),
+    visibility: z.enum(['public', 'private']).optional(),
+    hasPassword: z.boolean().optional(),
+  }),
+  settings: z.record(z.string(), z.unknown()).optional(),
+  expect: z
+    .strictObject({
+      changes: changesSchema.optional(),
+      refuse: z.union([z.string(), z.literal(true)]).optional(),
+    })
+    .nullable(),
+})
+export type PluginTestCase = z.infer<typeof testSchema>
+
+const manifestSchema = z
+  .strictObject({
+    name: text(60),
+    version: z.string().refine((value) => parseVersion(value) !== null, {
+      message: 'version must look like 1.0.0',
+    }),
+    id: z
+      .string()
+      .regex(PLUGIN_ID, 'id uses lowercase letters, numbers and dashes')
+      .optional(),
+    description: text(300).optional(),
+    author: text(80).optional(),
+    homepage: z
+      .url({ protocol: /^https$/, message: 'homepage must be an https link' })
+      .max(500)
+      .optional(),
+    icon: z.enum(PLUGIN_ICONS).optional(),
+    requires: z
+      .strictObject({
+        flare: z
+          .string()
+          .regex(/^\d+(\.\d+){0,2}$/, 'requires.flare looks like 3.2'),
+      })
+      .optional(),
+    permissions: z
+      .array(z.enum(PLUGIN_PERMISSIONS))
+      .refine((list) => new Set(list).size === list.length, {
+        message: 'permissions lists a permission twice',
+      })
+      .optional(),
+    settings: z
+      .record(
+        z.string().regex(SETTING_KEY, 'Setting names are letters and numbers'),
+        settingSchema
+      )
+      .refine((fields) => Object.keys(fields).length <= 20, {
+        message: 'A plugin has at most 20 settings',
+      })
+      .optional(),
+    onUpload: z.literal(true).optional(),
+    tests: z.array(testSchema).max(DRY_RUNS.cases).optional(),
+  })
+  .refine((manifest) => PLUGIN_HOOKS.some((hook) => manifest[hook]), {
+    message: 'A plugin needs onUpload',
+  })
+
+export interface PluginManifest {
+  id: string
+  name: string
+  version: string
+  description?: string
+  author?: string
+  homepage?: string
+  icon?: (typeof PLUGIN_ICONS)[number]
+  requires?: { flare: string }
+  permissions: PluginPermission[]
+  settings: Record<string, SettingField>
+  /**
+   * The settings' names in the order the author wrote them. A stored
+   * manifest is jsonb, which keeps object keys in an order of its own.
+   */
+  settingOrder: string[]
+  hooks: PluginHook[]
+  tests: PluginTestCase[]
+}
+
+/** A manifest as stored, with its settings back in the author's order. */
+export function storedManifest(value: unknown): PluginManifest {
+  const manifest = value as PluginManifest
+  const order = manifest.settingOrder ?? Object.keys(manifest.settings)
+  return {
+    ...manifest,
+    settingOrder: order,
+    settings: Object.fromEntries(
+      order
+        .filter((name) => name in manifest.settings)
+        .map((name) => [name, manifest.settings[name]])
+    ),
+  }
+}
+
+export type ReadPlugin =
+  | { ok: true; manifest: PluginManifest; code: string }
+  | { ok: false; problems: PluginProblem[] }
+
+type Node = {
+  type: string
+  start: number
+  loc?: { start: { line: number; column: number } }
+  [key: string]: unknown
+}
+
+class Problem extends Error {
+  constructor(
+    message: string,
+    readonly node?: Node
+  ) {
+    super(message)
+  }
+}
+
+const at = (node?: Node) =>
+  node?.loc
+    ? { line: node.loc.start.line, column: node.loc.start.column + 1 }
+    : {}
+
+/** The default id: the name's letters and numbers, dashed. */
+export function slugify(name: string) {
+  return (
+    name
+      .normalize('NFKD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48)
+      .replace(/-+$/, '') || 'plugin'
+  )
+}
+
+function strip(source: string): string {
+  try {
+    return transformSync(source, { mode: 'strip-only' }).code
+  } catch (error) {
+    const swc = error as {
+      code?: string
+      message?: string
+      startLine?: number
+      startColumn?: number
+    }
+    const message =
+      swc.code === 'UnsupportedSyntax'
+        ? `${swc.message}. Write TypeScript that only adds types: use a union of strings for an enum and a plain object for a namespace.`
+        : (swc.message ?? 'The file could not be read')
+    throw Object.assign(new Problem(message), {
+      line: swc.startLine,
+      column: swc.startColumn === undefined ? undefined : swc.startColumn + 1,
+    })
+  }
+}
+
+function key(property: Node): string {
+  if (property.computed) throw new Problem('Write field names out', property)
+  const name = property.key as Node
+  if (name.type === 'Identifier') return name.name as string
+  if (name.type === 'Literal' && typeof name.value === 'string')
+    return name.value
+  throw new Problem('Write field names out', property)
+}
+
+/** A value written as a literal, or why it isn't one. */
+function literal(node: Node, path: string): unknown {
+  switch (node.type) {
+    case 'Literal':
+      if ('regex' in node && node.regex)
+        throw new Problem(`${path} can't be a regular expression`, node)
+      if (typeof node.value === 'bigint')
+        throw new Problem(`${path} can't be a BigInt`, node)
+      return node.value
+    case 'TemplateLiteral': {
+      if ((node.expressions as Node[]).length)
+        throw new Problem(`${path} must be written as a literal value`, node)
+      return (node.quasis as Array<{ value: { cooked: string } }>)[0].value
+        .cooked
+    }
+    case 'UnaryExpression': {
+      const argument = node.argument as Node
+      if (
+        node.operator === '-' &&
+        argument.type === 'Literal' &&
+        typeof argument.value === 'number'
+      )
+        return -argument.value
+      break
+    }
+    case 'ArrayExpression':
+      return (node.elements as Array<Node | null>).map((element, index) => {
+        if (!element || element.type === 'SpreadElement')
+          throw new Problem(
+            `${path} must be written as a literal value`,
+            element ?? node
+          )
+        return literal(element, `${path}[${index}]`)
+      })
+    case 'ObjectExpression': {
+      const output: Record<string, unknown> = Object.create(null)
+      for (const property of node.properties as Node[]) {
+        if (property.type !== 'Property' || property.kind !== 'init')
+          throw new Problem(
+            `${path} must be written as a literal value`,
+            property
+          )
+        const name = key(property)
+        if (property.method || property.shorthand)
+          throw new Problem(
+            `${path}.${name} must be written as a literal value`,
+            property
+          )
+        output[name] = literal(property.value as Node, `${path}.${name}`)
+      }
+      return { ...output }
+    }
+  }
+  throw new Problem(`${path} must be written as a literal value`, node)
+}
+
+function isFunction(node: Node) {
+  return (
+    node.type === 'FunctionExpression' ||
+    node.type === 'ArrowFunctionExpression'
+  )
+}
+
+/** Every node, for the checks that apply anywhere in the file. */
+function* nodes(node: unknown): Generator<Node> {
+  if (!node || typeof node !== 'object') return
+  if (Array.isArray(node)) {
+    for (const item of node) yield* nodes(item)
+    return
+  }
+  const value = node as Node
+  if (typeof value.type === 'string') yield value
+  for (const [name, child] of Object.entries(value))
+    if (name !== 'loc' && child && typeof child === 'object')
+      yield* nodes(child)
+}
+
+function pluginObject(program: Node): Node {
+  let definePlugin: string | undefined
+  let exported: Node | undefined
+  for (const statement of program.body as Node[]) {
+    if (statement.type === 'ImportDeclaration') {
+      const from = (statement.source as Node).value
+      if (from !== 'flare-plugin')
+        throw new Problem(
+          `Plugins can only import flare-plugin, not ${String(from)}`,
+          statement
+        )
+      for (const specifier of statement.specifiers as Node[])
+        if (
+          specifier.type === 'ImportSpecifier' &&
+          (specifier.imported as Node).name === 'definePlugin'
+        )
+          definePlugin = (specifier.local as Node).name as string
+    }
+    if (statement.type === 'ExportDefaultDeclaration')
+      exported = statement.declaration as Node
+  }
+  for (const node of nodes(program))
+    if (node.type === 'ImportExpression')
+      throw new Problem('Plugins can only import flare-plugin', node)
+  if (!exported)
+    throw new Problem(
+      'Export the plugin: export default definePlugin({ ... })',
+      program
+    )
+  const call = exported
+  if (
+    call.type === 'CallExpression' &&
+    (call.callee as Node).type === 'Identifier' &&
+    (call.callee as Node).name === definePlugin &&
+    (call.arguments as Node[]).length === 1 &&
+    (call.arguments as Node[])[0].type === 'ObjectExpression'
+  )
+    return (call.arguments as Node[])[0]
+  if (exported.type === 'ObjectExpression') return exported
+  throw new Problem(
+    'Export the plugin written in place: export default definePlugin({ ... })',
+    exported
+  )
+}
+
+function readObject(object: Node) {
+  const fields: Record<string, unknown> = {}
+  const places = new Map<string, Node>()
+  for (const property of object.properties as Node[]) {
+    if (property.type !== 'Property')
+      throw new Problem('Write each field out; spreading isn’t read', property)
+    const name = key(property)
+    places.set(name, property)
+    if (name in fields) throw new Problem(`${name} is written twice`, property)
+    if (name in LATER) throw new Problem(LATER[name], property)
+    const value = property.value as Node
+    if ((PLUGIN_HOOKS as readonly string[]).includes(name)) {
+      if (!property.method && !isFunction(value))
+        throw new Problem(`${name} must be a function`, property)
+      fields[name] = true
+      continue
+    }
+    if (property.method || isFunction(value))
+      throw new Problem(`${name} can't be a function`, property)
+    fields[name] = literal(value, name)
+  }
+  return { fields, places }
+}
+
+function problemFromIssue(issue: z.core.$ZodIssue, places: Map<string, Node>) {
+  const path = issue.path.map(String)
+  const field = path.join('.')
+  const message =
+    issue.code === 'unrecognized_keys'
+      ? `${field ? `${field}: ` : ''}unknown field ${issue.keys.join(', ')}`
+      : field && !issue.message.startsWith(path[0])
+        ? `${field}: ${issue.message}`
+        : issue.message
+  return { message, ...at(places.get(path[0] ?? '')) }
+}
+
+const flareVersion = pkg.version
+
+/** Reads a plugin's source. Runs none of it. */
+export function readPlugin(source: string): ReadPlugin {
+  if (Buffer.byteLength(source) > SOURCE_BYTES)
+    return {
+      ok: false,
+      problems: [{ message: 'A plugin can be at most 1 MB' }],
+    }
+  let code: string
+  let read: ReturnType<typeof readObject>
+  try {
+    code = strip(source)
+    const program = parse(code, {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      locations: true,
+    }) as unknown as Node
+    read = readObject(pluginObject(program))
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      const where = error as SyntaxError & {
+        loc?: { line: number; column: number }
+      }
+      return {
+        ok: false,
+        problems: [
+          {
+            message: error.message.replace(/ \(\d+:\d+\)$/, ''),
+            ...(where.loc && {
+              line: where.loc.line,
+              column: where.loc.column + 1,
+            }),
+          },
+        ],
+      }
+    }
+    if (error instanceof Problem) {
+      const located = error as Problem & { line?: number; column?: number }
+      return {
+        ok: false,
+        problems: [
+          {
+            message: error.message,
+            ...(located.line !== undefined
+              ? { line: located.line, column: located.column }
+              : at(error.node)),
+          },
+        ],
+      }
+    }
+    throw error
+  }
+  const parsed = manifestSchema.safeParse(read.fields)
+  if (!parsed.success)
+    return {
+      ok: false,
+      problems: parsed.error.issues.map((issue) =>
+        problemFromIssue(issue, read.places)
+      ),
+    }
+  const data = parsed.data
+  if (data.requires && compareVersions(flareVersion, data.requires.flare) < 0)
+    return {
+      ok: false,
+      problems: [
+        {
+          message: `Needs Flare ${data.requires.flare} or later. This is Flare ${flareVersion}.`,
+          ...at(read.places.get('requires')),
+        },
+      ],
+    }
+  const settings = data.settings ?? {}
+  for (const [name, field] of Object.entries(settings))
+    if (
+      field.type === 'number' &&
+      field.min !== undefined &&
+      field.max !== undefined &&
+      field.min > field.max
+    )
+      return {
+        ok: false,
+        problems: [
+          {
+            message: `settings.${name}: min is larger than max`,
+            ...at(read.places.get('settings')),
+          },
+        ],
+      }
+  return {
+    ok: true,
+    code,
+    manifest: {
+      id: data.id ?? slugify(data.name),
+      name: data.name,
+      version: data.version,
+      ...(data.description && { description: data.description }),
+      ...(data.author && { author: data.author }),
+      ...(data.homepage && { homepage: data.homepage }),
+      ...(data.icon && { icon: data.icon }),
+      ...(data.requires && { requires: data.requires }),
+      permissions: data.permissions ?? [],
+      settings,
+      settingOrder: Object.keys(settings),
+      hooks: PLUGIN_HOOKS.filter((hook) => data[hook]),
+      tests: data.tests ?? [],
+    },
+  }
+}

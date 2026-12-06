@@ -206,6 +206,30 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
     ],
     name: (row) => row.clientName,
   },
+  // Installed, updated, turned on or off, moved, removed. A settings change
+  // records which fields changed, never their values.
+  Plugin: {
+    category: 'plugins',
+    target: 'plugin',
+    fields: [
+      'id',
+      'key',
+      'name',
+      'version',
+      'sourceHash',
+      'status',
+      'position',
+    ],
+    counters: ['uploadFailures'],
+    select: { settings: true },
+    details: (row, before, operation) =>
+      operation.startsWith('delete')
+        ? {}
+        : { settingsKeys: changedSettings(before?.settings, row.settings) },
+  },
+  // A plugin's runs are its Activity, apart from the log. What a run changed
+  // is audited by the writes it made, named for the plugin.
+  PluginRun: null,
   // Not audited. Credentials and sign-in challenges stay out of the log, and
   // rate limits are counters. Sign-ins, sessions, storage cleanup and file
   // expiry jobs record their own events. Nothing writes event handlers any

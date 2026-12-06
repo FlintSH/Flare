@@ -15,6 +15,8 @@ const keys = new Set([
   'roleIds',
   'settingsKeys',
   'tagName',
+  // The plugin a change was made for: { id, name }.
+  'plugin',
   // Details of other events.
   'model',
   'name',

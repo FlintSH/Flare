@@ -29,7 +29,7 @@ import { serviceInput } from './shared'
 const KEYS = KEY_PERMISSIONS.join(', ')
 
 /** What every key-permission refusal tells the agent about them. */
-export const KEY_PERMISSIONS_HOLD = `${KEYS} hold the keys to this instance: who administers it, how people sign in, and where account mail goes. No agent can grant them; a person can, in Flare`
+export const KEY_PERMISSIONS_HOLD = `${KEYS} hold the keys to this instance: who administers it, how people sign in, where account mail goes, and what code runs on uploads. No agent can grant them; a person can, in Flare`
 
 /**
  * Refuses making an account, or an invite that makes one, while Everyone

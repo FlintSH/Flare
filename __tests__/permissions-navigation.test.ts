@@ -34,7 +34,7 @@ vi.mock('@/components/customization/instance-brand', () => ({
   InstanceBrand: () => React.createElement('span', null, 'Flare'),
 }))
 
-const adminPages = ['users', 'roles', 'settings', 'audit']
+const adminPages = ['users', 'roles', 'settings', 'audit', 'plugins']
 const labels = (items: { label: string }[]) => items.map((item) => item.label)
 const render = (permissions: string[], pathname = '/dashboard') => {
   mocks.user.permissions = permissions
@@ -48,7 +48,13 @@ describe('permission-aware dashboard navigation', () => {
       permissions: ['administrator'],
     })
     expect(labels(workspace)).toEqual(['Files', 'Upload', 'Paste', 'Links'])
-    expect(labels(admin)).toEqual(['Users', 'Roles', 'Audit log', 'Settings'])
+    expect(labels(admin)).toEqual([
+      'Users',
+      'Roles',
+      'Audit log',
+      'Plugins',
+      'Settings',
+    ])
     expect(admin.every((item) => item.hint.length > 0)).toBe(true)
   })
 
@@ -166,6 +172,7 @@ describe('permission-aware dashboard navigation', () => {
       '/dashboard/users',
       '/dashboard/roles',
       '/dashboard/audit',
+      '/dashboard/plugins',
       '/dashboard/settings',
     ])
   })

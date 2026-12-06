@@ -122,6 +122,7 @@ export default defineConfig({
         ['Roles & permissions', '/admin/roles'],
         ['Manage accounts', '/admin/users'],
         ['Audit log', '/admin/audit'],
+        ['Plugins', '/admin/plugins'],
         ['Appearance studio', '/admin/appearance'],
         ['Account email', '/admin/email'],
         ['Single sign-on', '/admin/sso'],

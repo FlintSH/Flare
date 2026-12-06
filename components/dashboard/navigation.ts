@@ -4,6 +4,7 @@ import {
   FolderOpen,
   LinkIcon,
   type LucideIcon,
+  Puzzle,
   Settings,
   Shield,
   Upload,
@@ -87,6 +88,13 @@ const ADMIN_ITEMS = [
     hint: 'Sign-ins, changes and requests',
     icon: Activity,
     permissions: ['audit.read'],
+  },
+  {
+    href: '/dashboard/plugins',
+    label: 'Plugins',
+    hint: 'Code that checks uploads',
+    icon: Puzzle,
+    permissions: ['plugins.manage'],
   },
   {
     href: '/dashboard/settings',

@@ -1,0 +1,368 @@
+import { type ChildProcess, fork } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+
+import { HttpError } from '@/lib/http/errors'
+import { loggers } from '@/lib/logger'
+
+import { DRY_RUNS, SANDBOX, UPLOAD_CHECKS } from './limits'
+
+/**
+ * The processes plugins run in (`scripts/plugins/host.mjs`), one for each
+ * kind of work so a busy background plugin never delays an upload. Each has a
+ * fixed number of slots, and nothing waits for one without a limit: past it,
+ * the caller is told at once (`PluginsBusy`).
+ *
+ * A run that goes over its budget is stopped inside the sandbox; the process
+ * is restarted only if it stops answering, and the runs it had are failed.
+ */
+export type HostKind = 'upload' | 'background' | 'dry'
+
+const HOSTS: Record<HostKind, { slots: number; waiting: number }> = {
+  upload: { slots: UPLOAD_CHECKS.slots, waiting: UPLOAD_CHECKS.waiting },
+  background: { slots: 3, waiting: 0 },
+  dry: { slots: DRY_RUNS.slots, waiting: DRY_RUNS.waiting },
+}
+
+/** A host with no runs for this long stops, giving its memory back. */
+const IDLE_MS = 10 * 60_000
+/** How long a host may take to start. */
+const START_MS = 15_000
+/** How long past a run's own wall time before its host counts as stuck. */
+const STUCK_MS = 3_000
+
+export interface RunRequest {
+  code: string
+  kind: 'hook'
+  /** The hook. */
+  name: string
+  input: unknown
+  context: {
+    settings: Record<string, unknown>
+    run: { id: string; trigger: string }
+    instance: { url: string; version: string }
+  }
+  cpuMs: number
+  wallMs: number
+  mode: 'live' | 'dry'
+}
+
+export interface RunError {
+  name: string
+  message: string
+  /**
+   * Flare's reason: `cpu` and `wall` for time limits, `memory`, `stack`,
+   * `stalled`, `crashed` when the host stopped.
+   */
+  code?: string
+  line?: number
+  column?: number
+}
+
+export type RunOutcome = {
+  logs: string[]
+  logsCut: boolean
+  cpuMs: number
+} & (
+  | { status: 'ok'; value: unknown }
+  | { status: 'missing' }
+  | { status: 'error'; error: RunError }
+)
+
+export class PluginsBusy extends HttpError {
+  constructor(message = 'Plugins are busy. Try again.') {
+    super(429, message, { headers: { 'Retry-After': '5' } })
+    this.name = 'PluginsBusy'
+  }
+}
+
+type Waiter = {
+  resolve: () => void
+  reject: (error: Error) => void
+  timer?: ReturnType<typeof setTimeout>
+}
+
+type Running = {
+  child: ChildProcess
+  resolve: (outcome: RunOutcome) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+type HostState = {
+  child: ChildProcess | null
+  ready: Promise<ChildProcess> | null
+  busy: number
+  waiters: Waiter[]
+  runs: Map<number, Running>
+  nextId: number
+  idle: ReturnType<typeof setTimeout> | null
+}
+
+function state(kind: HostKind): HostState {
+  // Route bundles each load their own copy of this module; they share hosts.
+  const store = globalThis as typeof globalThis & {
+    [key: symbol]: HostState | undefined
+  }
+  return (store[Symbol.for(`flare.plugins.host.${kind}`)] ??= {
+    child: null,
+    ready: null,
+    busy: 0,
+    waiters: [],
+    runs: new Map(),
+    nextId: 1,
+    idle: null,
+  })
+}
+
+/** The QuickJS files the host loads, and the directories it may read. */
+function sandboxFiles() {
+  const root = /* turbopackIgnore: true */ process.cwd()
+  const require = createRequire(join(root, 'package.json'))
+  const core = realpathSync(require.resolve('quickjs-emscripten-core'))
+  const variant = realpathSync(
+    require.resolve('@jitl/quickjs-wasmfile-release-sync')
+  )
+  const types = [core, variant].map((entry) =>
+    realpathSync(createRequire(entry).resolve('@jitl/quickjs-ffi-types'))
+  )
+  const packageRoot = (entry: string) => {
+    let directory = dirname(entry)
+    while (!existsSync(join(directory, 'package.json')))
+      directory = dirname(directory)
+    return directory
+  }
+  // The node_modules a package sits in also holds its dependencies' links,
+  // which Node reads while resolving them.
+  const enclosing = (directory: string) =>
+    directory.slice(0, directory.lastIndexOf('/node_modules/') + 13)
+  return {
+    paths: {
+      core: core.replace(/\.js$/, '.mjs'),
+      variant: variant.replace(/\.js$/, '.mjs'),
+      wasm: join(dirname(variant), 'emscripten-module.wasm'),
+    },
+    readable: [
+      join(root, 'scripts', 'plugins', 'host.mjs'),
+      ...new Set(
+        [core, variant, ...types].map((entry) => enclosing(packageRoot(entry)))
+      ),
+    ],
+  }
+}
+
+function fail(host: HostState, child: ChildProcess, message: string) {
+  for (const [id, run] of host.runs) {
+    if (run.child !== child) continue
+    clearTimeout(run.timer)
+    host.runs.delete(id)
+    run.resolve({
+      status: 'error',
+      error: { name: 'Error', message, code: 'crashed' },
+      logs: [],
+      logsCut: false,
+      cpuMs: 0,
+    })
+  }
+}
+
+function start(kind: HostKind): Promise<ChildProcess> {
+  const host = state(kind)
+  if (host.ready) return host.ready
+  host.ready = new Promise<ChildProcess>((resolve, reject) => {
+    const files = sandboxFiles()
+    // The path is built in the call, as in `lib/runtime/model-process.ts`,
+    // so the bundler leaves it alone instead of resolving it as a module.
+    const child = fork(
+      join(
+        /* turbopackIgnore: true */ process.cwd(),
+        'scripts',
+        'plugins',
+        'host.mjs'
+      ),
+      [JSON.stringify(files.paths)],
+      {
+        // Nothing of Flare's environment, its secrets included, reaches it.
+        env: {} as NodeJS.ProcessEnv,
+        execArgv: [
+          '--permission',
+          ...files.readable.map((path) => `--allow-fs-read=${path}`),
+          '--max-old-space-size=192',
+        ],
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      }
+    )
+    let errors = ''
+    const startup = setTimeout(() => {
+      reject(new Error('The plugin host did not start'))
+      child.kill('SIGKILL')
+    }, START_MS)
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (errors.length < 4000) errors += chunk.toString()
+    })
+    child.on('message', (message: Record<string, unknown>) => {
+      if (message.ready) {
+        clearTimeout(startup)
+        host.child = child
+        resolve(child)
+        return
+      }
+      if (message.type === 'done') {
+        const run = host.runs.get(message.id as number)
+        if (!run) return
+        host.runs.delete(message.id as number)
+        clearTimeout(run.timer)
+        run.resolve(message.outcome as RunOutcome)
+      } else if (message.type === 'call') {
+        // Upload checks have no host calls; anything asked is refused.
+        child.send({
+          type: 'reply',
+          id: message.id,
+          call: message.call,
+          answer: {
+            error: { message: `${String(message.name)} is not available here` },
+          },
+        })
+      }
+    })
+    child.on('error', (error) => {
+      clearTimeout(startup)
+      reject(error)
+    })
+    child.on('exit', (code, signal) => {
+      clearTimeout(startup)
+      if (host.child === child) {
+        host.child = null
+        host.ready = null
+      }
+      const detail = errors.trim().split('\n').slice(-3).join(' ')
+      reject(new Error(`The plugin host exited (${signal ?? code}) ${detail}`))
+      if (signal !== 'SIGTERM')
+        loggers.plugins.warn('A plugin host stopped', {
+          kind,
+          code,
+          signal,
+          error: detail || undefined,
+        })
+      fail(host, child, 'The plugin host stopped')
+    })
+  })
+  host.ready.catch(() => {
+    host.ready = null
+  })
+  return host.ready
+}
+
+function scheduleIdleStop(kind: HostKind) {
+  const host = state(kind)
+  if (host.idle) clearTimeout(host.idle)
+  host.idle = setTimeout(() => {
+    if (host.busy === 0 && host.runs.size === 0) {
+      host.child?.kill('SIGTERM')
+      host.child = null
+      host.ready = null
+    } else scheduleIdleStop(kind)
+  }, IDLE_MS)
+  host.idle.unref()
+}
+
+/**
+ * Takes one of the host's slots, waiting at most until `deadline` (a
+ * `performance.now()` time). Throws `PluginsBusy` when the line is full or
+ * the deadline passes first. Call the result to give the slot back.
+ */
+export async function takeSlot(
+  kind: HostKind,
+  deadline?: number
+): Promise<() => void> {
+  const host = state(kind)
+  const limits = HOSTS[kind]
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    const next = host.waiters.shift()
+    if (next) {
+      if (next.timer) clearTimeout(next.timer)
+      next.resolve()
+    } else host.busy--
+  }
+  if (host.busy < limits.slots) {
+    host.busy++
+    return release
+  }
+  if (host.waiters.length >= limits.waiting) throw new PluginsBusy()
+  await new Promise<void>((resolve, reject) => {
+    const waiter: Waiter = { resolve, reject }
+    if (deadline !== undefined)
+      waiter.timer = setTimeout(
+        () => {
+          const index = host.waiters.indexOf(waiter)
+          if (index >= 0) host.waiters.splice(index, 1)
+          reject(new PluginsBusy())
+        },
+        Math.max(0, deadline - performance.now())
+      )
+    host.waiters.push(waiter)
+  })
+  return release
+}
+
+/** Runs one hook in a slot the caller already holds. */
+export async function runInHost(
+  kind: HostKind,
+  request: RunRequest
+): Promise<RunOutcome> {
+  const host = state(kind)
+  const child = await start(kind)
+  scheduleIdleStop(kind)
+  const id = host.nextId++
+  return new Promise<RunOutcome>((resolve) => {
+    const timer = setTimeout(() => {
+      // The sandbox stops a run at its wall time; one that hasn't answered
+      // well after it means the process itself is stuck.
+      loggers.plugins.warn('A plugin host stopped answering', { kind })
+      child.kill('SIGKILL')
+    }, request.wallMs + STUCK_MS)
+    host.runs.set(id, { child, resolve, timer })
+    child.send(
+      {
+        type: 'run',
+        id,
+        ...request,
+        limits: {
+          ...SANDBOX,
+          cpuMs: request.cpuMs,
+          wallMs: request.wallMs,
+        },
+      },
+      (error) => {
+        if (!error || !host.runs.has(id)) return
+        host.runs.delete(id)
+        clearTimeout(timer)
+        resolve({
+          status: 'error',
+          error: {
+            name: 'Error',
+            message: 'The plugin host could not be reached',
+            code: 'crashed',
+          },
+          logs: [],
+          logsCut: false,
+          cpuMs: 0,
+        })
+      }
+    )
+  })
+}
+
+/** Stops every host, for tests. */
+export function stopHosts() {
+  for (const kind of Object.keys(HOSTS) as HostKind[]) {
+    const host = state(kind)
+    host.child?.kill('SIGTERM')
+    host.child = null
+    host.ready = null
+    if (host.idle) clearTimeout(host.idle)
+  }
+}

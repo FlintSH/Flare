@@ -21,6 +21,8 @@ export const UNEXPOSED_REASONS = {
   mcp: 'It is the MCP server itself.',
   maintenance:
     'Starting and stopping background work across every account stays in the browser.',
+  plugins:
+    'Plugins run code on every account’s uploads, so they are installed and changed only in the browser.',
 } as const
 export type UnexposedReason = keyof typeof UNEXPOSED_REASONS
 
@@ -46,6 +48,7 @@ const credentials = not('credentials')
 const browser = not('browser')
 const preflight = not('preflight')
 const logos = not('logos')
+const plugins = not('plugins')
 const chunked = noted(
   'An upload URL takes the whole file in one request; MCP has no chunked upload.',
   'create_upload_url'
@@ -370,6 +373,11 @@ export const API_COVERAGE: Record<
       'update_instance_settings'
     ),
   },
+  '/api/plugins': { GET: plugins, POST: plugins },
+  '/api/plugins/try': { POST: plugins },
+  '/api/plugins/{id}': { GET: plugins, PATCH: plugins, DELETE: plugins },
+  '/api/plugins/{id}/runs': { GET: plugins },
+  '/api/plugins/{id}/source': { GET: plugins },
   '/api/settings/search-index': {
     GET: not('maintenance'),
     POST: not('maintenance'),

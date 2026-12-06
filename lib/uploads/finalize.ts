@@ -25,6 +25,13 @@ import { textReadable } from '@/lib/ocr/readable'
 import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
+import {
+  UploadRefused,
+  type UploadVerdict,
+  checkUpload,
+  finishUploadChecks,
+  resolveUploadChanges,
+} from '@/lib/plugins/uploads'
 import { queueUpload } from '@/lib/search/visual/indexer'
 import { validateFileType } from '@/lib/security/file-validation'
 import type { StorageProvider } from '@/lib/storage'
@@ -84,6 +91,21 @@ type UploadInput = {
    * still checked against them.
    */
   adoptDetectedType?: boolean
+  /**
+   * The person who made the link or command chose the options, and nobody
+   * holding it can change them: plugins may only tag, rename or refuse.
+   * Uploads with a token bound to an upload profile are fixed too.
+   */
+  fixed?: boolean
+  /** A file extracted from an archive, which keeps the archive's folders. */
+  archiveMember?: boolean
+  /** When plugin checks must finish, as a `performance.now()` time. */
+  checkDeadline?: number
+  /**
+   * Plugin checks already run, before a lock the caller holds was taken.
+   * Without them, they run here.
+   */
+  plugins?: UploadVerdict
 }
 
 /** What a sender that names no type sends. */
@@ -98,6 +120,7 @@ export const TYPE_CHECK_BYTES = 4100
 const validatedUpload = Symbol('validated upload')
 type PreparedUpload = UploadInput & {
   passwordHash: string | null
+  plugins: UploadVerdict
   [validatedUpload]: true
 }
 
@@ -132,10 +155,25 @@ export async function prepareUpload(
     input.passwordHash !== undefined
       ? input.passwordHash
       : await hashFilePassword(options.password)
+  // Plugins see the upload once its type is known, before anything is
+  // published, and hold no lock while they run.
+  const plugins =
+    input.plugins ??
+    (await checkUpload({
+      userId: input.user.id,
+      name: input.displayName,
+      type: adopted || mimeType,
+      size,
+      options,
+      hasPassword: Boolean(passwordHash),
+      deadline: input.checkDeadline,
+    }))
+  if (plugins.refusal !== undefined) throw new UploadRefused(plugins.refusal)
   return {
     ...input,
     ...(adopted && { mimeType: adopted }),
     passwordHash,
+    plugins,
     [validatedUpload]: true,
   }
 }
@@ -217,9 +255,26 @@ export async function publishPreparedUpload(input: PreparedUpload) {
       throw new UploadError(
         'The selected expiration passed before upload finished.'
       )
+    // What plugin checks returned, with the uploader's permissions as they
+    // are now. A change the uploader couldn't make is dropped, never a 403.
+    const plugged = await resolveUploadChanges(tx, input.plugins, {
+      userId: user.id,
+      access,
+      fixed: input.fixed === true || Boolean(user.apiToken?.profileId),
+      archiveMember: input.archiveMember === true,
+      hasExpiry: Boolean(expiry),
+    })
+    const publishedExpiry = expiry ?? plugged.expiry ?? null
     // An upload may have started before an administrator changed the URL ID.
     // Publish it under the locked user's current ID, keeping its object key stable.
-    const name = basename(input.urlPath)
+    // A plugin's new name makes a name-based link follow it; a random link
+    // stays random.
+    const renamed =
+      plugged.name && !options.randomizeFileUrls
+        ? urlSafeFilename(plugged.name)
+        : ''
+    const name =
+      renamed && !/[\\/]/.test(renamed) ? renamed : basename(input.urlPath)
     let urlPath = `/${fresh.urlId}/${name}`
     if (await tx.file.findUnique({ where: { urlPath } })) {
       const extension = extname(name)
@@ -233,32 +288,35 @@ export async function publishPreparedUpload(input: PreparedUpload) {
     } = options
     const file = await tx.file.create({
       data: {
-        name: displayName,
+        name: plugged.name ?? displayName,
         urlPath,
         path: filePath,
         storageTarget,
         mimeType,
         size: sizeMB,
-        visibility: hasPermission(access, 'files.share')
-          ? options.visibility
-          : 'PRIVATE',
+        visibility:
+          plugged.visibility ??
+          (hasPermission(access, 'files.share')
+            ? options.visibility
+            : 'PRIVATE'),
         isPaste: input.isPaste ?? false,
         password: passwordHash,
         userId: user.id,
-        folderId,
+        folderId: plugged.folderId ?? folderId,
         uploadOptions: {
           ...persistedOptions,
-          ...storedExpiry(expiry),
+          ...storedExpiry(publishedExpiry),
         } as Prisma.InputJsonValue,
       },
     })
     await applyProfileTags(tx, file, options.tagIds ?? [])
+    await finishUploadChecks(tx, input.plugins, plugged, file)
     await applyAutomaticTags(file.id, 'filename', tx)
     await tx.user.update({
       where: { id: user.id },
       data: { storageUsed: { increment: sizeMB } },
     })
-    if (expiry) await queueFileExpiration(tx, file, expiry)
+    if (publishedExpiry) await queueFileExpiration(tx, file, publishedExpiry)
     await enqueueFileReady(tx, file)
     return { file, created: true }
   }

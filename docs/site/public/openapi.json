@@ -325,6 +325,14 @@
               }
             }
           },
+          "422": {
+            "description": "A plugin refused the upload with its own message. Nothing was kept, and sending the same file again usually gets the same answer.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UploadRefused" }
+              }
+            }
+          },
           "413": {
             "description": "File size, quota, or part-size limit exceeded.",
             "content": {
@@ -752,6 +760,14 @@
               }
             }
           },
+          "422": {
+            "description": "A plugin refused the upload with its own message. Nothing was kept, and sending the same file again usually gets the same answer.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UploadRefused" }
+              }
+            }
+          },
           "413": {
             "description": "File size, quota, or part-size limit exceeded.",
             "content": {
@@ -1033,6 +1049,14 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "422": {
+            "description": "A plugin refused the upload with its own message. Nothing was kept, and sending the same file again usually gets the same answer.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UploadRefused" }
               }
             }
           },
@@ -1757,6 +1781,16 @@
         "properties": { "error": { "type": "string" } },
         "required": ["error"],
         "description": "Upload/authentication failures use this shape; no success property is required."
+      },
+      "UploadRefused": {
+        "type": "object",
+        "description": "An upload check an administrator installed refused the upload. Flare keeps none of it. `error` is the plugin's own message for the uploader.",
+        "properties": {
+          "error": { "type": "string", "maxLength": 300 },
+          "code": { "type": "string", "const": "refused_by_plugin" },
+          "success": { "type": "boolean", "const": false }
+        },
+        "required": ["error", "code"]
       },
       "ApiError": {
         "type": "object",

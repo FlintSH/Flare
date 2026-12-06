@@ -78,11 +78,13 @@ export function stopsEveryUpload(error: unknown) {
 
 /**
  * Whether Flare refused this file for something sending it again can't
- * change: contents that don't match its type, or a size over the per-file
- * limit. Any other 413, such as a proxy's, can be fixed by an administrator.
+ * change: contents that don't match its type, a size over the per-file
+ * limit, or a plugin's refusal (422, with the plugin's message). Any other
+ * 413, such as a proxy's, can be fixed by an administrator.
  */
 export function refusedForGood(error: unknown) {
   if (!(error instanceof UploadFailure) || stopsEveryUpload(error)) return false
+  if (error.status === 422) return true
   if (error.status === 413) return error.message === OVER_SIZE_LIMIT
   return error.status === 400 && error.message.startsWith(TYPE_MISMATCH)
 }

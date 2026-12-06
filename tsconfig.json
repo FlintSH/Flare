@@ -19,7 +19,8 @@
       }
     ],
     "paths": {
-      "@/*": ["./*"]
+      "@/*": ["./*"],
+      "flare-plugin": ["./lib/plugins/sdk.ts"]
     }
   },
   "include": [

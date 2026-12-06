@@ -212,6 +212,7 @@ describe('list_roles', () => {
       'administrator',
       'settings.security',
       'settings.email',
+      'plugins.manage',
     ])
     const catalog = (
       structured.permission_groups as {
@@ -224,7 +225,12 @@ describe('list_roles', () => {
         .filter((permission) => permission.key_permission)
         .map((permission) => permission.key)
         .sort()
-    ).toEqual(['administrator', 'settings.email', 'settings.security'])
+    ).toEqual([
+      'administrator',
+      'plugins.manage',
+      'settings.email',
+      'settings.security',
+    ])
   })
 })
 

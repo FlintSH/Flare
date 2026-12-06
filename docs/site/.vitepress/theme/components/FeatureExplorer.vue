@@ -199,6 +199,12 @@ const features = [
     '/guide/agents',
   ],
   [
+    'Automate',
+    'Plugins',
+    'Check every upload before it’s saved: sort screenshots into a folder, tag files, or refuse file types, with plugins an administrator reviews, tests and installs. Each runs in a sandbox and shows what it did.',
+    '/admin/plugins',
+  ],
+  [
     'Host & administer',
     'Guided setup',
     'Create an administrator, choose storage and registration policy, then optionally personalize and configure email.',

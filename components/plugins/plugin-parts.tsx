@@ -1,0 +1,332 @@
+'use client'
+
+/**
+ * Pieces the Plugins page and the review screen share: what a plugin can
+ * do, its settings, its author's tests and its source.
+ */
+import { useState } from 'react'
+
+import {
+  Ban,
+  Check,
+  Circle,
+  Eye,
+  Loader2,
+  Play,
+  ShieldCheck,
+  Upload,
+  Users,
+  X,
+} from 'lucide-react'
+
+import { pagePanelClassName } from '@/components/layout/page-header'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Switch } from '@/components/ui/switch'
+
+import type { PowerBlock } from '@/lib/plugins/policy'
+import type { CaseResult, CaseView } from '@/lib/plugins/results'
+import type { TestReport } from '@/lib/plugins/tests'
+import { cn } from '@/lib/utils'
+
+import type { SettingRow, SettingsDraft } from './settings-draft'
+
+/**
+ * Who it runs for, then each trigger with what it sees and can do there,
+ * in the words the host enforces (`lib/plugins/policy.ts`).
+ */
+export function PluginPowers({
+  runsFor,
+  powers,
+}: {
+  runsFor: string
+  powers: PowerBlock[]
+}) {
+  return (
+    <div className="space-y-5">
+      <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        <Users className="h-3.5 w-3.5" aria-hidden="true" />
+        {runsFor}
+      </p>
+      {powers.map((block) => (
+        <div key={block.trigger} className="space-y-2.5">
+          <h3 className="flex items-start gap-2.5 text-sm font-medium leading-snug">
+            <Upload className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            {block.title}
+          </h3>
+          <ul className="ml-2 space-y-2 border-l border-border/70 pl-4">
+            {block.lines.map((line, index) => {
+              const Icon =
+                index === 0
+                  ? Eye
+                  : line.startsWith('Can refuse')
+                    ? Ban
+                    : ShieldCheck
+              return (
+                <li key={line} className="flex gap-2.5 text-sm leading-snug">
+                  <Icon
+                    className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <span className="text-muted-foreground">{line}</span>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function SettingsFields({
+  rows,
+  draft,
+  onChange,
+  idPrefix,
+  disabled = false,
+}: {
+  rows: SettingRow[]
+  draft: SettingsDraft
+  onChange: (name: string, value: string | boolean) => void
+  idPrefix: string
+  disabled?: boolean
+}) {
+  return (
+    <div className="space-y-5">
+      {rows.map(({ name, field }) => {
+        const id = `${idPrefix}-${name}`
+        const help = field.help && (
+          <p id={`${id}-help`} className="text-xs text-muted-foreground">
+            {field.help}
+          </p>
+        )
+        const described = field.help ? `${id}-help` : undefined
+        const label = (
+          <Label htmlFor={id}>
+            {field.label}
+            {field.required && (
+              <span className="text-muted-foreground"> (required)</span>
+            )}
+          </Label>
+        )
+        if (field.type === 'boolean')
+          return (
+            <div key={name} className="flex items-start justify-between gap-5">
+              <div className="min-w-0 space-y-1">
+                {label}
+                {help}
+              </div>
+              <Switch
+                id={id}
+                checked={draft[name] === true}
+                onCheckedChange={(checked) => onChange(name, checked)}
+                aria-describedby={described}
+                disabled={disabled}
+              />
+            </div>
+          )
+        const value = String(draft[name] ?? '')
+        return (
+          <div key={name} className="space-y-2">
+            {label}
+            {field.type === 'select' ? (
+              <NativeSelect
+                id={id}
+                value={value}
+                onChange={(event) => onChange(name, event.target.value)}
+                aria-describedby={described}
+                disabled={disabled}
+              >
+                {!field.options.includes(value) && <option value="" />}
+                {field.options.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </NativeSelect>
+            ) : (
+              <Input
+                id={id}
+                value={value}
+                onChange={(event) => onChange(name, event.target.value)}
+                inputMode={field.type === 'number' ? 'decimal' : undefined}
+                placeholder={
+                  field.type === 'text' ? field.placeholder : undefined
+                }
+                aria-describedby={described}
+                disabled={disabled}
+              />
+            )}
+            {field.type === 'list' && !field.help && (
+              <p className="text-xs text-muted-foreground">
+                Separate them with commas.
+              </p>
+            )}
+            {help}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Read-only code with line numbers. */
+export function CodeBlock({
+  code,
+  className,
+}: {
+  code: string
+  className?: string
+}) {
+  const lines = code.replace(/\n$/, '').split('\n')
+  return (
+    <pre
+      className={cn(
+        'max-h-[28rem] overflow-auto py-3 font-mono text-[12.5px] leading-relaxed',
+        className
+      )}
+    >
+      <code>
+        {lines.map((line, index) => (
+          // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a line's number is its identity
+          <span key={index} className="flex px-4 sm:px-6">
+            <span
+              aria-hidden="true"
+              className="mr-4 w-6 shrink-0 select-none text-right text-muted-foreground/60"
+            >
+              {index + 1}
+            </span>
+            <span className="whitespace-pre">{line || ' '}</span>
+          </span>
+        ))}
+      </code>
+    </pre>
+  )
+}
+
+function CaseMark({ result }: { result: CaseResult | undefined }) {
+  if (!result)
+    return (
+      <Circle
+        className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
+        aria-label="Not run"
+      />
+    )
+  return result.pass ? (
+    <Check
+      className="mt-0.5 h-4 w-4 shrink-0 text-success"
+      aria-label="Passed"
+    />
+  ) : (
+    <X className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-label="Failed" />
+  )
+}
+
+/**
+ * The tests a plugin's author wrote. Opening a review runs nothing; Run
+ * tests runs them as a simulation, which changes nothing.
+ */
+export function AuthorTests({
+  cases,
+  run,
+  off = false,
+}: {
+  cases: CaseView[]
+  run: () => Promise<TestReport>
+  /** `FLARE_PLUGINS=off`: nothing runs, tests included. */
+  off?: boolean
+}) {
+  const [report, setReport] = useState<TestReport | null>(null)
+  const [running, setRunning] = useState(false)
+  const [error, setError] = useState('')
+  async function start() {
+    setRunning(true)
+    setError('')
+    try {
+      setReport(await run())
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : 'Could not run the tests.'
+      )
+    }
+    setRunning(false)
+  }
+  const status = off
+    ? 'Plugins are off on this server, so tests can’t run.'
+    : !report
+      ? 'Runs as a simulation. Nothing is changed.'
+      : report.failed
+        ? `${report.failed} of ${report.results.length} failed`
+        : `All ${report.passed} passed`
+  return (
+    <section className={pagePanelClassName} aria-labelledby="plugin-tests">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 id="plugin-tests" className="text-base font-semibold">
+            Tests
+          </h2>
+          <p
+            className={cn(
+              'mt-1 text-xs',
+              report?.failed ? 'text-destructive' : 'text-muted-foreground'
+            )}
+            aria-live="polite"
+          >
+            {cases.length ? status : 'Its author didn’t include any.'}
+          </p>
+        </div>
+        {cases.length > 0 && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={start}
+            disabled={running || off}
+          >
+            {running ? <Loader2 className="animate-spin" /> : <Play />}
+            {report ? 'Run again' : 'Run tests'}
+          </Button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {cases.length > 0 && (
+        <ul className="mt-4 divide-y divide-border/60 border-t border-border/60">
+          {cases.map((test, index) => {
+            const result = report?.results[index]
+            return (
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- cases are fixed and can share a name
+              <li key={index} className="flex gap-3 py-3 text-sm">
+                <CaseMark result={result} />
+                <span className="min-w-0 flex-1">
+                  <span className="block">{test.name}</span>
+                  <span className="mt-0.5 block break-words text-xs text-muted-foreground">
+                    {test.upload === test.name
+                      ? test.expected
+                      : `${test.upload} → ${test.expected}`}
+                  </span>
+                  {result && !result.pass && (
+                    <span className="mt-1 block break-words text-xs text-destructive">
+                      Got: {result.got}
+                    </span>
+                  )}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {report && report.notRun > 0 && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          {report.notRun} not run: the tests reached their time limit.
+        </p>
+      )}
+    </section>
+  )
+}

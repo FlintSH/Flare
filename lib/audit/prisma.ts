@@ -425,9 +425,19 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
                 details,
                 definition.details?.(current, old, operation)
               )
-              const name = definition.name
+              let name = definition.name
                 ? definition.name(current)
                 : current.name
+              const plugin = auditContext.getStore()?.plugin
+              if (plugin) {
+                // A name a plugin chose is its value: the entry names the
+                // plugin and the row, not what it wrote.
+                details.plugin = { id: plugin.id, name: plugin.name }
+                delete details.tagName
+                for (const side of ['before', 'after'] as const)
+                  if (details[side]) delete (details[side] as Row).name
+                if (model !== 'File') name = undefined
+              }
               events.push({
                 action: `${definition.target}.${operation}`,
                 category: definition.category,

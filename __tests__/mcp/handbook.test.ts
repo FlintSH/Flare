@@ -84,6 +84,7 @@ const REASON_LABELS = {
   browser: "Not applicable: Flare's own pages",
   mcp: 'The MCP server itself',
   maintenance: 'Never: maintenance',
+  plugins: 'Never: plugins',
 } as const
 
 const code = (value: string) => '`' + value + '`'

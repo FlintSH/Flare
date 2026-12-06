@@ -21,6 +21,7 @@ import {
   getUserAccess,
   requireActorPermission,
 } from '@/lib/permissions/server'
+import { UPLOAD_CHECKS } from '@/lib/plugins/limits'
 import { type StorageProvider, getStorageProvider } from '@/lib/storage'
 import { queueStorageDeletion } from '@/lib/storage/deletion'
 import { captureStorageTarget } from '@/lib/storage/targets'
@@ -510,7 +511,9 @@ async function stageOutput(
   operation: ArchiveOperation,
   written: string[],
   options: ResolvedUploadOptions,
-  mimeType?: string
+  mimeType?: string,
+  /** For an extracted member: when its plugin checks must finish. */
+  memberDeadline?: number
 ) {
   operation.signal.throwIfAborted()
   let destination
@@ -549,6 +552,10 @@ async function stageOutput(
     options,
     passwordHash: null,
     signal: operation.signal,
+    ...(memberDeadline !== undefined && {
+      archiveMember: true,
+      checkDeadline: memberDeadline,
+    }),
   })
 }
 
@@ -641,6 +648,9 @@ export async function extractArchive(
   const storage = await getStorageProvider()
   const written: string[] = []
   const prepared = new Map<string, Prepared>()
+  // Plugins check members one at a time, inside one limit for the archive,
+  // so a large archive can't fill the line for everyone else's uploads.
+  const checksBy = performance.now() + UPLOAD_CHECKS.archiveMs
   try {
     for (const entry of manifest.entries)
       if (entry.type === 'file') {
@@ -657,7 +667,9 @@ export async function extractArchive(
             entry.size,
             operation,
             written,
-            options
+            options,
+            undefined,
+            Math.min(performance.now() + UPLOAD_CHECKS.fileMs, checksBy)
           )
         )
       }

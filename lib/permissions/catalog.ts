@@ -256,6 +256,12 @@ export const PERMISSION_GROUPS = [
         description: 'Change published branding and appearance policies.',
       },
       {
+        key: 'plugins.manage',
+        label: 'Manage plugins',
+        description:
+          'Install, set up, turn on and remove plugins, which run code on every account’s uploads. Assign only to trusted administrators.',
+      },
+      {
         key: 'quotas.bypass',
         label: 'Bypass storage quota',
         description:

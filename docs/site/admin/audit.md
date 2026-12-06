@@ -59,8 +59,9 @@ The log combines application mutations, selected file-access activity, authentic
 | Invites                     | Invite creation, uses, revocation, account-deletion removal, and the accounts that joined, without invite tokens.                       |
 | Instance configuration      | Settings, email, storage, and appearance changes with safe changed-field metadata.                                                      |
 | Integrations                | Credential and webhook configuration/lifecycle activity without secret values.                                                          |
+| Plugins                     | Installs, setting changes by name, switching on and off, order and removal, and the folders and tags plugins add to uploads.            |
 
-Flare records the changes it writes to these records as events named after the record and the database operation, such as `file.update`, `role.upsert`, or `file_tag.deleteMany`: files and pastes (`file`), folders (`folder`), tags (`tag`) and their file assignments (`file_tag`), accounts (`user`), roles (`role`), settings (`setting`), invites (`invite`), API tokens (`token`), upload profiles (`upload_profile`), webhooks (`webhook`) and their deliveries (`delivery`), queued email (`mail`), short links (`link`), and passkeys (`passkey`). A change that marks a webhook delivery or queued email failed, or records an error without cancelling it, has outcome **failure**. Sign-ins, sessions, storage cleanup, and file expiry record their own events instead. Other records, such as recovery codes, email links, and rate limits, have no change events.
+Flare records the changes it writes to these records as events named after the record and the database operation, such as `file.update`, `role.upsert`, or `file_tag.deleteMany`: files and pastes (`file`), folders (`folder`), tags (`tag`) and their file assignments (`file_tag`), accounts (`user`), roles (`role`), settings (`setting`), invites (`invite`), plugins (`plugin`), API tokens (`token`), upload profiles (`upload_profile`), webhooks (`webhook`) and their deliveries (`delivery`), queued email (`mail`), short links (`link`), and passkeys (`passkey`). A change that marks a webhook delivery or queued email failed, or records an error without cancelling it, has outcome **failure**. Sign-ins, sessions, storage cleanup, and file expiry record their own events instead. Other records, such as recovery codes, email links, and rate limits, have no change events.
 
 Some operations produce several events: a request result and individual changes made while handling it can both be relevant. Bulk and background operations may provide counts or IDs instead of a separate readable filename for every affected object. Anonymous or unresolvable activity cannot always name an account; background jobs can be attributed to the system. The audit viewer is not a complete HTTP access log or a replacement for application error logs.
 
@@ -91,6 +92,12 @@ An agent signing in is recorded in the `authentication` category, not in `mcp`. 
 <Screenshot src="/screenshots/invites/audit-invites.webp" alt="Audit log filtered to the invites category showing invite update, redeem, and create events with their actors and invite notes" caption="Invite events trace who created each link and which account used it." />
 
 <Screenshot src="/screenshots/audit/archive-events.webp" alt="Audit log filtered to archives showing real extraction and member events for Team handoff.zip alongside denied and failed archive requests" caption="Archive activity keeps source and output context alongside request outcomes. This capture comes from real operations on the disposable demonstration instance." />
+
+### Plugins
+
+For [plugins](./plugins), filter **Category** to `plugins`. `plugin.create` is an install, `plugin.update` a change to its settings, its switch or its place in the order, and `plugin.delete` a removal, each attributed to the administrator who made it, with the plugin as the target. The before and after snapshots hold the plugin's key, name, version, status, position and source hash. A settings change adds `settingsKeys`, the names of the settings that changed, never their values.
+
+What a plugin changes on an upload is recorded under the usual actions: `folder.create` for a folder it made, `tag.create` for a new tag, and `file_tag.createMany` for the tags it added to the file. These events carry `details.plugin` with the plugin's ID and name, and leave out the folder or tag name the plugin chose; the uploader sees those in the plugin's Activity. A plugin's runs, including the ones that changed nothing, are kept in its Activity rather than in the audit log.
 
 ## Access and privacy
 

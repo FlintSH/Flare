@@ -40,4 +40,6 @@ export const ADMIN_PERMISSIONS = {
   /** See search indexing, queue existing files for it, or empty the queue. */
   readSearchIndex: ['settings.read'],
   manageSearchIndex: ['settings.general'],
+  /** Install, set up, turn on or off, reorder, test and remove plugins. */
+  managePlugins: ['plugins.manage'],
 } as const satisfies Record<string, readonly Permission[]>

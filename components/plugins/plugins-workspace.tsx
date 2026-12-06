@@ -1,0 +1,1021 @@
+'use client'
+
+/**
+ * Admin › Plugins: the installed plugins beside the selected one, in the
+ * Roles page's layout. On phones the list and a plugin are screens of their
+ * own; wider screens show the first plugin when none is picked.
+ */
+import { useEffect, useRef, useState } from 'react'
+
+import Link from 'next/link'
+
+import { formatDistanceToNowStrict } from 'date-fns'
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Loader2,
+  MoreHorizontal,
+  Plus,
+  Trash2,
+} from 'lucide-react'
+
+import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
+import { SaveBar } from '@/components/shared/save-bar'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Switch } from '@/components/ui/switch'
+
+import { apiRequest } from '@/lib/client/request'
+import { FAILURE_STREAK } from '@/lib/plugins/limits'
+import type {
+  ExampleSummary,
+  PluginDetail,
+  PluginList,
+  RunView,
+} from '@/lib/plugins/service'
+import { cn } from '@/lib/utils'
+
+import { useToast } from '@/hooks/use-toast'
+
+import { PluginIcon } from './plugin-icon'
+import { PluginPowers, SettingsFields } from './plugin-parts'
+import { draftFor, valuesFor } from './settings-draft'
+
+export interface RunPage {
+  runs: RunView[]
+  next: string | null
+}
+
+const message = (error: unknown, fallback: string) =>
+  error instanceof Error ? error.message : fallback
+
+const checksUploads = (plugin: PluginDetail) =>
+  plugin.hooks.includes('onUpload')
+
+export function PluginsWorkspace({
+  initial,
+  picked: initialPick,
+  runs: initialRuns,
+}: {
+  initial: PluginList
+  /** The plugin in the address, if any. */
+  picked: string | null
+  /** The first page of Activity for the plugin shown first, read with the page. */
+  runs: (RunPage & { plugin: string }) | null
+}) {
+  const [list, setList] = useState(initial)
+  const [picked, setPicked] = useState(initialPick)
+  // Used once: a plugin picked later, or picked again, loads its own.
+  const [firstRuns, setFirstRuns] = useState(initialRuns)
+  const [adding, setAdding] = useState(false)
+  const { plugins } = list
+  const shown =
+    plugins.find((plugin) => plugin.id === picked) ?? plugins[0] ?? null
+  // Phones show the list until a plugin is picked.
+  const explicit = Boolean(picked && shown?.id === picked)
+
+  function pick(id: string | null) {
+    setPicked(id)
+    setFirstRuns(null)
+    const url = new URL(window.location.href)
+    if (id) url.searchParams.set('plugin', id)
+    else url.searchParams.delete('plugin')
+    window.history.replaceState(null, '', url)
+    if (id) window.scrollTo({ top: 0 })
+  }
+
+  async function reload() {
+    const fresh = await apiRequest<PluginList>('/api/plugins', {
+      fallback: 'Could not load plugins.',
+    })
+    setList(fresh)
+    return fresh
+  }
+
+  function replace(plugin: PluginDetail) {
+    setList((current) => ({
+      ...current,
+      plugins: current.plugins.map((item) =>
+        item.id === plugin.id ? plugin : item
+      ),
+    }))
+  }
+
+  return (
+    <div className="mx-auto flex max-w-7xl flex-col gap-7">
+      <PageHeader
+        title="Plugins"
+        className={cn(explicit && 'hidden lg:flex')}
+        actions={
+          <Button onClick={() => setAdding(true)}>
+            <Plus className="h-4 w-4" />
+            Add plugin
+          </Button>
+        }
+      />
+      {list.off && (
+        <Alert variant="warning">
+          <AlertTriangle aria-hidden="true" />
+          <AlertDescription>
+            Plugins are off on this server. <code>FLARE_PLUGINS</code> is set to{' '}
+            <code>off</code>, so none run and none can be turned on.
+          </AlertDescription>
+        </Alert>
+      )}
+      {plugins.length === 0 || !shown ? (
+        <NoPlugins examples={list.examples} />
+      ) : (
+        <div className="grid min-w-0 gap-6 lg:grid-cols-[300px_minmax(0,1fr)] lg:gap-9">
+          <InstalledList
+            plugins={plugins}
+            shownId={shown.id}
+            onPick={pick}
+            className={cn(explicit && 'hidden lg:block')}
+          />
+          <div
+            className={cn('min-w-0 space-y-5', !explicit && 'hidden lg:block')}
+          >
+            <button
+              type="button"
+              onClick={() => pick(null)}
+              className="-ml-1 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground lg:hidden"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              Plugins
+            </button>
+            <PluginPanel
+              key={shown.id}
+              plugin={shown}
+              off={list.off}
+              checks={plugins.filter(checksUploads)}
+              runs={firstRuns?.plugin === shown.id ? firstRuns : null}
+              onChange={replace}
+              onReload={reload}
+              onRemoved={async () => {
+                pick(null)
+                await reload()
+              }}
+            />
+          </div>
+        </div>
+      )}
+      <AddPlugin
+        open={adding}
+        onOpenChange={setAdding}
+        examples={list.examples}
+      />
+    </div>
+  )
+}
+
+function InstalledList({
+  plugins,
+  shownId,
+  onPick,
+  className,
+}: {
+  plugins: PluginDetail[]
+  shownId: string
+  onPick: (id: string) => void
+  className?: string
+}) {
+  const checks = plugins.filter(checksUploads)
+  const others = plugins.filter((plugin) => !checksUploads(plugin))
+  const group = (id: string, heading: string, items: PluginDetail[]) =>
+    items.length > 0 && (
+      <section aria-labelledby={id} className="space-y-2">
+        <h2 id={id} className="px-1 text-xs font-medium text-muted-foreground">
+          {heading}
+        </h2>
+        <ol className="space-y-1">
+          {items.map((plugin) => (
+            <li key={plugin.id}>
+              <PluginRow
+                plugin={plugin}
+                order={checksUploads(plugin) ? plugin.order : undefined}
+                selected={plugin.id === shownId}
+                onPick={onPick}
+              />
+            </li>
+          ))}
+        </ol>
+      </section>
+    )
+  return (
+    <aside className={cn('min-w-0 space-y-6', className)}>
+      {group('plugins-checks', 'Upload checks, in the order they run', checks)}
+      {group('plugins-others', 'Other plugins', others)}
+    </aside>
+  )
+}
+
+function PluginRow({
+  plugin,
+  order,
+  selected,
+  onPick,
+}: {
+  plugin: PluginDetail
+  order?: number
+  selected: boolean
+  onPick: (id: string) => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onPick(plugin.id)}
+      aria-current={selected ? 'true' : undefined}
+      className={cn(
+        'flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+        selected
+          ? 'lg:border-border lg:bg-card lg:shadow-sm'
+          : 'border-transparent hover:bg-muted/40',
+        selected && 'border-transparent'
+      )}
+    >
+      {order !== undefined && (
+        <span className="w-3 shrink-0 text-center text-xs tabular-nums text-muted-foreground">
+          {order}
+        </span>
+      )}
+      <PluginIcon name={plugin.icon} size="sm" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">
+          {plugin.name}
+        </span>
+        <span
+          className={cn(
+            'mt-0.5 block truncate text-xs',
+            plugin.problem ? 'text-warning' : 'text-muted-foreground'
+          )}
+        >
+          {plugin.problem ??
+            (plugin.enabled ? plugin.description : 'Off') ??
+            plugin.version}
+        </span>
+      </span>
+      <ChevronRight
+        className="h-4 w-4 shrink-0 text-muted-foreground lg:hidden"
+        aria-hidden="true"
+      />
+    </button>
+  )
+}
+
+function PluginPanel({
+  plugin,
+  off,
+  checks,
+  runs,
+  onChange,
+  onReload,
+  onRemoved,
+}: {
+  plugin: PluginDetail
+  off: boolean
+  checks: PluginDetail[]
+  runs: RunPage | null
+  onChange: (plugin: PluginDetail) => void
+  onReload: () => Promise<unknown>
+  onRemoved: () => Promise<void>
+}) {
+  const { toast } = useToast()
+  const [switching, setSwitching] = useState(false)
+  const failing = plugin.problem?.startsWith('Failing') ?? false
+
+  async function turn(enabled: boolean) {
+    setSwitching(true)
+    try {
+      onChange(
+        await apiRequest<PluginDetail>(`/api/plugins/${plugin.id}`, {
+          method: 'PATCH',
+          body: { enabled },
+          fallback: 'Could not change this plugin.',
+        })
+      )
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: enabled ? 'Not turned on' : 'Not turned off',
+        description: message(error, 'Could not change this plugin.'),
+      })
+    }
+    setSwitching(false)
+  }
+
+  return (
+    <>
+      <section className={pagePanelClassName} aria-labelledby="plugin-name">
+        <div className="flex items-start gap-4">
+          <PluginIcon name={plugin.icon} size="lg" className="hidden sm:flex" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start justify-between gap-3">
+              <h2
+                id="plugin-name"
+                className="min-w-0 break-words text-lg font-semibold leading-tight"
+              >
+                {plugin.name}
+              </h2>
+              <div className="flex shrink-0 items-center gap-1">
+                <label className="flex items-center gap-2.5 pr-1 text-sm text-muted-foreground">
+                  <span className="sr-only sm:not-sr-only">
+                    {plugin.enabled ? 'On' : 'Off'}
+                  </span>
+                  <Switch
+                    checked={plugin.enabled}
+                    onCheckedChange={turn}
+                    disabled={switching || (off && !plugin.enabled)}
+                    aria-label={`${plugin.name} on`}
+                  />
+                </label>
+                <PluginMenu
+                  plugin={plugin}
+                  checks={checks}
+                  onReload={onReload}
+                  onRemoved={onRemoved}
+                />
+              </div>
+            </div>
+            {plugin.description && (
+              <p className="mt-1.5 text-pretty text-sm text-muted-foreground">
+                {plugin.description}
+              </p>
+            )}
+            <p
+              className="mt-3 text-xs text-muted-foreground"
+              suppressHydrationWarning
+            >
+              {plugin.version} · Comes with Flare · Installed
+              {plugin.installedBy && ` by ${plugin.installedBy}`} on{' '}
+              {new Date(plugin.installedAt).toLocaleDateString(undefined, {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+              })}
+            </p>
+          </div>
+        </div>
+        {failing && plugin.enabled && (
+          <Alert variant="warning" className="mt-5">
+            <AlertTriangle aria-hidden="true" />
+            <AlertDescription>
+              Its last {FAILURE_STREAK} checks failed. Uploads are still saved,
+              without its changes, until it works again.
+            </AlertDescription>
+          </Alert>
+        )}
+      </section>
+
+      {plugin.settings.length > 0 && (
+        <PluginSettings plugin={plugin} onChange={onChange} />
+      )}
+
+      <Activity plugin={plugin} initial={runs} />
+
+      <section className={pagePanelClassName} aria-labelledby="plugin-powers">
+        <h2 id="plugin-powers" className="mb-4 text-base font-semibold">
+          What it can do
+        </h2>
+        <PluginPowers runsFor={plugin.runsFor} powers={plugin.powers} />
+      </section>
+    </>
+  )
+}
+
+function PluginMenu({
+  plugin,
+  checks,
+  onReload,
+  onRemoved,
+}: {
+  plugin: PluginDetail
+  checks: PluginDetail[]
+  onReload: () => Promise<unknown>
+  onRemoved: () => Promise<void>
+}) {
+  const { toast } = useToast()
+  const [removing, setRemoving] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const place = checks.findIndex((item) => item.id === plugin.id)
+
+  async function move(direction: 'up' | 'down') {
+    try {
+      await apiRequest(`/api/plugins/${plugin.id}`, {
+        method: 'PATCH',
+        body: { move: direction },
+        fallback: 'Could not move this plugin.',
+      })
+      await onReload()
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Not moved',
+        description: message(error, 'Could not move this plugin.'),
+      })
+    }
+  }
+
+  async function remove() {
+    setBusy(true)
+    try {
+      await apiRequest(`/api/plugins/${plugin.id}`, {
+        method: 'DELETE',
+        fallback: 'Could not remove this plugin.',
+      })
+      setRemoving(false)
+      toast({ title: `${plugin.name} removed` })
+      await onRemoved()
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Not removed',
+        description: message(error, 'Could not remove this plugin.'),
+      })
+    }
+    setBusy(false)
+  }
+
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`More for ${plugin.name}`}
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48">
+          {place > 0 && (
+            <DropdownMenuItem onSelect={() => move('up')}>
+              <ArrowUp />
+              Move up
+            </DropdownMenuItem>
+          )}
+          {place >= 0 && place < checks.length - 1 && (
+            <DropdownMenuItem onSelect={() => move('down')}>
+              <ArrowDown />
+              Move down
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem asChild>
+            <a href={`/api/plugins/${plugin.id}/source`} download>
+              <Download />
+              Download
+            </a>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={() => setRemoving(true)}
+            className="text-destructive focus:bg-danger/10 focus:text-destructive"
+          >
+            <Trash2 />
+            Remove
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <AlertDialog open={removing} onOpenChange={setRemoving}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove {plugin.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              It stops checking uploads, and its settings and activity are
+              deleted. Files it already changed stay as they are.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault()
+                void remove()
+              }}
+              disabled={busy}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {busy && <Loader2 className="animate-spin" />}
+              Remove
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
+function PluginSettings({
+  plugin,
+  onChange,
+}: {
+  plugin: PluginDetail
+  onChange: (plugin: PluginDetail) => void
+}) {
+  const { toast } = useToast()
+  const [draft, setDraft] = useState(() => draftFor(plugin.settings))
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const saved = draftFor(plugin.settings)
+  const dirty = Object.keys(draft).some((name) => draft[name] !== saved[name])
+
+  async function save() {
+    setSaving(true)
+    setError('')
+    try {
+      const updated = await apiRequest<PluginDetail>(
+        `/api/plugins/${plugin.id}`,
+        {
+          method: 'PATCH',
+          body: { settings: valuesFor(plugin.settings, draft) },
+          fallback: 'Could not save these settings.',
+        }
+      )
+      onChange(updated)
+      setDraft(draftFor(updated.settings))
+      toast({ title: 'Settings saved' })
+    } catch (failure) {
+      setError(message(failure, 'Could not save these settings.'))
+    }
+    setSaving(false)
+  }
+
+  return (
+    <section className={pagePanelClassName} aria-labelledby="plugin-settings">
+      <h2 id="plugin-settings" className="mb-5 text-base font-semibold">
+        Settings
+      </h2>
+      <SettingsFields
+        rows={plugin.settings}
+        draft={draft}
+        onChange={(name, value) =>
+          setDraft((current) => ({ ...current, [name]: value }))
+        }
+        idPrefix={`plugin-${plugin.id}`}
+        disabled={saving}
+      />
+      {(dirty || error) && (
+        <SaveBar
+          className="mt-6 px-4 sm:px-5"
+          tone={error ? undefined : 'unsaved'}
+          title={error ? 'Not saved' : 'Unsaved changes'}
+          description={
+            error ? (
+              <span role="alert" className="text-destructive">
+                {error}
+              </span>
+            ) : undefined
+          }
+        >
+          <Button
+            variant="outline"
+            onClick={() => {
+              setDraft(saved)
+              setError('')
+            }}
+            disabled={saving}
+          >
+            Undo
+          </Button>
+          <Button onClick={save} disabled={saving || !dirty}>
+            {saving && <Loader2 className="animate-spin" />}
+            Save
+          </Button>
+        </SaveBar>
+      )}
+    </section>
+  )
+}
+
+const tone: Record<RunView['outcome'], string> = {
+  changed: 'bg-success',
+  unchanged: 'bg-muted-foreground/40',
+  refused: 'bg-info',
+  skipped: 'bg-warning',
+  failed: 'bg-danger',
+}
+
+/** "Just now", then "5 minutes ago". */
+function ago(at: string) {
+  const when = new Date(at)
+  return Date.now() - when.getTime() < 60_000
+    ? 'Just now'
+    : formatDistanceToNowStrict(when, { addSuffix: true })
+}
+
+function readRuns(
+  pluginId: string,
+  failed: boolean,
+  before: string | undefined,
+  signal: AbortSignal
+) {
+  const query = new URLSearchParams()
+  if (failed) query.set('failed', '1')
+  if (before) query.set('before', before)
+  return apiRequest<RunPage>(`/api/plugins/${pluginId}/runs?${query}`, {
+    fallback: 'Could not load activity.',
+    signal,
+  })
+}
+
+const duration = (ms: number | null) =>
+  ms === null ? null : ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`
+
+function Activity({
+  plugin,
+  initial,
+}: {
+  plugin: PluginDetail
+  initial: RunPage | null
+}) {
+  const [failedOnly, setFailedOnly] = useState(false)
+  const [page, setPage] = useState<RunPage | null>(initial)
+  const [loading, setLoading] = useState(initial === null)
+  const [error, setError] = useState('')
+  const [open, setOpen] = useState<string | null>(null)
+
+  // Only the latest request lands: a filter change abandons the one before.
+  const request = useRef<AbortController | null>(null)
+
+  function settle(
+    controller: AbortController,
+    answer: Promise<RunPage>,
+    more: boolean
+  ) {
+    return answer.then(
+      (next) => {
+        setPage((current) =>
+          more && current
+            ? { runs: [...current.runs, ...next.runs], next: next.next }
+            : next
+        )
+        setLoading(false)
+      },
+      (failure: unknown) => {
+        if (controller.signal.aborted) return
+        setError(message(failure, 'Could not load activity.'))
+        setLoading(false)
+      }
+    )
+  }
+
+  function load(failed: boolean, before?: string) {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    setLoading(true)
+    setError('')
+    void settle(
+      controller,
+      readRuns(plugin.id, failed, before, controller.signal),
+      Boolean(before)
+    )
+  }
+
+  // A plugin picked after the page loaded reads its first page here.
+  const unread = initial === null
+  useEffect(() => {
+    if (!unread) return
+    const controller = new AbortController()
+    request.current = controller
+    void settle(
+      controller,
+      readRuns(plugin.id, false, undefined, controller.signal),
+      false
+    )
+    return () => controller.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the plugin this panel was mounted for
+  }, [unread])
+
+  function filter(failed: boolean) {
+    if (failed === failedOnly) return
+    setFailedOnly(failed)
+    setPage(null)
+    load(failed)
+  }
+
+  const runs = page?.runs ?? []
+  return (
+    <section className={pagePanelClassName} aria-labelledby="plugin-activity">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 id="plugin-activity" className="text-base font-semibold">
+          Activity
+        </h2>
+        <div
+          role="radiogroup"
+          aria-label="Show"
+          className="inline-flex rounded-lg border border-control p-0.5 text-xs"
+        >
+          {(['All', 'Failed'] as const).map((label) => {
+            const active = (label === 'Failed') === failedOnly
+            return (
+              <button
+                key={label}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => filter(label === 'Failed')}
+                className={cn(
+                  'rounded-md px-2.5 py-1 font-medium transition-colors',
+                  active
+                    ? 'bg-accent text-accent-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      {error && (
+        <p role="alert" className="mb-3 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {runs.length === 0 && !loading && !error ? (
+        <p className="border-t border-border/60 pt-4 text-sm text-muted-foreground">
+          {failedOnly
+            ? 'No failed runs.'
+            : plugin.enabled
+              ? 'Nothing yet. It runs on the next upload.'
+              : 'Nothing yet.'}
+        </p>
+      ) : (
+        <ul className="divide-y divide-border/60 border-t border-border/60">
+          {runs.map((run) => (
+            <RunRow
+              key={run.id}
+              run={run}
+              open={open === run.id}
+              onToggle={() => setOpen(open === run.id ? null : run.id)}
+            />
+          ))}
+        </ul>
+      )}
+      {loading && (
+        <p className="flex items-center gap-2 pt-3 text-xs text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          Loading
+        </p>
+      )}
+      {page?.next && !loading && (
+        <div className="mt-1 border-t border-border/60 pt-3">
+          <button
+            type="button"
+            onClick={() => load(failedOnly, page.next ?? undefined)}
+            className="text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            Show older
+          </button>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function RunRow({
+  run,
+  open,
+  onToggle,
+}: {
+  run: RunView
+  open: boolean
+  onToggle: () => void
+}) {
+  const more =
+    run.status === 'failed' ||
+    Boolean(run.detail && (run.detail.text || run.detail.logs.length))
+  const grid =
+    'grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 text-left'
+  return (
+    <li className="py-3">
+      {more ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          className={cn(
+            grid,
+            'rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+          )}
+        >
+          <RunSummary run={run} open={open} more />
+        </button>
+      ) : (
+        <div className={grid}>
+          <RunSummary run={run} open={false} more={false} />
+        </div>
+      )}
+      {more && open && <RunDetail run={run} />}
+    </li>
+  )
+}
+
+/** A run's line: what came of it, the file and owner, when and how long. */
+function RunSummary({
+  run,
+  open,
+  more,
+}: {
+  run: RunView
+  open: boolean
+  more: boolean
+}) {
+  const subject = [run.file?.name, run.owner?.name].filter(Boolean).join(' · ')
+  const took = duration(run.durationMs)
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className={cn('mt-1.5 h-2 w-2 rounded-full', tone[run.outcome])}
+      />
+      <span className="min-w-0">
+        <span className="block truncate text-sm font-medium">
+          {run.summary}
+        </span>
+        {run.notes.map((note) => (
+          <span key={note} className="block text-xs text-warning">
+            {note}
+          </span>
+        ))}
+        {subject && (
+          <span className="mt-0.5 block break-words text-xs text-muted-foreground">
+            {subject}
+          </span>
+        )}
+      </span>
+      <span className="flex items-center gap-2 text-right">
+        <span className="text-xs tabular-nums text-muted-foreground">
+          <span className="block" suppressHydrationWarning>
+            {ago(run.at)}
+          </span>
+          {took && <span className="block">{took}</span>}
+        </span>
+        {more && (
+          <ChevronDown
+            aria-hidden="true"
+            className={cn(
+              'h-4 w-4 text-muted-foreground transition-transform',
+              open && 'rotate-180'
+            )}
+          />
+        )}
+      </span>
+    </>
+  )
+}
+
+/**
+ * An opened run: where it failed, and what the plugin chose and logged,
+ * which only the uploader sees.
+ */
+function RunDetail({ run }: { run: RunView }) {
+  return (
+    <div className="ml-5 mt-3 space-y-2">
+      {run.errorAt && (
+        <p className="text-sm text-destructive">
+          At line {run.errorAt.line}
+          {run.errorAt.column !== null && `, column ${run.errorAt.column}`}
+        </p>
+      )}
+      {run.detail ? (
+        <>
+          {run.detail.error && (
+            <p className="break-words text-sm text-destructive">
+              {run.detail.error}
+            </p>
+          )}
+          {run.detail.text && (
+            <p className="break-words text-sm">{run.detail.text}</p>
+          )}
+          {run.detail.logs.length > 0 && (
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/60 bg-muted/40 p-3 font-mono text-xs leading-relaxed text-muted-foreground">
+              {run.detail.logs.join('\n')}
+            </pre>
+          )}
+        </>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          What it chose and logged is shown only to{' '}
+          {run.owner?.name ?? 'the uploader'}.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function ExampleLink({
+  example,
+  onNavigate,
+}: {
+  example: ExampleSummary
+  onNavigate?: () => void
+}) {
+  const installed = example.installedId !== null
+  return (
+    <Link
+      href={
+        installed
+          ? `/dashboard/plugins?plugin=${example.installedId}`
+          : `/dashboard/plugins/install?example=${example.key}`
+      }
+      onClick={onNavigate}
+      className="group flex h-full items-start gap-3 rounded-xl border border-border/70 p-4 transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <PluginIcon name={example.icon} size="sm" />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium">{example.name}</span>
+        {example.description && (
+          <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+            {example.description}
+          </span>
+        )}
+      </span>
+      <span className="shrink-0 self-center text-xs font-medium text-muted-foreground group-hover:text-foreground">
+        {installed ? 'Installed' : 'Review'}
+      </span>
+    </Link>
+  )
+}
+
+function NoPlugins({ examples }: { examples: ExampleSummary[] }) {
+  return (
+    <section className={pagePanelClassName} aria-labelledby="no-plugins">
+      <h2 id="no-plugins" className="text-base font-semibold">
+        No plugins yet
+      </h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        A plugin checks each upload before it’s saved, and can sort, tag or
+        refuse it. Start with one that comes with Flare.
+      </p>
+      <ul className="mt-5 grid gap-3 sm:grid-cols-2">
+        {examples.map((example) => (
+          <li key={example.key}>
+            <ExampleLink example={example} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function AddPlugin({
+  open,
+  onOpenChange,
+  examples,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  examples: ExampleSummary[]
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Add plugin</DialogTitle>
+          <DialogDescription>These come with Flare.</DialogDescription>
+        </DialogHeader>
+        <ul className="space-y-2">
+          {examples.map((example) => (
+            <li key={example.key}>
+              <ExampleLink
+                example={example}
+                onNavigate={() => onOpenChange(false)}
+              />
+            </li>
+          ))}
+        </ul>
+      </DialogContent>
+    </Dialog>
+  )
+}

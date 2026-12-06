@@ -8,7 +8,12 @@ import { auditedModels } from './models'
 import { auditText, sanitizeAuditDetails } from './sanitize'
 import type { AuditInput } from './types'
 
-export { setAuditActor, setAuditTarget, setAuditOutcome } from './context'
+export {
+  setAuditActor,
+  setAuditTarget,
+  setAuditOutcome,
+  withPluginAudit,
+} from './context'
 export type { AuditInput, AuditOutcome } from './types'
 
 /** An event, and when it happened if it is written later than that. */

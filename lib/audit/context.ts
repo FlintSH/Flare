@@ -16,6 +16,8 @@ export interface AuditContext {
   transactionClient?: unknown
   prismaAuditDisabled?: boolean
   outcome?: AuditOutcome
+  /** Writes made for a plugin: named in their entries, without its values. */
+  plugin?: { id: string; name: string }
 }
 
 const globalAudit = globalThis as typeof globalThis & {
@@ -55,4 +57,19 @@ export function setAuditTarget(target: {
 export function setAuditOutcome(outcome: AuditOutcome) {
   const context = auditContext.getStore()
   if (context) context.outcome = outcome
+}
+
+/**
+ * Runs `work` as changes a plugin made. Their audit entries name the plugin
+ * and leave out the names it chose, such as a tag's or a folder's: those are
+ * the plugin's values, shown only to the person it ran for (its Activity).
+ */
+export function withPluginAudit<T>(
+  plugin: { id: string; name: string } | undefined,
+  work: () => Promise<T>
+): Promise<T> {
+  const context = auditContext.getStore()
+  if (!plugin || !context) return work()
+  // Awaited inside: a Prisma query runs when it is awaited, not when made.
+  return auditContext.run({ ...context, plugin }, async () => await work())
 }

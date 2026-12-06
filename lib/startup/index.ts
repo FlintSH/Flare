@@ -6,6 +6,7 @@ import { CORS_ENV, corsWarnings } from '@/lib/http/cors'
 import { startWebhookWorker } from '@/lib/integrations/worker'
 import { loggers } from '@/lib/logger'
 import { startTransferCleanupWorker } from '@/lib/mcp/worker'
+import { startPluginActivityWorker } from '@/lib/plugins/worker'
 import { startSearchIndexWorker } from '@/lib/search/visual/indexer'
 import { startStorageDeletionWorker } from '@/lib/storage/deletion-worker'
 import { startOcrTagWorker } from '@/lib/tags/worker'
@@ -45,6 +46,7 @@ export async function runStartupTasks() {
     ['OCR tag retries', startOcrTagWorker],
     ['search indexing', startSearchIndexWorker],
     ['transfer URL cleanup', startTransferCleanupWorker],
+    ['plugin activity', startPluginActivityWorker],
   ]
   if (process.env.NODE_ENV === 'production')
     tasks.push(['memory monitor', startMemoryMonitor])

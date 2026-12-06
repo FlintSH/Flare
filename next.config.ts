@@ -24,6 +24,10 @@ const nextConfig: NextConfig = {
   outputFileTracingExcludes: {
     '/*': ['./uploads/**/*', './tmp/**/*'],
   },
+  // Reading a plugin strips its types with amaro, whose WebAssembly is
+  // embedded in a 3 MB script. Load it from node_modules instead of
+  // copying it into every server bundle that reads a plugin.
+  serverExternalPackages: ['amaro'],
   // Browsers ask for /favicon.ico on pages that link no icon, such as an
   // image or PDF opened on its own, so answer it with the custom favicon.
   async rewrites() {

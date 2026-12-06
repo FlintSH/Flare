@@ -111,6 +111,7 @@ export async function directUpload(
         : applyUploadOverrides(user, selected, parseUploadFields(fields)),
       isPaste,
       ...(fixed && {
+        fixed: true,
         passwordHash: fixed.passwordHash,
         authorize: fixed.authorize,
         // These callers hand people a curl command, which names no type.
