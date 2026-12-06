@@ -699,7 +699,7 @@ function TokenItem({
       scope !== MCP_SCOPE && scopeAvailable(scope, can, mcpOn, administration)
   )
   return (
-    <div className="rounded-xl border bg-muted/30 p-4">
+    <div className="glass-inset rounded-xl border p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="truncate text-sm font-medium">{token.name}</h3>
@@ -826,7 +826,7 @@ function WebhookItem({
   onRun: Run
 }) {
   return (
-    <div className="rounded-xl border bg-muted/30 p-4">
+    <div className="glass-inset rounded-xl border p-4">
       {/* Status follows the title on its line, like every status badge on
           the profile tabs. */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

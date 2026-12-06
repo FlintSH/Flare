@@ -68,7 +68,7 @@ The **Admin** menu lists only the pages your roles allow. If they allow just one
 
 The instance name and logo at the start of the bar open **Files**, or **Profile** if your roles don't include `files.read`. A bookmark or link to a page your roles don't allow opens **Profile** instead.
 
-<Screenshot src="/screenshots/navigation/account-menu.webp" alt="Account menu open below the avatar, showing the account's name and email address, then Profile and Sign out" caption="Sign out here, from the navigation sheet on a phone, or from the top of Profile." />
+<Screenshot src="/screenshots/navigation/account-menu.webp" alt="Account menu open below the avatar, showing the account's name and email address, then Search with its Ctrl K shortcut, Profile, and Sign out" caption="Sign out here, from the navigation sheet on a phone, or from the top of Profile." />
 
 :::
 

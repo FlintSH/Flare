@@ -447,7 +447,7 @@ function PendingChange({
   onCancel: () => void
 }) {
   return (
-    <div className="space-y-2 rounded-md bg-muted/30 p-3">
+    <div className="glass-inset space-y-2 rounded-md p-3">
       <p className="text-sm">
         Waiting for confirmation of{' '}
         <span className="font-medium break-all">{pendingEmail}</span>. Your

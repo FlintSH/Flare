@@ -662,8 +662,8 @@ function SectionTabs({
           className={cn(
             'inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
             section === item.id
-              ? 'bg-secondary text-foreground'
-              : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+              ? 'glass-lens text-foreground'
+              : 'text-muted-foreground hover:bg-accent/40 hover:text-foreground'
           )}
         >
           <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -941,7 +941,7 @@ function ThemeSection({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="glow">Soft glow</SelectItem>
+              <SelectItem value="glow">Silk</SelectItem>
               <SelectItem value="plain">Plain</SelectItem>
               <SelectItem value="grid">Quiet grid</SelectItem>
             </SelectContent>
@@ -1223,7 +1223,7 @@ function SharingSection({
               )}
               onClick={() => change('sharing', { defaultStyle: style.value })}
             >
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg border bg-muted/30">
+              <div className="flex h-12 w-12 items-center justify-center glass-inset rounded-lg border">
                 <div
                   className={cn(
                     'w-7 h-6 bg-primary/20',
@@ -1409,7 +1409,7 @@ function PacksSection({
   return (
     <>
       <CardContent className="space-y-5 pt-4 sm:pt-6">
-        <div className="space-y-4 rounded-xl border-2 border-dashed border-control bg-muted/20 p-7 text-center">
+        <div className="space-y-4 glass-inset rounded-xl border-2 border-dashed border-control p-7 text-center">
           <Upload className="h-8 w-8 mx-auto text-muted-foreground" />
           <div>
             <p className="font-medium text-sm">Import an appearance pack</p>
@@ -1441,7 +1441,7 @@ function PacksSection({
         </div>
         {/* An inset like the others in settings: title and
             description as one group, then the action. */}
-        <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
+        <div className="space-y-4 glass-inset rounded-xl border p-4">
           <div className="space-y-1">
             <p className="text-sm font-medium">Export this appearance</p>
             <p className="text-pretty text-sm text-muted-foreground">

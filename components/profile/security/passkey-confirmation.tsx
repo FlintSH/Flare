@@ -43,7 +43,7 @@ export function PasskeyConfirmation({
   }
 
   return (
-    <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
+    <div className="space-y-3 glass-inset rounded-xl border p-4">
       <p className="text-sm text-muted-foreground">
         Confirm with a passkey for this account to continue. Confirmation lasts
         five minutes.

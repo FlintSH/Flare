@@ -48,7 +48,7 @@ export function ProfileTools({
 
   return (
     <div className="space-y-6">
-      <div className="divide-y rounded-xl border bg-muted/30 px-4 [&>div]:py-4">
+      <div className="divide-y glass-inset rounded-xl border px-4 [&>div]:py-4">
         {UPLOADER_CLIENT_IDS.map((id) => {
           const Tool = uploaderTools[id]
           return <Tool key={id} />
@@ -70,7 +70,7 @@ export function ProfileTools({
         </PermissionGate>
       </div>
       <Collapsible
-        className="rounded-xl border bg-muted/30"
+        className="glass-inset rounded-xl border"
         onOpenChange={(open) => {
           if (open) setManualSetupVisited(true)
         }}
@@ -116,7 +116,7 @@ export function ProfileToolDownloads({
   if (!allows(user, 'uploaderTools')) return null
 
   return (
-    <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
+    <div className="space-y-3 glass-inset rounded-xl border p-4">
       <div>
         <h3 className="text-sm font-medium">Use this profile in your tools</h3>
         <p className="mt-1 text-pretty text-xs text-muted-foreground">

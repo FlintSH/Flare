@@ -26,7 +26,7 @@ export const publicColumnClassName = 'mx-auto w-full min-w-0 max-w-7xl px-4'
 
 /** A header chip: the instance brand, or the uploader on a share page. */
 export const publicChipClassName =
-  'inline-flex h-10 min-w-0 max-w-full items-center rounded-full border border-border/60 bg-panel px-3 shadow-sm sm:px-4'
+  'inline-flex h-10 min-w-0 max-w-full items-center rounded-full border glass px-3 sm:px-4'
 
 /** The brand chip at the start of the row, with optional content at the end. */
 export function PublicHeader({ children }: { children?: ReactNode }) {
@@ -311,7 +311,7 @@ function ShareIcon({
   return (
     <div
       className={cn(
-        'flex shrink-0 items-center justify-center border bg-muted/30 text-foreground',
+        'glass-raised flex shrink-0 items-center justify-center border text-foreground',
         compact ? 'h-14 w-14 rounded-2xl' : 'h-10 w-10 rounded-lg'
       )}
     >
@@ -437,7 +437,7 @@ function FullPanel({
       <div
         className={cn(
           style === 'minimal' &&
-            'overflow-hidden rounded-2xl border border-border/60 bg-panel shadow-sm'
+            'relative overflow-hidden rounded-2xl border glass glass-rim'
         )}
         data-flare-surface={style === 'minimal' ? '' : undefined}
       >

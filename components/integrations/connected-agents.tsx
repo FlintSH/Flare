@@ -104,7 +104,7 @@ export function ConnectedAgents({
           return (
             <li
               key={connection.id}
-              className="flex min-w-0 flex-col rounded-xl border bg-muted/30 p-4"
+              className="flex min-w-0 flex-col glass-inset rounded-xl border p-4"
             >
               <h4 className="truncate text-sm font-medium" title={name}>
                 {name}

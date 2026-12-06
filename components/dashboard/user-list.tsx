@@ -113,7 +113,7 @@ type Role = NonNullable<ReturnType<typeof useRoles>['data']>['roles'][number]
 function UserTableSkeleton() {
   return (
     <div
-      className="overflow-hidden rounded-xl border bg-card"
+      className="overflow-hidden rounded-xl border glass-inset"
       aria-label="Loading users"
       aria-busy="true"
     >
@@ -446,7 +446,7 @@ function UsersResults({
     return (
       <div
         role="alert"
-        className="rounded-xl border bg-card px-4 py-8 text-center"
+        className="rounded-xl border glass-inset px-4 py-8 text-center"
       >
         <p className="font-medium">Couldn’t load users</p>
         <Button
@@ -463,7 +463,7 @@ function UsersResults({
   if (isLoading && users.length === 0) return <UserTableSkeleton />
   if (users.length === 0)
     return (
-      <div className="rounded-xl border bg-card px-4 py-8 text-center">
+      <div className="rounded-xl border glass-inset px-4 py-8 text-center">
         <p className="font-medium">No users found</p>
         <p className="mt-1 text-sm text-muted-foreground">
           Try another name, email address, or role.
@@ -472,7 +472,7 @@ function UsersResults({
     )
   return (
     <div
-      className="overflow-hidden rounded-xl border bg-card"
+      className="overflow-hidden rounded-xl border glass-inset"
       aria-busy={isLoading}
     >
       <Table className="table-fixed lg:table-auto" aria-label="Users">
@@ -537,7 +537,9 @@ function UserIdentity({ user }: { user: User }) {
             <RoleBadges roles={user.roles} />
           </p>
           <p className="flex min-w-0 flex-wrap items-center gap-1 text-foreground">
-            <code className="rounded bg-muted px-1.5 py-0.5">{user.urlId}</code>
+            <code className="rounded border glass-raised px-1.5 py-0.5">
+              {user.urlId}
+            </code>
             {user.vanityId && (
               <code
                 className="max-w-full truncate rounded bg-primary/10 px-1.5 py-0.5"
@@ -596,7 +598,7 @@ function UserRow({
       </TableCell>
       <TableCell className="hidden lg:table-cell">
         <div className="flex flex-col items-start gap-1">
-          <code className="rounded bg-muted px-1.5 py-0.5 text-xs">
+          <code className="rounded border glass-raised px-1.5 py-0.5 text-xs">
             {user.urlId}
           </code>
           {user.vanityId && (

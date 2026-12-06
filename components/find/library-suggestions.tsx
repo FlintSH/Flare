@@ -110,7 +110,7 @@ export function LibrarySuggestions({
           active={active?.value}
           onPick={choice.pick}
           nothingFound={false}
-          className="absolute left-0 top-[calc(100%+8px)] z-40 max-h-[min(24rem,calc(100dvh-16rem))] w-full rounded-2xl border border-border bg-overlay shadow-xl shadow-black/20 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 dark:shadow-black/60"
+          className="absolute left-0 top-[calc(100%+8px)] z-40 max-h-[min(24rem,calc(100dvh-16rem))] w-full rounded-2xl border glass-float motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1"
         />
       )}
       <p className="sr-only" role="status" aria-live="polite">

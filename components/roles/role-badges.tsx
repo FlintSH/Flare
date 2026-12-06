@@ -22,7 +22,7 @@ export function RoleBadges({ roles }: { roles: RoleChip[] }) {
           <Badge
             key={role.id}
             variant="outline"
-            className="gap-1.5 bg-muted/30 text-foreground"
+            className="gap-1.5 text-foreground"
           >
             <RoleDot color={role.color} />
             <span className="truncate">{role.name}</span>

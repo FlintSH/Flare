@@ -118,7 +118,7 @@ function FilePreview({
 }) {
   if (hasThumbnail(file) && !failed) {
     return (
-      <div className="relative flex h-10 w-10 items-center justify-center overflow-hidden rounded-md border bg-muted/30">
+      <div className="relative flex h-10 w-10 items-center justify-center overflow-hidden glass-inset rounded-md border">
         <Image
           // Flare's own resizer reads the file with this browser's session,
           // which moderation previews need.
@@ -137,7 +137,7 @@ function FilePreview({
     )
   }
   return (
-    <div className="flex h-10 w-10 items-center justify-center rounded-md border bg-muted/30 text-muted-foreground">
+    <div className="flex h-10 w-10 items-center justify-center glass-inset rounded-md border text-muted-foreground">
       <FileTypeIcon file={file} className="h-4 w-4" />
     </div>
   )

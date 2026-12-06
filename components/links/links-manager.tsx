@@ -297,7 +297,7 @@ function AccountLinks() {
           <div
             role="status"
             aria-label="Loading links"
-            className="animate-reveal divide-y divide-border/70 rounded-xl border"
+            className="animate-reveal divide-y divide-border/70 rounded-xl border glass-inset"
           >
             {[0, 1, 2].map((row) => (
               <div key={row} className="space-y-2 p-4">
@@ -324,7 +324,7 @@ function AccountLinks() {
             {loadError && <div className="mb-3">{listError}</div>}
             <ul
               aria-labelledby="links-heading"
-              className="divide-y divide-border/70 overflow-hidden rounded-xl border"
+              className="divide-y divide-border/70 overflow-hidden rounded-xl border glass-inset"
             >
               {shown.map((link) => (
                 <LinkRow
@@ -454,7 +454,7 @@ function LinkComposer({
     <form
       onSubmit={submit}
       noValidate
-      className="rounded-xl border bg-background/40 p-3 transition-colors focus-within:border-ring/60 sm:p-4"
+      className="glass-inset rounded-xl border p-3 transition-colors focus-within:border-ring/60 sm:p-4"
     >
       <Input
         type="url"
@@ -476,7 +476,7 @@ function LinkComposer({
         aria-invalid={Boolean(error)}
         aria-describedby={error ? 'link-error' : undefined}
         ref={field}
-        className="h-11 border-0 bg-transparent px-1 text-base shadow-none focus-visible:ring-0 sm:text-[15px]"
+        className="h-11 border-0 bg-transparent px-1 text-base shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 sm:text-[15px]"
       />
       <div className="mt-2 flex flex-col gap-2 border-t border-border/60 pt-3 sm:flex-row sm:items-center">
         {/* The link being made: the instance, then the ending. */}
@@ -696,7 +696,7 @@ function EndingField({
 }) {
   const suggestionId = useId()
   return (
-    <div className="flex h-10 min-w-0 flex-1 items-center rounded-md bg-muted/30 font-mono text-sm focus-within:ring-1 focus-within:ring-ring">
+    <div className="flex h-10 min-w-0 flex-1 glass-well items-center rounded-md font-mono text-sm focus-within:ring-1 focus-within:ring-ring">
       <span
         className="flex min-w-0 max-w-[60%] shrink-0 pl-3 text-muted-foreground"
         title={`${host}/u/`}

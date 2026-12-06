@@ -198,7 +198,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
             {proofNotice && (
               <p
                 role="alert"
-                className="rounded-xl border bg-muted/30 p-3 text-sm"
+                className="glass-inset rounded-xl border p-3 text-sm"
               >
                 {proofNotice}
               </p>
@@ -385,7 +385,7 @@ function EmailChangeProof({
         !security.hasPassword &&
         !recentProof &&
         !security.canUseRecentSso && (
-          <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
+          <div className="space-y-3 glass-inset rounded-xl border p-4">
             <p className="text-sm text-muted-foreground">
               Confirm your identity with a fresh SSO sign-in, then return here
               to change your email.

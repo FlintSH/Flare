@@ -308,7 +308,7 @@ function CreateDone({
 
 function SelectedFiles({ files }: { files: FileType[] }) {
   return (
-    <details className="rounded-xl border bg-muted/30 p-3 text-sm">
+    <details className="glass-inset rounded-xl border p-3 text-sm">
       <summary className="cursor-pointer font-medium">
         Selected files ({files.length})
       </summary>

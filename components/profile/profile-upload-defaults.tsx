@@ -48,7 +48,7 @@ export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border bg-muted/30 p-4">
+      <div className="glass-inset rounded-xl border p-4">
         <div className="space-y-4">
           <div className="min-w-0 space-y-1">
             <Label htmlFor="vanity-url">Vanity URL</Label>
@@ -146,7 +146,7 @@ export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-4 rounded-xl border bg-muted/30 p-4">
+      <div className="flex items-center justify-between gap-4 glass-inset rounded-xl border p-4">
         <div className="min-w-0 flex-1 space-y-1">
           <Label htmlFor="randomize-urls">Randomize file URLs</Label>
           <p className="text-pretty text-sm text-muted-foreground">
@@ -163,7 +163,7 @@ export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
         />
       </div>
 
-      <div className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 glass-inset rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 space-y-1">
           <Label htmlFor="default-expiry-time">Expire after</Label>
         </div>
@@ -194,7 +194,7 @@ export function ProfileUploadDefaults({ user, onUpdate }: ProfileAccountProps) {
           </Select>
         </div>
       </div>
-      <div className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 glass-inset rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 space-y-1">
           <Label htmlFor="default-expiry-action">When a file expires</Label>
         </div>

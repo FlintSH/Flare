@@ -125,7 +125,7 @@ export function NowIndexing({ work }: { work: LiveWork[] }) {
       {work.map((item) => (
         <li
           key={`${item.id}-${item.startedAt}`}
-          className="flex items-center gap-3 rounded-lg border bg-muted/30 p-2.5 duration-300 animate-in fade-in motion-reduce:animate-none"
+          className="flex items-center gap-3 glass-inset rounded-lg border p-2.5 duration-300 animate-in fade-in motion-reduce:animate-none"
         >
           <Kind file={item} size="large" scanning />
           <div className="min-w-0 flex-1 space-y-1">

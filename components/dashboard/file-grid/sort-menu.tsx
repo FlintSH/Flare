@@ -66,7 +66,7 @@ export function SortMenu({
           variant="outline"
           aria-label={`Sort files: ${label}${groupBy === 'none' ? '' : `, ${GROUPED[groupBy]}`}`}
           title="Sort and group"
-          className="h-11 shrink-0 gap-2 rounded-xl bg-background/70 px-3 text-sm font-medium data-[state=open]:bg-accent max-sm:w-11 max-sm:px-0"
+          className="h-11 shrink-0 gap-2 rounded-xl px-3 text-sm font-medium data-[state=open]:bg-accent max-sm:w-11 max-sm:px-0"
         >
           <ArrowUpDown
             className="h-4 w-4 text-muted-foreground"
@@ -125,7 +125,7 @@ export function SortMenu({
           aria-label="Group by upload date"
           value={groupBy}
           onValueChange={(value) => onGroupChange(value as FileGrouping)}
-          className="flex gap-1 px-1 pb-1"
+          className="glass-track mx-1 mb-1 flex gap-1 rounded-lg p-1"
           // Side by side, so the side arrows move along the row too.
           onKeyDown={(event) => {
             const step =
@@ -152,7 +152,7 @@ export function SortMenu({
               key={option.value}
               value={option.value}
               // One of a row: the border marks the choice, not a dot.
-              className="flex-1 justify-center rounded-md border border-transparent px-1 text-muted-foreground data-[state=checked]:border-primary data-[state=checked]:bg-primary/10 data-[state=checked]:font-medium data-[state=checked]:text-foreground [&>span:first-child]:hidden"
+              className="flex-1 justify-center rounded-md border border-transparent px-1 text-muted-foreground data-[state=checked]:border-primary/50 data-[state=checked]:glass-lens data-[state=checked]:font-medium data-[state=checked]:text-foreground [&>span:first-child]:hidden"
             >
               {GROUP_NAMES[option.value]}
             </DropdownMenuRadioItem>

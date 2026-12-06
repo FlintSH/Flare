@@ -309,7 +309,7 @@ function NewFolderForm({
 }) {
   return (
     <form
-      className="space-y-2 rounded-xl border bg-muted/30 p-3"
+      className="space-y-2 glass-inset rounded-xl border p-3"
       onSubmit={(event) => {
         event.preventDefault()
         onSubmit()

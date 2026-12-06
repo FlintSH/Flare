@@ -226,7 +226,7 @@ These defaults describe a new instance before your setup choices. Existing insta
 | OIDC auto-login                 | Disabled                                                              | [SSO](/admin/sso)                                                 |
 | OIDC button                     | `Sign in with SSO`                                                    | [SSO](/admin/sso)                                                 |
 | Legacy appearance               | Dark, default Flare colors, no custom favicon                         | [Appearance](/admin/appearance)                                   |
-| Studio theme                    | Disabled; dark default mode; glow background; Inter font; radius 0.75 | [Appearance](/admin/appearance)                                   |
+| Studio theme                    | Disabled; dark default mode; Silk background; Inter font; radius 0.75 | [Appearance](/admin/appearance)                                   |
 | Default share style             | Framed; show uploader, filename, and size; contain images             | [Sharing design](/admin/appearance#sharing)                       |
 | Custom CSS / head HTML          | Empty                                                                 | [Advanced appearance](/admin/appearance#custom-css-and-head-html) |
 
@@ -291,7 +291,7 @@ The studio's published document lives under `settings.customization.published`. 
 | `theme.light`                 | Light palette below                                      | Full palette with six-digit hex colors                                         |
 | `theme.dark`                  | Dark palette below                                       | Full palette with six-digit hex colors                                         |
 | `theme.radius`                | `0.75`                                                   | 0–1.5 rem                                                                      |
-| `theme.background`            | `glow`                                                   | `glow`, `plain`, `grid`                                                        |
+| `theme.background`            | `glow`                                                   | `glow` (shown as Silk), `plain`, `grid`                                        |
 | `theme.font`                  | `inter`                                                  | `inter`, `system`, `mono`                                                      |
 | `sharing.defaultStyle`        | `framed`                                                 | `minimal`, `framed`, `delivery`                                                |
 | `sharing.showUploader`        | `true`                                                   | Show uploader attribution                                                      |

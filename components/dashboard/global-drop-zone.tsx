@@ -131,7 +131,7 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
           : 'pointer-events-none invisible opacity-0'
       )}
     >
-      <div className="w-full max-w-2xl rounded-2xl border-2 border-dashed border-primary/50 bg-background/80 p-8 text-center shadow-xl backdrop-blur-xl sm:p-12">
+      <div className="w-full max-w-2xl rounded-2xl border-2 border-dashed border-primary/50 glass-float p-8 text-center sm:p-12">
         <UploadIcon
           className="mx-auto mb-6 h-16 w-16 text-primary"
           aria-hidden="true"

@@ -406,7 +406,7 @@ function Segments<Value extends string>({
           usable[(Math.max(at, 0) + step + usable.length) % usable.length]
         buttons[options.indexOf(next)]?.focus()
       }}
-      className="flex flex-wrap gap-1 rounded-xl border border-border/40 bg-muted/60 p-1 dark:bg-muted/25"
+      className="glass-track flex flex-wrap gap-1 rounded-xl border border-border/40 p-1"
     >
       {options.map((option) => {
         const on = option.value === value
@@ -422,8 +422,7 @@ function Segments<Value extends string>({
             onClick={() => !on && onChange(option.value)}
             className={cn(
               'inline-flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-2.5 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
-              on &&
-                'border-border bg-background text-foreground shadow-sm dark:border-border/60'
+              on && 'border-border/60 glass-lens text-foreground'
             )}
           >
             {Icon && (
@@ -655,7 +654,7 @@ function SheetPreview({
   const urls = fileUrls(file)
   return (
     <div className="relative shrink-0">
-      <div className="max-h-[27dvh] min-h-24 shrink-0 overflow-auto border-y border-border/60 bg-muted/20 sm:max-h-[42dvh]">
+      <div className="max-h-[27dvh] min-h-24 shrink-0 overflow-auto glass-inset border-y border-border/60 sm:max-h-[42dvh]">
         {kind.kind === 'archive' ||
         kind.kind === 'other' ||
         kind.kind === 'unsupported-archive' ? (
@@ -709,9 +708,9 @@ function SheetPreview({
             {actions.offered('ocr') && (
               // What you can do with the picture, on it.
               <Button
-                variant="secondary"
+                variant="ghost"
                 size="sm"
-                className="absolute bottom-2 right-2 h-8 shadow-sm"
+                className="glass-chip glass-chip-media absolute bottom-2 right-2 h-8 border"
                 disabled={actions.ocrBusy}
                 onClick={actions.offered('ocr')?.run}
               >
@@ -1120,7 +1119,7 @@ function ExpiryChoices({
         event.stopPropagation()
         if (!busy) onClose()
       }}
-      className="scroll-mb-24 space-y-3 rounded-lg bg-muted/40 p-3 dark:bg-muted/20"
+      className="scroll-mb-24 space-y-3 glass-inset rounded-lg p-3"
     >
       <div className="border-b border-border/60 pb-3">
         <Segments
@@ -1355,7 +1354,7 @@ function SheetFooter({
 }) {
   const urls = fileUrls(file)
   return (
-    <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/60 bg-overlay px-5 py-4">
+    <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/60 px-5 py-4">
       <Button variant="outline" size="sm" asChild>
         <a href={urls.page} target="_blank" rel="noopener noreferrer">
           <ArrowUpRight className="h-4 w-4" aria-hidden="true" />

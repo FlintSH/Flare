@@ -77,7 +77,7 @@ body {
     );
     --destructive-text: hsl(var(--destructive));
     --destructive-fill: hsl(var(--destructive));
-    --scrim: hsl(var(--background) / 0.7);
+    --scrim: hsl(var(--background) / 0.72);
     --scrim-solid: hsl(var(--background));
     /* Overlays sit a step above the page: in a dark theme that's lighter. */
     --overlay: color-mix(
@@ -94,12 +94,12 @@ body {
   @supports (color: oklch(from red l c h)) {
     :root,
     .light {
-      --destructive-text: oklch(from hsl(var(--destructive)) min(l, 0.52) c h);
+      --destructive-text: oklch(from hsl(var(--destructive)) min(l, 0.39) c h);
     }
 
     .dark {
       --destructive-text: oklch(
-        from hsl(var(--destructive)) max(l, 0.72) min(c, 0.17) h
+        from hsl(var(--destructive)) max(l, 0.85) min(c, 0.17) h
       );
       /* Dark palettes keep a deep red for the fill (#7f1d1d by default),
          which reads as disabled next to the readable red text: lift it to a
@@ -117,6 +117,270 @@ body {
   .dark {
     --checker-a: #475569;
     --checker-b: #64748b;
+  }
+
+  /*
+   * Glass. Flare's surfaces are panes of glass over the page rather than
+   * flat cards. The glass itself is clear: no gradient across it, so the
+   * page and the files behind show through. Light comes from the upper
+   * left and lives only on the edges, bright along the top and the lit
+   * side, with a faint glint along the bottom. Floating glass (the bar,
+   * menus, dialogs) also frosts and bends what passes beneath it. Panes
+   * and cards never blur: a blurred pane over the fixed page has to be
+   * redrawn on every scroll frame, which doubled frame times on pages of
+   * settings sections.
+   *
+   * Every colour comes from the palette: --hl is the colour light adds
+   * (white on light themes, the text colour on dark ones) and the fills mix
+   * the palette's panel colours with transparency, so custom themes keep
+   * their hues. Shadows go through --tw-shadow so focus rings still
+   * compose with them.
+   */
+  :root,
+  .light,
+  [data-mode='light'] {
+    --hl: 0 0% 100%;
+    /* Glass has no drawn outline: a faint edge sits flush against the lit
+       rim, as on a pane of real glass, so panes don't read as bordered
+       cards. Dark glass draws its edge with light alone (below). */
+    --glass-border: hsl(var(--foreground) / 0.09);
+    --glass-float-border: hsl(var(--border) / 0.8);
+    /* White glass over the lit page, so panes stay clearer than what's
+       behind them. */
+    --glass-fill: color-mix(in oklab, var(--panel) 38%, transparent);
+    --glass-float-fill: color-mix(in oklab, var(--overlay) 80%, transparent);
+    --glass-sheet-fill: color-mix(in oklab, var(--overlay) 88%, transparent);
+    --float-tone: brightness(1.06);
+    --sheet-tone: var(--float-tone);
+    /* The bar's bright bevel over dark content. */
+    --glass-bar-edge: hsl(var(--hl) / 0.24);
+    --glass-bar-fill: color-mix(
+      in oklab,
+      hsl(var(--background)) 62%,
+      transparent
+    );
+    /* Clear glass: no wash across the pane. The light lives on its
+       edges: bright along the top, softer down the lit side, and a faint
+       glint where it leaves the bottom edge. */
+    --glass-depth:
+      inset 0 1px 0 hsl(var(--hl)), inset 1px 0 0 hsl(var(--hl) / 0.55),
+      inset 0 -1px 0 hsl(var(--foreground) / 0.05);
+    --glass-drop:
+      0 1px 2px hsl(var(--foreground) / 0.05),
+      0 8px 22px -14px hsl(var(--foreground) / 0.14);
+    --glass-bezel: 0 0 #0000;
+    --small-edge: 0 0 #0000;
+    --glass-float-rim:
+      inset 1px 1px 0 hsl(var(--hl) / 0.95),
+      inset -1px -1px 0 hsl(var(--hl) / 0.5);
+    --glass-float-drop:
+      0 2px 6px hsl(var(--foreground) / 0.06),
+      0 24px 56px -20px hsl(var(--foreground) / 0.32);
+    /* A lens: the selected tab, nav pill or option bulges out of the
+       glass, lit across its top. */
+    /* Tinted a touch with the primary so a selection reads without
+       relying on its shadow. */
+    --lens-fill: color-mix(
+      in oklab,
+      color-mix(in oklab, hsl(var(--hl)) 92%, hsl(var(--primary))) 90%,
+      transparent
+    );
+    --lens-shadow:
+      inset 0 1px 0 hsl(var(--hl)),
+      inset 0 0 0 1px hsl(var(--foreground) / 0.08),
+      inset 0 -1px 1px hsl(var(--foreground) / 0.06),
+      0 1px 2px hsl(var(--foreground) / 0.1);
+    /* Clear raised controls: outline buttons, selects, small tiles. */
+    --raised-fill: color-mix(
+      in oklab,
+      color-mix(in oklab, hsl(var(--hl)) 78%, hsl(var(--secondary))) 65%,
+      transparent
+    );
+    --raised-shadow:
+      inset 0 1px 0 hsl(var(--hl)),
+      inset 0 -1px 0 hsl(var(--foreground) / 0.05),
+      0 1px 2px hsl(var(--foreground) / 0.08);
+    --chip-fill: color-mix(in oklab, hsl(var(--background)) 72%, transparent);
+    /* The rim of a pane: a white edge where the light enters at the
+       upper left with a faint shade just inside it, the glass's
+       thickness; both fade along the top and side. Only the edge is
+       painted. */
+    --rim-edge: hsl(var(--hl));
+    --rim-return-width: 1px;
+    --rim-fill: hsl(var(--foreground) / 0.06);
+    --rim-clip: padding-box;
+    --rim-taper: linear-gradient(
+      135deg,
+      #000,
+      rgb(0 0 0 / 0.7) 25%,
+      rgb(0 0 0 / 0.25) 55%,
+      rgb(0 0 0 / 0.08)
+    );
+    --bar-track: color-mix(
+      in oklab,
+      color-mix(in oklab, hsl(var(--background)) 94%, hsl(var(--foreground)))
+        72%,
+      transparent
+    );
+    --bar-ink: hsl(var(--muted-foreground));
+    /* Recessed controls: fields, tracks, composers. The lower lip of the
+       recess catches the light. */
+    --well: hsl(var(--hl) / 0.6);
+    /* Reset here so a light preview inside a dark page doesn't inherit the
+       dark field tint. */
+    --field-well: var(--well);
+    --well-shadow:
+      inset 0 1px 2px hsl(var(--foreground) / 0.08),
+      inset 0 -1px 0 hsl(var(--hl));
+    --dropzone-shadow: var(--well-shadow);
+    /* Tracks (switches, progress, segmented groups) sink deeper than
+       fields, so a white lens or knob stands out in them. */
+    --track: hsl(var(--foreground) / 0.045);
+    --track-shadow:
+      inset 0 1px 3px hsl(var(--foreground) / 0.1),
+      inset 0 -1px 0 hsl(var(--hl) / 0.9);
+    /* A sunken area inside a pane: grouped settings, details, previews. */
+    --inset-border: hsl(var(--border));
+    --inset-fill: hsl(var(--foreground) / 0.015);
+    --inset-shadow:
+      inset 0 1px 3px hsl(var(--foreground) / 0.05),
+      inset 0 -1px 0 hsl(var(--hl) / 0.7);
+    /* Filled buttons: a lit top edge and a shaded lower one. */
+    --gloss-shadow:
+      inset 0 1px 0 hsl(0 0% 100% / 0.35), inset 0 -1px 0 hsl(0 0% 0% / 0.16),
+      0 1px 2px hsl(0 0% 0% / 0.18), 0 4px 12px -4px hsl(0 0% 0% / 0.32);
+  }
+
+  .dark,
+  [data-mode='dark'] {
+    --hl: var(--foreground);
+    /* Dark glass has no outline: its lit edges (--glass-depth) and its
+       shadow draw it. */
+    --glass-border: transparent;
+    --glass-float-border: transparent;
+    /* Clear enough that the page's light shows through: panes near the
+       lit corner look lit. */
+    --glass-fill: color-mix(
+      in oklab,
+      color-mix(in oklab, var(--panel) 92%, hsl(var(--hl))) 30%,
+      transparent
+    );
+    --glass-float-fill: color-mix(in oklab, var(--overlay) 80%, transparent);
+    --glass-sheet-fill: color-mix(in oklab, var(--overlay) 78%, transparent);
+    --float-tone: brightness(0.88);
+    /* Reading surfaces dim what's behind a little more. */
+    --sheet-tone: brightness(0.78);
+    --glass-bar-edge: hsl(var(--hl) / 0.07);
+    --glass-bar-fill: color-mix(
+      in oklab,
+      hsl(var(--background)) 60%,
+      transparent
+    );
+    /* Dark glass draws its lit edge on an overlay (see .glass-edge
+       below), so its own shadows only lift it off the page. */
+    --glass-depth: 0 0 #0000;
+    --glass-drop:
+      0 1px 2px hsl(0 0% 0% / 0.4), 0 16px 40px -18px hsl(0 0% 0% / 0.8);
+    --glass-float-rim: 0 0 #0000;
+    --glass-float-drop:
+      0 2px 8px hsl(0 0% 0% / 0.35), 0 28px 64px -20px hsl(0 0% 0% / 0.85);
+    --lens-fill: color-mix(in oklab, hsl(var(--accent)) 50%, transparent);
+    --lens-shadow: 0 1px 3px hsl(0 0% 0% / 0.45);
+    --raised-fill: hsl(var(--hl) / 0.05);
+    /* Small controls are thin glass: the same two lights, drawn as
+       inset lines instead of an overlay, so a page of them stays cheap. */
+    --small-edge:
+      inset 1px 1px 0 hsl(var(--hl) / 0.22),
+      inset -1px -1px 0 hsl(var(--hl) / 0.08),
+      inset 0 0 0 1px hsl(var(--hl) / 0.045),
+      inset 0 0 6px -1px hsl(var(--hl) / 0.12);
+    --raised-shadow: var(--small-edge), 0 1px 2px hsl(0 0% 0% / 0.4);
+    /* Clear like the panes: a faint lift of light, not a dark tile. Over
+       pictures, chips switch to the dark photo tint below. */
+    --chip-fill: hsl(var(--hl) / 0.07);
+    /* A lit edge with a faint inner return, both fading together from
+       the upper-left corner. */
+    --rim-edge: hsl(var(--hl) / 0.85);
+    --rim-return-width: 1px;
+    --rim-fill: hsl(var(--hl) / 0.12);
+    /* Dark glass shows its thickness: a lit band inside the edge, strongest
+       where the light enters and where it leaves. */
+    --rim-glow:
+      inset 0 0 0 1px hsl(var(--hl) / 0.16),
+      inset 0 0 18px -3px hsl(var(--hl) / 0.26);
+    --rim-clip: padding-box;
+    /* Glints of a fixed size, so a wide bar is lit at one end and not
+       framed at all four corners (capped to the element, so a small card
+       isn't ringed): the light enters at the upper left, runs along the top
+       edge as a crisp highlight, and leaves, weaker, at the lower right,
+       with a faint line between. */
+    --rim-taper:
+      linear-gradient(90deg, #000, rgb(0 0 0 / 0.5) 35%, transparent 65%) 0 0 /
+        100% 2px no-repeat,
+      radial-gradient(100% 100% at 0 0, #000, transparent) 0 0 / min(180px, 62%)
+        min(130px, 55%) no-repeat,
+      radial-gradient(100% 100% at 100% 100%, rgb(0 0 0 / 0.62), transparent)
+        100% 100% / min(150px, 50%) min(110px, 45%) no-repeat,
+      linear-gradient(rgb(0 0 0 / 0.17) 0 0);
+    /* A selection is small enough that a fixed glint would light all of
+       it; it fades across its own diagonal instead. */
+    --lens-taper: linear-gradient(
+      135deg,
+      #000,
+      rgb(0 0 0 / 0.3) 40%,
+      rgb(0 0 0 / 0.14) 65%,
+      rgb(0 0 0 / 0.5)
+    );
+    /* A pressed groove in the bar's glass: translucent, but dark enough
+       that nav labels keep 4.5:1 over a white photo scrolling beneath. */
+    --bar-track: hsl(0 0% 0% / 0.34);
+    /* Nav labels in that groove sit a step brighter than muted text so
+       every preset palette, not only Midnight, clears 4.5:1. */
+    --bar-ink: color-mix(
+      in oklab,
+      hsl(var(--muted-foreground)),
+      hsl(var(--foreground)) 35%
+    );
+    /* The Upload well is large, so it is a lighter recess than a track:
+       glass pressed in, not a cutout. */
+    --well: hsl(0 0% 0% / 0.12);
+    /* Text fields hold what people read and type, so they take a page
+       tint that also quiets the lines showing through clear panes. */
+    --field-well: hsl(var(--background) / 0.45);
+    --track: hsl(0 0% 0% / 0.22);
+    --track-shadow: var(--well-shadow);
+    --well-shadow:
+      inset 0 1px 3px hsl(0 0% 0% / 0.45), inset 0 -1px 0 hsl(var(--hl) / 0.1);
+    /* The Upload drop target is wide, so its lower lip carries more light
+       to read as a pressed recess rather than a flat dark field. */
+    --dropzone-shadow:
+      inset 0 1px 3px hsl(0 0% 0% / 0.45), inset 0 -1px 0 hsl(var(--hl) / 0.28),
+      inset 0 -12px 16px -12px hsl(var(--hl) / 0.18);
+    /* Softer than a full line, so a recess inside a pane isn't edged
+       more sharply than the pane itself. */
+    --inset-border: hsl(var(--border) / 0.55);
+    --inset-fill: hsl(0 0% 0% / 0.14);
+    --inset-shadow:
+      inset 0 1px 3px hsl(0 0% 0% / 0.3), inset 0 -1px 0 hsl(var(--hl) / 0.05);
+    /* A near-white fill (the default dark primary) shows no white gloss,
+       so dark mode shapes it from below instead. */
+    --gloss-shadow:
+      inset 0 1px 0 hsl(0 0% 100% / 0.4), inset 0 -1px 0 hsl(0 0% 0% / 0.12),
+      0 1px 2px hsl(0 0% 0% / 0.3), 0 6px 14px -8px hsl(0 0% 0% / 0.45);
+  }
+
+  /* Phone browsers don't reliably blur text behind menus, dialogs and
+     the bar, so there they are solid (and skip the blur, see .glass-float). */
+  @media (max-width: 639px) {
+    :root,
+    .light,
+    [data-mode='light'],
+    .dark,
+    [data-mode='dark'] {
+      --glass-float-fill: var(--overlay);
+      --glass-sheet-fill: var(--overlay);
+      --glass-bar-fill: hsl(var(--background));
+    }
   }
 
   * {
@@ -151,11 +415,11 @@ body {
   /* Focus rings draw their 2px gap in the page colour; on the lifted
      overlay surface (dialogs, menus, popovers, bars) paint it in the
      overlay colour instead, so the ring doesn't read as a double border. */
-  .bg-overlay :focus-visible {
+  :is(.bg-overlay, .glass-float) :focus-visible {
     --tw-ring-offset-color: var(--overlay) !important;
   }
 
-  .bg-overlay input[type='checkbox']:focus-visible {
+  :is(.bg-overlay, .glass-float) input[type='checkbox']:focus-visible {
     box-shadow:
       0 0 0 2px var(--overlay),
       0 0 0 4px hsl(var(--ring));
@@ -375,6 +639,933 @@ body {
 }
 
 @layer components {
+  /* Browsers without color-mix() (Firefox 111 and 112) get solid,
+     readable glass from the palette instead of no fill at all. */
+  @supports not (color: color-mix(in oklab, red, blue)) {
+    :root,
+    .light,
+    [data-mode='light'] {
+      --control: hsl(var(--muted-foreground) / 0.7);
+      --scrim-solid: hsl(var(--background));
+      --glass-fill: hsl(var(--card) / 0.7);
+      --glass-float-fill: hsl(var(--popover));
+      --glass-sheet-fill: hsl(var(--popover));
+      --glass-bar-fill: hsl(var(--background) / 0.9);
+      --chip-fill: hsl(var(--background) / 0.85);
+      --lens-fill: hsl(var(--background));
+      --raised-fill: hsl(var(--secondary) / 0.7);
+      --bar-track: hsl(var(--muted));
+    }
+    .dark,
+    [data-mode='dark'] {
+      --panel: hsl(var(--card));
+      --overlay: hsl(var(--popover));
+      --glass-fill: hsl(var(--card) / 0.7);
+      --glass-float-fill: hsl(var(--popover));
+      --glass-sheet-fill: hsl(var(--popover));
+      --glass-bar-fill: hsl(var(--background) / 0.9);
+      --chip-fill: hsl(var(--background) / 0.85);
+      --lens-fill: hsl(var(--accent));
+      --bar-track: hsl(var(--muted));
+      --bar-ink: hsl(var(--muted-foreground));
+    }
+    /* Phones keep a solid bar middle here too (it has no blur there). */
+    @media (max-width: 639px) {
+      :root,
+      .light,
+      [data-mode='light'],
+      .dark,
+      [data-mode='dark'] {
+        --glass-bar-fill: hsl(var(--background));
+      }
+    }
+    :root .page-light {
+      --page-lit: hsl(var(--background));
+    }
+  }
+
+  /* Without relative colours (Firefox before 128), destructive text uses
+     the status red, which is chosen to read on each mode's page, and
+     menus and sheets are solid so it reads over any picture. */
+  @supports not (color: oklch(from red l c h)) {
+    :root,
+    .light,
+    [data-mode='light'],
+    .dark,
+    [data-mode='dark'] {
+      --destructive-text: hsl(var(--danger));
+      --glass-float-fill: var(--overlay);
+      --glass-sheet-fill: var(--overlay);
+    }
+  }
+
+  /* A pane: cards, the library header, settings sections, page panels.
+     Clear: the silk behind shows through (quietly, see .page-light). */
+  .glass {
+    border-color: var(--glass-border);
+    background-color: var(--glass-fill);
+    --tw-shadow: var(--glass-depth), var(--glass-bezel), var(--glass-drop);
+    box-shadow:
+      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+      var(--tw-shadow);
+  }
+
+  /* Cards and framed previews draw their rim on an overlay: it sits
+     above pictures that run to the edge (inset shadows paint under
+     them), and it can fade along the edge, which a shadow can't. */
+  .glass.glass-rim {
+    --tw-shadow: var(--glass-bezel), var(--glass-drop);
+  }
+  /* File cards and upload tiles: a gallery repeats them, so their rim
+     peaks lower than a pane's and the large panes carry the strongest
+     light. */
+  :is(.dark, [data-mode='dark']) .glass-clear:not([data-mode='light'] *) {
+    --rim-edge: hsl(var(--hl) / 0.7);
+  }
+  .glass-rim {
+    isolation: isolate;
+  }
+  .glass-rim::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    border: 1px solid var(--rim-edge);
+    padding: var(--rim-return-width);
+    border-radius: inherit;
+    background: var(--rim-fill);
+    background-clip: var(--rim-clip);
+    /* Only the edge (and its inner return) shows, faded by the taper. */
+    -webkit-mask:
+      var(--rim-taper),
+      linear-gradient(#000 0 0),
+      linear-gradient(#000 0 0) content-box;
+    -webkit-mask-composite: source-in, xor;
+    mask:
+      var(--rim-taper) intersect,
+      linear-gradient(#000 0 0) exclude,
+      linear-gradient(#000 0 0) content-box;
+    pointer-events: none;
+  }
+
+  /* Dark glass of every kind shares one edge, like a lens catching a
+     light at the upper left: a near-white glint at that corner, a second,
+     weaker one where the light leaves at the lower right, and a lit band
+     inside the edge that shows the glass's thickness. Clear in the
+     middle. Pictures that run to the edge are lit by it too. */
+  /* Scoped by mode, so the Appearance preview's own light or dark mode
+     wins over the studio page around it. The lens has rules of its own:
+     Tailwind copies every rule that names it for its data-state variants
+     and puts the copies later, where they would override other rules. */
+  :is(.dark, [data-mode='dark'])
+    :is(.glass, .glass-bar, .glass-float):not([data-mode='light'] *) {
+    isolation: isolate;
+  }
+  /* Positioned in both modes, so layout doesn't change with the mode. */
+  :where(.glass, .glass-bar, .glass-float):not(.absolute, .fixed, .sticky) {
+    position: relative;
+  }
+  :is(.dark, [data-mode='dark'])
+    :is(.glass, .glass-bar, .glass-float):not([data-mode='light'] *)::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    padding: 0;
+    border: 1px solid var(--rim-edge);
+    border-radius: inherit;
+    /* Clear in the middle: only the edge and the band inside it. */
+    background: none;
+    box-shadow: var(--rim-glow);
+    -webkit-mask: var(--rim-taper);
+    mask: var(--rim-taper);
+    /* -webkit-mask doesn't reset the card rim's composite, and Safari
+       before 17.2 reads only the prefixed one. */
+    -webkit-mask-composite: source-over;
+    mask-composite: add;
+    pointer-events: none;
+  }
+  /* Menus, dialogs and sheets keep their light on the edge itself, so
+     text near it stays on a dark ground. */
+  :is(.dark, [data-mode='dark'])
+    .glass-float:not([data-mode='light'] *)::before {
+    box-shadow:
+      inset 0 0 0 1px hsl(var(--hl) / 0.1),
+      inset 0 0 8px -4px hsl(var(--hl) / 0.2);
+  }
+  :is(.dark, [data-mode='dark']) .glass-lens:not([data-mode='light'] *) {
+    position: relative;
+    isolation: isolate;
+    /* Its lit edge is the outline; a border too would double it. */
+    border-color: transparent;
+  }
+  :is(.dark, [data-mode='dark'])
+    .glass-lens:not([data-mode='light'] *)::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    border: 1px solid var(--rim-edge);
+    border-radius: inherit;
+    -webkit-mask: var(--lens-taper);
+    mask: var(--lens-taper);
+    -webkit-mask-composite: source-over;
+    mask-composite: add;
+    pointer-events: none;
+    box-shadow:
+      inset 0 0 0 1px hsl(var(--hl) / 0.08),
+      inset 0 0 8px -2px hsl(var(--hl) / 0.22);
+  }
+  /* The lit band sits under the content of panes, menus, the bar and a
+     selection, so text near the lit corner stays crisp. Cards keep it
+     on top, where it lights pictures that run to the edge. */
+  :is(.dark, [data-mode='dark'])
+    :is(.glass:not(.glass-rim), .glass-bar, .glass-float):not(
+      [data-mode='light'] *
+    )::before {
+    z-index: -1;
+  }
+  :is(.dark, [data-mode='dark'])
+    .glass-lens:not([data-mode='light'] *)::before {
+    z-index: -1;
+  }
+  /* Small raised pieces take their edge from light, like outline
+     buttons; form controls keep the outline that marks them as fields. */
+  :is(.dark, [data-mode='dark'])
+    .glass-raised:not(.border-dashed, .border-control, [data-mode='light'] *) {
+    border-color: transparent;
+  }
+  /* A sheet docked to the screen lights only its open edge, not the
+     screen's own edges. */
+  :is(.dark, [data-mode='dark'])
+    .glass-float[data-sheet-side]:not([data-mode='light'] *)::before {
+    -webkit-mask: linear-gradient(#000, rgb(0 0 0 / 0.3) 55%, rgb(0 0 0 / 0.5));
+    mask: linear-gradient(#000, rgb(0 0 0 / 0.3) 55%, rgb(0 0 0 / 0.5));
+  }
+  :is(.dark, [data-mode='dark'])
+    .glass-float[data-sheet-side='right']:not([data-mode='light'] *)::before {
+    border-width: 0 0 0 1px;
+    box-shadow: inset 6px 0 10px -8px hsl(var(--hl) / 0.2);
+  }
+  :is(.dark, [data-mode='dark'])
+    .glass-float[data-sheet-side='left']:not([data-mode='light'] *)::before {
+    border-width: 0 1px 0 0;
+    box-shadow: inset -6px 0 10px -8px hsl(var(--hl) / 0.2);
+  }
+  :is(.dark, [data-mode='dark'])
+    .glass-float[data-sheet-side='bottom']:not([data-mode='light'] *)::before {
+    border-width: 1px 0 0;
+    box-shadow: inset 0 6px 10px -8px hsl(var(--hl) / 0.2);
+    -webkit-mask: linear-gradient(90deg, #000, rgb(0 0 0 / 0.35));
+    mask: linear-gradient(90deg, #000, rgb(0 0 0 / 0.35));
+  }
+  :is(.dark, [data-mode='dark'])
+    .glass-float[data-sheet-side='top']:not([data-mode='light'] *)::before {
+    border-width: 0 0 1px;
+    box-shadow: inset 0 -6px 10px -8px hsl(var(--hl) / 0.2);
+    -webkit-mask: linear-gradient(90deg, #000, rgb(0 0 0 / 0.35));
+    mask: linear-gradient(90deg, #000, rgb(0 0 0 / 0.35));
+  }
+  /* A dashed drop target is its own outline; a lit rim inside it would
+     double it. */
+  :is(.dark, [data-mode='dark'])
+    :is(.glass, .glass-float).border-dashed:not([data-mode='light'] *)::before {
+    content: none;
+  }
+  /* An unset upload option keeps its dashed outline. */
+  :is(.dark, [data-mode='dark'])
+    .glass-raised.border-dashed:not([data-mode='light'] *) {
+    border-color: var(--control);
+  }
+
+  /* Floating glass: dialogs, menus, popovers, sheets and toasts frost what
+     they cover. Their rim is drawn inside, so it stays put while they
+     scroll. */
+  .glass-float {
+    border-color: var(--glass-float-border);
+    background-color: var(--glass-float-fill);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4) var(--float-tone);
+    backdrop-filter: blur(18px) saturate(1.4) var(--float-tone);
+    --tw-shadow: var(--glass-float-rim), var(--glass-float-drop);
+    box-shadow:
+      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+      var(--tw-shadow);
+  }
+
+  /* Floating glass inside a pane (the library's search suggestions) lies
+     over the busy header and the first row of files, so it is solid to
+     keep its rows readable. */
+  .glass .glass-float {
+    background-color: var(--overlay);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  /* Reading surfaces (dialogs, sheets) are fuller and blur harder, so
+     what's behind turns to colour instead of shapes under their text. */
+  .glass-float.glass-sheet {
+    background-color: var(--glass-sheet-fill);
+    -webkit-backdrop-filter: blur(20px) saturate(1.3) var(--sheet-tone);
+    backdrop-filter: blur(20px) saturate(1.3) var(--sheet-tone);
+  }
+
+  /* The dashboard bar is the clearest glass. Its middle frosts what
+     scrolls beneath; a band along its edges blurs less and lifts the
+     light, so content bends brighter at the rim, as through a thick lens.
+     The two layers are siblings behind the bar's content, so each sees
+     the page itself. */
+  .glass-bar {
+    position: relative;
+    border-color: var(--glass-border);
+    isolation: isolate;
+    --tw-shadow: var(--glass-depth), var(--glass-drop);
+    box-shadow:
+      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+      var(--tw-shadow);
+  }
+
+  .glass-bar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -3;
+    border-radius: inherit;
+    background-color: var(--glass-bar-edge);
+    -webkit-backdrop-filter: blur(3px) saturate(1.3) brightness(1.12);
+    backdrop-filter: blur(3px) saturate(1.3) brightness(1.12);
+    -webkit-mask:
+      linear-gradient(
+        #000,
+        transparent 3px,
+        transparent calc(100% - 3px),
+        #000
+      ),
+      linear-gradient(
+        90deg,
+        #000,
+        transparent 4px,
+        transparent calc(100% - 4px),
+        #000
+      );
+    mask:
+      linear-gradient(
+        #000,
+        transparent 3px,
+        transparent calc(100% - 3px),
+        #000
+      ),
+      linear-gradient(
+        90deg,
+        #000,
+        transparent 4px,
+        transparent calc(100% - 4px),
+        #000
+      );
+    pointer-events: none;
+  }
+  /* In dark mode the bar's lens band is wider and brighter, so what
+     scrolls under its edge lights up as through thick glass. */
+  :is(.dark, [data-mode='dark']) .glass-bar:not([data-mode='light'] *)::after {
+    -webkit-backdrop-filter: blur(2px) saturate(1.6) brightness(1.25);
+    backdrop-filter: blur(2px) saturate(1.6) brightness(1.25);
+    -webkit-mask:
+      linear-gradient(
+        #000,
+        transparent 6px,
+        transparent calc(100% - 6px),
+        #000
+      ),
+      linear-gradient(
+        90deg,
+        #000,
+        transparent 6px,
+        transparent calc(100% - 6px),
+        #000
+      );
+    mask:
+      linear-gradient(
+        #000,
+        transparent 6px,
+        transparent calc(100% - 6px),
+        #000
+      ),
+      linear-gradient(
+        90deg,
+        #000,
+        transparent 6px,
+        transparent calc(100% - 6px),
+        #000
+      );
+  }
+
+  /* The frosted middle, under the content. */
+  .glass-bar-frost {
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    border-radius: inherit;
+    background-color: var(--glass-bar-fill);
+    -webkit-backdrop-filter: blur(12px) saturate(1.2);
+    backdrop-filter: blur(12px) saturate(1.2);
+    -webkit-mask:
+      linear-gradient(
+        transparent,
+        #000 2px,
+        #000 calc(100% - 2px),
+        transparent
+      ),
+      linear-gradient(
+        90deg,
+        transparent,
+        #000 3px,
+        #000 calc(100% - 3px),
+        transparent
+      );
+    -webkit-mask-composite: source-in;
+    mask:
+      linear-gradient(
+        transparent,
+        #000 2px,
+        #000 calc(100% - 2px),
+        transparent
+      ),
+      linear-gradient(
+        90deg,
+        transparent,
+        #000 3px,
+        #000 calc(100% - 3px),
+        transparent
+      );
+    mask-composite: intersect;
+    pointer-events: none;
+  }
+
+  /* A lens: the selected tab, nav pill or option. */
+  .glass-lens {
+    background-color: var(--lens-fill);
+    --tw-shadow: var(--lens-shadow);
+    box-shadow:
+      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+      var(--tw-shadow);
+  }
+
+  /* Clear raised glass: outline buttons, selects, small icon tiles. */
+  .glass-raised {
+    background-color: var(--raised-fill);
+    --tw-shadow: var(--raised-shadow);
+    box-shadow:
+      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+      var(--tw-shadow);
+  }
+
+  /* Small clear labels and buttons on cards. They don't blur: across a
+     long gallery, a blur per chip was the main scroll cost. */
+  .glass-chip {
+    border-color: var(--glass-float-border);
+    background-color: var(--chip-fill);
+    --tw-shadow:
+      var(--glass-float-rim), var(--small-edge), 0 1px 3px hsl(0 0% 0% / 0.18);
+    box-shadow:
+      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+      var(--tw-shadow);
+  }
+
+  /* Over a picture, chips are a dark tint with white text in both modes,
+     so a photo dims under them instead of turning to grey frost. 55%
+     keeps small text at 4.5:1 even over a white part of the picture. */
+  :is(.glass-chip-media, [data-preview='image'] .glass-chip).glass-chip {
+    --media-chip: hsl(0 0% 0% / 0.55);
+    --media-chip-active: hsl(0 0% 0% / 0.68);
+    border-color: transparent;
+    background-color: var(--media-chip);
+    color: hsl(0 0% 100%);
+    --tw-shadow:
+      inset 0 1px 0 hsl(0 0% 100% / 0.28), inset 0 0 0 1px hsl(0 0% 100% / 0.1),
+      0 1px 3px hsl(0 0% 0% / 0.2);
+  }
+
+  /* Chips own their hover and open states, so a button's own hover colours
+     can't put white text on a light fill or the reverse. A chip inside a
+     larger button (the upload tray) follows that button. */
+  .glass-chip:is(button, a, label):is(:hover, [data-state='open']),
+  :is(button, a):is(:hover, [data-state='open']) > .glass-chip {
+    background-color: hsl(var(--background));
+  }
+  /* Dark chips are clear, so hover lifts the light in them. Chips over a
+     picture keep their own dark hover below. */
+  :is(.dark, [data-mode='dark'])
+    .glass-chip:not(
+      [data-mode='light'] *,
+      .glass-chip-media,
+      [data-preview='image'] *
+    ):is(button, a, label):is(:hover, [data-state='open']),
+  :is(.dark, [data-mode='dark'])
+    :is(button, a):is(:hover, [data-state='open'])
+    > .glass-chip:not(
+      [data-mode='light'] *,
+      .glass-chip-media,
+      [data-preview='image'] *
+    ) {
+    background-color: hsl(var(--hl) / 0.14);
+  }
+  :is(.glass-chip-media, [data-preview='image'] .glass-chip).glass-chip:is(
+      :hover,
+      :focus-visible,
+      [data-state='open']
+    ),
+  [data-preview='image']
+    :is(button, a):is(:hover, [data-state='open'])
+    > .glass-chip {
+    background-color: var(--media-chip-active);
+    color: hsl(0 0% 100%);
+    filter: none;
+  }
+  /* A selection checkbox in a photo chip: the dark scheme draws an
+     unchecked box dark with a dim edge, which vanishes on the dark chip, so
+     it uses the light scheme with a white ring, which reads on the dark
+     chip over any picture. Checked stays Primary. */
+  :is(.glass-chip-media, [data-preview='image'] .glass-chip).glass-chip
+    input[type='checkbox'] {
+    color-scheme: light;
+    border-radius: 3px;
+    box-shadow: 0 0 0 1.5px hsl(0 0% 100% / 0.9);
+  }
+  /* On a clear chip in dark mode the unchecked box gets a quiet ring, so a
+     grid in selection mode reads the same across photo and file cards. */
+  :is(.dark, [data-mode='dark'])
+    .glass-chip:not(.glass-chip-media, [data-preview='image'] *)
+    input[type='checkbox'] {
+    border-radius: 3px;
+    box-shadow: 0 0 0 1.5px hsl(var(--foreground) / 0.55);
+  }
+  /* Icons in a photo chip follow its white text, whatever colour they
+     carry elsewhere (the expiry timer is Primary on a plain chip). */
+  :is(.glass-chip-media, [data-preview='image'] .glass-chip).glass-chip svg {
+    color: currentColor;
+  }
+
+  /* A switch's knob: a small glossy bead. */
+  .glass-bead {
+    box-shadow:
+      inset 0 1px 0 hsl(0 0% 100% / 0.5),
+      inset 0 -1px 1px hsl(0 0% 0% / 0.12),
+      0 1px 2px hsl(0 0% 0% / 0.3);
+  }
+
+  /* A recessed well: text fields, switch tracks and composers are pressed
+     into the surface they sit on. */
+  .glass-well {
+    background-color: var(--well);
+    --tw-shadow: var(--well-shadow);
+    box-shadow:
+      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+      var(--tw-shadow);
+  }
+
+  :is(input, textarea).glass-well {
+    background-color: var(--field-well, var(--well));
+  }
+
+  /* A deeper recess for tracks: switches, progress bars, segmented
+     groups and the navigation groove. */
+  .glass-track {
+    background-color: var(--track);
+    --tw-shadow: var(--track-shadow);
+    box-shadow:
+      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+      var(--tw-shadow);
+  }
+
+  /* The bar's nav sits on whatever scrolls beneath, a white photo or a
+     black one, so its groove carries the page colour: the labels keep
+     4.5:1 while the rest of the bar stays clear. */
+  .glass-bar .glass-track {
+    background-color: var(--bar-track);
+  }
+
+  /* A shallow sunken area inside a pane: grouped settings, details. */
+  .glass-inset {
+    border-color: var(--inset-border);
+    background-color: var(--inset-fill);
+    --tw-shadow: var(--inset-shadow);
+    box-shadow:
+      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+      var(--tw-shadow);
+  }
+
+  /* Filled buttons catch the light: a gloss across the top, a lit rim and
+     a press that sinks. */
+  .glass-gloss {
+    --tw-shadow: var(--gloss-shadow);
+    box-shadow:
+      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+      var(--tw-shadow);
+  }
+
+  .glass-gloss:active:not(:disabled) {
+    --tw-shadow: inset 0 1px 3px hsl(0 0% 0% / 0.25);
+  }
+
+  /* The page behind the glass (the Glow background). No shapes: the page
+     colour, lifted softly at the upper left and deepened at the lower
+     right, so the glass has light to pass and the page stays calm. */
+  .page-light {
+    --page-lit: color-mix(
+      in oklab,
+      hsl(var(--background)) 94%,
+      hsl(var(--foreground))
+    );
+    --page-deep: hsl(var(--background));
+    background:
+      radial-gradient(170% 140% at 10% -15%, var(--page-lit), transparent 70%),
+      linear-gradient(160deg, transparent 45%, var(--page-deep)),
+      hsl(var(--background));
+  }
+
+  /* Older browsers without relative colours keep the softer mix above.
+     The appearance preview sets data-mode, which wins over the page's own
+     mode (it comes later at the same specificity). */
+  @supports (color: oklch(from red l c h)) {
+    :root.dark .page-light {
+      --page-lit: oklch(
+        from hsl(var(--background)) calc(l + 0.11) calc(c + 0.02) h
+      );
+      --page-deep: oklch(from hsl(var(--background)) calc(l - 0.015) c h);
+    }
+
+    :root:not(.dark) .page-light {
+      --page-lit: oklch(
+        from hsl(var(--background)) calc(l + 0.02) calc(c + 0.01) h
+      );
+      --page-deep: oklch(
+        from hsl(var(--background)) calc(l - 0.05) calc(c + 0.015) h
+      );
+    }
+
+    :root .page-light[data-mode='dark'] {
+      --page-lit: oklch(
+        from hsl(var(--background)) calc(l + 0.11) calc(c + 0.02) h
+      );
+      --page-deep: oklch(from hsl(var(--background)) calc(l - 0.015) c h);
+    }
+
+    :root .page-light[data-mode='light'] {
+      --page-lit: oklch(
+        from hsl(var(--background)) calc(l + 0.02) calc(c + 0.01) h
+      );
+      --page-deep: oklch(
+        from hsl(var(--background)) calc(l - 0.05) calc(c + 0.015) h
+      );
+    }
+  }
+
+  /* Silk: one ribbon of fine lines across the page, so the clear glass
+     has something to show through it. The lines are a mask (public/backgrounds/
+     silk.svg); their colours and the glow under them come from the page
+     colour, so every palette keeps its own hue. Fixed to the viewport:
+     nothing repaints while the page scrolls. */
+  .page-light {
+    isolation: isolate;
+    overflow: hidden;
+    /* Without relative colours: quiet neutral lines. */
+    --silk-glow: hsl(var(--primary) / 0.08);
+    --silk-from: hsl(var(--muted-foreground) / 0.4);
+    --silk-mid: hsl(var(--foreground) / 0.3);
+    --silk-to: hsl(var(--muted-foreground) / 0.4);
+    --silk-opacity: 0.6;
+  }
+  .page-light {
+    --silk-quiet: 0.2;
+    --silk-phone: 0.65;
+    /* Where the lines fade to --silk-quiet and back. The Appearance
+       preview is small, so it uses fractions of its width. */
+    --silk-stop-1: 3%;
+    --silk-stop-2: 12%;
+    --silk-stop-3: 88%;
+    --silk-stop-4: 97%;
+  }
+  /* The page itself: quiet behind the dashboard's content column
+     (max-w-7xl, 1280px), full strength beside it. */
+  .page-light.fixed {
+    --silk-stop-1: calc(50% - 700px);
+    --silk-stop-2: calc(50% - 630px);
+    --silk-stop-3: calc(50% + 630px);
+    --silk-stop-4: calc(50% + 700px);
+  }
+  /* Light pages need a little more of the lines to show the glass. The
+     preview's data-mode rules come last so they win. */
+  :root:not(.dark) .page-light {
+    --silk-quiet: 0.28;
+    --silk-phone: 0.75;
+  }
+  :root .page-light[data-mode='dark'] {
+    --silk-quiet: 0.2;
+    --silk-phone: 0.65;
+  }
+  :root .page-light[data-mode='light'] {
+    --silk-quiet: 0.28;
+    --silk-phone: 0.75;
+  }
+  /* Up to about 1400px the content column fills the window, leaving no
+     margin for full-strength lines, so light pages show a little more of
+     them behind the content there. */
+  @media (max-width: 1399px) {
+    :root:not(.dark) .page-light.fixed {
+      --silk-quiet: 0.36;
+    }
+  }
+  /* A classic scrollbar's gutter sits outside the fixed page layer and
+     shows the plain page colour, so the whole layer (light, glows, lines)
+     fades to that colour at the right edge instead of stopping hard. */
+  :root[data-classic-scrollbar] .page-light.fixed {
+    -webkit-mask: linear-gradient(
+      90deg,
+      #000 calc(100% - 48px),
+      transparent calc(100% - 4px)
+    );
+    mask: linear-gradient(
+      90deg,
+      #000 calc(100% - 48px),
+      transparent calc(100% - 4px)
+    );
+  }
+  .page-light::before,
+  .page-light::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+  .page-light::before {
+    background:
+      radial-gradient(55% 45% at 66% 38%, var(--silk-glow), transparent 70%),
+      radial-gradient(45% 55% at 18% 88%, var(--silk-glow), transparent 70%);
+  }
+  .page-light::after {
+    opacity: var(--silk-opacity);
+    background: linear-gradient(
+      115deg,
+      var(--silk-from),
+      var(--silk-mid) 50%,
+      var(--silk-to)
+    );
+    /* Full strength only outside the content column (1280px wide);
+       behind it a fifth as strong in dark (--silk-quiet), so lines seen
+       through clear panes stay behind the text. */
+    -webkit-mask:
+      url('/backgrounds/silk.svg') center / cover no-repeat,
+      linear-gradient(
+        90deg,
+        #000 var(--silk-stop-1),
+        rgb(0 0 0 / var(--silk-quiet)) var(--silk-stop-2),
+        rgb(0 0 0 / var(--silk-quiet)) var(--silk-stop-3),
+        #000 var(--silk-stop-4)
+      );
+    -webkit-mask-composite: source-in;
+    mask:
+      url('/backgrounds/silk.svg') center / cover no-repeat,
+      linear-gradient(
+        90deg,
+        #000 var(--silk-stop-1),
+        rgb(0 0 0 / var(--silk-quiet)) var(--silk-stop-2),
+        rgb(0 0 0 / var(--silk-quiet)) var(--silk-stop-3),
+        #000 var(--silk-stop-4)
+      );
+    mask-composite: intersect;
+  }
+  /* The lines take the page colour's own hue, with chroma that follows
+     the page's, so a neutral palette gets neutral lines rather than a hue
+     nobody chose. The appearance preview's data-mode rules come after the
+     page's own mode at the same specificity, so they win. */
+  @supports (color: oklch(from red l c h)) {
+    :root.dark .page-light {
+      --silk-glow: oklch(
+        from hsl(var(--background)) 0.45 min(0.12, c * 8) h / 0.5
+      );
+      --silk-from: oklch(from hsl(var(--background)) 0.7 min(0.12, c * 8) h);
+      --silk-mid: oklch(from hsl(var(--background)) 0.8 min(0.06, c * 4) h);
+      --silk-to: oklch(
+        from hsl(var(--background)) 0.75 min(0.14, c * 9) calc(h + 40)
+      );
+      --silk-opacity: 0.8;
+    }
+    :root:not(.dark) .page-light {
+      --silk-glow: oklch(
+        from hsl(var(--background)) 0.88 min(0.07, c * 20) h / 0.42
+      );
+      --silk-from: oklch(from hsl(var(--background)) 0.62 min(0.13, c * 38) h);
+      --silk-mid: oklch(from hsl(var(--background)) 0.75 min(0.09, c * 26) h);
+      --silk-to: oklch(
+        from hsl(var(--background)) 0.65 min(0.14, c * 41) calc(h + 40)
+      );
+      --silk-opacity: 0.65;
+    }
+    :root .page-light[data-mode='dark'] {
+      --silk-glow: oklch(
+        from hsl(var(--background)) 0.45 min(0.12, c * 8) h / 0.5
+      );
+      --silk-from: oklch(from hsl(var(--background)) 0.7 min(0.12, c * 8) h);
+      --silk-mid: oklch(from hsl(var(--background)) 0.8 min(0.06, c * 4) h);
+      --silk-to: oklch(
+        from hsl(var(--background)) 0.75 min(0.14, c * 9) calc(h + 40)
+      );
+      --silk-opacity: 0.8;
+    }
+    :root .page-light[data-mode='light'] {
+      --silk-glow: oklch(
+        from hsl(var(--background)) 0.88 min(0.07, c * 20) h / 0.42
+      );
+      --silk-from: oklch(from hsl(var(--background)) 0.62 min(0.13, c * 38) h);
+      --silk-mid: oklch(from hsl(var(--background)) 0.75 min(0.09, c * 26) h);
+      --silk-to: oklch(
+        from hsl(var(--background)) 0.65 min(0.14, c * 41) calc(h + 40)
+      );
+      --silk-opacity: 0.65;
+    }
+  }
+
+  /* Phones: the same ribbon, smaller and lower, under a wider quiet
+     middle, so it sits behind the content instead of across it. */
+  @media (max-width: 639px) {
+    .page-light.fixed::after {
+      opacity: calc(var(--silk-opacity) * var(--silk-phone));
+      -webkit-mask-position:
+        32% 118%,
+        0 0;
+      -webkit-mask-size:
+        auto 78%,
+        100% 100%;
+      mask-position:
+        32% 118%,
+        0 0;
+      mask-size:
+        auto 78%,
+        100% 100%;
+      /* Phone content spans the width, so the lines are quiet across it,
+         a little stronger only at the very edges (no bright strip). The
+         Appearance preview keeps its desktop framing. */
+      -webkit-mask-image:
+        url('/backgrounds/silk.svg'),
+        linear-gradient(
+          90deg,
+          rgb(0 0 0 / 0.3) 0%,
+          rgb(0 0 0 / calc(var(--silk-quiet) * 0.65)) 14%,
+          rgb(0 0 0 / calc(var(--silk-quiet) * 0.65)) 86%,
+          rgb(0 0 0 / 0.3) 100%
+        );
+      mask-image:
+        url('/backgrounds/silk.svg'),
+        linear-gradient(
+          90deg,
+          rgb(0 0 0 / 0.3) 0%,
+          rgb(0 0 0 / calc(var(--silk-quiet) * 0.65)) 14%,
+          rgb(0 0 0 / calc(var(--silk-quiet) * 0.65)) 86%,
+          rgb(0 0 0 / 0.3) 100%
+        );
+    }
+    /* Floats and the bar's middle are solid here (see the phone fills),
+       so they need no blur. */
+    .glass-float,
+    .glass-float.glass-sheet,
+    .glass-bar-frost {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    /* The bar's dark lens band is thinner on phones, where headings pass
+       right under the brand. */
+    :is(.dark, [data-mode='dark'])
+      .glass-bar:not([data-mode='light'] *)::after {
+      -webkit-mask:
+        linear-gradient(
+          #000,
+          transparent 3px,
+          transparent calc(100% - 3px),
+          #000
+        ),
+        linear-gradient(
+          90deg,
+          #000,
+          transparent 6px,
+          transparent calc(100% - 6px),
+          #000
+        );
+      mask:
+        linear-gradient(
+          #000,
+          transparent 3px,
+          transparent calc(100% - 3px),
+          #000
+        ),
+        linear-gradient(
+          90deg,
+          #000,
+          transparent 6px,
+          transparent calc(100% - 6px),
+          #000
+        );
+    }
+  }
+
+  /* High contrast modes replace the light with a real edge. */
+  @media (forced-colors: active) {
+    .glass,
+    .glass-bar,
+    .glass-float {
+      border-color: CanvasText;
+    }
+    .glass-rim::before,
+    :is(.dark, [data-mode='dark'])
+      :is(.glass, .glass-bar, .glass-float, .glass-lens):not(
+        [data-mode='light'] *
+      )::before {
+      content: none;
+    }
+    /* Shadows don't draw here, so the selected lens gets an outline. */
+    .glass-lens {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+
+  /* People who ask for less transparency get solid panes, still lit. */
+  @media (prefers-reduced-transparency: reduce) {
+    .glass {
+      background-color: var(--panel);
+    }
+    .page-light::before,
+    .page-light::after {
+      content: none;
+    }
+    .glass-float {
+      background-color: var(--overlay);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    .glass-bar-frost,
+    .glass-chip {
+      background-color: hsl(var(--background));
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    .glass-bar::after {
+      content: none;
+    }
+    .glass-bar-frost {
+      -webkit-mask: none;
+      mask: none;
+    }
+    .glass-float.glass-sheet {
+      background-color: var(--overlay);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    :is(.glass-chip-media, [data-preview='image'] .glass-chip).glass-chip {
+      --media-chip: hsl(0 0% 8%);
+      --media-chip-active: hsl(0 0% 16%);
+    }
+  }
+
   /* Marks the transparent areas of an image. The dark theme uses mid-grey
      squares, so dark artwork such as a black logo stays visible on a dark
      page. Opaque images cover it completely. */

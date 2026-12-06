@@ -85,7 +85,7 @@ export function FlameshotTool({
             <div className="space-y-4">
               <h4 className="text-sm font-medium">Environment settings</h4>
 
-              <div className="rounded-lg border bg-card divide-y">
+              <div className="rounded-lg border glass-inset divide-y">
                 <FormField
                   control={form.control}
                   name="useWayland"

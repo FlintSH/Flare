@@ -57,7 +57,7 @@ export function AudioPlayer({
       // drag of a slider, leaves the keys with the player.
       tabIndex={idle ? undefined : 0}
       className={cn(
-        'w-full rounded-xl border border-border/60 bg-muted/40 text-left shadow-inner outline-none [container-type:inline-size] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+        'w-full glass-well rounded-xl border border-border/60 text-left outline-none [container-type:inline-size] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
         className
       )}
       onKeyDown={(event) => {

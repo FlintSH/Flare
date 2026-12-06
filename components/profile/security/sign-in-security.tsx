@@ -620,7 +620,7 @@ function AuthenticatorSection({
           Set up authenticator
         </Button>
       ) : (
-        <p className="rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">
+        <p className="glass-inset rounded-xl border p-4 text-sm text-muted-foreground">
           Your account signs in through SSO. Manage two-factor authentication
           with your identity provider. You can also add a passkey below.
         </p>
@@ -637,7 +637,7 @@ function AuthenticatorEnabled({
   onAction: (action: Action) => void
 }) {
   return (
-    <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
+    <div className="space-y-3 glass-inset rounded-xl border p-4">
       {status.passkeyRequired && (
         <p className="text-sm text-muted-foreground">
           Your authenticator is saved, but password and authenticator sign-in
@@ -707,7 +707,7 @@ function PasskeysSection({
         </p>
       </div>
       {status.passkeys.length > 0 ? (
-        <ul className="divide-y rounded-xl border bg-muted/30">
+        <ul className="divide-y glass-inset rounded-xl border">
           {status.passkeys.map((passkey) => (
             <PasskeyItem
               key={passkey.id}
@@ -830,7 +830,7 @@ function RequirePasskeyPanel({
   onAction: (action: Action) => void
 }) {
   return (
-    <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
+    <div className="space-y-4 glass-inset rounded-xl border p-4">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h4 className="text-sm font-medium">Require passkey to sign in</h4>
         <Badge variant="outline">
@@ -1026,7 +1026,7 @@ function ActionForm({
 function TotpSetupFields({ setup, busy }: { setup: Setup; busy: boolean }) {
   return (
     <>
-      <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
+      <div className="space-y-4 glass-inset rounded-xl border p-4">
         {setup.qr && (
           <div className="mx-auto w-fit rounded-xl bg-white p-2">
             <img

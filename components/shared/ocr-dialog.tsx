@@ -89,7 +89,7 @@ export function OcrDialog({
             </div>
           ) : notice ? (
             <div className="space-y-4">
-              <div role="status" className="rounded-xl border bg-muted/30 p-4">
+              <div role="status" className="glass-inset rounded-xl border p-4">
                 <p className="text-sm text-muted-foreground">{notice}</p>
               </div>
               {onRetry && (
@@ -100,7 +100,7 @@ export function OcrDialog({
               )}
             </div>
           ) : !text ? (
-            <div className="rounded-xl border bg-muted/30 p-4">
+            <div className="glass-inset rounded-xl border p-4">
               <p className="text-sm text-muted-foreground">
                 No text was found in this image.
               </p>
@@ -108,10 +108,10 @@ export function OcrDialog({
           ) : (
             <div className="relative">
               {confidence !== undefined && confidence !== null && (
-                <div className="mb-4 rounded-xl border bg-muted/30 p-4">
+                <div className="mb-4 glass-inset rounded-xl border p-4">
                   <div className="flex items-center gap-3">
                     <span className="text-sm font-medium">Confidence:</span>
-                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted dark:bg-border">
+                    <div className="h-2 flex-1 overflow-hidden rounded-full glass-track">
                       <div
                         className="h-full bg-primary transition-[width] duration-500"
                         style={{ width: `${confidence}%` }}
@@ -123,7 +123,7 @@ export function OcrDialog({
                   </div>
                 </div>
               )}
-              <div className="overflow-hidden rounded-xl border bg-muted/30">
+              <div className="overflow-hidden glass-inset rounded-xl border">
                 <div className="max-h-[400px] overflow-y-auto p-4">
                   <p className="text-sm whitespace-pre-wrap">{text}</p>
                 </div>

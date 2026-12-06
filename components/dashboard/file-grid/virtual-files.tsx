@@ -716,7 +716,7 @@ function LoadFailure({
   return createPortal(
     <div
       role="alert"
-      className="fixed bottom-6 left-1/2 z-50 flex w-[calc(100%-3rem)] max-w-md -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-xl border border-border bg-background/95 p-3 text-sm shadow-lg backdrop-blur-xl"
+      className="fixed bottom-6 left-1/2 z-50 flex w-[calc(100%-3rem)] max-w-md -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-xl border glass-float p-3 text-sm"
     >
       <span>Couldn’t load these files.</span>
       <Button size="sm" variant="outline" onClick={onRetry}>

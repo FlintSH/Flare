@@ -62,7 +62,7 @@ Flare keeps recently read file lists in memory, so reopening an archive is immed
 
 <Screenshot src="/screenshots/archives/large-browse.webp" alt="Studio handoff.zip, a 906 MB ZIP with 20,025 files and 114 folders, open in the archive browser with Extract all unavailable" caption="A 906 MB ZIP with 20,025 files lists at once. Extraction limits are explained before you try." />
 
-<Screenshot src="/screenshots/archives/video-preview.webp" alt="share-walkthrough.webm in Flare's player at 0:03 of 0:05 inside Studio handoff.zip, with the timeline, volume, speed, picture-in-picture and full screen controls" caption="Video plays and seeks inside the archive without extracting it." />
+<Screenshot src="/screenshots/archives/video-preview.webp" alt="share-walkthrough.webm in Flare's player at 0:04 of 0:06 inside Studio handoff.zip, with the timeline, volume, speed, picture-in-picture and full screen controls" caption="Video plays and seeks inside the archive without extracting it." />
 
 ::: details See text, gallery, and TAR.GZ previews
 <Screenshot src="/screenshots/archives/text-preview-more.webp" alt="A 6 MB server log inside the archive showing the first 512 KB with a Load more button" caption="Long logs load in 256 KiB steps." />

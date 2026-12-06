@@ -1096,7 +1096,7 @@ function InvitesCard({
             yourself.
           </p>
         )}
-        <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
+        <div className="space-y-4 glass-inset rounded-xl border p-4">
           <div className="space-y-1">
             <p className="text-sm font-medium">Limits for members</p>
             <p className="text-pretty text-sm text-muted-foreground">
@@ -1219,7 +1219,7 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
         </div>
 
         {workingConfig.settings.general.oidc.enabled && (
-          <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
+          <div className="space-y-4 glass-inset rounded-xl border p-4">
             <div className="space-y-2">
               <Label>Issuer URL</Label>
               <div className="flex shrink-0 items-center gap-2">
@@ -1660,7 +1660,7 @@ function S3Settings({ form }: { form: SettingsForm }) {
     workingConfig,
   } = form
   return (
-    <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
+    <div className="space-y-4 glass-inset rounded-xl border p-4">
       <div className="space-y-2">
         <Label>S3 bucket</Label>
         <div className="flex shrink-0 items-center gap-2">
@@ -2172,7 +2172,7 @@ function FaviconCard({
         {hasFaviconChanged() && <ChangeIndicator />}
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="flex min-h-11 items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2">
+        <div className="flex min-h-11 items-center justify-between gap-3 glass-inset rounded-lg border px-3 py-2">
           <div className="flex min-w-0 items-center gap-2">
             <img
               src={shownFavicon ?? '/icon.svg'}
@@ -2210,7 +2210,7 @@ function FaviconCard({
         </div>
         <div>
           <div className="flex items-center justify-center w-full">
-            <label className="relative flex h-32 w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-control bg-muted/20 transition-colors hover:border-primary hover:bg-primary/5 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background">
+            <label className="relative flex h-32 w-full cursor-pointer flex-col items-center justify-center glass-inset rounded-xl border-2 border-dashed border-control transition-colors hover:border-primary hover:bg-primary/5 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background">
               <div className="flex flex-col items-center justify-center pt-5 pb-6">
                 <Upload className="h-8 w-8 mb-2 text-muted-foreground" />
                 <p className="text-pretty text-sm text-muted-foreground">
@@ -2281,7 +2281,7 @@ function ClassicColors({ form }: { form: SettingsForm }) {
   }
 
   return (
-    <details className="rounded-xl border bg-card p-5" id="classic-colors">
+    <details className="rounded-xl border glass p-5" id="classic-colors">
       <summary className="cursor-pointer text-sm font-medium">
         Classic color controls
       </summary>
@@ -2327,7 +2327,7 @@ function CustomStyles({
       {can(CUSTOM_STYLES_PERMISSION) && (
         <details
           id="advanced-styles"
-          className="scroll-mt-28 rounded-xl border bg-card p-5"
+          className="scroll-mt-28 rounded-xl border glass p-5"
         >
           <summary className="cursor-pointer text-sm font-medium">
             Custom CSS and HTML
@@ -2481,7 +2481,7 @@ function EditablePanel({
 
 function NoAccessNote({ area }: { area: 'appearance' | 'email' }) {
   return (
-    <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">
+    <p className="rounded-xl border glass p-5 text-sm text-muted-foreground">
       Your roles don’t include {area} settings. Ask an administrator for access.
     </p>
   )
@@ -2510,7 +2510,8 @@ function UnsavedSettingsBar({
       tone="unsaved"
       title="Unsaved changes"
       description={description}
-      className="fixed inset-x-4 bottom-4 z-40 mx-auto max-w-3xl bg-overlay shadow-xl shadow-black/20 dark:shadow-black/60"
+      floating
+      className="fixed inset-x-4 bottom-4 z-40 mx-auto max-w-3xl"
     >
       <Button variant="outline" onClick={onDiscard} disabled={busy}>
         <XCircle aria-hidden="true" />

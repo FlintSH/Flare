@@ -44,12 +44,11 @@ function previewVariables(theme: Theme, mode: 'light' | 'dark') {
 
 function backgroundStyle(background: Theme['background']): CSSProperties {
   return {
+    // Silk (glow) is the page-light class, the same as the real page.
     backgroundImage:
-      background === 'glow'
-        ? 'radial-gradient(ellipse at top left, hsl(var(--primary) / .13), transparent 75%)'
-        : background === 'grid'
-          ? 'linear-gradient(hsl(var(--border) / .4) 1px, transparent 1px),linear-gradient(90deg,hsl(var(--border) / .4) 1px,transparent 1px)'
-          : undefined,
+      background === 'grid'
+        ? 'linear-gradient(hsl(var(--border) / .28) 1px, transparent 1px),linear-gradient(90deg,hsl(var(--border) / .28) 1px,transparent 1px)'
+        : undefined,
     backgroundSize: background === 'grid' ? '24px 24px' : undefined,
   }
 }
@@ -88,8 +87,13 @@ export function AppearancePreview({
         {/* The app's segmented style: no track, the selected mode filled. */}
         <ModeToggle mode={mode} onModeChange={onModeChange} />
       </div>
+      {/* The mode class scopes the derived colours and glass to the
+          previewed mode, whatever mode the studio itself is in. */}
       <div
-        className="rounded-2xl border shadow-xl shadow-black/10 overflow-hidden"
+        className={cn(
+          'rounded-2xl border shadow-xl shadow-black/10 overflow-hidden',
+          mode
+        )}
         style={variables}
       >
         <div className="bg-muted text-muted-foreground border-b px-4 py-3 flex items-center gap-2">
@@ -102,7 +106,11 @@ export function AppearancePreview({
           </span>
         </div>
         <div
-          className="relative min-h-[400px] bg-background text-foreground overflow-hidden"
+          className={cn(
+            'relative min-h-[400px] bg-background text-foreground overflow-hidden',
+            theme.background === 'glow' && 'page-light'
+          )}
+          data-mode={mode}
           style={backgroundStyle(theme.background)}
         >
           <div className="flex items-center justify-between p-5 gap-3">
@@ -192,12 +200,15 @@ function ModeToggle({
   onModeChange: (mode: 'light' | 'dark') => void
 }) {
   return (
-    <div className="flex gap-1">
+    <div className="flex gap-0.5 rounded-lg glass-track p-0.5">
       <Button
         type="button"
         size="icon"
-        variant={mode === 'light' ? 'secondary' : 'ghost'}
-        className={cn('h-7 w-7', mode !== 'light' && 'text-muted-foreground')}
+        variant="ghost"
+        className={cn(
+          'h-7 w-7',
+          mode === 'light' ? 'glass-lens' : 'text-muted-foreground'
+        )}
         aria-label="Preview light theme"
         aria-pressed={mode === 'light'}
         onClick={() => onModeChange('light')}
@@ -207,8 +218,11 @@ function ModeToggle({
       <Button
         type="button"
         size="icon"
-        variant={mode === 'dark' ? 'secondary' : 'ghost'}
-        className={cn('h-7 w-7', mode !== 'dark' && 'text-muted-foreground')}
+        variant="ghost"
+        className={cn(
+          'h-7 w-7',
+          mode === 'dark' ? 'glass-lens' : 'text-muted-foreground'
+        )}
         aria-label="Preview dark theme"
         aria-pressed={mode === 'dark'}
         onClick={() => onModeChange('dark')}
@@ -222,7 +236,7 @@ function ModeToggle({
 function ProtectedSample({ radius }: { radius: number }) {
   return (
     <div
-      className="border bg-card p-8 text-center space-y-4 mt-6"
+      className="relative border glass glass-rim p-8 text-center space-y-4 mt-6"
       style={{ borderRadius: `${radius}rem` }}
     >
       <Lock className="h-7 w-7 mx-auto text-muted-foreground" />
@@ -257,7 +271,7 @@ function SampleFile({
       className={
         sharing.defaultStyle === 'minimal'
           ? ''
-          : 'border bg-card/75 shadow-lg overflow-hidden'
+          : 'relative border glass glass-rim overflow-hidden'
       }
       style={{ borderRadius: `${radius}rem` }}
     >
@@ -303,7 +317,7 @@ function SampleFileRow({
   const sampleSize = codePreview ? '240 B' : '1.8 MB'
   return (
     <div className="flex items-center gap-2.5">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border bg-muted/30">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center glass-raised rounded-md border">
         {codePreview ? (
           <FileCode className="h-4 w-4" />
         ) : (

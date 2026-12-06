@@ -377,9 +377,12 @@ function LibraryNavButton({
 }) {
   return (
     <Button
-      variant={active ? 'secondary' : 'ghost'}
+      variant="ghost"
       size="sm"
-      className={cn('text-sm', !active && 'text-muted-foreground')}
+      className={cn(
+        'text-sm',
+        active ? 'glass-lens text-foreground' : 'text-muted-foreground'
+      )}
       aria-current={active ? 'page' : undefined}
       onClick={onClick}
     >

@@ -76,7 +76,7 @@ const listItemClassName =
   'w-full rounded-xl border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
 // Drawn like SelectTrigger, so the tag picker lines up with the selects.
 const tagTriggerClassName =
-  'flex h-9 w-full items-center justify-between gap-2 whitespace-nowrap rounded-md border border-control bg-transparent px-3 py-2 text-left text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 md:text-sm'
+  'flex h-9 w-full items-center justify-between gap-2 whitespace-nowrap glass-raised rounded-md border border-control px-3 py-2 text-left text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 md:text-sm'
 
 const controls: {
   key: Exclude<keyof UploadProfileOptions, 'tagIds'>

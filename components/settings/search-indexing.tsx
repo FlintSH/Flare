@@ -81,7 +81,7 @@ function Accounts({
   return (
     <div className="space-y-1.5">
       <h4 className="text-sm font-medium">By account</h4>
-      <ul className="divide-y rounded-md border text-sm">
+      <ul className="glass-inset divide-y rounded-md border text-sm">
         {accounts.map((account) => (
           <li
             key={account.id}
@@ -123,7 +123,7 @@ function Failures({ status }: { status: SearchIndexStatus }) {
           ? `${count(failed)} ${failed === 1 ? 'file' : 'files'} could not be indexed`
           : 'Recent failures'}
       </h4>
-      <ul className="divide-y rounded-md border text-sm">
+      <ul className="glass-inset divide-y rounded-md border text-sm">
         {failures.map((failure) => (
           <li key={failure.fileId} className="space-y-0.5 px-3 py-2">
             <div className="flex items-baseline justify-between gap-4">

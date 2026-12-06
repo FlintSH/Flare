@@ -51,13 +51,15 @@ export function DashboardWrapper({
         </a>
         {/* The bar shares the content column's width and gutters. */}
         <header className="fixed inset-x-0 top-0 z-40 pt-4">
-          {/* Fades scrolled content out above and behind the floating bar. */}
+          {/* Keeps the gutter above the floating bar clear of scrolled
+              content; behind the bar, the frost shows it softly. */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background via-background/70 to-transparent"
+            className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_bottom,hsl(var(--background))_16px,hsl(var(--background)/0.2)_28px,transparent_48px)]"
           />
           <div className="relative mx-auto max-w-7xl px-4">
-            <div className="flex h-16 items-center gap-3 rounded-2xl border border-border/60 bg-background/85 px-4 shadow-sm backdrop-blur-xl sm:px-6">
+            <div className="flex h-16 items-center gap-3 glass-bar rounded-2xl border px-4 sm:px-6">
+              <div aria-hidden="true" className="glass-bar-frost" />
               <DashboardNav />
               <div className="ml-auto flex shrink-0 items-center">
                 <UserNav />
@@ -72,7 +74,7 @@ export function DashboardWrapper({
         >
           <div className="mx-auto max-w-7xl px-4 py-6">{children}</div>
         </main>
-        {showFooter && <Footer compact />}
+        {showFooter && <Footer />}
       </div>
     </FindHost>
   )

@@ -138,7 +138,7 @@ const stepColumns = steps
 
 // The ready step's next-step links, on the same surface as the cards.
 const nextStepClassName =
-  'group rounded-2xl border border-border/60 bg-panel p-6 shadow-sm transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+  'group rounded-2xl border glass p-6 transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
 
 const initialData: SetupData = {
   admin: { name: '', email: '', password: '' },
@@ -446,7 +446,7 @@ function SetupHeader({ documentationUrl }: { documentationUrl: string }) {
   return (
     <header className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b pb-6 sm:mb-12">
       <div className="flex items-center gap-3">
-        <span className="flex h-11 w-11 items-center justify-center rounded-xl border bg-card">
+        <span className="flex h-11 w-11 items-center justify-center rounded-xl border glass-raised">
           <Icons.logo className="h-7 w-7" />
         </span>
         <span className="flare-text text-2xl tracking-tight">Flare</span>
@@ -503,7 +503,7 @@ function StepRail({
                     onClick={() => onGo(item.id)}
                     className={cn(
                       'flex w-max min-w-full shrink-0 flex-col items-center gap-2 rounded-xl px-1.5 py-3 text-center disabled:cursor-default lg:w-full lg:flex-row lg:gap-3 lg:px-3 lg:text-left',
-                      active && 'border bg-panel shadow-sm',
+                      active && 'border border-border/60 glass-lens',
                       !active && 'border border-transparent',
                       canReturn && 'hover:bg-muted/30'
                     )}

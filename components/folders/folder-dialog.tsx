@@ -337,7 +337,7 @@ function FolderSharePanel({
 }) {
   return (
     <div className="space-y-5">
-      <div className="rounded-xl border bg-muted/30 p-4">
+      <div className="glass-inset rounded-xl border p-4">
         <p className="flex items-center gap-2 text-sm font-medium">
           {token ? (
             <Link2 className="h-4 w-4 text-primary" />
@@ -438,7 +438,7 @@ function FolderDeletePanel({
   return (
     <>
       {parentShared && (
-        <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground dark:bg-accent dark:text-accent-foreground">
+        <p className="glass-inset rounded-lg p-3 text-sm text-muted-foreground">
           The parent folder has a share link. Public files moved into it will
           appear on its shared page.
         </p>

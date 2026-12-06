@@ -127,7 +127,9 @@ export function TextContent({
 
   return (
     <section
-      className="w-full min-w-0 font-mono text-[13px] sm:text-sm"
+      // A flat tint of the page behind the text, so the page's silk lines
+      // stay quiet where people read.
+      className="w-full min-w-0 bg-background/35 font-mono text-[13px] sm:text-sm"
       aria-label={`${name} preview`}
     >
       <CodeMirror

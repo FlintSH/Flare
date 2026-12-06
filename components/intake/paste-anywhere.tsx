@@ -464,13 +464,17 @@ function PasteCard({
       <section
         aria-label="Pasted"
         onKeyDown={onKeyDown}
-        className="pointer-events-auto w-full max-w-xl rounded-2xl border border-border bg-overlay p-3 shadow-xl shadow-black/20 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-2 dark:shadow-black/60 sm:p-4"
+        className="pointer-events-auto w-full max-w-xl rounded-2xl border glass-float p-3 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-2 sm:p-4"
       >
         <div className="flex items-start gap-3">
           <span
             className={cn(
-              'flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/50',
-              warn && 'border-warning/40 bg-warning/10 text-warning'
+              'flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border',
+              // A warning keeps its amber outline, which dark raised glass
+              // would drop.
+              warn
+                ? 'border-warning/40 bg-warning/10 text-warning'
+                : 'glass-raised'
             )}
           >
             {preview ? (
@@ -493,7 +497,7 @@ function PasteCard({
             {/* Text that seems to hold a secret isn't previewed at all: it may
                 hold more than the one the card names. */}
             {gift.kind === 'text' && !gift.secret && (
-              <pre className="mt-2 max-h-20 overflow-hidden whitespace-pre-wrap break-all rounded-md bg-muted/40 px-2 py-1.5 font-mono text-[11px] leading-4 text-muted-foreground [mask-image:linear-gradient(to_bottom,black_60%,transparent)]">
+              <pre className="mt-2 max-h-20 overflow-hidden glass-inset whitespace-pre-wrap break-all rounded-md px-2 py-1.5 font-mono text-[11px] leading-4 text-muted-foreground [mask-image:linear-gradient(to_bottom,black_60%,transparent)]">
                 {gift.text.slice(0, 600)}
               </pre>
             )}

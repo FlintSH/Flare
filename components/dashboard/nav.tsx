@@ -40,9 +40,8 @@ import {
 } from './navigation'
 
 const pillClassName =
-  'relative h-9 gap-2 rounded-lg border border-transparent px-3.5 text-sm font-medium text-muted-foreground hover:bg-background/60 hover:text-foreground'
-const activePillClassName =
-  'border-border bg-background text-foreground shadow-sm dark:border-border/60'
+  'relative h-9 gap-2 rounded-lg border border-transparent px-3.5 text-sm font-medium text-[color:var(--bar-ink)] hover:bg-background/60 hover:text-foreground'
+const activePillClassName = 'border-border/60 glass-lens text-foreground'
 
 const sheetItemClassName =
   'h-10 w-full justify-start gap-2 rounded-lg border border-transparent text-muted-foreground hover:text-foreground'
@@ -132,9 +131,11 @@ function AdminMenu({
                 {/* The current page's tile is raised like its pill would be. */}
                 <span
                   className={cn(
-                    'flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border/60 bg-background/60 text-muted-foreground',
-                    isActive &&
-                      'border-border bg-background text-primary shadow-sm'
+                    'flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border/60',
+                    // One material at a time: the active tile is a lens.
+                    isActive
+                      ? 'glass-lens text-primary'
+                      : 'glass-raised text-muted-foreground'
                   )}
                 >
                   <item.icon className="h-4 w-4" aria-hidden="true" />
@@ -178,7 +179,7 @@ function SheetLinks({
         asChild
         className={cn(
           sheetItemClassName,
-          isActive && 'border-border/60 bg-accent text-accent-foreground'
+          isActive && 'border-border/60 glass-lens text-foreground'
         )}
       >
         <IntentLink
@@ -332,9 +333,9 @@ export function DashboardNav() {
             roomy ? 'md:flex' : 'min-[900px]:flex'
           )}
         >
-          {/* In light mode the track is a step darker, so the raised white
-              pill of the current page stands out from it. */}
-          <div className="flex items-center gap-1 rounded-xl border border-border/40 bg-muted/60 p-1 dark:bg-muted/25">
+          {/* The pills sit in a groove pressed into the bar; the current
+              page is a raised lens in it. */}
+          <div className="glass-track flex items-center gap-1 rounded-xl border border-border/40 p-1">
             {workspace.map((item) => (
               <NavPill key={item.href} item={item} pathname={pathname} />
             ))}

@@ -67,7 +67,7 @@ export function RecoveryCodes({
       <ul
         aria-label={passkey ? 'Passkey recovery codes' : 'Recovery codes'}
         data-sensitive="true"
-        className={`grid grid-cols-1 gap-2 rounded-xl border bg-muted/30 p-4 ${passkey ? '' : 'sm:grid-cols-2'}`}
+        className={`grid grid-cols-1 gap-2 glass-inset rounded-xl border p-4 ${passkey ? '' : 'sm:grid-cols-2'}`}
       >
         {codes.map((code) => (
           <li

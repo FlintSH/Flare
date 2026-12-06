@@ -82,7 +82,7 @@ export default async function SharedFolderPage({
             data-flare-surface
           >
             <div className="flex items-start gap-4 border-b border-border/60 p-6 sm:gap-5">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border bg-muted/30 text-foreground sm:h-14 sm:w-14">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border glass-raised text-foreground sm:h-14 sm:w-14">
                 <FolderOpen
                   className="h-6 w-6 sm:h-7 sm:w-7"
                   aria-hidden="true"
@@ -127,7 +127,7 @@ export default async function SharedFolderPage({
                       <Link
                         href={file.href}
                         prefetch={false}
-                        className="group flex h-full flex-col overflow-hidden rounded-xl border bg-muted/30 transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                        className="group flex h-full flex-col overflow-hidden rounded-xl border glass-inset transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                       >
                         {/* Previews keep one shape where tiles share a row; a
                             lone icon gets a short band on single-column phones. */}
@@ -136,7 +136,7 @@ export default async function SharedFolderPage({
                             'relative flex items-center justify-center overflow-hidden border-b',
                             image
                               ? 'aspect-[4/3] bg-muted/50'
-                              : 'h-24 bg-muted min-[480px]:aspect-[4/3] min-[480px]:h-auto dark:bg-muted/80'
+                              : 'h-24 min-[480px]:aspect-[4/3] min-[480px]:h-auto'
                           )}
                         >
                           {image ? (

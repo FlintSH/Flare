@@ -581,7 +581,7 @@ function DeleteFooter({
 }) {
   const [confirming, setConfirming] = useState(false)
   return (
-    <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/60 bg-overlay px-5 py-4">
+    <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/60 px-5 py-4">
       {confirming ? (
         <span className="ml-auto flex items-center gap-1">
           <Button

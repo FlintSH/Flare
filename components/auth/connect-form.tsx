@@ -125,7 +125,7 @@ export function ConnectForm({
 
   return (
     <div className="space-y-5">
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-xl border bg-muted/30 p-4 text-sm">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 glass-inset rounded-xl border p-4 text-sm">
         <dt className="text-muted-foreground">Agent</dt>
         <dd className="truncate font-medium" title={clientName}>
           {clientName}

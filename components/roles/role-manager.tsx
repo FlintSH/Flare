@@ -444,7 +444,7 @@ function RoleList({
     <aside className="min-w-0 space-y-5">
       <nav aria-label="Roles" className="space-y-1">
         {draft && !selectedId && (
-          <div className="flex w-full items-center gap-3 rounded-xl border border-dashed border-border bg-card px-3 py-3">
+          <div className="flex w-full items-center gap-3 rounded-xl border border-dashed glass-inset px-3 py-3">
             <span
               className="h-3 w-3 shrink-0 rounded-full"
               style={{ backgroundColor: draft.color }}
@@ -470,7 +470,7 @@ function RoleList({
             className={cn(
               'flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
               selectedId === role.id
-                ? 'border-border bg-card shadow-sm'
+                ? 'border-border/60 glass-lens'
                 : 'border-transparent hover:bg-muted/40'
             )}
           >
@@ -745,7 +745,7 @@ function PermissionGroup({
         if (search) return
         onExpandedChange(open)
       }}
-      className="overflow-hidden rounded-2xl border border-border/60 bg-panel shadow-sm"
+      className="overflow-hidden rounded-2xl border glass"
     >
       <h3>
         <CollapsibleTrigger asChild>

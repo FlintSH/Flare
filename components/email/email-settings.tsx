@@ -934,7 +934,7 @@ function ProviderCard({
             type="email"
           />
         </div>
-        <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
+        <div className="space-y-4 glass-inset rounded-xl border p-4">
           <div className="space-y-1">
             <p className="text-sm font-medium">Check your connection</p>
             <p className="text-pretty text-sm text-muted-foreground">
@@ -1027,7 +1027,7 @@ function AccountFeaturesCard({
           </p>
         )}
         {config.verification.mode === 'all_users' && (
-          <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
+          <div className="space-y-3 glass-inset rounded-xl border p-4">
             {config.verification.graceEndsAt && (
               <p className="text-pretty text-sm text-muted-foreground">
                 The current grace period ends{' '}
@@ -1094,7 +1094,7 @@ function AccountFeaturesCard({
 function AdvancedSettings({ kit }: { kit: FormKit }) {
   const { id, config } = kit
   return (
-    <details className="rounded-xl border bg-card">
+    <details className="rounded-xl border glass">
       <summary className="cursor-pointer rounded-xl px-6 py-5 text-sm font-medium">
         Advanced email settings
       </summary>

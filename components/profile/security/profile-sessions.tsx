@@ -258,7 +258,7 @@ function SessionsCard({
         {sessions.data?.sessions.map((session) => (
           <div
             key={session.id}
-            className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-start sm:justify-between"
+            className="flex flex-col gap-4 glass-inset rounded-xl border p-4 sm:flex-row sm:items-start sm:justify-between"
           >
             <div className="min-w-0 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -411,7 +411,7 @@ function LoginHistoryCard({
         {attempts.map((attempt) => (
           <div
             key={attempt.id}
-            className="space-y-1 rounded-xl border bg-muted/30 px-4 py-3"
+            className="space-y-1 glass-inset rounded-xl border px-4 py-3"
           >
             {/* The outcome follows the title on its line, like the other
               status badges. */}

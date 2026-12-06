@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 export const stageMaxHeightClassName = 'max-h-[var(--stage-max,60vh)]'
 
 /** The surface a preview sits on, between the file's header and the card's edge. */
-export const stageSurfaceClassName = 'bg-muted/60 dark:bg-muted/30'
+export const stageSurfaceClassName = 'glass-inset'
 
 interface LoadingStateProps {
   message?: string
@@ -38,7 +38,7 @@ export function LoadingState({
         className="absolute inset-0 animate-pulse bg-muted/50 dark:bg-muted/40"
         aria-hidden="true"
       />
-      <p className="relative inline-flex items-center gap-2.5 rounded-full border border-border/60 bg-panel px-3.5 py-2 text-xs font-medium text-muted-foreground shadow-sm">
+      <p className="relative inline-flex items-center gap-2.5 rounded-full border glass px-3.5 py-2 text-xs font-medium text-muted-foreground">
         <Loader2
           className="h-3.5 w-3.5 shrink-0 animate-spin"
           aria-hidden="true"

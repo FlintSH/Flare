@@ -667,7 +667,7 @@ export function UploadForm({
       />
       <div
         className={cn(
-          'overflow-hidden rounded-xl border bg-background/40 transition-[border-color,box-shadow] motion-reduce:transition-none',
+          'glass-inset overflow-hidden rounded-xl border transition-[border-color,box-shadow] motion-reduce:transition-none',
           dragging &&
             'border-primary shadow-[0_0_0_3px_hsl(var(--primary)/0.15)]'
         )}
@@ -684,7 +684,7 @@ export function UploadForm({
         ) : (
           <ChooseMore dragging={dragging} onChoose={choose} />
         )}
-        <div className="border-t border-border/60 bg-muted/20 p-2.5 sm:p-3">
+        <div className="border-t border-border/60 p-2.5 sm:p-3">
           <UploadOptionsBar state={options} passwordId="upload-password" />
         </div>
       </div>
@@ -751,13 +751,14 @@ function EmptyDropZone({
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center px-4 py-12 text-center transition-colors motion-reduce:transition-none sm:py-16',
+        // Pressed into the pane: its lower lip catches the light.
+        'glass-well flex flex-col items-center [--tw-shadow:var(--dropzone-shadow)] justify-center px-4 py-12 text-center transition-colors motion-reduce:transition-none sm:py-16',
         dragging && 'bg-primary/5'
       )}
     >
       <span
         className={cn(
-          'mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground transition-transform motion-reduce:transition-none',
+          'glass-raised mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-border/60 text-muted-foreground transition-transform motion-reduce:transition-none',
           dragging && 'scale-110 bg-primary text-primary-foreground'
         )}
       >

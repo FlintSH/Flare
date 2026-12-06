@@ -27,17 +27,17 @@ Silent recordings of the real app with demonstration data.
 <summary>Transcript</summary>
 
 1. The file library is open with demonstration files. A picture is dragged in from outside the window, and the page shows **Drop files to upload**.
-2. The file is dropped. A progress card shows its name, the bytes sent, and the upload speed, then **Upload complete** appears with **Open** and **Copy link**. The new file is first in the library.
-3. **Open** shows the file on its share page, with its name, type, and size above the picture.
-4. **Copy link** on the share page changes to **Link copied**.
+2. The file is dropped. A progress card shows its name, the bytes sent, and the upload speed, then **Upload complete** appears with **Manage** and **Copy link**. The new file is first in the library.
+3. Opening the new file's card shows its sheet: the picture, its name, type, and size, and its link with **Copy**.
+4. **Copy** changes to **Copied**, and a **Link copied** notice appears.
 
-Recorded in a real Flare instance with a disposable account and demonstration files. The pointer and the picture being dragged are drawn by the recorder. A second version made at phone width opens **Upload** from the menu, chooses a file, sends it, opens it, and copies its link.
+Recorded in a real Flare instance with a disposable account and demonstration files. The pointer and the picture being dragged are drawn by the recorder. A second version made at phone width opens **Upload** from the menu and chooses a file, which uploads at once, then opens the file and copies its link from its sheet.
 
 </details>
 
 #### Organize and upload
 
-<video class="demo-video" controls playsinline preload="none" aria-label="Organize and upload: 19-second silent Flare recording" :src="withBase('/demos/organizing-demo.mp4')">Your browser does not support this video. Follow the steps below.</video>
+<video class="demo-video" controls playsinline preload="none" aria-label="Organize and upload: 18-second silent Flare recording" :src="withBase('/demos/organizing-demo.mp4')">Your browser does not support this video. Follow the steps below.</video>
 
 <details class="demo-transcript">
 <summary>Transcript</summary>
@@ -54,7 +54,7 @@ Moving a file preserves its individual share link. [Read the folders guide](./gu
 
 #### Share a collection, then revoke access
 
-<video class="demo-video" controls playsinline preload="none" aria-label="Share and revoke: 13-second silent Flare recording" :src="withBase('/demos/sharing-demo.mp4')">Your browser does not support this video. Follow the steps below.</video>
+<video class="demo-video" controls playsinline preload="none" aria-label="Share and revoke: 12-second silent Flare recording" :src="withBase('/demos/sharing-demo.mp4')">Your browser does not support this video. Follow the steps below.</video>
 
 <details class="demo-transcript">
 <summary>Transcript</summary>
@@ -260,7 +260,7 @@ The member has no role picker because they cannot assign roles. [Read about memb
 
 #### Create and assign a role
 
-<video class="demo-video" controls playsinline preload="none" aria-label="Create and assign a role: 17-second silent Flare recording" :src="withBase('/demos/roles-demo.mp4')">Your browser does not support this video. Follow the transcript below.</video>
+<video class="demo-video" controls playsinline preload="none" aria-label="Create and assign a role: 16-second silent Flare recording" :src="withBase('/demos/roles-demo.mp4')">Your browser does not support this video. Follow the transcript below.</video>
 
 <details class="demo-transcript">
 <summary>Transcript</summary>
@@ -379,13 +379,13 @@ The audit guide also includes a [separate real-server archive investigation capt
 
 #### Connect an agent
 
-<video class="demo-video" controls playsinline preload="none" aria-label="Connect an agent by signing in: 40-second silent Flare recording" :poster="withBase('/screenshots/agents/connect-agent-poster.webp')" :src="withBase('/demos/connect-agent.webm')">Your browser does not support this video. Follow the transcript below.</video>
+<video class="demo-video" controls playsinline preload="none" aria-label="Connect an agent by signing in: 36-second silent Flare recording" :poster="withBase('/screenshots/agents/connect-agent-poster.webp')" :src="withBase('/demos/connect-agent.webm')">Your browser does not support this video. Follow the transcript below.</video>
 
 <details class="demo-transcript">
 <summary>Transcript</summary>
 
 1. As the demonstration account **Alex**, open **Profile → Integrations**. The **Agents** card shows the **Server URL** of this local instance and, under **Connected agents**, one agent that signed in earlier: **Claude Code (flare)**. Choose **Connect an agent**.
-2. The dialog opens on the steps for **Claude Code**. Choose **Codex** under **Client**. Its two steps appear: the command `codex mcp add flare --url http://localhost:3195/api/mcp`, and `codex mcp login flare` in case Codex does not start the sign-in itself. Copy the first command; its button shows a check mark. Choose **Done**.
+2. The dialog opens on the steps for **Claude Code**. Choose **Codex** under **Client**. Its two steps appear: the command `codex mcp add flare --url http://localhost:3611/api/mcp`, and `codex mcp login flare` in case Codex does not start the sign-in itself. Copy the first command; its button shows a check mark. Choose **Done**.
 3. Off screen, the Codex CLI runs the copied command in a terminal and opens the browser at Flare. The recording continues in the browser, which is already signed in as Alex.
 4. Flare's **Connect an agent** screen says **Only allow a connection you started yourself.** and shows **Agent** Codex, **Returns to** this device, and **Account** Alex. **Read and upload** is selected under **Allowed actions**. Choose **Read only**, then **Allow**.
 5. The browser returns to Codex, whose own page reads `Authentication complete. You may close this window.` In its terminal, Codex prints `Successfully logged in.`

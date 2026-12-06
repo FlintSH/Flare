@@ -246,7 +246,7 @@ function TextPreview({ src, size }: { src: string; size: number }) {
     <div className="space-y-3">
       {(loaded > 0 || shown !== 'failed') && (
         <pre
-          className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 font-mono text-xs leading-relaxed"
+          className="max-h-80 overflow-auto glass-inset whitespace-pre-wrap break-words rounded-lg p-3 font-mono text-xs leading-relaxed"
           aria-label="Entry text"
         >
           {text || (loaded ? '' : '(Empty file)')}
@@ -310,7 +310,7 @@ export function ArchiveEntryPreview({
 
   return (
     <section
-      className="flex min-w-0 flex-col rounded-xl border bg-muted/10"
+      className="flex min-w-0 flex-col glass-inset rounded-xl border"
       aria-label="Entry preview"
     >
       <div className="flex flex-col items-start gap-3 border-b p-4 sm:flex-row sm:justify-between">

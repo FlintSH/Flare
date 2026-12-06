@@ -45,7 +45,7 @@ export function ProfileStorage({
             usagePercentage={usagePercentage}
           />
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-muted/30 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 glass-inset rounded-xl border p-4">
             <div className="flex flex-col">
               <span className="text-lg font-medium">{formattedUsed}</span>
               <span className="text-sm text-muted-foreground">Used</span>
@@ -57,14 +57,14 @@ export function ProfileStorage({
           </div>
         )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="flex items-center justify-between rounded-xl border bg-muted/30 p-4">
+          <div className="flex items-center justify-between glass-inset rounded-xl border p-4">
             <div className="flex flex-col">
               <span className="text-lg font-medium">{fileCount}</span>
               <span className="text-sm text-muted-foreground">Files</span>
             </div>
             <Icons.file className="h-5 w-5 text-muted-foreground" />
           </div>
-          <div className="flex items-center justify-between rounded-xl border bg-muted/30 p-4">
+          <div className="flex items-center justify-between glass-inset rounded-xl border p-4">
             <div className="flex flex-col">
               <span className="text-lg font-medium">{shortUrlCount}</span>
               <span className="text-sm text-muted-foreground">Short links</span>

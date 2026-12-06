@@ -680,7 +680,7 @@ function InviteRow({
   onRevoke: () => void
 }) {
   return (
-    <li className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-start sm:justify-between">
+    <li className="flex flex-col gap-4 glass-inset rounded-xl border p-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="truncate text-sm font-medium">

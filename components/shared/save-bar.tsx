@@ -21,6 +21,7 @@ export function SaveBar({
   description,
   children,
   sticky = false,
+  floating = false,
   className,
   ...props
 }: Omit<HTMLAttributes<HTMLDivElement>, 'title'> & {
@@ -30,15 +31,17 @@ export function SaveBar({
   children: ReactNode
   /** Follow the bottom of the screen, for editors taller than a screen. */
   sticky?: boolean
+  /** Positioned over the page by the caller (fixed), so floating glass. */
+  floating?: boolean
 }) {
   return (
     <div
       {...props}
       className={cn(
-        'flex flex-col gap-4 rounded-2xl border border-border/60 bg-panel px-6 py-4 shadow-sm sm:flex-row sm:flex-wrap sm:items-center sm:justify-between',
-        // Floating over the form, it takes the opaque lifted surface.
-        sticky &&
-          'sticky bottom-4 z-30 bg-overlay shadow-lg shadow-black/20 dark:shadow-black/60',
+        'flex flex-col gap-4 rounded-2xl border px-6 py-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between',
+        // Floating over the form, it takes floating glass instead of a pane.
+        sticky && 'sticky bottom-4 z-30',
+        sticky || floating ? 'glass-float' : 'glass',
         className
       )}
     >

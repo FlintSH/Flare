@@ -11,11 +11,11 @@ const alertVariants = cva(
   {
     variants: {
       variant: {
-        default: 'border-border bg-muted/30 [&>svg]:text-muted-foreground',
+        default: 'glass-inset [&>svg]:text-muted-foreground',
         destructive: 'border-danger/30 bg-danger/10 [&>svg]:text-danger',
         warning: 'border-warning/30 bg-warning/10 [&>svg]:text-warning',
         success: 'border-success/30 bg-success/10 [&>svg]:text-success',
-        info: 'border-border bg-muted/30 [&>svg]:text-info',
+        info: 'glass-inset [&>svg]:text-info',
       },
     },
     defaultVariants: {

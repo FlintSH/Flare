@@ -388,7 +388,7 @@ function AppearancePreview({
               {name.trim() || 'Flare'}
             </span>
           </div>
-          <div className="rounded-lg border bg-card p-3">
+          <div className="rounded-lg border glass-inset p-3">
             <div className="flex h-24 items-center justify-center rounded-md bg-primary/10 text-primary">
               <ImageIcon className="h-9 w-9" strokeWidth={1.25} />
             </div>

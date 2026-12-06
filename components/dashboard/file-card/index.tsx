@@ -44,7 +44,7 @@ import { cn, formatFileSize, getRelativeTime } from '@/lib/utils'
 // long label cannot crowd out a short one in narrow cards, and counts from
 // 1,000 are abbreviated (1.4K) so large numbers leave room for the labels.
 const labelClassName =
-  'inline-flex h-5 min-w-0 items-center gap-1 overflow-hidden rounded-md border border-border/60 bg-muted/70 px-1.5 text-[11px] leading-4 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none'
+  'inline-flex h-5 min-w-0 items-center gap-1 overflow-hidden glass-raised rounded-md border border-border/60 px-1.5 text-[11px] leading-4 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none'
 const compactCount = new Intl.NumberFormat(undefined, { notation: 'compact' })
 
 interface FileCardProps {
@@ -99,12 +99,15 @@ export function FileCard({
     preloadFileSheet()
     preloadDialogs()
   }
+  // Chips take the dark photo tint only while a picture is behind them.
+  const [previewFailed, setPreviewFailed] = useState(false)
   return (
     <Card
       onPointerEnter={preload}
       onFocus={preload}
+      data-preview={hasThumbnail(file) && !previewFailed ? 'image' : 'none'}
       className={cn(
-        'group relative min-w-0 overflow-hidden rounded-xl border-border/60 bg-panel shadow-sm transition-colors',
+        'group relative min-w-0 overflow-hidden rounded-xl transition-colors glass-rim glass-clear',
         // Selected cards keep a 2px edge inside the column: the border plus a
         // ring drawn above the thumbnail and the hover veil, so it looks the
         // same on every card and while hovered. The ring sits inside the
@@ -122,12 +125,17 @@ export function FileCard({
           aria-haspopup="dialog"
           data-sheet-opener={file.id}
           onClick={openSheet}
-          className="relative block aspect-[4/3] overflow-hidden bg-muted/50 after:pointer-events-none after:absolute after:inset-0 after:z-10 after:hidden after:ring-2 after:ring-inset after:ring-ring focus-visible:outline-none focus-visible:after:block"
+          className="relative block aspect-[4/3] overflow-hidden after:pointer-events-none after:absolute after:inset-0 after:z-10 after:hidden after:ring-2 after:ring-inset after:ring-ring focus-visible:outline-none focus-visible:after:block"
         >
-          <CardPreview file={file} thumbnail={urls.thumbnail} />
+          <CardPreview
+            file={file}
+            thumbnail={urls.thumbnail}
+            failed={previewFailed}
+            onFail={() => setPreviewFailed(true)}
+          />
         </Link>
         {onSelect && (
-          <label className="absolute left-2 top-2 z-10 flex cursor-pointer items-center rounded-lg border border-border/50 bg-background/95 p-2 shadow-sm">
+          <label className="absolute left-2 top-2 z-10 flex cursor-pointer items-center rounded-lg border glass-chip p-2">
             <input
               type="checkbox"
               checked={!!selected}
@@ -143,7 +151,7 @@ export function FileCard({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 rounded-lg border border-border/50 bg-background/90 shadow-sm hover:bg-background data-[state=open]:bg-accent"
+                className="h-8 w-8 rounded-lg border glass-chip"
                 aria-label={`Manage ${file.name}`}
                 title="Manage file"
               >
@@ -160,7 +168,9 @@ export function FileCard({
           <ExpiryButton fileId={file.id} expiresAt={file.expiresAt} />
         )}
       </div>
-      <div className="border-t border-border/40 p-2.5 sm:p-3">
+      {/* A flat tint of the page under the name and counts, so the silk
+          lines behind the card are quieter where people read. */}
+      <div className="border-t border-border/40 bg-background/35 p-2.5 shadow-[inset_0_1px_0_hsl(var(--hl)/0.1)] sm:p-3">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 sm:flex-nowrap">
           <Link
             prefetch={false}
@@ -196,12 +206,15 @@ export function FileCard({
 function CardPreview({
   file,
   thumbnail,
+  failed,
+  onFail,
 }: {
   file: FileType
   thumbnail: string
+  failed: boolean
+  onFail: () => void
 }) {
-  const [previewFailed, setPreviewFailed] = useState(false)
-  if (hasThumbnail(file) && !previewFailed)
+  if (hasThumbnail(file) && !failed)
     return (
       <>
         <Image
@@ -212,7 +225,7 @@ function CardPreview({
           className="object-cover"
           sizes="(min-width: 1280px) 25vw, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
           loading="lazy"
-          onError={() => setPreviewFailed(true)}
+          onError={onFail}
         />
         {/* Steps aside for the hover and focus controls, as the
             icon of a file without a picture does. */}
@@ -221,8 +234,13 @@ function CardPreview({
     )
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3">
-      <FileTypeIcon file={file} className="h-12 w-12 text-muted-foreground" />
-      <span className="rounded-md border border-border bg-background/60 px-2 py-1 text-xs font-medium text-muted-foreground max-sm:hidden">
+      <span className="flex h-12 w-12 items-center justify-center rounded-xl border glass-raised sm:h-16 sm:w-16 sm:rounded-2xl">
+        <FileTypeIcon
+          file={file}
+          className="h-6 w-6 text-muted-foreground sm:h-8 sm:w-8"
+        />
+      </span>
+      <span className="text-xs font-medium tracking-wide text-muted-foreground max-sm:hidden">
         {file.name.includes('.')
           ? file.name.split('.').pop()?.toUpperCase().slice(0, 12)
           : fileTypeLabel(file.mimeType)}
@@ -237,7 +255,7 @@ function CardStatus({ file }: { file: FileType }) {
   const VisibilityIcon = file.visibility === 'PUBLIC' ? Globe : Lock
   return (
     <div className="pointer-events-none absolute bottom-2 inset-x-2 flex items-end justify-between gap-2 text-xs">
-      <span className="inline-flex items-center gap-1 rounded-md border border-border/40 bg-background/90 px-2 py-1 backdrop-blur-sm">
+      <span className="inline-flex items-center gap-1 rounded-md border glass-chip px-2 py-1">
         {file.hasPassword ? (
           <KeyRound className="h-3 w-3" />
         ) : (
@@ -246,7 +264,7 @@ function CardStatus({ file }: { file: FileType }) {
         {file.hasPassword ? 'Protected' : visibilityLabel}
       </span>
       <span
-        className="hidden items-center gap-1 rounded-md border border-border/40 bg-background/90 px-2 py-1 backdrop-blur-sm sm:inline-flex"
+        className="hidden items-center gap-1 rounded-md border glass-chip px-2 py-1 sm:inline-flex"
         title={format(new Date(file.uploadedAt), 'PPP p')}
       >
         <Clock className="h-3 w-3" />
@@ -268,7 +286,7 @@ function ExpiryButton({
       type="button"
       onClick={() => openFileSheet(fileId)}
       title={`Expiration scheduled for ${format(new Date(expiresAt), 'PPP p')}`}
-      className="absolute left-2 top-2 inline-flex h-8 max-w-[calc(100%-3.5rem)] items-center gap-1 rounded-md border border-border/50 bg-background/90 px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="absolute left-2 top-2 inline-flex h-8 max-w-[calc(100%-3.5rem)] items-center gap-1 rounded-md border glass-chip px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <Timer className="h-3 w-3 shrink-0 text-primary" />
       <span className="truncate">

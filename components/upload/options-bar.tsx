@@ -108,12 +108,13 @@ const Chip = forwardRef<
       variant="outline"
       aria-label={`${name}: ${value}${picked ? ', changed for this upload' : ''}`}
       className={cn(
-        'relative h-8 min-w-0 max-w-full gap-1.5 rounded-lg bg-background/70 px-2 text-[13px] font-normal data-[state=open]:bg-accent sm:h-9 sm:gap-2 sm:px-3 sm:text-sm',
+        'relative h-8 min-w-0 max-w-full gap-1.5 rounded-lg px-2 text-[13px] font-normal data-[state=open]:bg-accent sm:h-9 sm:gap-2 sm:px-3 sm:text-sm',
         empty &&
           !picked &&
-          'border-dashed bg-transparent text-muted-foreground hover:text-foreground',
-        picked && 'border-primary bg-primary/10',
-        invalid && 'border-danger bg-danger/10 text-destructive',
+          'border-dashed bg-transparent shadow-none text-muted-foreground hover:text-foreground',
+        picked && 'border-primary bg-primary/10 dark:border-primary',
+        invalid &&
+          'border-danger bg-danger/10 text-destructive dark:border-danger',
         className
       )}
       {...props}

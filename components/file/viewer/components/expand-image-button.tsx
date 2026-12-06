@@ -18,7 +18,7 @@ export function ExpandImageButton({
       aria-label="Expand image"
       className={cn(
         'absolute bottom-2 right-2 inline-flex h-8 w-8 items-center justify-center rounded-full border shadow-md transition-colors sm:bottom-3 sm:right-3 sm:h-9 sm:w-9',
-        'border-background/30 bg-foreground/90 text-background hover:bg-foreground dark:border-foreground/25 dark:bg-background/90 dark:text-foreground dark:hover:bg-background',
+        'glass-chip glass-chip-media',
         // A 44 px touch target around the smaller disc.
         'after:absolute after:-inset-1.5 after:content-[""]',
         // Over a photo the usual ring can match the pixels behind it, so it

@@ -245,7 +245,7 @@ function ConnectAgent({
                   key={candidate.id}
                   value={candidate.id}
                   data-flare-control=""
-                  className="inline-flex h-9 items-center whitespace-nowrap rounded-lg border bg-muted/30 px-3 text-sm font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary/5 data-[state=checked]:text-foreground sm:h-8"
+                  className="inline-flex h-9 items-center whitespace-nowrap glass-inset rounded-lg border px-3 text-sm font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary/5 data-[state=checked]:text-foreground sm:h-8"
                 >
                   {candidate.label}
                 </RadioGroupPrimitive.Item>
@@ -545,7 +545,7 @@ function SetupSteps({ setup, token }: { setup: AgentSetup; token?: string }) {
               {numbered && (
                 <span
                   aria-hidden="true"
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border bg-muted/30 text-xs font-medium text-muted-foreground"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border glass-raised text-xs font-medium text-muted-foreground"
                 >
                   {index + 1}
                 </span>
@@ -573,7 +573,7 @@ function SetupSteps({ setup, token }: { setup: AgentSetup; token?: string }) {
         })}
       </ol>
       {(others.length > 0 || token) && (
-        <Collapsible className="rounded-xl border bg-muted/30">
+        <Collapsible className="glass-inset rounded-xl border">
           <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 rounded-xl p-4 text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
             Other ways to set it up
             <ChevronDown

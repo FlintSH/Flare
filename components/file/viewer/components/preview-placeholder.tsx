@@ -29,7 +29,7 @@ export function PreviewPlaceholder({
   return (
     <div
       className={cn(
-        'flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-muted px-6 py-8 text-center dark:bg-muted/30',
+        'flex w-full flex-col items-center justify-center gap-2 glass-inset rounded-xl border border-dashed px-6 py-8 text-center',
         className
       )}
       {...props}

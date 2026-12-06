@@ -50,7 +50,7 @@ export function EmbedModePicker<T extends string>({
         >
           <span
             aria-hidden="true"
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border bg-muted/30"
+            className="flex h-12 w-12 shrink-0 items-center justify-center glass-inset rounded-lg border"
           >
             {option.glyph}
           </span>

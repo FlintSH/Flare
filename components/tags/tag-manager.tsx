@@ -446,7 +446,7 @@ function ApplyRuleControl({
   return (
     <div className="space-y-2">
       {confirming ? (
-        <div className="rounded-lg bg-muted/50 p-3 text-sm">
+        <div className="glass-inset rounded-lg p-3 text-sm">
           <p>
             Also check existing files for this rule? Files keep their other
             tags, and tags you removed stay removed.

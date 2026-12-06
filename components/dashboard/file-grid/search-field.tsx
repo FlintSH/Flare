@@ -32,7 +32,7 @@ const LibrarySuggestions = onDemand(() =>
 const APPLY_MS = 250
 
 const tokenClassName =
-  'group inline-flex h-7 min-w-0 max-w-full items-center gap-1 rounded-md border border-border/70 bg-muted pl-2 pr-1.5 text-xs font-medium transition-colors hover:border-border hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  'group inline-flex h-7 min-w-0 max-w-full items-center gap-1 glass-raised rounded-md border border-border/70 pl-2 pr-1.5 text-xs font-medium transition-colors hover:border-border hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 /**
  * Whether a paste goes to the field whole: more than one line, a secret or
@@ -385,7 +385,7 @@ export function SearchField({
           input.current?.focus()
         }}
         className={cn(
-          'group/field flex min-h-11 cursor-text items-start gap-1 rounded-xl border border-control bg-background/70 py-[3px] pl-3.5 pr-1 shadow-sm transition-[border-color,box-shadow] motion-reduce:transition-none',
+          'group/field flex min-h-11 cursor-text items-start gap-1 rounded-xl glass-well border border-control py-[3px] pl-3.5 pr-1 transition-[border-color,box-shadow] motion-reduce:transition-none',
           focused && 'border-ring ring-2 ring-ring/25'
         )}
       >

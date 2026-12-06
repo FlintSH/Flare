@@ -121,7 +121,7 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
         className="space-y-4"
       >
         {proofNotice && (
-          <p role="alert" className="rounded-xl border bg-muted/30 p-3 text-sm">
+          <p role="alert" className="glass-inset rounded-xl border p-3 text-sm">
             {proofNotice}
           </p>
         )}

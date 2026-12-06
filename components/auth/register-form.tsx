@@ -119,7 +119,7 @@ export function RegisterForm({
         </Alert>
       )}
       {inviteRoles.length > 0 && (
-        <div className="mb-4 space-y-2 rounded-xl border bg-muted/30 p-3 text-sm">
+        <div className="mb-4 space-y-2 glass-inset rounded-xl border p-3 text-sm">
           <p className="text-muted-foreground">You’ll join with these roles:</p>
           <RoleBadges roles={inviteRoles} />
         </div>

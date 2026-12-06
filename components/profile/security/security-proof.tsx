@@ -62,7 +62,7 @@ export function SecurityProof({
 
 function RecentProof({ status }: { status: SecurityStatus }) {
   return (
-    <p className="rounded-xl border bg-muted/30 p-3 text-sm text-muted-foreground">
+    <p className="glass-inset rounded-xl border p-3 text-sm text-muted-foreground">
       Your recent{' '}
       {hasRecentSecurityProof(status) ? recentSecurityProofName(status) : 'SSO'}{' '}
       sign-in confirms your identity for this change.
@@ -73,7 +73,7 @@ function RecentProof({ status }: { status: SecurityStatus }) {
 
 function SsoProof({ busy }: { busy: boolean }) {
   return (
-    <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
+    <div className="space-y-3 glass-inset rounded-xl border p-4">
       <p className="text-sm text-muted-foreground">
         Sign in with SSO again to confirm your identity, then return here to
         make this change.

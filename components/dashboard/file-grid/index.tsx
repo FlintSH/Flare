@@ -59,6 +59,7 @@ import {
   suggestFilters,
 } from '@/lib/library/narrowing'
 import { allows } from '@/lib/permissions/actions'
+import { cn } from '@/lib/utils'
 
 import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
 import { useFileFilters } from '@/hooks/use-file-filters'
@@ -458,7 +459,10 @@ function FileLibrary({ scope }: { scope: string }) {
     <div className="space-y-6">
       <section
         aria-label="Find and filter files"
-        className={pagePanelClassName}
+        // Glass is its own stacking layer in dark mode, so the open
+        // suggestion list needs the panel lifted above the selection bar
+        // (z-30) that follows it, still under the fixed top bar (z-40).
+        className={cn(pagePanelClassName, listOpen && 'z-[35]')}
       >
         <PageHeader
           className="mb-4 border-0 pb-0"

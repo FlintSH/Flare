@@ -115,55 +115,60 @@ export function PreferencesShell<T extends string>({
               </SelectContent>
             </Select>
           </div>
-          <nav
-            aria-label={`${title} sections`}
-            className="hidden gap-1.5 lg:flex lg:flex-col"
-          >
-            {sections.map((section) => (
-              <button
-                key={section.id}
-                type="button"
-                onClick={() => selectSection(section.id)}
-                aria-current={activeSection === section.id ? 'page' : undefined}
-                className={cn(
-                  'flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-                  activeSection === section.id
-                    ? 'border-border bg-panel text-foreground shadow-sm'
-                    : 'border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground'
-                )}
-              >
-                <span
+          {/* A clear pane, so the rail reads as glass with the other sections. */}
+          <div className="hidden rounded-2xl border glass p-1.5 lg:block">
+            <nav
+              aria-label={`${title} sections`}
+              className="flex flex-col gap-1.5"
+            >
+              {sections.map((section) => (
+                <button
+                  key={section.id}
+                  type="button"
+                  onClick={() => selectSection(section.id)}
+                  aria-current={
+                    activeSection === section.id ? 'page' : undefined
+                  }
                   className={cn(
-                    'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg',
+                    'flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
                     activeSection === section.id
-                      ? 'bg-primary/10 text-primary'
-                      : 'bg-muted/40'
+                      ? 'border-border/60 glass-lens text-foreground'
+                      : 'border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground'
                   )}
                 >
-                  <section.icon className="h-3.5 w-3.5" aria-hidden="true" />
-                </span>
-                <span className="min-w-0 pt-0.5">
-                  <span className="flex items-center gap-2 whitespace-nowrap text-sm font-medium">
-                    {section.title}
-                    {section.dirty && (
-                      <span className="h-1.5 w-1.5 rounded-full bg-primary">
-                        <span className="sr-only">Unsaved changes</span>
-                      </span>
+                  <span
+                    className={cn(
+                      'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg',
+                      activeSection === section.id
+                        ? 'bg-primary/10 text-primary'
+                        : 'glass-raised'
                     )}
+                  >
+                    <section.icon className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
-                  <span className="mt-1 block text-pretty text-xs font-normal leading-relaxed text-muted-foreground">
-                    {section.description}
+                  <span className="min-w-0 pt-0.5">
+                    <span className="flex items-center gap-2 whitespace-nowrap text-sm font-medium">
+                      {section.title}
+                      {section.dirty && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-primary">
+                          <span className="sr-only">Unsaved changes</span>
+                        </span>
+                      )}
+                    </span>
+                    <span className="mt-1 block text-pretty text-xs font-normal leading-relaxed text-muted-foreground">
+                      {section.description}
+                    </span>
                   </span>
-                </span>
-              </button>
-            ))}
-          </nav>
-          {asideNote && (
-            <div className="mt-5 hidden border-t border-border/60 px-3 pt-4 text-xs leading-relaxed text-muted-foreground lg:block">
-              <ShieldCheck className="mb-3 h-5 w-5" aria-hidden="true" />
-              {asideNote}
-            </div>
-          )}
+                </button>
+              ))}
+            </nav>
+            {asideNote && (
+              <div className="mx-1.5 mb-1.5 mt-4 border-t border-border/60 px-1.5 pt-4 text-xs leading-relaxed text-muted-foreground">
+                <ShieldCheck className="mb-3 h-5 w-5" aria-hidden="true" />
+                {asideNote}
+              </div>
+            )}
+          </div>
         </aside>
 
         <div className="min-w-0">

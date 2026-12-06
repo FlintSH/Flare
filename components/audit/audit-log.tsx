@@ -363,7 +363,7 @@ function EventDetails({
   apply: (field: 'actorId' | 'targetId' | 'requestId', value: string) => void
 }) {
   return (
-    <div className="space-y-4 border-t bg-muted/20 px-6 py-5">
+    <div className="glass-inset space-y-4 border-t px-6 py-5">
       <dl className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
         <div>
           <dt className="text-xs text-muted-foreground">Outcome</dt>
@@ -861,7 +861,7 @@ function ActivitySection({
   const activeCriteria = describeCriteria(active)
   return (
     <section
-      className="overflow-hidden rounded-2xl border border-border/60 bg-panel shadow-sm"
+      className="overflow-hidden rounded-2xl border glass"
       aria-label="Audit events"
       aria-busy={loading}
     >

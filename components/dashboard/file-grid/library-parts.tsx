@@ -185,7 +185,7 @@ export function SelectionBar({
     <div
       ref={barRef}
       aria-busy={refreshing}
-      className="sticky top-24 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-overlay px-4 py-3 shadow-lg shadow-black/20 dark:shadow-black/60"
+      className="sticky top-24 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border glass-float px-4 py-3"
     >
       <label className="flex cursor-pointer items-center gap-2 text-sm">
         <input
@@ -270,7 +270,7 @@ export function LibraryLoading() {
 
 export function LibraryError({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-border/60 bg-panel p-6 text-center">
+    <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border glass p-6 text-center">
       <div className="mb-4 rounded-xl bg-destructive/10 p-3 text-destructive">
         <AlertCircle className="h-7 w-7" />
       </div>
@@ -361,7 +361,7 @@ export function EmptyLibrary({
       : tags.find((tag) => tag.id === filters.tag)?.name || 'Selected tag'
   const hint = emptyHint(filters, narrowed, user)
   return (
-    <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-border/60 bg-panel p-6 text-center">
+    <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed glass-inset p-6 text-center">
       <div className="mb-4 rounded-xl bg-primary/10 p-3 text-primary">
         {narrowed ? (
           <SearchX className="h-7 w-7" />

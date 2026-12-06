@@ -3,8 +3,7 @@ import type { ReactNode, Ref } from 'react'
 import { cn } from '@/lib/utils'
 
 /** A translucent panel on the page background, as used by page sections. */
-export const pagePanelClassName =
-  'rounded-2xl border border-border/60 bg-panel p-4 sm:p-6 shadow-sm'
+export const pagePanelClassName = 'rounded-2xl border glass p-4 sm:p-6'
 
 /** The title block each dashboard page starts with. */
 export function PageHeader({

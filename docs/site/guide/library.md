@@ -185,7 +185,7 @@ Changing the search, filters, folder, sort, or grouping clears the selection. **
 
 **Edit tags** reloads current tag assignments for the whole selection before enabling edits, including selected files outside the visible window. See [bulk tagging](./tags#tag-several-files-together) for checkbox meanings and loading recovery.
 
-<Screenshot src="/screenshots/timeline/library-selection.webp" alt="Library selection mode scrolled down: the selection bar stays under the navigation with Select visible files, 8 selected up to 100, Create archive, Move, Edit tags, Delete and Done, above selected file cards with checked boxes" caption="Keep a selection while scrolling; bulk actions apply to the selected files, up to 100 at a time." />
+<Screenshot src="/screenshots/timeline/library-selection.webp" alt="Library selection mode scrolled down: the selection bar stays under the navigation with Select visible files, 8 selected up to 100, Create archive, Move, Edit tags, Delete and Done, above a row of selected photo cards with checked boxes and a row of unselected cards with empty boxes" caption="Keep a selection while scrolling; bulk actions apply to the selected files, up to 100 at a time." />
 
 With `files.read` and `files.upload`, **Create archive** packages up to 100 selected owned files into a new ZIP or TAR.GZ. It defaults to private/no expiration; explicitly choosing an upload profile applies that profile’s settings. Saving into a folder also requires `folders.manage`. The originals remain unchanged; [archive limits and defaults](./archives#create-an-archive-from-selected-files) apply separately from ordinary uploads.
 

@@ -2,7 +2,7 @@ export function FileCardSkeleton() {
   return (
     <div
       aria-hidden="true"
-      className="overflow-hidden rounded-xl border border-border/60 bg-panel shadow-sm"
+      className="overflow-hidden rounded-xl border glass glass-clear"
     >
       <div className="aspect-[4/3] animate-pulse bg-muted/50" />
       <div className="border-t border-border/40 p-2.5 sm:p-3">

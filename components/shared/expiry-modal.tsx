@@ -527,7 +527,7 @@ function ExpirySummary({
 }) {
   const deletes = action === ExpiryAction.DELETE
   return (
-    <div className="flex items-start gap-2 rounded-xl border border-border bg-muted/30 p-3">
+    <div className="flex items-start gap-2 glass-inset rounded-xl border p-3">
       <CalendarIcon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
       <p className="text-pretty text-sm text-muted-foreground">
         {deletes

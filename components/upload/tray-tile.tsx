@@ -81,7 +81,7 @@ const OverlayButton = forwardRef<
       )}
       {...props}
     >
-      <span className="flex h-7 w-7 items-center justify-center rounded-full border border-border/40 bg-background/85 shadow-sm backdrop-blur-sm transition-colors group-hover/overlay:bg-background group-focus-visible/overlay:ring-2 group-focus-visible/overlay:ring-ring group-data-[state=open]/overlay:bg-accent motion-reduce:transition-none">
+      <span className="flex h-7 w-7 items-center justify-center rounded-full border glass-chip transition-colors group-focus-visible/overlay:ring-2 group-focus-visible/overlay:ring-ring motion-reduce:transition-none">
         <Icon className="h-4 w-4" aria-hidden="true" />
       </span>
     </button>
@@ -102,7 +102,7 @@ function EndFirst({ text }: { text: string }) {
 
 /** Over the picture, in the same style as the library's cards. */
 const overlayChip =
-  'inline-flex h-6 items-center gap-1 rounded-md border border-border/40 bg-background/90 px-1.5 text-[11px] font-medium tracking-normal tabular-nums backdrop-blur-sm'
+  'inline-flex h-6 items-center gap-1 rounded-md border glass-chip px-1.5 text-[11px] font-medium tracking-normal tabular-nums'
 
 /**
  * One file on the Upload page, as a card like the library's: its picture,
@@ -135,8 +135,9 @@ export function TrayTile({
 
   return (
     <li
+      data-preview={file.preview ? 'image' : 'none'}
       className={cn(
-        'relative flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card transition-shadow motion-reduce:transition-none',
+        'glass glass-rim glass-clear relative flex min-w-0 flex-col overflow-hidden rounded-xl border transition-shadow motion-reduce:transition-none',
         failed && 'border-destructive/60',
         copied && 'ring-2 ring-primary/50'
       )}
@@ -198,7 +199,7 @@ function TilePicture({
   const ext = extension(name)
 
   return (
-    <div className="relative aspect-[4/3] shrink-0 overflow-hidden bg-muted/60">
+    <div className="relative aspect-[4/3] shrink-0 overflow-hidden">
       {file.preview ? (
         <Image
           src={file.preview}
@@ -213,12 +214,14 @@ function TilePicture({
         />
       ) : (
         <div className="flex h-full flex-col items-center justify-center gap-2">
-          <FileIcon
-            className="h-9 w-9 text-muted-foreground"
-            aria-hidden="true"
-          />
+          <span className="flex h-12 w-12 items-center justify-center rounded-xl border glass-raised">
+            <FileIcon
+              className="h-6 w-6 text-muted-foreground"
+              aria-hidden="true"
+            />
+          </span>
           {ext && (
-            <span className="rounded-md border border-border bg-background/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+            <span className="text-[11px] font-medium tracking-wide text-muted-foreground">
               {ext}
             </span>
           )}

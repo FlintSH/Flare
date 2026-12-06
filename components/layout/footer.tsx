@@ -10,18 +10,16 @@ import { Button } from '@/components/ui/button'
 
 import { cn } from '@/lib/utils'
 
-export function Footer({ compact = false }: { compact?: boolean }) {
+export function Footer() {
   const { brand } = useAppearance()
   // The bar shares the content column's width and gutters, on the dashboard
-  // and on public pages alike, and uses the same surface as their panels.
+  // and on public pages alike, and sits on the same glass as their panels.
   return (
     <footer className="relative z-10 mx-auto w-full max-w-7xl px-4 py-6">
       <div
         className={cn(
-          !compact && pagePanelClassName,
-          compact && 'border-t border-border/60',
-          'flex flex-col items-start justify-between gap-3 py-4 sm:flex-row sm:items-center',
-          compact ? 'px-0' : 'px-6'
+          pagePanelClassName,
+          'flex flex-col items-start justify-between gap-2 px-5 py-3 sm:flex-row sm:items-center sm:gap-3 sm:px-6 sm:py-4'
         )}
       >
         <p className="text-balance text-sm leading-relaxed text-muted-foreground">

@@ -342,7 +342,7 @@ function SubmitLabel({
 function PasskeyRecoveryFields({ busy }: { busy: boolean }) {
   return (
     <>
-      <div className="space-y-2 rounded-xl border bg-muted/30 p-4">
+      <div className="space-y-2 glass-inset rounded-xl border p-4">
         <h2 className="font-medium">Recover passkey access</h2>
         <p className="text-sm leading-relaxed text-muted-foreground">
           Use a dedicated recovery code saved when you required passkeys. Each
@@ -393,7 +393,7 @@ function TwoFactorFields({
 }) {
   return (
     <>
-      <div className="space-y-2 rounded-xl border bg-muted/30 p-4">
+      <div className="space-y-2 glass-inset rounded-xl border p-4">
         <ShieldCheck className="h-5 w-5 text-primary" aria-hidden="true" />
         <h2 className="font-medium">Verify your identity</h2>
         <p className="text-sm leading-relaxed text-muted-foreground">

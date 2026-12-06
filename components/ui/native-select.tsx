@@ -19,7 +19,7 @@ const NativeSelect = React.forwardRef<
     ref={ref}
     style={{ backgroundImage: CHEVRON, ...style }}
     className={cn(
-      'flex h-9 w-full appearance-none rounded-md border border-control bg-transparent bg-[length:1rem] bg-[position:right_0.6rem_center] bg-no-repeat py-1 pl-3 pr-9 text-base shadow-sm md:text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 [&>option]:bg-popover [&>option]:text-popover-foreground',
+      'flex h-9 w-full appearance-none rounded-md glass-raised border border-control bg-[length:1rem] bg-[position:right_0.6rem_center] bg-no-repeat py-1 pl-3 pr-9 text-base md:text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 [&>option]:bg-popover [&>option]:text-popover-foreground',
       className
     )}
     {...props}

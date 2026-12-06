@@ -44,11 +44,11 @@ export function AuthCard({
   return (
     <section
       aria-labelledby={titleId}
-      className="w-full max-w-[400px] rounded-2xl border border-border/60 bg-panel p-6 shadow-sm"
+      className="w-full max-w-[400px] rounded-2xl border glass p-6"
       data-flare-surface
     >
       {icon && (
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border bg-muted/30 text-foreground [&_svg]:h-6 [&_svg]:w-6">
+        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center glass-inset rounded-2xl border text-foreground [&_svg]:h-6 [&_svg]:w-6">
           {icon}
         </div>
       )}
