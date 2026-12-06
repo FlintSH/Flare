@@ -193,6 +193,41 @@ export function readSettings(
   return output
 }
 
+/**
+ * Saved values a new version keeps: each one whose setting it still has,
+ * of the same kind and still valid. A secret stays a secret; `clearSecrets`
+ * drops them all, for an update that may send to new hosts.
+ */
+export function carrySettings(
+  fields: Record<string, SettingField>,
+  saved: SettingValues,
+  { clearSecrets = false } = {}
+): SettingValues {
+  const output: SettingValues = {}
+  for (const [name, value] of Object.entries(saved)) {
+    const field = fields[name]
+    if (!field) continue
+    if (field.type === 'secret') {
+      if (isSavedSecret(value) && !clearSecrets) output[name] = value
+      continue
+    }
+    if (fieldSchema(field).safeParse(value).success) output[name] = value
+  }
+  return output
+}
+
+/** The secret settings that have a value saved, by name. */
+export function savedSecrets(
+  fields: Record<string, SettingField>,
+  saved: SettingValues
+): string[] {
+  return Object.entries(fields)
+    .filter(
+      ([name, field]) => field.type === 'secret' && isSavedSecret(saved[name])
+    )
+    .map(([name]) => name)
+}
+
 /** Required settings without a value; the plugin can't be turned on until they have one. */
 export function missingSettings(
   fields: Record<string, SettingField>,

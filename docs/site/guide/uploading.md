@@ -148,7 +148,7 @@ You always see the file as it was saved: its card, link and place in **Files** f
 
 Some plugins act a few seconds after a file is saved instead, in the background. Your upload never waits for them. They can tag or move the file, make it private or set it to expire, and send its details to a website your administrator approved, such as a team's Discord channel. That includes the file's link only when anyone with the link can open it: a private file, or one with a password, has no link to send. If you change a file in the meantime, the plugin works with it as it is when it runs.
 
-Plugins see the file's name, type, size, folder and visibility, and whether it has a password. An administrator who manages plugins can see the names of your files each plugin changed, refused or sent, and what kind of change it made, such as **Moved and tagged** or **Sent to discord.com**. The plugin's page doesn't show them the folder or tag names it chose for you or its message to you, and the [audit log](/admin/audit#plugins) leaves those out too.
+Plugins see the file's name, type, size, folder and visibility, and whether it has a password. An administrator who manages plugins can see the names of your files each plugin changed, refused or sent, and what kind of change it made, such as **Moved and tagged** or **Sent to discord.com**. The plugin's page doesn't show them the folder or tag names it chose for you or its message to you, and the [audit log](/admin/audit#plugins) leaves those out too. Trying a plugin out in its [editor](/admin/write-plugins#the-editor) runs it only on a made-up upload or the administrator's own files, and changes and sends nothing.
 
 ## If Upload is missing or refuses
 

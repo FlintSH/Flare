@@ -123,6 +123,7 @@ export default defineConfig({
         ['Manage accounts', '/admin/users'],
         ['Audit log', '/admin/audit'],
         ['Plugins', '/admin/plugins'],
+        ['Write a plugin', '/admin/write-plugins'],
         ['Appearance studio', '/admin/appearance'],
         ['Account email', '/admin/email'],
         ['Single sign-on', '/admin/sso'],

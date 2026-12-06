@@ -7,9 +7,9 @@ import { request as httpsRequest } from 'node:https'
  * One request to an address that was already resolved and checked
  * (`resolveWebhookTarget`): the connection goes to that address, so a second
  * DNS answer can't send it elsewhere, while TLS and `Host` use the URL's
- * name. Redirects aren't followed, the answer's body is counted and dropped,
- * and one timer covers the whole request. Webhooks and plugins send through
- * it.
+ * name. Redirects aren't followed, the answer's body is counted and dropped
+ * unless the caller keeps it, and one timer covers the whole request.
+ * Webhooks and plugins send through it.
  */
 export interface PinnedRequest {
   url: URL
@@ -20,13 +20,17 @@ export interface PinnedRequest {
   timeoutMs: number
   /** The most of the answer's body read before the request is stopped. */
   maxResponseBytes: number
+  /** Keep the answer's body, as `body`. */
+  keepBody?: boolean
 }
 
 export interface PinnedResponse {
   status: number
   headers: IncomingHttpHeaders
-  /** The size of the answer's body, which is not kept. */
+  /** The size of the answer's body. */
   bytes: number
+  /** The answer's body, when the request asked to keep it. */
+  body?: Buffer
 }
 
 /** Why a request got no answer. */
@@ -58,8 +62,11 @@ export function sendPinned(request: PinnedRequest): Promise<PinnedResponse> {
       },
       (response) => {
         let received = 0
+        const chunks: Buffer[] = []
         response.on('data', (chunk: Buffer) => {
           received += chunk.length
+          if (request.keepBody && received <= request.maxResponseBytes)
+            chunks.push(chunk)
           if (received > request.maxResponseBytes) {
             const error = new TransportError(
               'too-large',
@@ -79,6 +86,7 @@ export function sendPinned(request: PinnedRequest): Promise<PinnedResponse> {
             status: response.statusCode ?? 500,
             headers: response.headers,
             bytes: received,
+            ...(request.keepBody && { body: Buffer.concat(chunks) }),
           })
         })
       }

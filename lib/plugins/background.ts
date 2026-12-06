@@ -114,6 +114,8 @@ export interface ClaimedRun {
   actorId: string | null
   attempts: number
   leaseId: string
+  /** The plugin version it was queued for. */
+  sourceHash: string
 }
 
 /**
@@ -150,7 +152,8 @@ export async function claimRuns(limit: number): Promise<ClaimedRun[]> {
     UPDATE "PluginRun" r SET status = 'RUNNING', attempts = r.attempts + 1,
       "leaseId" = ${leaseId}, "leaseUntil" = ${leaseUntil}
     FROM candidates WHERE r.id = candidates.id
-    RETURNING r.id, r."pluginId", r."fileId", r."actorId", r.attempts, r."leaseId"
+    RETURNING r.id, r."pluginId", r."fileId", r."actorId", r.attempts,
+      r."leaseId", r."sourceHash"
   `
 }
 
@@ -199,7 +202,7 @@ export function retryDelayMs(attempts: number, retryAfterMs?: number) {
 }
 
 /** The file as a background hook sees it. Links only when anyone with the link can open it. */
-async function fileInfo(fileId: string) {
+export async function fileInfo(fileId: string) {
   const file = await prisma.file.findUnique({
     where: { id: fileId },
     select: {
@@ -266,9 +269,19 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
       granted: true,
       settings: true,
       storeGen: true,
+      sourceHash: true,
     },
   })
   if (!plugin) return
+  // Updated since it was queued: the new code never runs the old job.
+  if (plugin.sourceHash !== claimed.sourceHash) {
+    await finish({
+      status: 'SKIPPED',
+      errorCode: 'updated',
+      finishedAt: new Date(),
+    })
+    return
+  }
   const found = claimed.fileId ? await fileInfo(claimed.fileId) : null
   if (!found || found.file.userId !== claimed.actorId) {
     await finish({
@@ -371,7 +384,23 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
     })
     return
   }
+  // Updated while it ran: it isn't tried again with the old code, and how
+  // it ended doesn't count toward the new version's health.
+  const current = await prisma.plugin.findUnique({
+    where: { id: plugin.id },
+    select: { sourceHash: true },
+  })
+  const updated = current?.sourceHash !== claimed.sourceHash
   const last = claimed.attempts >= BACKGROUND.attempts
+  if (ending.status === 'retry' && updated) {
+    await finish({
+      ...record,
+      status: 'SKIPPED',
+      errorCode: 'updated',
+      finishedAt: new Date(),
+    })
+    return
+  }
   if (ending.status === 'retry' && !last) {
     await finish({
       ...record,
@@ -390,7 +419,7 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
     errorCode: done ? null : ending.code,
     finishedAt: new Date(),
   })
-  if (written.count) await recordHealth(plugin.id, done)
+  if (written.count && !updated) await recordHealth(plugin.id, done)
 }
 
 /**
@@ -458,12 +487,22 @@ export async function releaseHeld(
 }
 
 /**
- * Housekeeping between claims: runs queued for a plugin that was turned
- * off or paused meanwhile are held, and held runs older than 7 days are
- * dropped.
+ * Housekeeping between claims: runs left from an earlier version of their
+ * plugin are skipped, runs queued for a plugin that was turned off or
+ * paused meanwhile are held, and held runs older than 7 days are dropped.
  */
 export async function sweepQueue() {
   const now = new Date()
+  // Left from an earlier version, such as a run an upload queued while the
+  // plugin was being updated: skipped, like the ones the update cancelled.
+  await prisma.$executeRaw`
+    UPDATE "PluginRun" r SET status = 'SKIPPED', "errorCode" = 'updated',
+      "leaseId" = NULL, "leaseUntil" = NULL, "finishedAt" = ${now}
+    FROM "Plugin" p
+    WHERE p.id = r."pluginId" AND r."sourceHash" <> p."sourceHash"
+      AND (r.status IN ('PENDING', 'HELD')
+        OR (r.status = 'RUNNING' AND r."leaseUntil" <= ${now}))
+  `
   await prisma.$executeRaw`
     UPDATE "PluginRun" r SET status = 'HELD', "leaseId" = NULL, "leaseUntil" = NULL
     FROM "Plugin" p

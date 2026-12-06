@@ -22,7 +22,7 @@ export const PERMISSION_WORDS: Record<PluginPermission, string> = {
 }
 
 /** `a.com`, `a.com and b.com`, `a.com, b.com and c.com`. */
-function hostList(hosts: readonly string[]) {
+export function hostList(hosts: readonly string[]) {
   return hosts.length < 2
     ? (hosts[0] ?? '')
     : `${hosts.slice(0, -1).join(', ')} and ${hosts.at(-1)}`

@@ -1479,10 +1479,12 @@ These tools exist for an account whose role allows them, and the administration 
 | Route                      | Methods            | Tools or reason |
 | -------------------------- | ------------------ | --------------- |
 | `/api/plugins`             | GET, POST          | Never: plugins  |
+| `/api/plugins/inspect`     | POST               | Never: plugins  |
 | `/api/plugins/try`         | POST               | Never: plugins  |
 | `/api/plugins/{id}`        | GET, PATCH, DELETE | Never: plugins  |
 | `/api/plugins/{id}/runs`   | GET                | Never: plugins  |
 | `/api/plugins/{id}/source` | GET                | Never: plugins  |
+| `/api/plugins/{id}/update` | POST               | Never: plugins  |
 
 The legacy `POST /api/settings` replaces every setting at once, sign-in and custom code included, so it stays out for good. Logo and favicon uploads, and importing an appearance pack, stay in the browser, and so do the delivery diagnostics and retries of the **Email** tab.
 

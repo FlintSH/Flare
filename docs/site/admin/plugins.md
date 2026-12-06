@@ -1,6 +1,6 @@
 ---
 title: Plugins
-description: Install plugins that check uploads before Flare saves them or act on new files afterwards, set them up, put them in order, and see what they did.
+description: Install plugins that check uploads before Flare saves them or act on new files afterwards, from Flare, a link or a file, then set them up, update them, put them in order, and see what they did.
 ---
 
 # Plugins
@@ -12,7 +12,7 @@ A plugin is a short program that runs for every account's files, in a sandbox on
 
 What a plugin may do is fixed when it's installed, and the review shows it first.
 
-This version installs the plugins that come with Flare:
+Flare comes with three plugins. You can also install one from a link or a file, or [write your own](./write-plugins).
 
 | Plugin               | What it does                                                                                                            | Settings                                                                                    |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -25,15 +25,44 @@ Plugins live in **Admin → Plugins** (`/dashboard/plugins`). The page and every
 ## Install a plugin
 
 1. Open **Admin → Plugins** and choose **Add plugin**, or **Review** on a plugin under **No plugins yet**.
-2. Read the review. **What it can do** says when the plugin runs and what it sees and can change, in Flare's words, from the permissions the plugin asks for. Fill in **Settings** if you want something other than the defaults.
-3. Optionally choose **Run tests**. The plugin's own tests run as a simulation, with the settings you entered: nothing is uploaded, changed, saved or sent. Each test shows the upload it tries and what it expects, then a check mark or what the plugin did instead.
-4. Choose **Install and turn on**, or **Install off** to set it up first. Flare opens the plugin's page and confirms, for example **Sort screenshots installed**. For a plugin that only acts on new files, it adds **It runs for new files from now on.** Files already in Flare aren't sent to it.
+2. Choose where it comes from:
+   - **Link**: paste the link to a plugin's file and choose **Review plugin**. See [from a link](#from-a-link).
+   - **Choose a file**, or drop a `.js` or `.ts` file on the dialog, up to 1 MB.
+   - **Write one** opens the editor. See [write a plugin](./write-plugins).
+   - Under **Comes with Flare**, **Review** on one of Flare's own.
+3. Read the review. Under the plugin's name, it says where the plugin came from: **Comes with Flare**, **From raw.githubusercontent.com**, **From a file, tag-documents.ts** or **Written here**. **What it can do** says when the plugin runs and what it sees and can change, in Flare's words, from the permissions the plugin asks for. Fill in **Settings** if you want something other than the defaults. **Source** shows the plugin's code.
+4. Optionally choose **Run tests**. The plugin's own tests run as a simulation, with the settings you entered: nothing is uploaded, changed, saved or sent. Each test shows the upload it tries and what it expects, then a check mark or what the plugin did instead.
+5. Choose **Install and turn on**, or **Install off** to set it up first. Flare opens the plugin's page and confirms, for example **Sort screenshots installed**. For a plugin that only acts on new files, it adds **It runs for new files from now on.** Files already in Flare aren't sent to it.
+
+<Screenshot src="/screenshots/plugins/add-plugin.webp" alt="The Add plugin dialog: a Link field with Review plugin, then Choose a file and Write one with the line Or drop a .js or .ts file here. Up to 1 MB., then Comes with Flare listing Sort screenshots, Block file types and Post to Discord, each with Review" caption="Add plugin, on a disposable demonstration instance." />
 
 <Screenshot src="/screenshots/plugins/review.webp" alt="The review screen for Sort screenshots: What it can do says it runs for everyone's uploads before each upload is saved, sees the name, type, size, folder and visibility of every upload, and can rename, tag and move it but not into shared folders; Settings has Folder set to Screenshots; Tests says All 3 passed with Moves a screenshot, Uses the folder you set and Leaves other files alone; a bar at the bottom offers Install off and Install and turn on" caption="The review before installing, after Run tests, on a disposable demonstration instance." />
 
-Installing records `plugin.create` in the [audit log](./audit). A plugin can be installed once; **Add plugin** marks one you already have **Installed** and leads to it. If Flare was upgraded while you had the review open and the plugin changed, installing stops with **This plugin changed since you opened it. Review it again.**
+Installing records `plugin.create` in the [audit log](./audit). A plugin can be installed once, by its ID: **Add plugin** marks one of Flare's that you already have **Installed** and leads to it, and the review of any other says **… is already installed. Update it from its page.** If the plugin changed while you had the review open, for example because its link now has a new version, installing stops with **This plugin changed since you opened it. Review it again.** Choose **Review it again** to read it afresh.
 
 Opening the review runs nothing. **Run tests** runs one plugin's tests at a time for each person, for at most 10 seconds and 50 tests. Flare runs one simulation at a time with up to 8 waiting; past that, it answers **Flare is testing other plugins. Try again in a moment.**
+
+### From a link
+
+Flare's server fetches the link when you choose **Review plugin**, and again when you install, so what you install is what you reviewed. The link must:
+
+- start with `https://` and lead to a public address, not one on your own network;
+- have no `?` part and no user name or password. Signed and tokened links carry their secret there; download the file and choose it instead;
+- answer within 15 seconds with the plugin's file as text, at most 1 MB.
+
+Flare follows up to 3 redirects, checking each the same way, so raw GitHub and gist links work. It keeps the link on the server, for **Check for update**, and shows only its website, for example **From raw.githubusercontent.com**, or **From gist.github.com via gist.githubusercontent.com** after a redirect. When it can't use a link, it says why under the field, for example **Use a link that starts with https://.**, **example.com answered 404.**, **This plugin is larger than 1 MB.** or **Flare can only fetch plugins from public addresses, and intranet.example isn’t one.**
+
+A plugin's README can link straight to your Flare's install page, with the plugin's link after `#from=`:
+
+```text
+https://files.example.com/dashboard/plugins/install#from=https://raw.githubusercontent.com/you/flare-tag-documents/main/tag-documents.ts
+```
+
+The **Add plugin** page opens with the link filled in. Nothing is fetched until you choose **Review plugin**, and the part after `#` never reaches Flare's server or its logs.
+
+### When a plugin has problems
+
+A plugin Flare can't read isn't offered for install. Add plugin says **This plugin has problems** and lists them, for example **Line 5: version must look like 1.0.0**. For a file, **Open in editor** opens it in the editor with each problem marked, to fix it there.
 
 ### Post to Discord
 
@@ -119,7 +148,7 @@ Saving records `plugin.update` with the names of the settings that changed, not 
 
 A change Flare didn't apply is noted under the run, for example **Not moved: folder is shared** or **Not tagged: the uploader’s role doesn’t allow it**. A background run also lists each request it sent, for example `POST discord.com · 204`: the method, the website and its answer, never the address or what was sent.
 
-A background run is skipped as **Not run: the file was deleted** when the file is deleted before or while it runs (this never counts as a failure), **Not run: too many waiting** when the queue is full (see the limits below), and **Not run: skipped while held** or **Not run: held for over 7 days** for held runs.
+A background run is skipped as **Not run: the file was deleted** when the file is deleted before or while it runs (this never counts as a failure), **Not run: too many waiting** when the queue is full (see the limits below), **Not run: the plugin was updated** for runs still waiting when an update was applied, and **Not run: skipped while held** or **Not run: held for over 7 days** for held runs.
 
 <Screenshot src="/screenshots/plugins/plugins.webp" alt="Admin Plugins on desktop: the list on the left says Upload checks, in the order they run, with 1 Sort screenshots selected and 2 Block file types; the page shows Sort screenshots switched On, its Folder setting, and Activity with No change for setup.exe by Sam Rivera and harbour-dawn.png by Alex Morgan, then Moved and tagged for a CleanShot by Alex Morgan, opened to Moved to Screenshots, tagged screenshot" caption="A plugin's page. Alex opened a run on their own upload, which shows what the plugin chose." />
 
@@ -193,6 +222,34 @@ When a plugin's upload check starts failing, or its background part pauses, Flar
 | What it logs                                     | 200 lines and 64 KB                                       | The same                                                                                          |
 | Its answer                                       | 64 KB                                                     | The same                                                                                          |
 
+## Update a plugin
+
+Each update shows you what changes before anything does. Updates come from three places:
+
+- **A plugin that comes with Flare.** When a newer Flare brings a newer copy, its row says **Update available** and its page says **Version 1.1.0 is available.** Choose **Review update**.
+- **A plugin from a link.** Choose **⋯ → Check for update**. Flare fetches the link again: if nothing changed it says **… is up to date**, otherwise it opens the update's review. The same works for a plugin that comes with Flare.
+- **Your own changes.** Choose **⋯ → Edit code**, change the code in the editor and choose **Review**. See [write a plugin](./write-plugins#edit-an-installed-plugin).
+
+A plugin from a file, or one written or edited here, has nowhere to check: to bring in a new version, open **⋯ → Edit code** and paste it in.
+
+The update's review is titled **Update …** and shows the versions, for example **1.0.0 → 1.1.0 · From raw.githubusercontent.com**:
+
+- When the new version asks for more, a warning says so first, for example **1.1.0 also wants to make files private. 1.0.0 keeps running until you update.** What's new is marked **New** under **What it can do**. When it stops running somewhere, the review says so, for example **No longer checks uploads before they’re saved**.
+- **Settings to check** lists only the settings this version needs you to look at: ones the installed version didn't have, ones it now requires that have no value, and ones whose saved value it no longer accepts, for example a number above its new maximum. Those start from the default, and the review says so: **This version doesn’t accept the saved Limit, so it starts from the default.** Every other setting keeps its value. A plugin that's on can't be updated until each required setting is filled in.
+- **Changes** shows the code that changed, with 3 lines around each change. Two versions too different to compare line by line show the new source, and one that differs only in line endings says **Only line endings changed**.
+- The bar at the bottom says **Update to 1.1.0** with what happens: **Settings and activity are kept.** (or **Activity and the other settings are kept.** when a saved value starts again), the number of runs still waiting that updating cancels, and, for your own changes to a plugin from a link or from Flare, **It won’t get updates from where it came from any more.** Choose **Update**, or **Not now**.
+
+<Screenshot src="/screenshots/plugins/update-review.webp" alt="The review of an update to Tag documents, 1.0.0 → 1.1.0 · Edited here: a warning says 1.1.0 also wants to make files private. 1.0.0 keeps running until you update.; What it can do marks Can make it private and Can set it to become private later, if it has no expiry as New; Tests lists Tags a PDF and Leaves images alone; Changes says 4 lines added, 4 removed, and shows the version, the permissions, the line that returns the tags and the test's expectation changed, each removed line in red and added line in green; a bar says Update to 1.1.0, Settings and activity are kept., with Not now and Update" caption="Reviewing an edit that also makes PDFs private, on a disposable demonstration instance." />
+
+Updating changes the plugin in place:
+
+- It keeps its place in the order, whether it's on or off, its Activity, and each setting that's still valid. A setting the new version dropped, or whose saved value it no longer accepts, goes back to its default.
+- Runs still waiting for the old version are skipped as **Not run: the plugin was updated**, so new code never runs a job the old code was given. A run already in progress finishes with the old code, and if it would be tried again it's skipped the same way. New files go to the new version.
+- When a background plugin may now send to a website it couldn't before, what it kept for each person is deleted, so nothing it gathered goes to the new website. If you have a secret saved, such as a webhook URL, the review asks first: **Your saved Discord webhook URL could also be sent to hooks.example.org.** Choose **Keep it** or **Enter a new one**, and type the new one there. A plugin that's on and needs the secret can't be updated without one.
+- Its failure counts start again. A paused plugin stays paused until you choose **Resume**.
+
+Updating records `plugin.update`. If the plugin changed again while you had the review open, for example someone else updated it or saved a secret for it, updating stops with **This plugin changed since you opened it. Review it again.**
+
 ## Turn a plugin off or remove it
 
 The switch on a plugin's page turns it on and off, with no other change. **⋯ → Download** saves its source as a `.ts` file. **⋯ → Remove** asks first: the plugin stops running, and its settings, kept data and Activity are deleted, waiting runs included. Files it already changed stay as they are. Each change is recorded as `plugin.update` or `plugin.delete`.
@@ -216,3 +273,5 @@ Filter **Category** to `plugins` for installs, setting changes, turning on and o
 Upgrading adds the Plugins page and its tables, and changes nothing else: no plugin is installed until someone installs one, and uploads are saved as before. Administrator holds `plugins.manage` from the start. Add it to another role in **Admin → Roles** to delegate plugins.
 
 Plugins installed before background plugins arrived keep working as they were. **Post to Discord** appears under **Add plugin**. A plugin written for a newer Flare, for example one with actions, can't be installed and says what it needs.
+
+From this version, **Add plugin** also installs from a link or a file, and **⋯** on a plugin adds **Edit code**, and **Check for update** for plugins from a link or from Flare. Plugins installed earlier say **Comes with Flare**, and show **Update available** when a later Flare brings a newer copy. Installing from a link makes Flare's server fetch it; see [configuration](/hosting/configuration#plugins) if your server can only reach some websites.

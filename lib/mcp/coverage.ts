@@ -374,10 +374,12 @@ export const API_COVERAGE: Record<
     ),
   },
   '/api/plugins': { GET: plugins, POST: plugins },
+  '/api/plugins/inspect': { POST: plugins },
   '/api/plugins/try': { POST: plugins },
   '/api/plugins/{id}': { GET: plugins, PATCH: plugins, DELETE: plugins },
   '/api/plugins/{id}/runs': { GET: plugins },
   '/api/plugins/{id}/source': { GET: plugins },
+  '/api/plugins/{id}/update': { POST: plugins },
   '/api/settings/search-index': {
     GET: not('maintenance'),
     POST: not('maintenance'),

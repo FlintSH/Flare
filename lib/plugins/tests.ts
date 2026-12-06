@@ -7,7 +7,7 @@
  * ask (Run tests); reading a plugin never runs anything.
  */
 import { runEnding } from './background'
-import { RunCalls } from './calls'
+import { RunCalls, type SimulatedRequest } from './calls'
 import { PluginsBusy, type RunOutcome, runInHost, takeSlot } from './host'
 import { instanceInfo } from './instance'
 import { DRY_RUNS } from './limits'
@@ -20,6 +20,7 @@ import {
 import {
   type CaseResult,
   type CaseRun,
+  type UploadChanges,
   type UploadView,
   judgeCase,
   readUploadResult,
@@ -45,71 +46,88 @@ function testing(): Set<string> {
   return (store[Symbol.for('flare.plugins.testing')] ??= new Set())
 }
 
-export async function runPluginTests(input: {
+interface TestInput {
   code: string
   manifest: PluginManifest
   settings: Record<string, unknown>
   userId: string
-}): Promise<TestReport> {
+}
+
+export function runPluginTests(input: TestInput): Promise<TestReport> {
+  return withDryRun(input.userId, (deadline) => runCases(input, deadline))
+}
+
+/** One dry run going for each person, in the dry-run host's slots. */
+async function withDryRun<T>(
+  userId: string,
+  work: (deadline: number) => Promise<T>
+): Promise<T> {
   const people = testing()
-  if (people.has(input.userId)) throw new PluginsBusy(BUSY)
-  people.add(input.userId)
+  if (people.has(userId)) throw new PluginsBusy(BUSY)
+  people.add(userId)
   const deadline = performance.now() + DRY_RUNS.totalMs
   let release: () => void
   try {
     release = await takeSlot('dry', deadline)
   } catch (error) {
-    people.delete(input.userId)
+    people.delete(userId)
     if (error instanceof PluginsBusy) throw new PluginsBusy(BUSY)
     throw error
   }
-  const report: TestReport = { results: [], passed: 0, failed: 0, notRun: 0 }
   try {
-    const cases = input.manifest.tests.slice(0, DRY_RUNS.cases)
-    for (const [index, test] of cases.entries()) {
-      const left = Math.round(deadline - performance.now())
-      if (left <= 0) {
-        report.notRun = cases.length - index
-        break
-      }
-      const sample = isFileCase(test) ? test.file : test.upload
-      const view: UploadView = {
-        name: sample.name,
-        type: sample.type,
-        size: sample.size ?? 1024,
-        folder: sample.folder ?? null,
-        visibility: sample.visibility ?? 'public',
-        hasPassword: sample.hasPassword ?? false,
-      }
-      const { settings, secrets } = caseSettings(input, test)
-      const request = {
-        code: input.code,
-        kind: 'hook' as const,
-        context: {
-          settings,
-          run: {
-            id: `test-${index + 1}`,
-            trigger: isFileCase(test) ? 'fileReady' : 'upload',
-          },
-          instance: instanceInfo(),
-        },
-        cpuMs: DRY_RUNS.cpuMs,
-        wallMs: Math.min(DRY_RUNS.wallMs, left),
-      }
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- cases share the one dry-run slot, in order
-      const run = await (isFileCase(test)
-        ? fileCase(input.manifest, test, view, secrets, request)
-        : uploadCase(input.manifest, view, request))
-      const result = judgeCase(test, run)
-      report.results.push(result)
-      if (result.pass) report.passed++
-      else report.failed++
-    }
-    return report
+    return await work(deadline)
   } finally {
     release()
-    people.delete(input.userId)
+    people.delete(userId)
   }
+}
+
+async function runCases(
+  input: TestInput,
+  deadline: number
+): Promise<TestReport> {
+  const report: TestReport = { results: [], passed: 0, failed: 0, notRun: 0 }
+  const cases = input.manifest.tests.slice(0, DRY_RUNS.cases)
+  for (const [index, test] of cases.entries()) {
+    const left = Math.round(deadline - performance.now())
+    if (left <= 0) {
+      report.notRun = cases.length - index
+      break
+    }
+    const sample = isFileCase(test) ? test.file : test.upload
+    const view: UploadView = {
+      name: sample.name,
+      type: sample.type,
+      size: sample.size ?? 1024,
+      folder: sample.folder ?? null,
+      visibility: sample.visibility ?? 'public',
+      hasPassword: sample.hasPassword ?? false,
+    }
+    const { settings, secrets } = caseSettings(input, test)
+    const request = {
+      code: input.code,
+      kind: 'hook' as const,
+      context: {
+        settings,
+        run: {
+          id: `test-${index + 1}`,
+          trigger: isFileCase(test) ? 'fileReady' : 'upload',
+        },
+        instance: instanceInfo(),
+      },
+      cpuMs: DRY_RUNS.cpuMs,
+      wallMs: Math.min(DRY_RUNS.wallMs, left),
+    }
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- cases share the one dry-run slot, in order
+    const run = await (isFileCase(test)
+      ? fileCase(input.manifest, test, view, secrets, request)
+      : uploadCase(input.manifest, view, request))
+    const result = judgeCase(test, run)
+    report.results.push(result)
+    if (result.pass) report.passed++
+    else report.failed++
+  }
+  return report
 }
 
 type CaseRequest = Omit<Parameters<typeof runInHost>[1], 'name' | 'input'>
@@ -120,18 +138,18 @@ type CaseRequest = Omit<Parameters<typeof runInHost>[1], 'name' | 'input'>
  */
 function caseSettings(
   input: { manifest: PluginManifest; settings: Record<string, unknown> },
-  test: PluginTestCase
+  test?: PluginTestCase
 ) {
   const { manifest } = input
   const settings = settingsForRun(manifest.settings, {
     ...input.settings,
-    ...test.settings,
+    ...test?.settings,
   })
   const secrets: Record<string, string> = {}
   for (const [name, field] of Object.entries(manifest.settings)) {
     if (field.type !== 'secret') continue
     settings[name] = { secret: true, label: name }
-    const given = test.settings?.[name]
+    const given = test?.settings?.[name]
     secrets[name] =
       typeof given === 'string' ? given : `https://${manifest.network[0]}/`
   }
@@ -220,4 +238,119 @@ async function fileCase(
     changes: calls.applied,
     logs: outcome.logs,
   }
+}
+
+/** What Try it shows of one run, on a sample upload or one of your own files. */
+export interface TrialRun {
+  trigger: 'upload' | 'fileReady'
+  /** How it ended; for a file-ready hook, how a live run would. */
+  ending: 'done' | 'refused' | 'retry' | 'failed'
+  changes: UploadChanges
+  /** An upload check's refusal, with its message. */
+  refused?: string
+  error?: { message: string; line?: number }
+  requests: SimulatedRequest[]
+  logs: string[]
+  durationMs: number
+}
+
+export type TrialSample =
+  | { trigger: 'upload'; view: UploadView }
+  | {
+      trigger: 'fileReady'
+      view: UploadView
+      links: { url: string | null; rawUrl: string | null }
+    }
+
+/**
+ * Try it: one run on the sample, then the plugin's own tests, in one
+ * dry-run slot. Nothing is sent, stored or changed.
+ */
+export function runTrial(
+  input: TestInput & { sample: TrialSample }
+): Promise<{ run: TrialRun; tests: TestReport }> {
+  return withDryRun(input.userId, async (deadline) => {
+    const started = performance.now()
+    const { sample } = input
+    const { settings, secrets } = caseSettings(input)
+    const request: CaseRequest = {
+      code: input.code,
+      kind: 'hook',
+      context: {
+        settings,
+        run: { id: 'try', trigger: sample.trigger },
+        instance: instanceInfo(),
+      },
+      cpuMs: DRY_RUNS.cpuMs,
+      wallMs: DRY_RUNS.wallMs,
+    }
+    let run: Omit<TrialRun, 'durationMs'>
+    if (sample.trigger === 'upload') {
+      const done = await uploadCase(input.manifest, sample.view, request)
+      run =
+        done.status === 'ok'
+          ? {
+              trigger: 'upload',
+              ending: done.outcome.refuse ? 'refused' : 'done',
+              changes: done.outcome.refuse ? {} : done.outcome.changes,
+              ...(done.outcome.refuse && {
+                refused:
+                  done.outcome.refuse === true
+                    ? 'Refused, without a message'
+                    : done.outcome.refuse,
+              }),
+              requests: [],
+              logs: done.logs,
+            }
+          : {
+              trigger: 'upload',
+              ending: 'failed',
+              changes: {},
+              error: {
+                message: done.status === 'error' ? done.message : 'Failed',
+                ...(done.status === 'error' &&
+                  done.line !== undefined && { line: done.line }),
+              },
+              requests: [],
+              logs: done.logs,
+            }
+    } else {
+      const calls = new RunCalls({
+        plugin: {
+          id: input.manifest.id,
+          name: input.manifest.name,
+          permissions: input.manifest.permissions,
+          network: input.manifest.network,
+        },
+        storeGen: 0,
+        actor: { id: input.userId, name: null },
+        fileId: 'try',
+        view: sample.view,
+        secrets,
+        dry: { respond: {}, detail: true },
+      })
+      const outcome = await runInHost('dry', {
+        ...request,
+        name: 'onFileReady',
+        input: { ...sample.view, ...sample.links },
+        onCall: calls.answer,
+      })
+      await calls.settle()
+      const ending = runEnding(outcome, calls)
+      run = {
+        trigger: 'fileReady',
+        ending: ending.status,
+        changes: calls.applied,
+        ...(outcome.status === 'error' && { error: failure(outcome) }),
+        ...(outcome.status === 'missing' && {
+          error: { message: 'onFileReady is not a function' },
+        }),
+        requests: calls.simulated,
+        logs: outcome.logs,
+      }
+    }
+    const durationMs = Math.round(performance.now() - started)
+    const tests = await runCases(input, deadline)
+    return { run: { ...run, durationMs }, tests }
+  })
 }

@@ -5,8 +5,15 @@ import { lockPluginChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 
-import { type Grant, WAITING, holdRuns, releaseHeld } from './background'
 import {
+  type Grant,
+  WAITING,
+  fileInfo,
+  holdRuns,
+  releaseHeld,
+} from './background'
+import {
+  type Example,
   type ExampleKey,
   hashSource,
   listExamples,
@@ -16,24 +23,33 @@ import type { RequestRecord } from './fetch'
 import { ACTIVITY, FAILURE_STREAK } from './limits'
 import {
   type PluginManifest,
+  type PluginProblem,
   type SettingField,
+  readPlugin,
   storedManifest,
 } from './manifest'
+import { type OriginView, type StoredOrigin, originView } from './origin'
 import { type PowerBlock, RUNS_FOR, powers } from './policy'
 import {
   type UploadChanges,
-  describeCase,
   describeChangedFields,
   describeChanges,
 } from './results'
 import {
   SettingsInvalid,
+  carrySettings,
   missingSettings,
   readSettings,
   settingsForView,
 } from './settings'
 import { pluginsOn } from './switch'
-import { type TestReport, runPluginTests } from './tests'
+import {
+  type TestReport,
+  type TrialRun,
+  type TrialSample,
+  runPluginTests,
+  runTrial,
+} from './tests'
 import type { DropReason } from './uploads'
 
 export class PluginError extends HttpError {
@@ -42,8 +58,6 @@ export class PluginError extends HttpError {
     this.name = 'PluginError'
   }
 }
-
-type Origin = { kind: 'example'; example: ExampleKey }
 
 export interface PluginSummary {
   id: string
@@ -58,7 +72,9 @@ export interface PluginSummary {
   hooks: string[]
   /** Shown on its row only when something is wrong. */
   problem: string | null
-  origin: Origin
+  origin: OriginView
+  /** The version of a newer copy that comes with Flare, for an example installed as it shipped. */
+  update: string | null
 }
 
 export interface ExampleSummary {
@@ -107,13 +123,13 @@ const select = {
 
 type Row = Prisma.PluginGetPayload<{ select: typeof select }>
 
-const manifestOf = (row: { manifest: Prisma.JsonValue }) =>
+export const manifestOf = (row: { manifest: Prisma.JsonValue }) =>
   storedManifest(row.manifest)
-const grantedOf = (row: { granted: Prisma.JsonValue }) => {
+export const grantedOf = (row: { granted: Prisma.JsonValue }) => {
   const grant = row.granted as unknown as Grant
   return { permissions: grant.permissions, network: grant.network ?? [] }
 }
-const settingsOf = (row: { settings: Prisma.JsonValue }) =>
+export const settingsOf = (row: { settings: Prisma.JsonValue }) =>
   (row.settings ?? {}) as Record<string, unknown>
 
 function problem(row: Row, failedToday: number): string | null {
@@ -124,7 +140,23 @@ function problem(row: Row, failedToday: number): string | null {
   return null
 }
 
-function summary(row: Row, order: number, failedToday: number): PluginSummary {
+/** Flare's own copy of each example, to tell when an installed one is out of date. */
+type Shipped = Map<ExampleKey, Example>
+
+function shippedUpdate(row: Row, shipped: Shipped): string | null {
+  const origin = row.origin as unknown as StoredOrigin
+  if (origin.kind !== 'example') return null
+  const example = shipped.get(origin.example)
+  if (!example?.read.ok || example.sourceHash === row.sourceHash) return null
+  return example.read.manifest.version
+}
+
+function summary(
+  row: Row,
+  order: number,
+  failedToday: number,
+  shipped: Shipped
+): PluginSummary {
   const manifest = manifestOf(row)
   return {
     id: row.id,
@@ -137,7 +169,8 @@ function summary(row: Row, order: number, failedToday: number): PluginSummary {
     order,
     hooks: manifest.hooks,
     problem: problem(row, failedToday),
-    origin: row.origin as unknown as Origin,
+    origin: originView(row.origin as unknown as StoredOrigin),
+    update: shippedUpdate(row, shipped),
   }
 }
 
@@ -166,14 +199,15 @@ function detail(
   row: Row,
   order: number,
   failedToday: number,
-  held: number
+  held: number,
+  shipped: Shipped
 ): PluginDetail {
   const manifest = manifestOf(row)
   const saved = settingsOf(row)
   const values = settingsForView(manifest.settings, saved)
   const grant = grantedOf(row)
   return {
-    ...summary(row, order, failedToday),
+    ...summary(row, order, failedToday, shipped),
     runsFor: RUNS_FOR,
     powers: powers(manifest.hooks, grant.permissions, grant.network),
     settings: Object.entries(manifest.settings).map(([name, field]) => ({
@@ -207,8 +241,17 @@ export async function listPlugins() {
   const [rows, examples] = await Promise.all([orderedRows(), listExamples()])
   const ids = rows.map((row) => row.id)
   const [failed, held] = await Promise.all([failuresToday(ids), heldRuns(ids)])
+  const shipped: Shipped = new Map(
+    examples.map((example) => [example.key, example])
+  )
   const plugins = rows.map((row, index) =>
-    detail(row, index + 1, failed.get(row.id) ?? 0, held.get(row.id) ?? 0)
+    detail(
+      row,
+      index + 1,
+      failed.get(row.id) ?? 0,
+      held.get(row.id) ?? 0,
+      shipped
+    )
   )
   return {
     plugins,
@@ -241,44 +284,27 @@ export async function getPlugin(id: string): Promise<PluginDetail> {
   const rows = await orderedRows()
   const index = rows.findIndex((row) => row.id === id)
   if (index < 0) throw new PluginError('Plugin not found.', 404)
-  const [failed, held] = await Promise.all([
+  const [failed, held, examples] = await Promise.all([
     failuresToday([id]),
     heldRuns([id]),
+    listExamples(),
   ])
-  return detail(rows[index], index + 1, failed.get(id) ?? 0, held.get(id) ?? 0)
+  return detail(
+    rows[index],
+    index + 1,
+    failed.get(id) ?? 0,
+    held.get(id) ?? 0,
+    new Map(examples.map((example) => [example.key, example]))
+  )
 }
 
-/** The review of an example: what it is and can do, read without running it. */
-export type PluginReview = Awaited<ReturnType<typeof reviewExample>>
-
-export async function reviewExample(key: ExampleKey) {
-  const example = await readExample(key)
-  if (!example.read.ok)
-    throw new PluginError('This example can’t be read.', 500)
-  const { manifest } = example.read
-  const installed = await prisma.plugin.findUnique({
-    where: { key: manifest.id },
-    select: { id: true },
-  })
-  return {
-    example: key,
-    source: example.source,
-    sourceHash: example.sourceHash,
-    manifest,
-    runsFor: RUNS_FOR,
-    powers: powers(manifest.hooks, manifest.permissions, manifest.network),
-    tests: manifest.tests.map((test) => describeCase(test, manifest.settings)),
-    installedId: installed?.id ?? null,
-  }
-}
-
-function settingsError(error: unknown): never {
+export function settingsError(error: unknown): never {
   if (error instanceof SettingsInvalid)
     throw new PluginError(error.message, 400, { field: error.field })
   throw error
 }
 
-function requireFilled(
+export function requireFilled(
   manifest: PluginManifest,
   values: Record<string, unknown>
 ) {
@@ -289,83 +315,6 @@ function requireFilled(
       400,
       { field: missing[0] }
     )
-}
-
-/**
- * Installs one of the examples. `sourceHash` is the source the admin
- * reviewed; if the example changed since, nothing is installed.
- */
-export async function installExample(
-  actorId: string,
-  input: {
-    example: ExampleKey
-    sourceHash: string
-    enabled: boolean
-    settings?: Record<string, unknown>
-  }
-) {
-  const example = await readExample(input.example)
-  if (!example.read.ok)
-    throw new PluginError('This example can’t be read.', 500)
-  if (example.sourceHash !== input.sourceHash)
-    throw new PluginError(
-      'This plugin changed since you opened it. Review it again.',
-      409
-    )
-  const { manifest, code } = example.read
-  if (input.enabled && !pluginsOn())
-    throw new PluginError('Plugins are turned off on this server.', 409)
-  let values: Record<string, unknown> = {}
-  try {
-    values = readSettings(
-      manifest.settings,
-      {},
-      input.settings ?? {},
-      manifest.network
-    )
-  } catch (error) {
-    settingsError(error)
-  }
-  if (input.enabled) requireFilled(manifest, values)
-  try {
-    const plugin = await prisma.$transaction(async (tx) => {
-      await lockPluginChanges(tx)
-      const last = await tx.plugin.aggregate({ _max: { position: true } })
-      return tx.plugin.create({
-        data: {
-          key: manifest.id,
-          name: manifest.name,
-          version: manifest.version,
-          source: example.source,
-          code,
-          sourceHash: hashSource(example.source),
-          origin: { kind: 'example', example: input.example },
-          manifest: manifest as unknown as Prisma.InputJsonObject,
-          granted: {
-            permissions: manifest.permissions,
-            network: manifest.network,
-          },
-          status: input.enabled ? 'ON' : 'OFF',
-          position: (last._max.position ?? 0) + 1,
-          settings: values as Prisma.InputJsonObject,
-          installedById: actorId,
-        },
-        select: { id: true, name: true },
-      })
-    })
-    setAuditTarget({ type: 'plugin', id: plugin.id, name: plugin.name })
-    return getPlugin(plugin.id)
-  } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === 'P2002'
-    )
-      throw new PluginError(
-        `${manifest.name} is already installed. Update it from its page.`,
-        409
-      )
-    throw error
-  }
 }
 
 export async function updatePlugin(
@@ -472,6 +421,8 @@ export async function testPlugin(
   userId: string,
   input: {
     example?: ExampleKey
+    /** A source being reviewed; with `pluginId`, as that plugin's next version. */
+    source?: string
     pluginId?: string
     settings?: Record<string, unknown>
   }
@@ -482,7 +433,21 @@ export async function testPlugin(
   let manifest: PluginManifest
   let saved: Record<string, unknown> = {}
   let sourceHash: string
-  if (input.example) {
+  if (input.source !== undefined) {
+    const read = readPlugin(input.source)
+    if (!read.ok) throw new PluginError('Fix the plugin’s problems first.', 422)
+    ;({ code, manifest } = read)
+    sourceHash = hashSource(input.source)
+    if (input.pluginId) {
+      const row = await prisma.plugin.findUnique({
+        where: { id: input.pluginId },
+        select: { settings: true },
+      })
+      if (!row) throw new PluginError('Plugin not found.', 404)
+      // The settings it keeps when the update is applied.
+      saved = carrySettings(manifest.settings, settingsOf(row))
+    }
+  } else if (input.example) {
     const example = await readExample(input.example)
     if (!example.read.ok)
       throw new PluginError('This example can’t be read.', 500)
@@ -518,6 +483,75 @@ export async function testPlugin(
     userId,
   })
   return { ...report, sourceHash }
+}
+
+/**
+ * Try it in the editor: the source as it stands, unsaved, on a sample
+ * upload or one of the person's own files, then its tests. Secrets are
+ * stand-ins, and nothing is sent, stored or changed.
+ */
+export async function trySource(
+  userId: string,
+  input: {
+    source: string
+    trigger: 'upload' | 'fileReady'
+    sample?: { name: string; type: string; size?: number }
+    fileId?: string
+    settings?: Record<string, unknown>
+  }
+): Promise<
+  | { ok: true; run: TrialRun; tests: TestReport }
+  | { ok: false; problems: PluginProblem[] }
+> {
+  if (!pluginsOn())
+    throw new PluginError('Plugins are turned off on this server.', 409)
+  const read = readPlugin(input.source)
+  if (!read.ok) return { ok: false, problems: read.problems }
+  const { manifest, code } = read
+  const entered = Object.fromEntries(
+    Object.entries(input.settings ?? {}).filter(
+      ([name]) => manifest.settings[name]?.type !== 'secret'
+    )
+  )
+  let settings: Record<string, unknown> = {}
+  try {
+    settings = readSettings(manifest.settings, {}, entered, manifest.network)
+  } catch (error) {
+    settingsError(error)
+  }
+  let sample: TrialSample
+  if (input.trigger === 'upload') {
+    if (!input.sample) throw new PluginError('Give a name and type to try.')
+    sample = {
+      trigger: 'upload',
+      view: {
+        name: input.sample.name,
+        type: input.sample.type,
+        size: input.sample.size ?? 1024,
+        folder: null,
+        visibility: 'public',
+        hasPassword: false,
+      },
+    }
+  } else {
+    const found = input.fileId ? await fileInfo(input.fileId) : null
+    // Only your own files: the run shows what the plugin would send of it.
+    if (!found || found.file.userId !== userId)
+      throw new PluginError('Choose one of your own files.', 404)
+    sample = {
+      trigger: 'fileReady',
+      view: found.view,
+      links: { url: found.info.url, rawUrl: found.info.rawUrl },
+    }
+  }
+  const { run, tests } = await runTrial({
+    code,
+    manifest,
+    settings,
+    userId,
+    sample,
+  })
+  return { ok: true, run, tests }
 }
 
 export interface RunView {
@@ -568,6 +602,7 @@ const SKIP_WORDS: Record<string, string> = {
   gone: 'Not run: the file was deleted',
   'held-skipped': 'Not run: skipped while held',
   'held-expired': 'Not run: held for over 7 days',
+  updated: 'Not run: the plugin was updated',
 }
 
 /** What went wrong, in Flare's words. */

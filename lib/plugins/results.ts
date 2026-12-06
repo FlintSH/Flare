@@ -8,6 +8,7 @@ import { folderNameSchema } from '@/lib/folders/schema'
 import { tagNameSchema } from '@/lib/tags/schema'
 
 import type { RunEnding } from './background'
+import { type Expiry, type UploadChanges, describeChanges } from './changes'
 import type { RequestRecord } from './fetch'
 import {
   type FileTestCase,
@@ -18,15 +19,7 @@ import {
   isFileCase,
 } from './manifest'
 
-export type Expiry = { after: string; then: 'delete' | 'private' }
-
-export interface UploadChanges {
-  name?: string
-  tags?: string[]
-  folder?: string
-  expires?: Expiry
-  visibility?: 'private'
-}
+export { type Expiry, type UploadChanges, describeChanges }
 
 export interface UploadOutcome {
   changes: UploadChanges
@@ -238,21 +231,6 @@ export function changedFields(changes: UploadChanges) {
   return (Object.keys(changes) as Array<keyof UploadChanges>).filter(
     (field) => changes[field] !== undefined
   )
-}
-
-/** A sentence for the values, shown only to the person the run acted for. */
-export function describeChanges(changes: UploadChanges): string {
-  const parts: string[] = []
-  if (changes.name) parts.push(`renamed to ${changes.name}`)
-  if (changes.folder) parts.push(`moved to ${changes.folder}`)
-  if (changes.tags?.length) parts.push(`tagged ${changes.tags.join(', ')}`)
-  if (changes.expires)
-    parts.push(
-      `set to ${changes.expires.then === 'delete' ? 'be deleted' : 'become private'} after ${changes.expires.after}`
-    )
-  if (changes.visibility) parts.push('made private')
-  const sentence = parts.join(', ')
-  return sentence ? sentence[0].toUpperCase() + sentence.slice(1) : 'No change'
 }
 
 /** A sentence naming only what kind of change it was, for everyone else. */

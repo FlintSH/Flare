@@ -18,11 +18,13 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Code2,
   Download,
   Info,
   Loader2,
   MoreHorizontal,
   Plus,
+  RefreshCw,
   Trash2,
 } from 'lucide-react'
 
@@ -41,13 +43,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -57,7 +52,9 @@ import {
 import { Switch } from '@/components/ui/switch'
 
 import { apiRequest } from '@/lib/client/request'
+import type { Inspected } from '@/lib/plugins/install'
 import { FAILURE_STREAK } from '@/lib/plugins/limits'
+import { originWords, updatable } from '@/lib/plugins/origin'
 import type {
   ExampleSummary,
   PluginDetail,
@@ -68,8 +65,11 @@ import { cn } from '@/lib/utils'
 
 import { useToast } from '@/hooks/use-toast'
 
+import { AddPluginDialog, ExampleLink } from './add-plugin'
+import { editPage, handOff, updatePage } from './handoff'
 import { PluginIcon } from './plugin-icon'
 import { PluginPowers, SettingsFields } from './plugin-parts'
+import { problemWords } from './problem-words'
 import { draftFor, valuesFor } from './settings-draft'
 
 export interface RunPage {
@@ -200,7 +200,7 @@ export function PluginsWorkspace({
           </div>
         </div>
       )}
-      <AddPlugin
+      <AddPluginDialog
         open={adding}
         onOpenChange={setAdding}
         examples={list.examples}
@@ -291,6 +291,7 @@ function PluginRow({
           )}
         >
           {plugin.problem ??
+            (plugin.update && 'Update available') ??
             (plugin.enabled ? plugin.description : 'Off') ??
             plugin.version}
         </span>
@@ -401,7 +402,7 @@ function PluginPanel({
               className="mt-3 text-xs text-muted-foreground"
               suppressHydrationWarning
             >
-              {plugin.version} · Comes with Flare · Installed
+              {plugin.version} · {originWords(plugin.origin)} · Installed
               {plugin.installedBy && ` by ${plugin.installedBy}`} on{' '}
               {new Date(plugin.installedAt).toLocaleDateString(undefined, {
                 day: 'numeric',
@@ -411,6 +412,17 @@ function PluginPanel({
             </p>
           </div>
         </div>
+        {plugin.update && (
+          <Alert variant="info" className="mt-5">
+            <Info aria-hidden="true" />
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <span>Version {plugin.update} is available.</span>
+              <Button size="sm" variant="outline" asChild>
+                <Link href={updatePage(plugin.id)}>Review update</Link>
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
         <PluginNotices
           plugin={plugin}
           busy={switching}
@@ -532,9 +544,50 @@ function PluginMenu({
   onRemoved: () => Promise<void>
 }) {
   const { toast } = useToast()
+  const router = useRouter()
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
   const place = checks.findIndex((item) => item.id === plugin.id)
+
+  async function checkForUpdate() {
+    const checking = toast({ title: 'Checking for an update…' })
+    try {
+      const read = await apiRequest<Inspected>('/api/plugins/inspect', {
+        body: { pluginId: plugin.id, latest: true },
+        fallback: 'Could not check for an update.',
+      })
+      if (!read.ok) {
+        checking.update({
+          id: checking.id,
+          variant: 'destructive',
+          title: 'The latest version has problems',
+          description: problemWords(read.problems[0]),
+        })
+        return
+      }
+      if (read.review.update?.same) {
+        checking.update({
+          id: checking.id,
+          title: `${plugin.name} is up to date`,
+        })
+        return
+      }
+      checking.dismiss()
+      handOff(updatePage(plugin.id), {
+        kind: 'review',
+        review: read.review,
+        request: { latest: true },
+      })
+      router.push(updatePage(plugin.id))
+    } catch (error) {
+      checking.update({
+        id: checking.id,
+        variant: 'destructive',
+        title: 'Not checked',
+        description: message(error, 'Could not check for an update.'),
+      })
+    }
+  }
 
   async function move(direction: 'up' | 'down') {
     try {
@@ -596,6 +649,18 @@ function PluginMenu({
             <DropdownMenuItem onSelect={() => move('down')}>
               <ArrowDown />
               Move down
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem asChild>
+            <Link href={editPage(plugin.id)}>
+              <Code2 />
+              Edit code
+            </Link>
+          </DropdownMenuItem>
+          {updatable(plugin.origin) && (
+            <DropdownMenuItem onSelect={() => void checkForUpdate()}>
+              <RefreshCw />
+              Check for update
             </DropdownMenuItem>
           )}
           <DropdownMenuItem asChild>
@@ -1062,40 +1127,6 @@ function RunDetail({ run }: { run: RunView }) {
   )
 }
 
-function ExampleLink({
-  example,
-  onNavigate,
-}: {
-  example: ExampleSummary
-  onNavigate?: () => void
-}) {
-  const installed = example.installedId !== null
-  return (
-    <Link
-      href={
-        installed
-          ? `/dashboard/plugins?plugin=${example.installedId}`
-          : `/dashboard/plugins/install?example=${example.key}`
-      }
-      onClick={onNavigate}
-      className="group flex h-full items-start gap-3 rounded-xl border border-border/70 p-4 transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <PluginIcon name={example.icon} size="sm" />
-      <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium">{example.name}</span>
-        {example.description && (
-          <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
-            {example.description}
-          </span>
-        )}
-      </span>
-      <span className="shrink-0 self-center text-xs font-medium text-muted-foreground group-hover:text-foreground">
-        {installed ? 'Installed' : 'Review'}
-      </span>
-    </Link>
-  )
-}
-
 function NoPlugins({ examples }: { examples: ExampleSummary[] }) {
   return (
     <section className={pagePanelClassName} aria-labelledby="no-plugins">
@@ -1114,36 +1145,5 @@ function NoPlugins({ examples }: { examples: ExampleSummary[] }) {
         ))}
       </ul>
     </section>
-  )
-}
-
-function AddPlugin({
-  open,
-  onOpenChange,
-  examples,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  examples: ExampleSummary[]
-}) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Add plugin</DialogTitle>
-          <DialogDescription>These come with Flare.</DialogDescription>
-        </DialogHeader>
-        <ul className="space-y-2">
-          {examples.map((example) => (
-            <li key={example.key}>
-              <ExampleLink
-                example={example}
-                onNavigate={() => onOpenChange(false)}
-              />
-            </li>
-          ))}
-        </ul>
-      </DialogContent>
-    </Dialog>
   )
 }

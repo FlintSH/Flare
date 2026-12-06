@@ -1,13 +1,12 @@
 import { NextResponse } from 'next/server'
 
-import { z } from 'zod'
-
 import { requireSession } from '@/lib/http/access'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
-import { EXAMPLES } from '@/lib/plugins/examples'
-import { installExample, listPlugins } from '@/lib/plugins/service'
+import { installPlugin } from '@/lib/plugins/install'
+import { SOURCE_BODY_LIMIT, installInput } from '@/lib/plugins/requests'
+import { listPlugins } from '@/lib/plugins/service'
 
 const api = routes('/api/plugins', {
   failure: { message: 'Failed to load plugins' },
@@ -18,23 +17,16 @@ export const GET = api(async (request) => {
   return listPlugins()
 })
 
-const installSchema = z.strictObject({
-  example: z.enum(EXAMPLES),
-  /** The source the admin reviewed. */
-  sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
-  enabled: z.boolean(),
-  settings: z.record(z.string(), z.unknown()).optional(),
-})
-
 export const POST = api(
   async (request) => {
     const { user } = await requireSession(
       request,
       ADMIN_PERMISSIONS.managePlugins
     )
-    const plugin = await installExample(
+    // An example, a link the server fetches, or a file's or the editor's source.
+    const plugin = await installPlugin(
       user.id,
-      await readJson(request, installSchema, { limit: 64 * 1024 })
+      await readJson(request, installInput, { limit: SOURCE_BODY_LIMIT })
     )
     return NextResponse.json(plugin, { status: 201 })
   },

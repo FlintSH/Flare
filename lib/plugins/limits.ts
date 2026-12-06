@@ -93,6 +93,15 @@ export const STORE = {
   keyLength: 200,
 } as const
 
+/** A plugin installed or updated from a link. */
+export const SOURCE_LINK = {
+  timeoutMs: 15_000,
+  /** The same as the largest plugin Flare reads. */
+  bytes: 1 * MiB,
+  /** Hops after the link itself, each checked like the link. */
+  redirects: 3,
+} as const
+
 /** `ctx.fetch`. */
 export const FETCH = {
   timeoutMs: 15_000,

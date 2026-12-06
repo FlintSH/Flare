@@ -29,6 +29,7 @@ import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
 
+import type { SourceDiff } from '@/lib/plugins/diff'
 import type { PowerBlock } from '@/lib/plugins/policy'
 import type { CaseResult, CaseView } from '@/lib/plugins/results'
 import type { TestReport } from '@/lib/plugins/tests'
@@ -40,12 +41,25 @@ import type { SettingRow, SettingsDraft } from './settings-draft'
  * Who it runs for, then each trigger with what it sees and can do there,
  * in the words the host enforces (`lib/plugins/policy.ts`).
  */
+/** Marks what an update adds. */
+export function NewMark() {
+  return (
+    <span className="ml-2 inline-flex items-center rounded-full border border-warning/40 bg-warning/10 px-1.5 py-px align-[1px] text-[10px] font-medium leading-none text-warning">
+      New
+    </span>
+  )
+}
+
 export function PluginPowers({
   runsFor,
   powers,
+  notes = {},
 }: {
   runsFor: string
-  powers: PowerBlock[]
+  /** With what an update adds marked, on the review. */
+  powers: Array<PowerBlock & { fresh?: boolean; freshLines?: string[] }>
+  /** A line under a trigger's block, such as what an update clears. */
+  notes?: Partial<Record<PowerBlock['trigger'], string>>
 }) {
   return (
     <div className="space-y-5">
@@ -59,7 +73,10 @@ export function PluginPowers({
           <div key={block.trigger} className="space-y-2.5">
             <h3 className="flex items-start gap-2.5 text-sm font-medium leading-snug">
               <Trigger className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              {block.title}
+              <span>
+                {block.title}
+                {block.fresh && <NewMark />}
+              </span>
             </h3>
             <ul className="ml-2 space-y-2 border-l border-border/70 pl-4">
               {block.lines.map((line, index) => {
@@ -79,11 +96,19 @@ export function PluginPowers({
                       className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
                       aria-hidden="true"
                     />
-                    <span className="text-muted-foreground">{line}</span>
+                    <span className="text-muted-foreground">
+                      {line}
+                      {block.freshLines?.includes(line) && <NewMark />}
+                    </span>
                   </li>
                 )
               })}
             </ul>
+            {notes[block.trigger] && (
+              <p className="ml-6 text-xs text-warning">
+                {notes[block.trigger]}
+              </p>
+            )}
           </div>
         )
       })}
@@ -225,6 +250,55 @@ export function CodeBlock({
         ))}
       </code>
     </pre>
+  )
+}
+
+/** An update's changes to the source, as unified hunks. */
+export function DiffBlock({ diff }: { diff: SourceDiff }) {
+  return (
+    <div className="max-h-[32rem] overflow-auto py-3 font-mono text-[12.5px] leading-relaxed">
+      {diff.hunks.map((hunk) => (
+        <div key={`${hunk.oldStart}-${hunk.newStart}`}>
+          <div className="whitespace-pre px-4 text-primary/80 sm:px-6">
+            @@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines}{' '}
+            @@
+          </div>
+          {hunk.lines.map((line, index) => (
+            <div
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a line's place in its hunk is its identity
+              key={index}
+              className={cn(
+                'flex whitespace-pre px-4 sm:px-6',
+                line.kind === 'added' && 'bg-success/10',
+                line.kind === 'removed' && 'bg-danger/10'
+              )}
+            >
+              <span
+                className={cn(
+                  'mr-3 w-3 shrink-0 select-none',
+                  line.kind === 'added' && 'text-success',
+                  line.kind === 'removed' && 'text-danger'
+                )}
+              >
+                {line.kind === 'added'
+                  ? '+'
+                  : line.kind === 'removed'
+                    ? '-'
+                    : ' '}
+                <span className="sr-only">
+                  {line.kind === 'added'
+                    ? 'Added: '
+                    : line.kind === 'removed'
+                      ? 'Removed: '
+                      : ''}
+                </span>
+              </span>
+              <span>{line.text || ' '}</span>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
   )
 }
 

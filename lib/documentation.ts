@@ -4,11 +4,16 @@ const DOCUMENTATION_URL = 'https://flintsh.github.io/Flare/'
 const STABLE_VERSION =
   /^v?((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
 
+const PAGES = {
+  setup: 'admin/setup.html',
+  'write-plugins': 'admin/write-plugins.html',
+} as const
+
 export function getDocumentationUrl(
   build: Pick<BuildInfo, 'version' | 'channel'>,
-  page?: 'setup'
+  page?: keyof typeof PAGES
 ): string {
-  const suffix = page === 'setup' ? 'admin/setup.html' : ''
+  const suffix = page ? PAGES[page] : ''
 
   if (build.channel === 'rolling') {
     return `${DOCUMENTATION_URL}rolling/${suffix}`

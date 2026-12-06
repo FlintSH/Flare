@@ -1,0 +1,1069 @@
+'use client'
+
+/**
+ * The plugin editor: the source on the left, Try it on the right (tabs on a
+ * phone). Flare reads the source as it's typed and marks the lines it has
+ * problems with. Try it runs the unsaved source as a simulation on a sample
+ * upload or one of your own files, then its tests; nothing is changed or
+ * sent. Review opens the same review every install and update ends on.
+ */
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+
+import CodeMirror, {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  type Extension,
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+} from '@uiw/react-codemirror'
+import { ChevronLeft, Loader2, Play } from 'lucide-react'
+import { useTheme } from 'next-themes'
+
+import {
+  NO_GRAMMAR,
+  useCodeGrammar,
+} from '@/components/file/viewer/components/code-grammar'
+import { codeViewerTheme } from '@/components/file/viewer/components/code-theme'
+import { pagePanelClassName } from '@/components/layout/page-header'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+
+import { apiRequest } from '@/lib/client/request'
+import { describeChanges } from '@/lib/plugins/changes'
+import type { Inspected } from '@/lib/plugins/install'
+import type {
+  PluginHook,
+  PluginManifest,
+  PluginProblem,
+} from '@/lib/plugins/manifest'
+import type { TestReport, TrialRun } from '@/lib/plugins/tests'
+import { cn } from '@/lib/utils'
+
+import {
+  INSTALL_PAGE,
+  NEW_PLUGIN,
+  clearHandoff,
+  handOff,
+  keepEditing,
+  peekHandoff,
+  pluginPage,
+  stillEditing,
+  updatePage,
+} from './handoff'
+import { SettingsFields } from './plugin-parts'
+import { problemWords } from './problem-words'
+import {
+  type SettingRow,
+  type SettingsDraft,
+  draftFor,
+  valuesFor,
+} from './settings-draft'
+
+export interface EditedPlugin {
+  id: string
+  name: string
+  version: string
+  source: string
+}
+
+const STARTER = `import { definePlugin } from 'flare-plugin'
+
+export default definePlugin({
+  name: 'Tag documents',
+  version: '1.0.0',
+  description: 'Tags PDFs as documents.',
+  permissions: ['files:organize'],
+
+  onUpload(upload) {
+    if (upload.type === 'application/pdf') return { tags: ['document'] }
+  },
+
+  tests: [
+    {
+      name: 'Tags a PDF',
+      upload: { name: 'invoice.pdf', type: 'application/pdf' },
+      expect: { changes: { tags: ['document'] } },
+    },
+    {
+      name: 'Leaves images alone',
+      upload: { name: 'photo.png', type: 'image/png' },
+      expect: null,
+    },
+  ],
+})
+`
+
+const CHECK_AFTER_MS = 500
+
+const WHEN: Record<
+  PluginHook,
+  { trigger: TrialRun['trigger']; words: string }
+> = {
+  onUpload: { trigger: 'upload', words: 'Before an upload is saved' },
+  onFileReady: { trigger: 'fileReady', words: 'After a file is ready' },
+}
+
+type Trial =
+  | { ok: true; run: TrialRun; tests: TestReport }
+  | { ok: false; problems: PluginProblem[] }
+
+const NO_PROBLEMS: PluginProblem[] = []
+
+const setProblems = StateEffect.define<PluginProblem[]>()
+
+/** The lines Flare found problems on, tinted until the next check. */
+const problemLines = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(lines, transaction) {
+    let next = lines.map(transaction.changes)
+    for (const effect of transaction.effects) {
+      if (!effect.is(setProblems)) continue
+      const builder = new RangeSetBuilder<Decoration>()
+      const { doc } = transaction.state
+      const marked = [
+        ...new Set(
+          effect.value
+            .map((problem) => problem.line)
+            .filter(
+              (line): line is number =>
+                line !== undefined && line >= 1 && line <= doc.lines
+            )
+        ),
+      ].sort((a, b) => a - b)
+      for (const line of marked) {
+        const at = doc.line(line).from
+        builder.add(
+          at,
+          at,
+          Decoration.line({ attributes: { class: 'cm-plugin-problem' } })
+        )
+      }
+      next = builder.finish()
+    }
+    return next
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+
+const EDITOR_LOOK = EditorView.theme({
+  '.cm-content, .cm-gutter': { minHeight: '24rem' },
+  '.cm-content': { caretColor: 'hsl(var(--foreground))' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'hsl(var(--foreground))' },
+  '.cm-plugin-problem': {
+    backgroundColor: 'hsl(var(--destructive) / 0.12)',
+    boxShadow: 'inset 2px 0 hsl(var(--destructive))',
+  },
+  '@media (max-width: 639px)': {
+    '.cm-content, .cm-gutter': { minHeight: '18rem' },
+  },
+})
+
+/** Ctrl+Enter, or ⌘+Enter on Apple devices. */
+function isModEnter(event: React.KeyboardEvent) {
+  if (event.key !== 'Enter' || event.altKey || event.shiftKey) return false
+  const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
+  return apple
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey
+}
+
+const shortcut = () =>
+  typeof navigator !== 'undefined' &&
+  /Mac|iPhone|iPad|iPod/.test(navigator.platform)
+    ? '⌘+Enter'
+    : 'Ctrl+Enter'
+
+const CHECK_FAILED = 'Flare couldn’t check the plugin.'
+
+const errorWords = (failure: unknown, fallback: string) =>
+  failure instanceof Error ? failure.message : fallback
+
+/** Reads the source as the editor's, without installing or running it. */
+function inspectSource(
+  source: string,
+  pluginId: string | null,
+  signal?: AbortSignal
+) {
+  return apiRequest<Inspected>('/api/plugins/inspect', {
+    body: { source, from: 'editor', ...(pluginId && { pluginId }) },
+    signal,
+    fallback: CHECK_FAILED,
+  })
+}
+
+/** Flare reads the source a moment after typing stops. */
+function useSourceCheck(source: string, pluginId: string | null) {
+  const [checked, setChecked] = useState<{
+    source: string
+    result: Inspected
+  } | null>(null)
+  // The last manifest Flare could read, so Try it keeps its place while
+  // the code has problems.
+  const [readable, setReadable] = useState<PluginManifest | null>(null)
+  const [checkError, setCheckError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      inspectSource(source, pluginId, controller.signal)
+        .then((result) => {
+          setChecked({ source, result })
+          if (result.ok) setReadable(result.review.manifest)
+          setCheckError('')
+        })
+        .catch((failure: unknown) => {
+          if (!controller.signal.aborted)
+            setCheckError(errorWords(failure, CHECK_FAILED))
+        })
+    }, CHECK_AFTER_MS)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [source, pluginId])
+
+  return { checked, setChecked, readable, checkError, setCheckError }
+}
+
+/** Unsaved code isn't lost to a closed tab without a warning. */
+function useLeaveWarning(unsaved: boolean) {
+  useEffect(() => {
+    if (!unsaved) return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [unsaved])
+}
+
+function EditorHeader({
+  plugin,
+  dirty,
+  reviewing,
+  canReview,
+  onReview,
+}: {
+  plugin: EditedPlugin | null
+  dirty: boolean
+  reviewing: boolean
+  canReview: boolean
+  onReview: () => void
+}) {
+  return (
+    <>
+      <Link
+        href={plugin ? pluginPage(plugin.id) : '/dashboard/plugins'}
+        className="-ml-1 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+        Plugins
+      </Link>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="break-words text-2xl font-semibold tracking-tight">
+            {plugin ? plugin.name : 'New plugin'}
+          </h1>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {editedWords(plugin, dirty)}
+          </p>
+        </div>
+        <Button onClick={onReview} disabled={reviewing || !canReview}>
+          {reviewing && <Loader2 className="animate-spin" />}
+          Review
+        </Button>
+      </header>
+    </>
+  )
+}
+
+/** Puts the cursor at the start of `line` and scrolls to it. */
+function moveTo(editor: EditorView | null, line: number) {
+  if (!editor) return
+  const { doc } = editor.state
+  const at = doc.line(Math.min(Math.max(line, 1), doc.lines)).from
+  editor.dispatch({ selection: { anchor: at }, scrollIntoView: true })
+  editor.focus()
+}
+
+/** Under the title: whether the code differs from the installed version. */
+function editedWords(plugin: EditedPlugin | null, dirty: boolean) {
+  if (!plugin) return 'Not saved'
+  return dirty ? `Changed since ${plugin.version} · Not saved` : 'No changes'
+}
+
+/**
+ * The source to start from: one handed over (Open in editor), the code
+ * left for a review while the plugin hasn't changed, or the plugin's own.
+ */
+function startingSource(key: string, plugin: EditedPlugin | null) {
+  const handed = plugin ? null : peekHandoff(NEW_PLUGIN)
+  if (handed?.kind === 'source') return handed.source
+  return stillEditing(key, plugin?.source ?? null) ?? plugin?.source ?? STARTER
+}
+
+export function PluginEditor({
+  plugin,
+  reference,
+  off,
+}: {
+  /** The installed plugin being edited, or null for a new one. */
+  plugin: EditedPlugin | null
+  /** The handbook's plugin reference for this version of Flare. */
+  reference: string
+  /** `FLARE_PLUGINS=off`: Try it can't run. */
+  off: boolean
+}) {
+  const router = useRouter()
+  const id = useId()
+  const key = plugin?.id ?? 'new'
+  const [source, setSource] = useState(() => startingSource(key, plugin))
+  const pluginId = plugin?.id ?? null
+  const { checked, setChecked, readable, checkError, setCheckError } =
+    useSourceCheck(source, pluginId)
+  const [tab, setTab] = useState<'code' | 'try'>('code')
+  const [reviewing, setReviewing] = useState(false)
+  const view = useRef<EditorView | null>(null)
+
+  const saved = plugin?.source ?? null
+  const dirty = saved === null || source !== saved
+  // What closing the tab would lose: changes since it opened, or since saved.
+  const [opened] = useState(source)
+  useLeaveWarning(source !== (saved ?? opened))
+
+  useEffect(() => {
+    keepEditing(key, null)
+    clearHandoff(NEW_PLUGIN)
+  }, [key])
+
+  const result = checked?.result
+  const problems = result && !result.ok ? result.problems : NO_PROBLEMS
+  const current = checked?.source === source
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: setProblems.of(problems) })
+  }, [problems])
+
+  function jumpTo(line: number) {
+    setTab('code')
+    moveTo(view.current, line)
+  }
+
+  async function review() {
+    setReviewing(true)
+    try {
+      const read =
+        checked && current
+          ? checked.result
+          : await inspectSource(source, pluginId)
+      if (!read.ok) {
+        setChecked({ source, result: read })
+        setTab('code')
+        setReviewing(false)
+        return
+      }
+      keepEditing(key, source, plugin?.source ?? null)
+      const to = pluginId ? updatePage(pluginId) : INSTALL_PAGE
+      handOff(to, {
+        kind: 'review',
+        review: read.review,
+        request: { source, from: 'editor' },
+      })
+      router.push(pluginId ? `${to}?from=editor` : to)
+    } catch (failure) {
+      setCheckError(errorWords(failure, CHECK_FAILED))
+      setReviewing(false)
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-5">
+      <EditorHeader
+        plugin={plugin}
+        dirty={dirty}
+        reviewing={reviewing}
+        canReview={dirty && problems.length === 0}
+        onReview={review}
+      />
+
+      <Tabs
+        value={tab}
+        onValueChange={(value) => setTab(value as 'code' | 'try')}
+      >
+        <TabsList className="mb-4 lg:hidden">
+          <TabsTrigger value="code">Code</TabsTrigger>
+          <TabsTrigger value="try">Try it</TabsTrigger>
+        </TabsList>
+        <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+          <TabsContent
+            value="code"
+            forceMount
+            className="mt-0 min-w-0 data-[state=inactive]:hidden lg:data-[state=inactive]:block"
+          >
+            <CodePanel
+              id={id}
+              source={source}
+              onChange={setSource}
+              problems={problems}
+              status={checkWords(checkError, current, problems)}
+              stale={!current}
+              reference={reference}
+              onCreate={(editor) => {
+                view.current = editor
+                editor.dispatch({ effects: setProblems.of(problems) })
+              }}
+              onTry={() => {
+                setTab('try')
+                const form = document.getElementById(`${id}-try-form`)
+                if (form instanceof HTMLFormElement) form.requestSubmit()
+              }}
+              onJump={jumpTo}
+            />
+          </TabsContent>
+          <TabsContent
+            value="try"
+            forceMount
+            className="mt-0 min-w-0 data-[state=inactive]:hidden lg:data-[state=inactive]:block"
+          >
+            <TryIt
+              idPrefix={id}
+              source={source}
+              hooks={readable?.hooks ?? []}
+              settings={readable?.settings ?? {}}
+              ready={current && result?.ok === true}
+              off={off}
+              onProblems={(found) => {
+                setChecked({ source, result: { ok: false, problems: found } })
+                setTab('code')
+              }}
+            />
+          </TabsContent>
+        </div>
+      </Tabs>
+    </div>
+  )
+}
+
+/** The line above the code: what Flare's last check found. */
+function checkWords(
+  checkError: string,
+  current: boolean,
+  problems: PluginProblem[]
+) {
+  if (checkError) return checkError
+  if (!current) return 'Checking…'
+  if (!problems.length) return 'No problems'
+  return `${problems.length} ${problems.length === 1 ? 'problem' : 'problems'}`
+}
+
+function CodePanel({
+  id,
+  source,
+  onChange,
+  problems,
+  status,
+  stale,
+  reference,
+  onCreate,
+  onTry,
+  onJump,
+}: {
+  id: string
+  source: string
+  onChange: (source: string) => void
+  problems: PluginProblem[]
+  status: string
+  /** Typed since the last check, so its problems may be gone. */
+  stale: boolean
+  reference: string
+  onCreate: (view: EditorView) => void
+  onTry: () => void
+  onJump: (line: number) => void
+}) {
+  return (
+    <section
+      className={cn(pagePanelClassName, 'p-0 sm:p-0')}
+      aria-labelledby={`${id}-code`}
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3 sm:px-5">
+        <h2 id={`${id}-code`} className="text-sm font-semibold">
+          Code
+        </h2>
+        <p
+          className={cn(
+            'text-xs',
+            problems.length && !stale
+              ? 'text-destructive'
+              : 'text-muted-foreground'
+          )}
+          aria-live="polite"
+        >
+          {status}
+        </p>
+      </div>
+      <SourceEditor
+        value={source}
+        onChange={onChange}
+        onCreate={onCreate}
+        onTry={onTry}
+        describedBy={`${id}-problems`}
+      />
+      <div
+        id={`${id}-problems`}
+        className="border-t border-border/60 px-4 py-3 text-xs sm:px-5"
+      >
+        {problems.length > 0 && (
+          <ul className="mb-3 space-y-1">
+            {problems.slice(0, 20).map((problem, index) => (
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- problems are replaced together and can repeat
+              <li key={index}>
+                {problem.line ? (
+                  <button
+                    type="button"
+                    onClick={() => onJump(problem.line ?? 1)}
+                    className="text-left text-destructive underline-offset-4 hover:underline"
+                  >
+                    {problemWords(problem)}
+                  </button>
+                ) : (
+                  <span className="text-destructive">
+                    {problemWords(problem)}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-muted-foreground">
+          <span suppressHydrationWarning>{shortcut()} tries it.</span>
+          <a
+            href={reference}
+            target="_blank"
+            rel="noreferrer"
+            className="font-medium text-foreground underline-offset-4 hover:underline"
+          >
+            Plugin reference
+          </a>
+        </p>
+      </div>
+    </section>
+  )
+}
+
+function SourceEditor({
+  value,
+  onChange,
+  onCreate,
+  onTry,
+  describedBy,
+}: {
+  value: string
+  onChange: (value: string) => void
+  onCreate: (view: EditorView) => void
+  onTry: () => void
+  describedBy: string
+}) {
+  const grammar = useCodeGrammar('typescript')
+  const { resolvedTheme } = useTheme()
+  const dark = resolvedTheme !== 'light'
+  const extensions = useMemo(
+    (): Extension[] => [
+      grammar ?? NO_GRAMMAR,
+      codeViewerTheme(dark),
+      EDITOR_LOOK,
+      problemLines,
+      EditorView.contentAttributes.of({
+        'aria-label': 'Plugin source',
+        'aria-describedby': describedBy,
+      }),
+    ],
+    [grammar, dark, describedBy]
+  )
+  return (
+    <div className="[--stage-max:calc(100dvh-16rem)]">
+      <CodeMirror
+        value={value}
+        onChange={onChange}
+        onCreateEditor={onCreate}
+        extensions={extensions}
+        theme="none"
+        basicSetup={{
+          lineNumbers: true,
+          foldGutter: false,
+          highlightActiveLine: false,
+          highlightActiveLineGutter: false,
+          autocompletion: false,
+        }}
+        onKeyDownCapture={(event) => {
+          if (!isModEnter(event)) return
+          event.preventDefault()
+          event.stopPropagation()
+          onTry()
+        }}
+        className="font-mono text-[13px] sm:text-sm"
+      />
+    </div>
+  )
+}
+
+interface FileChoice {
+  id: string
+  name: string
+}
+
+const TRY_FAILED = 'Could not try the plugin.'
+const FILES_FAILED = 'Could not load your files.'
+
+/** Your recent files, for trying a plugin that runs after a file is ready. */
+function useFileChoices() {
+  const [files, setFiles] = useState<FileChoice[] | null>(null)
+  const [chosen, setChosen] = useState('')
+  const [error, setError] = useState('')
+  async function load() {
+    if (files) return
+    try {
+      const page = await apiRequest<FileChoice[]>('/api/files?limit=25', {
+        fallback: FILES_FAILED,
+      })
+      setFiles(page.map(({ id, name }) => ({ id, name })))
+    } catch (failure) {
+      setFiles([])
+      setError(errorWords(failure, FILES_FAILED))
+    }
+  }
+  return {
+    files,
+    fileId: chosen || files?.[0]?.id || '',
+    choose: setChosen,
+    load,
+    error,
+  }
+}
+
+/** Runs the unsaved source once as a simulation, then its tests. */
+function useTrial(onProblems: (problems: PluginProblem[]) => void) {
+  const [running, setRunning] = useState(false)
+  const [error, setError] = useState('')
+  const [trial, setTrial] = useState<(Trial & { ok: true }) | null>(null)
+  async function run(body: object) {
+    setRunning(true)
+    setError('')
+    try {
+      const answer = await apiRequest<Trial>('/api/plugins/try', {
+        body,
+        fallback: TRY_FAILED,
+      })
+      if (answer.ok) setTrial(answer)
+      else onProblems(answer.problems)
+    } catch (failure) {
+      setError(errorWords(failure, TRY_FAILED))
+    }
+    setRunning(false)
+  }
+  return { running, error, trial, run }
+}
+
+/** The hook chosen, while the plugin still has it, or its first. */
+function pickHook(hooks: PluginHook[], chosen: PluginHook | null) {
+  if (chosen && hooks.includes(chosen)) return chosen
+  return hooks[0] ?? null
+}
+
+/** Settings Try it asks for. Secrets use a stand-in, so it skips them. */
+function trialRows(settings: Record<string, SettingRow['field']>) {
+  return Object.entries(settings)
+    .filter(([, field]) => field.type !== 'secret')
+    .map(([name, field]): SettingRow => ({
+      name,
+      field,
+      value: 'default' in field ? (field.default ?? null) : null,
+    }))
+}
+
+function TryIt({
+  idPrefix: id,
+  source,
+  hooks,
+  settings,
+  ready,
+  off,
+  onProblems,
+}: {
+  idPrefix: string
+  source: string
+  hooks: PluginHook[]
+  settings: Record<string, SettingRow['field']>
+  ready: boolean
+  off: boolean
+  onProblems: (problems: PluginProblem[]) => void
+}) {
+  const [chosen, setChosen] = useState<PluginHook | null>(null)
+  const hook = pickHook(hooks, chosen)
+  const [sample, setSample] = useState<Sample>({
+    name: 'photo.png',
+    type: 'image/png',
+    size: '1',
+  })
+  const files = useFileChoices()
+  const [draft, setDraft] = useState<SettingsDraft>({})
+  const rows = trialRows(settings)
+  const values = { ...draftFor(rows), ...draft }
+  const { running, error, trial, run } = useTrial(onProblems)
+  const blocked =
+    off || running || !ready || (hook === 'onFileReady' && !files.fileId)
+
+  function submit() {
+    if (!hook || blocked) return
+    void run({
+      source,
+      ...(hook === 'onUpload'
+        ? { trigger: 'upload', sample: sampleUpload(sample) }
+        : { trigger: 'fileReady', fileId: files.fileId }),
+      settings: valuesFor(rows, values),
+    })
+  }
+
+  return (
+    <section className={pagePanelClassName} aria-labelledby={`${id}-try`}>
+      {/* On phones, the tab already says so. */}
+      <h2
+        id={`${id}-try`}
+        className="sr-only text-base font-semibold lg:not-sr-only"
+      >
+        Try it
+      </h2>
+      {!hook ? (
+        <p className="text-sm text-muted-foreground lg:mt-2">
+          Fix the plugin’s problems to try it.
+        </p>
+      ) : (
+        // react-doctor-disable-next-line react-doctor/no-prevent-default -- a client simulation through the API; Ctrl+Enter in the editor submits it too
+        <form
+          id={`${id}-try-form`}
+          className="space-y-5 lg:mt-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            submit()
+          }}
+        >
+          <WhenField id={id} hooks={hooks} hook={hook} onChange={setChosen} />
+          {hook === 'onUpload' ? (
+            <SampleFields id={id} sample={sample} onChange={setSample} />
+          ) : (
+            <FilePicker id={`${id}-file`} choices={files} />
+          )}
+          <TrialSettings
+            id={id}
+            rows={rows}
+            values={values}
+            secrets={Object.values(settings).some(
+              (field) => field.type === 'secret'
+            )}
+            onChange={(name, value) =>
+              setDraft((current) => ({ ...current, [name]: value }))
+            }
+          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">
+              {off
+                ? 'Plugins are off on this server, so nothing runs.'
+                : 'Nothing is changed or sent.'}
+            </p>
+            <Button type="submit" variant="outline" disabled={blocked}>
+              {running ? <Loader2 className="animate-spin" /> : <Play />}
+              Try it
+            </Button>
+          </div>
+          {(error || files.error) && (
+            <p role="alert" className="text-sm text-destructive">
+              {error || files.error}
+            </p>
+          )}
+        </form>
+      )}
+      {trial && <TrialResult trial={trial} />}
+    </section>
+  )
+}
+
+/** When the trial runs: a choice for a plugin with both hooks. */
+function WhenField({
+  id,
+  hooks,
+  hook,
+  onChange,
+}: {
+  id: string
+  hooks: PluginHook[]
+  hook: PluginHook
+  onChange: (hook: PluginHook) => void
+}) {
+  if (hooks.length === 1)
+    return <p className="text-sm text-muted-foreground">{WHEN[hook].words}</p>
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={`${id}-when`}>When</Label>
+      <NativeSelect
+        id={`${id}-when`}
+        value={hook}
+        onChange={(event) => onChange(event.target.value as PluginHook)}
+      >
+        {hooks.map((item) => (
+          <option key={item} value={item}>
+            {WHEN[item].words}
+          </option>
+        ))}
+      </NativeSelect>
+    </div>
+  )
+}
+
+function TrialSettings({
+  id,
+  rows,
+  values,
+  secrets,
+  onChange,
+}: {
+  id: string
+  rows: SettingRow[]
+  values: SettingsDraft
+  /** The plugin has secret settings, which Try it doesn't ask for. */
+  secrets: boolean
+  onChange: (name: string, value: string | boolean) => void
+}) {
+  return (
+    <>
+      {rows.length > 0 && (
+        <fieldset className="space-y-4">
+          <legend className="mb-3 text-sm font-medium">Settings</legend>
+          <SettingsFields
+            rows={rows}
+            draft={values}
+            onChange={onChange}
+            idPrefix={`${id}-setting`}
+          />
+        </fieldset>
+      )}
+      {secrets && (
+        <p className="text-xs text-muted-foreground">
+          Secret settings use a stand-in.
+        </p>
+      )}
+    </>
+  )
+}
+
+/** The sample upload as typed: a name, a type and a size in MB. */
+interface Sample {
+  name: string
+  type: string
+  size: string
+}
+
+function sampleUpload(sample: Sample) {
+  return {
+    name: sample.name.trim() || 'photo.png',
+    type: sample.type.trim() || 'application/octet-stream',
+    size: Math.max(0, Math.round((Number(sample.size) || 0) * 1024 * 1024)),
+  }
+}
+
+function SampleFields({
+  id,
+  sample,
+  onChange,
+}: {
+  id: string
+  sample: Sample
+  onChange: (sample: Sample) => void
+}) {
+  const set = (field: keyof Sample) => (event: { target: { value: string } }) =>
+    onChange({ ...sample, [field]: event.target.value })
+  return (
+    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5rem] lg:grid-cols-1">
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-name`}>Name</Label>
+        <Input
+          id={`${id}-name`}
+          value={sample.name}
+          onChange={set('name')}
+          spellCheck={false}
+        />
+      </div>
+      <div className="grid grid-cols-[minmax(0,1fr)_5rem] gap-3 sm:contents lg:grid">
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-type`}>Type</Label>
+          <Input
+            id={`${id}-type`}
+            value={sample.type}
+            onChange={set('type')}
+            spellCheck={false}
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-size`}>MB</Label>
+          <Input
+            id={`${id}-size`}
+            value={sample.size}
+            onChange={set('size')}
+            inputMode="decimal"
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function FilePicker({
+  id,
+  choices,
+}: {
+  id: string
+  choices: ReturnType<typeof useFileChoices>
+}) {
+  const { files, fileId, choose, load } = choices
+  // The list loads when the picker first shows.
+  const opened = useRef(false)
+  useEffect(() => {
+    if (opened.current) return
+    opened.current = true
+    void load()
+  }, [load])
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>Your file</Label>
+      {files && files.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Upload a file first.</p>
+      ) : (
+        <NativeSelect
+          id={id}
+          value={fileId}
+          onChange={(event) => choose(event.target.value)}
+          disabled={!files}
+        >
+          {!files && <option value="">Loading…</option>}
+          {files?.map((file) => (
+            <option key={file.id} value={file.id}>
+              {file.name}
+            </option>
+          ))}
+        </NativeSelect>
+      )}
+    </div>
+  )
+}
+
+const ENDINGS: Record<TrialRun['ending'], string> = {
+  done: 'Done',
+  refused: 'Refused',
+  retry: 'Would be tried again later',
+  failed: 'Failed',
+}
+
+function TrialResult({ trial }: { trial: Trial & { ok: true } }) {
+  const { run, tests } = trial
+  const changed = Object.keys(run.changes).length > 0
+  return (
+    <div className="mt-6 space-y-4 border-t border-border/60 pt-5 text-sm">
+      <div aria-live="polite">
+        <p
+          className={cn(
+            'font-medium',
+            run.ending === 'failed' && 'text-destructive'
+          )}
+        >
+          {run.ending === 'refused'
+            ? `Would refuse it: ${run.refused}`
+            : ENDINGS[run.ending]}
+          <span className="font-normal text-muted-foreground">
+            {' '}
+            · {run.durationMs} ms
+          </span>
+        </p>
+        {run.error && (
+          <p className="mt-1 break-words text-destructive">
+            {run.error.line
+              ? `Line ${run.error.line}: ${run.error.message}`
+              : run.error.message}
+          </p>
+        )}
+        {run.ending !== 'refused' && run.ending !== 'failed' && (
+          <p className="mt-1 text-muted-foreground">
+            {changed
+              ? `Would be ${lowerFirst(describeChanges(run.changes))}`
+              : 'No change'}
+          </p>
+        )}
+      </div>
+      {run.requests.length > 0 && (
+        <div>
+          <h3 className="text-xs font-medium text-muted-foreground">
+            Requests it would send
+          </h3>
+          <ul className="mt-2 space-y-2">
+            {run.requests.map((request, index) => (
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- requests are listed in the order sent and can repeat
+              <li key={index} className="min-w-0">
+                <p className="break-all font-mono text-xs">
+                  {request.method} {request.host}
+                  {request.path}
+                </p>
+                {request.body && (
+                  <pre className="mt-1 max-h-40 overflow-auto rounded-md bg-muted/50 p-2 font-mono text-[11.5px] leading-relaxed">
+                    {request.body}
+                  </pre>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {run.logs.length > 0 && (
+        <div>
+          <h3 className="text-xs font-medium text-muted-foreground">Log</h3>
+          <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-muted/50 p-2 font-mono text-[11.5px] leading-relaxed">
+            {run.logs.join('\n')}
+          </pre>
+        </div>
+      )}
+      {tests.results.length > 0 && (
+        <div>
+          <h3
+            className={cn(
+              'text-xs font-medium',
+              tests.failed ? 'text-destructive' : 'text-muted-foreground'
+            )}
+          >
+            {tests.failed
+              ? `Tests: ${tests.failed} of ${tests.results.length} failed`
+              : `Tests: all ${tests.passed} passed`}
+          </h3>
+          {tests.failed > 0 && (
+            <ul className="mt-2 space-y-2">
+              {tests.results
+                .filter((test) => !test.pass)
+                .map((test, index) => (
+                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- test names can repeat
+                  <li key={index} className="break-words text-xs">
+                    <span className="font-medium">{test.name}</span>
+                    <span className="block text-destructive">
+                      Got: {test.got}
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const lowerFirst = (text: string) => text[0].toLowerCase() + text.slice(1)

@@ -64,8 +64,26 @@ export interface RunCallContext {
    * A dry run: the status each host answers (200 for any other). Nothing is
    * sent, kept or changed, and the owner's role isn't consulted.
    */
-  dry?: { respond: Readonly<Record<string, number>> }
+  dry?: {
+    respond: Readonly<Record<string, number>>
+    /**
+     * Try it on the admin's own file: keep each request's path and body to
+     * show them. A secret's path stays hidden.
+     */
+    detail?: boolean
+  }
 }
+
+/** A request a dry run would have sent, as Try it shows it. */
+export interface SimulatedRequest {
+  method: string
+  host: string
+  /** `…` for a secret, whose path is the secret. */
+  path: string
+  body?: string
+}
+
+const BODY_SHOWN = 4 * 1024
 
 const STORE_FULL = 'The store is full: it keeps at most 1 MB for each person'
 
@@ -88,6 +106,8 @@ class FileGone extends Error {}
 
 export class RunCalls {
   readonly requests: RequestRecord[] = []
+  /** With `dry.detail`: what each request would have sent. */
+  readonly simulated: SimulatedRequest[] = []
   /** A call was refused: if the run then fails, it isn't retried. */
   refused = false
   /** The file went away during the run: a failure then isn't the plugin's. */
@@ -173,7 +193,12 @@ export class RunCalls {
       requests: this.requests,
     }
     const response = this.context.dry
-      ? this.simulate(checkRequest((args ?? {}) as never, context))
+      ? this.simulate(
+          checkRequest((args ?? {}) as never, context),
+          Boolean(
+            (args as { target?: { secret?: unknown } } | null)?.target?.secret
+          )
+        )
       : await pluginFetch((args ?? {}) as never, context)
     // From this request's own answer: others can be going at the same time.
     const { host } = response
@@ -190,13 +215,23 @@ export class RunCalls {
     }
   }
 
-  private simulate({ url, method }: ReturnType<typeof checkRequest>): {
-    status: number
-    host: string
-    retryAfterMs?: number
-  } {
-    const status = this.context.dry!.respond[url.hostname] ?? 200
+  private simulate(
+    { url, method, body }: ReturnType<typeof checkRequest>,
+    secret: boolean
+  ): { status: number; host: string; retryAfterMs?: number } {
+    const dry = this.context.dry!
+    const status = dry.respond[url.hostname] ?? 200
     this.requests.push({ method, host: url.hostname, status })
+    if (dry.detail)
+      this.simulated.push({
+        method,
+        host: url.hostname,
+        path: secret ? '/…' : `${url.pathname}${url.search}`,
+        ...(body !== undefined && {
+          body:
+            body.length > BODY_SHOWN ? `${body.slice(0, BODY_SHOWN)}…` : body,
+        }),
+      })
     return { status, host: url.hostname }
   }
 

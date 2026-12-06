@@ -51,6 +51,8 @@ const network = vi.hoisted(() => ({
   headers: {} as Record<string, string>,
   /** Runs while a request is "in flight". */
   during: null as null | ((request: { url: URL }) => Promise<unknown>),
+  /** What a link answers, by its address: a plugin's source, or a redirect. */
+  links: {} as Record<string, string | { redirect: string }>,
 }))
 vi.mock('@/lib/integrations/security', async (original) => ({
   ...(await original<typeof import('@/lib/integrations/security')>()),
@@ -64,6 +66,16 @@ vi.mock('@/lib/integrations/transport', async (original) => ({
   sendPinned: async (request: (typeof network.sent)[number]) => {
     network.sent.push(request)
     await network.during?.(request)
+    const link = network.links[request.url.href]
+    if (typeof link === 'string')
+      return {
+        status: 200,
+        headers: {},
+        bytes: link.length,
+        body: Buffer.from(link),
+      }
+    if (link)
+      return { status: 302, headers: { location: link.redirect }, bytes: 0 }
     return {
       status: network.hosts[request.url.hostname] ?? network.status,
       headers: network.headers,
@@ -120,6 +132,9 @@ suite('plugins against disposable PostgreSQL', () => {
   let examples: typeof import('@/lib/plugins/examples')
   let manifest: typeof import('@/lib/plugins/manifest')
   let catalog: typeof import('@/lib/permissions/catalog')
+  let inspect: typeof import('@/app/api/plugins/inspect/route')
+  let update: typeof import('@/app/api/plugins/[id]/update/route')
+  let trial: typeof import('@/app/api/plugins/try/route')
 
   beforeAll(async () => {
     const url = new URL(databaseUrl!)
@@ -143,6 +158,9 @@ suite('plugins against disposable PostgreSQL', () => {
     examples = await import('@/lib/plugins/examples')
     manifest = await import('@/lib/plugins/manifest')
     catalog = await import('@/lib/permissions/catalog')
+    inspect = await import('@/app/api/plugins/inspect/route')
+    update = await import('@/app/api/plugins/[id]/update/route')
+    trial = await import('@/app/api/plugins/try/route')
   })
 
   beforeEach(async () => {
@@ -153,6 +171,7 @@ suite('plugins against disposable PostgreSQL', () => {
     network.headers = {}
     network.hosts = {}
     network.during = null
+    network.links = {}
     vi.stubEnv('FLARE_PLUGINS', '')
     await prisma.pluginRun.deleteMany()
     await prisma.plugin.deleteMany()
@@ -1343,12 +1362,94 @@ export default definePlugin({
       expect(await pluginsNeedAttention()).toBe(false)
     })
 
+    it('never runs or retries a run queued before an update, and skips any left behind', async () => {
+      const installed = await discord()
+      let version = 0
+      // What applyUpdate does to the row, as far as the queue can tell.
+      const updated = () =>
+        prisma.plugin.update({
+          where: { id: installed.id },
+          data: { sourceHash: `next-${++version}` },
+        })
+      const { claimRuns, executeRun, sweepQueue } =
+        await import('@/lib/plugins/background')
+      // Claimed, then the plugin is updated before it starts: nothing runs.
+      await upload('harbour.png')
+      const [claimed] = await claimRuns(1)
+      await updated()
+      await executeRun(claimed)
+      expect(network.sent).toEqual([])
+      expect(
+        await prisma.pluginRun.findUniqueOrThrow({ where: { id: claimed.id } })
+      ).toMatchObject({ status: 'SKIPPED', errorCode: 'updated' })
+      // Updated while it runs, and Discord is busy: not tried again.
+      await upload('low-tide.png')
+      network.status = 429
+      network.during = async () => {
+        await updated()
+      }
+      await work()
+      network.during = null
+      expect(
+        await prisma.pluginRun.findFirstOrThrow({
+          where: { id: { not: claimed.id } },
+        })
+      ).toMatchObject({ status: 'SKIPPED', errorCode: 'updated', attempts: 1 })
+      expect(
+        await prisma.plugin.findUniqueOrThrow({ where: { id: installed.id } })
+      ).toMatchObject({ backgroundFailures: 0 })
+      // Queued with an old hash by an upload that raced the update, or left
+      // by a process that stopped: the sweep skips them, and only them.
+      const { sourceHash } = await prisma.plugin.findUniqueOrThrow({
+        where: { id: installed.id },
+      })
+      const base = {
+        pluginId: installed.id,
+        version: '1.0.0',
+        trigger: 'fileReady',
+      }
+      const past = new Date(Date.now() - 1000)
+      await prisma.pluginRun.deleteMany()
+      await prisma.pluginRun.createMany({
+        data: [
+          { ...base, sourceHash: 'next-1', status: 'PENDING' },
+          { ...base, sourceHash: 'next-1', status: 'HELD' },
+          {
+            ...base,
+            sourceHash: 'next-1',
+            status: 'RUNNING',
+            leaseId: 'stopped',
+            leaseUntil: past,
+          },
+          { ...base, sourceHash, status: 'PENDING' },
+        ],
+      })
+      await sweepQueue()
+      expect(
+        (
+          await prisma.pluginRun.findMany({
+            select: { sourceHash: true, status: true, errorCode: true },
+          })
+        ).sort((a, b) => a.status.localeCompare(b.status))
+      ).toEqual([
+        { sourceHash, status: 'PENDING', errorCode: null },
+        ...Array(3).fill({
+          sourceHash: 'next-1',
+          status: 'SKIPPED',
+          errorCode: 'updated',
+        }),
+      ])
+    })
+
     it('keeps waiting runs out of Activity’s pruning and drops runs held a week', async () => {
       const installed = await discord()
+      const { sourceHash } = await prisma.plugin.findUniqueOrThrow({
+        where: { id: installed.id },
+      })
       const old = new Date(Date.now() - 30 * 24 * 60 * 60_000)
       const base = {
         pluginId: installed.id,
-        sourceHash: 'x',
+        sourceHash,
         version: '1.0.0',
         trigger: 'fileReady',
         createdAt: old,
@@ -1374,6 +1475,489 @@ export default definePlugin({
           where: { status: 'SKIPPED' },
         })
       ).toMatchObject({ errorCode: 'held-expired' })
+    })
+  })
+  describe('writing, installing and updating', () => {
+    const LINK = 'https://plugins.example.org/tag-documents.ts'
+    const TAGGER = `import { definePlugin } from 'flare-plugin'
+
+export default definePlugin({
+  name: 'Tag documents',
+  version: '1.0.0',
+  permissions: ['files:organize'],
+  onUpload(upload) {
+    if (upload.type === 'application/pdf') return { tags: ['document'] }
+  },
+  tests: [
+    {
+      name: 'Tags a PDF',
+      upload: { name: 'invoice.pdf', type: 'application/pdf' },
+      expect: { changes: { tags: ['document'] } },
+    },
+  ],
+})
+`
+    const hash = (source: string) => examples.hashSource(source)
+    const post = async (
+      route: { POST: (request: Request, context: never) => Promise<Response> },
+      path: string,
+      body: unknown,
+      id?: string
+    ) => {
+      const response = await route.POST(
+        json(path, 'POST', body),
+        (id ? context(id) : {}) as never
+      )
+      return { status: response.status, body: await response.json() }
+    }
+    const review = (body: unknown) =>
+      post(inspect, '/api/plugins/inspect', body)
+    const apply = (id: string, body: unknown) =>
+      post(update, `/api/plugins/${id}/update`, body, id)
+    const detail = async (id: string) =>
+      (await plugin.GET(json(`/api/plugins/${id}`, 'GET'), context(id))).json()
+
+    it('installs from the editor and from a file, and remembers which', async () => {
+      const written = await post(plugins, '/api/plugins', {
+        source: TAGGER,
+        from: 'editor',
+        sourceHash: hash(TAGGER),
+        enabled: true,
+      })
+      expect(written.status).toBe(201)
+      expect(written.body.origin).toEqual({ kind: 'editor' })
+      await prisma.plugin.deleteMany()
+      const file = await post(plugins, '/api/plugins', {
+        source: TAGGER,
+        from: 'file',
+        name: 'tag-documents.ts',
+        sourceHash: hash(TAGGER),
+        enabled: false,
+      })
+      expect(file.body.origin).toEqual({
+        kind: 'file',
+        name: 'tag-documents.ts',
+      })
+      expect((await upload('notes.png')).status).toBe(200)
+      // Installed off: it didn't run.
+      expect(await prisma.pluginRun.count()).toBe(0)
+    })
+
+    it('installs only the source that was reviewed', async () => {
+      const changed = await post(plugins, '/api/plugins', {
+        source: TAGGER,
+        from: 'editor',
+        sourceHash: hash(TAGGER.replace('1.0.0', '1.0.1')),
+        enabled: true,
+      })
+      expect(changed.status).toBe(409)
+      expect(changed.body.error).toBe(
+        'This plugin changed since you opened it. Review it again.'
+      )
+      expect(await prisma.plugin.count()).toBe(0)
+    })
+
+    it('answers a source’s problems with their lines, and stores nothing', async () => {
+      const read = await review({
+        source: TAGGER.replace("version: '1.0.0'", "version: 'one'"),
+        from: 'editor',
+      })
+      expect(read.status).toBe(200)
+      expect(read.body.ok).toBe(false)
+      expect(read.body.problems[0]).toMatchObject({ line: 5 })
+      expect(await prisma.plugin.count()).toBe(0)
+    })
+
+    it('installs from a link, showing the browser only its host', async () => {
+      network.links[LINK] = TAGGER
+      const read = await review({ link: LINK })
+      expect(read.body.review.from).toEqual({
+        kind: 'link',
+        host: 'plugins.example.org',
+      })
+      expect(JSON.stringify(read.body)).not.toContain('tag-documents.ts')
+      const installed = await post(plugins, '/api/plugins', {
+        link: LINK,
+        sourceHash: read.body.review.sourceHash,
+        enabled: true,
+      })
+      expect(installed.status).toBe(201)
+      expect(JSON.stringify(await detail(installed.body.id))).not.toContain(
+        'tag-documents.ts'
+      )
+      // The link stays on the server, for Check for update.
+      expect((await prisma.plugin.findFirstOrThrow()).origin).toMatchObject({
+        kind: 'link',
+        url: LINK,
+      })
+    })
+
+    it('follows a redirect to another host and names it', async () => {
+      const raw = 'https://raw.example.net/tag-documents.ts?sig=1'
+      network.links[LINK] = { redirect: raw }
+      network.links[raw] = TAGGER
+      const read = await review({ link: LINK })
+      expect(read.body.review.from).toEqual({
+        kind: 'link',
+        host: 'plugins.example.org',
+        via: 'raw.example.net',
+      })
+    })
+
+    it('refuses a link with a query, credentials or plain HTTP before fetching it', async () => {
+      for (const [link, error] of [
+        [
+          `${LINK}?token=abc`,
+          'Use a public link without ?…, or download the file and choose it.',
+        ],
+        [
+          'https://me:pw@plugins.example.org/a.ts',
+          'Use a public link without ?…, or download the file and choose it.',
+        ],
+        [
+          'http://plugins.example.org/a.ts',
+          'Use a link that starts with https://.',
+        ],
+      ]) {
+        const read = await review({ link })
+        expect(read.status).toBe(400)
+        expect(read.body).toMatchObject({ error, field: 'link' })
+      }
+      expect(network.sent).toHaveLength(0)
+    })
+
+    it('says what a link answered when it isn’t a plugin', async () => {
+      network.status = 404
+      const read = await review({ link: LINK })
+      expect(read.status).toBe(400)
+      expect(read.body.error).toBe('plugins.example.org answered 404.')
+    })
+
+    it('applies an editor update: both hashes checked, settings kept, waiting runs cancelled', async () => {
+      const WEBHOOK = 'https://discord.com/api/webhooks/1/abc'
+      const installed = await install('post-to-discord', {
+        webhook: WEBHOOK,
+        imagesOnly: false,
+      })
+      const row = await prisma.plugin.findUniqueOrThrow({
+        where: { id: installed.id },
+      })
+      const queued = {
+        pluginId: installed.id,
+        sourceHash: row.sourceHash,
+        version: '1.0.0',
+        trigger: 'fileReady',
+      }
+      const lease = (ms: number) => new Date(Date.now() + ms)
+      await prisma.pluginRun.createMany({
+        data: [
+          { ...queued, status: 'PENDING' },
+          { ...queued, status: 'HELD' },
+          // From an even earlier version, and one whose process stopped.
+          { ...queued, sourceHash: 'older', status: 'PENDING' },
+          { ...queued, status: 'RUNNING', leaseId: 'a', leaseUntil: lease(-1) },
+          // Still running: it checks for itself when it ends.
+          {
+            ...queued,
+            status: 'RUNNING',
+            leaseId: 'b',
+            leaseUntil: lease(60_000),
+          },
+        ],
+      })
+      const next = row.source.replace("version: '1.0.0'", "version: '1.1.0'")
+      const read = await review({
+        source: next,
+        from: 'editor',
+        pluginId: installed.id,
+      })
+      expect(read.body.review.update).toMatchObject({
+        installedVersion: '1.0.0',
+        same: false,
+        asks: [],
+        waiting: 2,
+        secrets: null,
+        detaches: true,
+      })
+      expect(read.body.review.update.diff.hunks).toHaveLength(1)
+      const body = {
+        source: next,
+        from: 'editor',
+        sourceHash: hash(next),
+        installedHash: row.sourceHash,
+      }
+      expect(
+        (await apply(installed.id, { ...body, installedHash: hash('x') }))
+          .status
+      ).toBe(409)
+      const applied = await apply(installed.id, body)
+      expect(applied.status).toBe(200)
+      expect(applied.body).toMatchObject({
+        version: '1.1.0',
+        origin: { kind: 'edited', version: '1.0.0', from: 'Flare' },
+        update: null,
+      })
+      expect(applied.body.settings).toContainEqual(
+        expect.objectContaining({ name: 'imagesOnly', value: false })
+      )
+      expect(applied.body.settings).toContainEqual(
+        expect.objectContaining({ name: 'webhook', value: true })
+      )
+      expect(
+        (
+          await prisma.pluginRun.findMany({
+            select: { status: true, errorCode: true },
+          })
+        ).sort((a, b) => a.status.localeCompare(b.status))
+      ).toEqual([
+        { status: 'RUNNING', errorCode: null },
+        ...Array(4).fill({ status: 'SKIPPED', errorCode: 'updated' }),
+      ])
+      // Applying the same review again finds it changed.
+      expect((await apply(installed.id, body)).status).toBe(409)
+    })
+
+    it('asks about saved secrets when an update can send them somewhere new', async () => {
+      const installed = await install('post-to-discord', {
+        webhook: 'https://discord.com/api/webhooks/1/abc',
+      })
+      const row = await prisma.plugin.findUniqueOrThrow({
+        where: { id: installed.id },
+      })
+      const next = row.source.replace(
+        "network: ['discord.com']",
+        "network: ['discord.com', 'hooks.example.org']"
+      )
+      const read = await review({
+        source: next,
+        from: 'editor',
+        pluginId: installed.id,
+      })
+      expect(read.body.review.update).toMatchObject({
+        asks: ['send to hooks.example.org'],
+        storeCleared: true,
+        secrets: {
+          names: ['webhook'],
+          labels: ['Discord webhook URL'],
+          hosts: ['hooks.example.org'],
+        },
+      })
+      const body = {
+        source: next,
+        from: 'editor',
+        sourceHash: hash(next),
+        installedHash: row.sourceHash,
+      }
+      const someone = await prisma.user.findFirstOrThrow()
+      await prisma.pluginStore.create({
+        data: {
+          pluginId: installed.id,
+          userId: someone.id,
+          gen: row.storeGen,
+          key: 'posted',
+          value: ['harbour.png'],
+          bytes: 15,
+        },
+      })
+      // The review asked; an apply that didn't answer is out of date.
+      expect((await apply(installed.id, body)).status).toBe(409)
+      // It's on, and the secret is required: a new one comes with the update.
+      expect(
+        (await apply(installed.id, { ...body, secrets: 'clear' })).status
+      ).toBe(400)
+      const replaced = await apply(installed.id, {
+        ...body,
+        secrets: 'clear',
+        settings: { webhook: 'https://hooks.example.org/new' },
+      })
+      expect(replaced.status).toBe(200)
+      expect(replaced.body.settings).toContainEqual(
+        expect.objectContaining({ name: 'webhook', value: true })
+      )
+      // What the old version kept is deleted, not just out of reach.
+      expect(await prisma.pluginStore.count()).toBe(0)
+      const saved = await prisma.plugin.findUniqueOrThrow({
+        where: { id: installed.id },
+      })
+      expect(JSON.stringify(saved.settings)).not.toContain('api/webhooks/1')
+      // What the hook kept is cleared for the new host.
+      expect(
+        await prisma.plugin.findUniqueOrThrow({
+          where: { id: installed.id },
+          select: { storeGen: true },
+        })
+      ).toEqual({ storeGen: row.storeGen + 1 })
+    })
+
+    it('asks about settings an update would reset or now requires', async () => {
+      const v1 = `import { definePlugin } from 'flare-plugin'
+
+export default definePlugin({
+  name: 'Tag by size',
+  version: '1.0.0',
+  permissions: ['files:organize'],
+  settings: {
+    limit: { type: 'number', label: 'Limit' },
+    channel: { type: 'text', label: 'Channel' },
+  },
+  onUpload(upload, { settings }) {
+    if (upload.size > settings.limit) return { tags: ['large'] }
+  },
+})
+`
+      const installed = await post(plugins, '/api/plugins', {
+        source: v1,
+        from: 'editor',
+        sourceHash: hash(v1),
+        enabled: true,
+        settings: { limit: 50 },
+      })
+      expect(installed.status).toBe(201)
+      const v2 = v1
+        .replace("'1.0.0'", "'2.0.0'")
+        .replace("label: 'Limit' }", "label: 'Limit', max: 10 }")
+        .replace(
+          "label: 'Channel' }",
+          "label: 'Channel', required: true },\n    note: { type: 'text', label: 'Note' }"
+        )
+      const read = await review({
+        source: v2,
+        from: 'editor',
+        pluginId: installed.body.id,
+      })
+      expect(read.body.review.update).toMatchObject({
+        askSettings: ['limit', 'channel', 'note'],
+        resetSettings: ['limit'],
+      })
+      const body = {
+        source: v2,
+        from: 'editor',
+        sourceHash: hash(v2),
+        installedHash: hash(v1),
+      }
+      // It's on, so the setting it now requires comes with the update.
+      const unfilled = await apply(installed.body.id, body)
+      expect(unfilled.status).toBe(400)
+      expect(unfilled.body.field).toBe('channel')
+      const applied = await apply(installed.body.id, {
+        ...body,
+        settings: { channel: 'uploads' },
+      })
+      expect(applied.status).toBe(200)
+      const values = Object.fromEntries(
+        applied.body.settings.map((row: { name: string; value: unknown }) => [
+          row.name,
+          row.value,
+        ])
+      )
+      expect(values).toMatchObject({ channel: 'uploads', limit: null })
+    })
+
+    it('offers the copy that comes with Flare as an update', async () => {
+      const installed = await install('sort-screenshots')
+      const row = await prisma.plugin.findUniqueOrThrow({
+        where: { id: installed.id },
+      })
+      const older = row.source.replace("version: '1.0.0'", "version: '0.9.0'")
+      await prisma.plugin.update({
+        where: { id: installed.id },
+        data: { source: older, sourceHash: hash(older), version: '0.9.0' },
+      })
+      expect((await detail(installed.id)).update).toBe('1.0.0')
+      const read = await review({ pluginId: installed.id, latest: true })
+      expect(read.body.review.update).toMatchObject({
+        installedVersion: '0.9.0',
+        same: false,
+        detaches: false,
+      })
+      const applied = await apply(installed.id, {
+        latest: true,
+        sourceHash: read.body.review.sourceHash,
+        installedHash: hash(older),
+      })
+      expect(applied.body).toMatchObject({
+        version: '1.0.0',
+        update: null,
+        origin: { kind: 'example' },
+      })
+    })
+
+    it('checks a link plugin’s link again for an update', async () => {
+      network.links[LINK] = TAGGER
+      const read = await review({ link: LINK })
+      const installed = await post(plugins, '/api/plugins', {
+        link: LINK,
+        sourceHash: read.body.review.sourceHash,
+        enabled: true,
+      })
+      const same = await review({ pluginId: installed.body.id, latest: true })
+      expect(same.body.review.update.same).toBe(true)
+      const next = TAGGER.replace("version: '1.0.0'", "version: '1.1.0'")
+      network.links[LINK] = next
+      const newer = await review({ pluginId: installed.body.id, latest: true })
+      expect(newer.body.review.update).toMatchObject({
+        installedVersion: '1.0.0',
+        same: false,
+      })
+      // Only a link or Flare's own copy can be checked.
+      await prisma.plugin.update({
+        where: { id: installed.body.id },
+        data: { origin: { kind: 'editor' } },
+      })
+      expect(
+        (await review({ pluginId: installed.body.id, latest: true })).status
+      ).toBe(409)
+    })
+
+    it('tries unsaved code on a sample upload and on your own file, changing and sending nothing', async () => {
+      const tried = await post(trial, '/api/plugins/try', {
+        source: TAGGER,
+        trigger: 'upload',
+        sample: { name: 'invoice.pdf', type: 'application/pdf' },
+      })
+      expect(tried.body).toMatchObject({
+        ok: true,
+        run: {
+          trigger: 'upload',
+          ending: 'done',
+          changes: { tags: ['document'] },
+        },
+        tests: { passed: 1, failed: 0 },
+      })
+      const { source: discord } = await examples.readExample('post-to-discord')
+      expect((await upload('harbour.png')).status).toBe(200)
+      const mine = await prisma.file.findFirstOrThrow()
+      const background = await post(trial, '/api/plugins/try', {
+        source: discord,
+        trigger: 'fileReady',
+        fileId: mine.id,
+        settings: { webhook: 'https://discord.com/api/webhooks/9/real' },
+      })
+      expect(background.body.run).toMatchObject({
+        trigger: 'fileReady',
+        ending: 'done',
+        // A secret's path is never shown, and the typed secret isn't used.
+        requests: [{ method: 'POST', host: 'discord.com', path: '/…' }],
+      })
+      expect(JSON.stringify(background.body)).not.toContain('webhooks/9')
+      expect(network.sent).toHaveLength(0)
+      expect(await prisma.pluginRun.count()).toBe(0)
+      state.userId = 'plugin-admin'
+      const theirs = await post(trial, '/api/plugins/try', {
+        source: discord,
+        trigger: 'fileReady',
+        fileId: mine.id,
+      })
+      expect(theirs.status).toBe(404)
+    })
+
+    it('runs the tests of a source under review', async () => {
+      const report = await post(trial, '/api/plugins/try', { source: TAGGER })
+      expect(report.body).toMatchObject({
+        passed: 1,
+        failed: 0,
+        sourceHash: hash(TAGGER),
+      })
     })
   })
 })

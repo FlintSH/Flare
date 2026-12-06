@@ -201,8 +201,14 @@ const features = [
   [
     'Automate',
     'Plugins',
-    'Check every upload before it’s saved, or act on new files afterwards: sort screenshots into a folder, refuse file types, or post new images to a Discord channel, with plugins an administrator reviews, tests and installs. Each runs in a sandbox and shows what it did.',
+    'Check every upload before it’s saved, or act on new files afterwards: sort screenshots into a folder, refuse file types, or post new images to a Discord channel, with plugins an administrator reviews, tests and installs from Flare, a link or a file. Each runs in a sandbox and shows what it did.',
     '/admin/plugins',
+  ],
+  [
+    'Automate',
+    'Write plugins',
+    'Write a plugin in Flare’s editor, try it on a sample upload or one of your files, and share it as a link others install from their own Flare. Updates show what changed before they apply.',
+    '/admin/write-plugins',
   ],
   [
     'Host & administer',
