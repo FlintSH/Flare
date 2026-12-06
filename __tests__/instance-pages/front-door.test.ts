@@ -171,6 +171,27 @@ describe('plain text on an instance page', () => {
     ])
   })
 
+  it('keeps a parenthesis that belongs to the address, and drops one that closes the sentence', () => {
+    const links = (line: string) =>
+      linkify(line)
+        .filter((part) => part.kind === 'link')
+        .map((part) => part.text)
+    expect(
+      links('About us: https://en.wikipedia.org/wiki/Flare_(software).')
+    ).toEqual(['https://en.wikipedia.org/wiki/Flare_(software)'])
+    expect(
+      links(
+        '(Rules at https://example.test/rules_(v2)) and (https://example.test/faq)'
+      )
+    ).toEqual(['https://example.test/rules_(v2)', 'https://example.test/faq'])
+    expect(
+      linkify('See https://example.test/a), then stop.').map(
+        (part) => part.text
+      )
+    ).toEqual(['See ', 'https://example.test/a', '), then stop.'])
+    expect(links('Just https:// alone')).toEqual([])
+  })
+
   it('links nothing else, so no markup or script address gets through', () => {
     for (const line of [
       '<a href="https://example.test">x</a>',

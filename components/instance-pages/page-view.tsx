@@ -1,4 +1,3 @@
-import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 
 import {
@@ -14,13 +13,6 @@ import { INSTANCE_PAGE_TITLES, type InstancePage } from '@/lib/instance-pages'
 import { cn } from '@/lib/utils'
 
 import { InstancePageText } from './page-text'
-
-export async function instancePageMetadata(
-  page: InstancePage
-): Promise<Metadata> {
-  const { brand } = (await getConfig()).settings.customization.published
-  return { title: `${INSTANCE_PAGE_TITLES[page]} · ${brand.name}` }
-}
 
 /** Terms, Privacy or Contact as the instance wrote it; missing while empty. */
 export async function InstancePageView({ page }: { page: InstancePage }) {

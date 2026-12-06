@@ -73,7 +73,7 @@ Signed-in people still go straight to the dashboard. To see the welcome page you
 
 ### Instance pages
 
-**Instance pages** holds your **Terms**, **Privacy** and **Contact** pages, served at `/terms`, `/privacy` and `/contact` to anyone, signed in or not. Write them as plain text, up to 20,000 characters each: a blank line starts a new paragraph, a single line break stays a line break, and web addresses (`https://…`) and email addresses become links. There is no other formatting, so nothing you type can change how the page behaves.
+**Instance pages** holds your **Terms**, **Privacy** and **Contact** pages, served at `/terms`, `/privacy` and `/contact` to anyone, signed in or not. Write them as plain text, up to 20,000 characters each: a blank line starts a new paragraph, a single line break stays a line break, and web addresses (`https://…`) and email addresses become links. Punctuation right after an address ends the sentence, not the link, except a closing parenthesis the address opened, as in `https://en.wikipedia.org/wiki/Flare_(software)`. There is no other formatting, so nothing you type can change how the page behaves.
 
 A page with no text isn't served (its address answers **404**) and isn't linked. Once one has text:
 

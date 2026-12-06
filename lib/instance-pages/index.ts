@@ -35,20 +35,39 @@ export function publishedPages(
 export type TextPart =
   { kind: 'text'; text: string } | { kind: 'link'; text: string; href: string }
 
-// A web address, or an email address. Trailing punctuation that ends a
-// sentence stays out of the link.
+// A web address, or an email address. Where a web address ends is settled
+// by `trimUrl`.
 const LINKABLE =
-  /(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'])|([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g
+  /(https?:\/\/[^\s<>"]+)|([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g
+
+const count = (text: string, char: string) => text.split(char).length - 1
+
+/**
+ * A web address without the punctuation that ends the sentence around it:
+ * a closing parenthesis stays when the address opened one, as in
+ * `https://en.wikipedia.org/wiki/Flare_(software)`.
+ */
+function trimUrl(url: string) {
+  for (;;) {
+    const end = url.at(-1)!
+    const unmatched = end === ')' && count(url, ')') > count(url, '(')
+    if (!unmatched && !".,;:!?']".includes(end)) return url
+    url = url.slice(0, -1)
+  }
+}
 
 /** One line split into text and the addresses in it, which become links. */
 export function linkify(line: string): TextPart[] {
   const parts: TextPart[] = []
   let last = 0
   for (const match of line.matchAll(LINKABLE)) {
-    const [text, url, email] = match
+    const [found, url, email] = match
+    const text = url ? trimUrl(url) : found
+    // Nothing is left of an address that was only a scheme.
+    if (url && !/^https?:\/\/./.test(text)) continue
     const at = match.index
     if (at > last) parts.push({ kind: 'text', text: line.slice(last, at) })
-    parts.push({ kind: 'link', text, href: url ?? `mailto:${email}` })
+    parts.push({ kind: 'link', text, href: url ? text : `mailto:${email}` })
     last = at + text.length
   }
   if (last < line.length) parts.push({ kind: 'text', text: line.slice(last) })

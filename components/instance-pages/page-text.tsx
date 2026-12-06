@@ -6,7 +6,9 @@ import { linkify, paragraphs } from '@/lib/instance-pages'
 export function InstancePageText({ text }: { text: string }) {
   return (
     <div className="space-y-4 text-pretty text-[15px] leading-relaxed [overflow-wrap:anywhere]">
+      {/* The text is fixed for the page's life, so a position is a stable key. */}
       {paragraphs(text).map((lines, index) => (
+        // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- fixed text, never reordered
         <p key={index}>
           {lines.map((line, at) => (
             <Fragment key={at}>
