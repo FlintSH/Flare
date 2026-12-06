@@ -320,6 +320,7 @@ export function uploadCheck(
     // that run this hold the settings lock, so a change to them can't land
     // between this check and the save.
     const config = await readConfig(tx)
+    // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- both read through one transaction, whose connection runs one query at a time
     const before = await readUploadState(tx, principal.user.id)
     const after = change(before)
     /** Requires the effect for `kind`, or refuses saying which uploads and why. */
