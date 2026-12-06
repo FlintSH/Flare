@@ -1,15 +1,13 @@
 import { createHash } from 'node:crypto'
 
 import type { FlareConfig } from '@/lib/config'
-import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
-import type { PermissionSubject } from '@/lib/permissions/catalog'
-
 import {
-  type AccountUploadOptions,
-  type ResolvedUploadOptions,
-  UPLOAD_DEFAULTS,
-  type UploadProfileOptions,
-} from './schema'
+  type PermissionSubject,
+  hasPermission,
+} from '@/lib/permissions/catalog'
+
+import type { AccountUploadOptions, UploadProfileOptions } from './schema'
+import { profileStart } from './usable-expiry'
 
 /** An account's own upload defaults; null follows the instance's. */
 export type AccountUploadDefaults = {
@@ -43,40 +41,22 @@ export function accountUploadOptions(
   }
 }
 
-type ExpiryFields = Pick<
-  ResolvedUploadOptions,
-  'expiration' | 'expiryAction' | 'expiresAt' | 'expiryFromInstance'
->
+export { withUsableExpiry } from './usable-expiry'
 
 /**
- * The instance's expiry, which nobody chose for this upload, with an action
- * the uploader can't use means no expiry, as publishing decides. Apply it
- * after every layer is merged: a profile, request or account that chose the
- * length or the action makes the expiry theirs, refused when not allowed.
+ * Hash exactly the reviewable settings, excluding the clock-derived deadline.
+ * They are hashed as the uploader's permissions settle them, so losing one
+ * that changes the outcome changes the revision.
  */
-export function withUsableExpiry<Options extends Partial<ExpiryFields>>(
-  options: Options,
-  access: PermissionSubject | null | undefined
-): Options {
-  if (
-    !options.expiryFromInstance ||
-    !options.expiration ||
-    options.expiration === 'DISABLED' ||
-    allows(access, EXPIRY_EFFECTS[options.expiryAction ?? 'DELETE'])
-  )
-    return options
-  return { ...options, expiration: 'DISABLED', expiresAt: null }
-}
-
-/** Hash exactly the reviewable settings, excluding the clock-derived deadline. */
 export function effectiveUploadRevision(
   userId: string,
   profileId: string,
-  account: UploadProfileOptions,
+  account: AccountUploadOptions,
   profile: UploadProfileOptions,
-  canShare: boolean
+  access: PermissionSubject
 ) {
-  const effective = { ...UPLOAD_DEFAULTS, ...account, ...profile }
+  const effective = profileStart(account, profile, access)
+  const canShare = hasPermission(access, 'files.share')
   return createHash('sha256')
     .update(
       JSON.stringify({

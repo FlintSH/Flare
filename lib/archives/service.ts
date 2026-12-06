@@ -290,7 +290,7 @@ async function lockPublication(
       options.profileId,
       accountUploadOptions(user, config),
       uploadProfileOptionsSchema.parse(profile.options),
-      hasPermission(access, 'files.share')
+      access
     )
     if (revision !== options.profileEffectiveRevision)
       throw new ArchiveError(

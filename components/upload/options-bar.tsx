@@ -446,10 +446,7 @@ function ProfileChip({
                   ? `${profile.name} (default)`
                   : profile.name
               }
-              summary={profileSummary(
-                { ...accountOnly, ...profile.options },
-                can.share
-              )}
+              summary={profileSummary(profile.effective, can.share)}
             />
           ))}
           <ProfileOption

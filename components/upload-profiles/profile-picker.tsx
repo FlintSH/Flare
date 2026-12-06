@@ -25,9 +25,17 @@ import { useAccountQuery } from '@/hooks/use-account-query'
 import { usePermissions } from '@/hooks/use-permissions'
 
 export type ProfilesData = {
-  profiles: (UploadProfileView & { effectiveRevision?: string })[]
+  /**
+   * Each profile with what an upload using it starts from, settled by the
+   * same permissions as its revision.
+   */
+  profiles: (UploadProfileView & {
+    effective: Required<UploadProfileOptions>
+    effectiveRevision?: string
+  })[]
   defaultProfileId: string | null
-  accountOptions: UploadProfileOptions
+  /** What an upload with no profile starts from. */
+  accountOptions: Required<UploadProfileOptions>
   effective: Required<UploadProfileOptions>
   canShare: boolean
 }
@@ -67,7 +75,7 @@ function effectiveOptions(
 ) {
   return !selectedId
     ? { ...UPLOAD_DEFAULTS, visibility: 'PRIVATE' as const }
-    : { ...UPLOAD_DEFAULTS, ...data?.accountOptions, ...profile?.options }
+    : (profile?.effective ?? { ...UPLOAD_DEFAULTS, ...data?.accountOptions })
 }
 
 function describeExpiry(effective: ReturnType<typeof effectiveOptions>) {

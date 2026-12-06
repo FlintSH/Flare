@@ -4,7 +4,6 @@ import { prisma } from '@/lib/database/prisma'
 import { validateOwnedFolderId } from '@/lib/folders/service'
 import { HttpError } from '@/lib/http/errors'
 import { parseInput } from '@/lib/http/request'
-import { hasPermission } from '@/lib/permissions/catalog'
 import { validateOwnedTagIds } from '@/lib/tags/service'
 
 import {
@@ -161,7 +160,7 @@ export async function resolveUploadOptions(
           profile.id,
           defaults,
           profileOptions,
-          hasPermission(user, 'files.share')
+          user
         )
       : null,
   }

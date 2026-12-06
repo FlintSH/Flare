@@ -37,7 +37,7 @@ function profileOptions(
   if (profileId === null) return account
   // A named profile can only be picked from the loaded list.
   const profile = data?.profiles.find(({ id }) => id === profileId)
-  return { ...account, ...profile?.options }
+  return profile?.effective ?? account
 }
 
 /** Why sending would fail, in words the person can act on, if it would. */

@@ -5,11 +5,13 @@ import { DEFAULT_CONFIG, type FlareConfig } from '@/lib/config'
 import {
   type AccountUploadDefaults,
   accountUploadOptions,
+  effectiveUploadRevision,
   withUsableExpiry,
 } from '@/lib/uploads/effective-settings'
 import { describeUploadDefaults } from '@/lib/uploads/instance-defaults'
 import { applyUploadOverrides } from '@/lib/uploads/options'
 import { mergeUploadOptions } from '@/lib/uploads/schema'
+import { profileStart } from '@/lib/uploads/usable-expiry'
 
 type Defaults = FlareConfig['settings']['general']['storage']['uploadDefaults']
 
@@ -201,5 +203,66 @@ describe('the Everyone role’s summary of the defaults', () => {
         expiryAction: 'SET_PRIVATE',
       })
     ).toBe('Private, random names, made private after a week')
+  })
+})
+
+describe('what an upload with a profile starts from', () => {
+  const weekDelete = accountUploadOptions(
+    following,
+    config({ expiration: 'WEEK', expiryAction: 'DELETE' })
+  )
+
+  it('is no expiry when the instance’s action is one the role can’t use', () => {
+    expect(profileStart(weekDelete, {}, sharer)).toMatchObject({
+      expiration: 'DISABLED',
+    })
+    expect(
+      profileStart(weekDelete, { visibility: 'PRIVATE' }, sharer)
+    ).toMatchObject({ expiration: 'DISABLED', visibility: 'PRIVATE' })
+    expect(profileStart(weekDelete, {}, deleter)).toMatchObject({
+      expiration: 'WEEK',
+      expiryAction: 'DELETE',
+    })
+  })
+
+  it('keeps the instance’s length when the profile picks an action the role can use', () => {
+    expect(
+      profileStart(weekDelete, { expiryAction: 'SET_PRIVATE' }, sharer)
+    ).toMatchObject({ expiration: 'WEEK', expiryAction: 'SET_PRIVATE' })
+  })
+
+  it('keeps an expiry the profile chose, so publishing refuses it', () => {
+    expect(
+      profileStart(weekDelete, { expiration: 'DAY' }, sharer)
+    ).toMatchObject({ expiration: 'DAY', expiryAction: 'DELETE' })
+  })
+
+  it('carries no bookkeeping fields to the page', () => {
+    const start = profileStart(weekDelete, {}, sharer)
+    expect(start).not.toHaveProperty('expiryFromInstance')
+    expect(start).not.toHaveProperty('expiresAt')
+  })
+})
+
+describe('a profile’s reviewed revision', () => {
+  const weekDelete = accountUploadOptions(
+    following,
+    config({ expiration: 'WEEK', expiryAction: 'DELETE' })
+  )
+  const revision = (access: { permissions: string[] }) =>
+    effectiveUploadRevision('user-1', 'profile-1', weekDelete, {}, access)
+
+  it('changes when losing a permission changes the instance expiry it gets', () => {
+    expect(revision(deleter)).not.toBe(revision(sharer))
+  })
+
+  it('stays put when a permission change leaves the outcome alone', () => {
+    const own = accountUploadOptions(
+      { ...following, defaultFileExpiration: 'DISABLED' },
+      config({ expiration: 'WEEK' })
+    )
+    expect(
+      effectiveUploadRevision('user-1', 'profile-1', own, {}, deleter)
+    ).toBe(effectiveUploadRevision('user-1', 'profile-1', own, {}, sharer))
   })
 })

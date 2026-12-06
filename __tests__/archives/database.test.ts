@@ -1506,6 +1506,50 @@ suite('archive publication against disposable PostgreSQL', () => {
     }
   )
 
+  it('rejects a reviewed instance expiry that losing a permission would drop', async () => {
+    // The account follows the instance's expiry, a week then deleted.
+    await setConfig((config) => {
+      config.settings.general.storage.uploadDefaults.expiration = 'WEEK'
+      config.settings.general.storage.uploadDefaults.expiryAction = 'DELETE'
+    })
+    const file = await archive()
+    const { profile, snapshot } = await reviewedProfile()
+    expect(snapshot.effective).toMatchObject({
+      expiration: 'WEEK',
+      expiryAction: 'DELETE',
+    })
+    await prisma.role.update({
+      where: { systemKey: 'everyone' },
+      data: {
+        permissions: defaultPermissions.filter(
+          (permission) => permission !== 'files.delete'
+        ),
+      },
+    })
+    state.onRead = vi.fn()
+    const response = await creation.POST(
+      request('/api/files/archive', {
+        fileIds: [file.id],
+        name: 'Not published',
+        format: 'zip',
+        folderId: null,
+        profileId: profile.id,
+        profileRevision: snapshot.updatedAt,
+        profileEffectiveRevision: snapshot.effectiveRevision,
+      })
+    )
+    expect(response.status).toBe(409)
+    expect(state.onRead).not.toHaveBeenCalled()
+    expect(await prisma.file.count()).toBe(1)
+    // Reviewed again, the profile now says no expiry.
+    const listing = await profileListing.GET(
+      new Request('http://localhost/api/upload-profiles')
+    )
+    const [again] = (await listing.json()).data.profiles
+    expect(again.effective).toMatchObject({ expiration: 'DISABLED' })
+    expect(again.effectiveRevision).not.toBe(snapshot.effectiveRevision)
+  })
+
   it('rechecks inherited expiration at archive creation publication and queues its uncommitted output', async () => {
     const file = await archive()
     const { profile } = await reviewedProfile()

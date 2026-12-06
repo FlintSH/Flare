@@ -13,15 +13,14 @@ import { validateOwnedTagIds } from '@/lib/tags/service'
 import {
   accountUploadOptions,
   effectiveUploadRevision,
-  withUsableExpiry,
 } from './effective-settings'
 import {
   type UploadProfileInput,
   type UploadProfileOptions,
-  mergeUploadOptions,
   uploadProfileOptionsSchema,
   uploadRecipe,
 } from './schema'
+import { profileStart } from './usable-expiry'
 
 export function profileView(profile: {
   id: string
@@ -98,35 +97,31 @@ export async function listProfiles(user: PermissionSubject & { id: string }) {
   if (!account) throw new HttpError(401, 'Account no longer exists.')
   const accountOptions = accountUploadOptions(account, await getConfig())
   const canShare = hasPermission(user, 'files.share')
-  const selected = profiles.find(
-    (profile) => profile.id === account.defaultUploadProfileId
-  )
-  const effective = withUsableExpiry(
-    mergeUploadOptions(
-      accountOptions,
-      selected ? uploadProfileOptionsSchema.parse(selected.options) : {},
-      {}
-    ),
-    user
-  )
+  // Each profile's start comes with its revision, settled by the same
+  // permissions, so a summary always matches what publishing checks.
+  const views = profiles.map((profile) => {
+    const view = profileView(profile)
+    return {
+      ...view,
+      effective: profileStart(accountOptions, view.options, user),
+      effectiveRevision: effectiveUploadRevision(
+        user.id,
+        profile.id,
+        accountOptions,
+        view.options,
+        user
+      ),
+    }
+  })
+  const own = profileStart(accountOptions, {}, user)
   return {
-    profiles: profiles.map((profile) => {
-      const view = profileView(profile)
-      return {
-        ...view,
-        effectiveRevision: effectiveUploadRevision(
-          user.id,
-          profile.id,
-          accountOptions,
-          view.options,
-          canShare
-        ),
-      }
-    }),
+    profiles: views,
     defaultProfileId: account.defaultUploadProfileId,
-    accountOptions,
+    accountOptions: own,
     canShare,
-    effective,
+    effective:
+      views.find(({ id }) => id === account.defaultUploadProfileId)
+        ?.effective ?? own,
   }
 }
 
