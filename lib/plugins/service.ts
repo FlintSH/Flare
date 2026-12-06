@@ -445,8 +445,8 @@ export async function updatePlugin(
           }),
           ...(input.enabled !== undefined && {
             status: input.enabled ? 'ON' : 'OFF',
-            // Turning it back on starts a fresh streak.
-            ...(input.enabled && { uploadFailures: 0 }),
+            // Turning it back on starts a fresh streak for each part.
+            ...(input.enabled && { uploadFailures: 0, backgroundFailures: 0 }),
           }),
           ...(resume && { pausedAt: null, backgroundFailures: 0 }),
         },

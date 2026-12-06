@@ -349,7 +349,7 @@ describe('fetch', () => {
         headers: { 'X-Thing': 'yes' },
         json: { content: 'hello' },
       })
-      expect(result).toEqual({ status: 204 })
+      expect(result).toEqual({ status: 204, host: 'discord.com' })
       expect(seen).toEqual([
         expect.objectContaining({
           method: 'POST',
@@ -371,11 +371,11 @@ describe('fetch', () => {
       answer = { status: 429, headers: { 'retry-after': '120' } }
       expect(
         (await send({ target: { url: 'https://discord.com/x' } })).result
-      ).toEqual({ status: 429, retryAfterMs: 120_000 })
+      ).toEqual({ status: 429, host: 'discord.com', retryAfterMs: 120_000 })
       const redirected = await send({
         target: { url: 'https://discord.com/redirect' },
       })
-      expect(redirected.result).toEqual({ status: 302 })
+      expect(redirected.result).toEqual({ status: 302, host: 'discord.com' })
       expect(seen.map((request) => request.path)).toEqual(['/x', '/redirect'])
     })
 

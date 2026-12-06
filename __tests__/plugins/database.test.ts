@@ -46,9 +46,11 @@ const network = vi.hoisted(() => ({
     body?: string | Buffer
   }>,
   status: 204,
+  /** A status for each host, over `status`. */
+  hosts: {} as Record<string, number>,
   headers: {} as Record<string, string>,
   /** Runs while a request is "in flight". */
-  during: null as null | (() => Promise<unknown>),
+  during: null as null | ((request: { url: URL }) => Promise<unknown>),
 }))
 vi.mock('@/lib/integrations/security', async (original) => ({
   ...(await original<typeof import('@/lib/integrations/security')>()),
@@ -61,8 +63,12 @@ vi.mock('@/lib/integrations/transport', async (original) => ({
   ...(await original<typeof import('@/lib/integrations/transport')>()),
   sendPinned: async (request: (typeof network.sent)[number]) => {
     network.sent.push(request)
-    await network.during?.()
-    return { status: network.status, headers: network.headers, bytes: 0 }
+    await network.during?.(request)
+    return {
+      status: network.hosts[request.url.hostname] ?? network.status,
+      headers: network.headers,
+      bytes: 0,
+    }
   },
 }))
 
@@ -145,6 +151,7 @@ suite('plugins against disposable PostgreSQL', () => {
     network.sent = []
     network.status = 204
     network.headers = {}
+    network.hosts = {}
     network.during = null
     vi.stubEnv('FLARE_PLUGINS', '')
     await prisma.pluginRun.deleteMany()
@@ -985,6 +992,102 @@ export default definePlugin({
         where: { action: 'folder.create' },
       })
       expect(JSON.stringify(event.details)).not.toContain('Posted')
+    })
+
+    it('tags a saved file only when the owner may edit files, as the API asks', async () => {
+      await prisma.role.updateMany({
+        where: { systemKey: 'everyone' },
+        data: {
+          permissions: catalog.DEFAULT_PERMISSIONS.filter(
+            (key) => key !== 'files.update'
+          ),
+        },
+      })
+      await installSource(
+        `import { definePlugin } from 'flare-plugin'
+export default definePlugin({
+  name: 'Tag it',
+  version: '1.0.0',
+  permissions: ['files:organize'],
+  async onFileReady(file, ctx) {
+    await ctx.file.update({ tags: ['seen'] })
+  },
+})`
+      )
+      await upload('harbour.png')
+      await work()
+      expect(
+        await prisma.file.findFirstOrThrow({ include: { tags: true } })
+      ).toMatchObject({ tags: [] })
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        changes: { fields: [], dropped: [{ field: 'tags', reason: 'role' }] },
+      })
+    })
+
+    it('records a change the plugin didn’t wait for', async () => {
+      await installSource(
+        `import { definePlugin } from 'flare-plugin'
+export default definePlugin({
+  name: 'Fire and forget',
+  version: '1.0.0',
+  permissions: ['files:organize'],
+  onFileReady(file, ctx) {
+    ctx.file.update({ tags: ['later'] })
+  },
+})`
+      )
+      await upload('harbour.png')
+      await work()
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'DONE',
+        changes: { fields: ['tags'] },
+      })
+      expect(await prisma.vaultFileTag.count()).toBe(1)
+    })
+
+    it('names the website that answered when requests go at once', async () => {
+      await installSource(
+        `import { definePlugin } from 'flare-plugin'
+export default definePlugin({
+  name: 'Two hosts',
+  version: '1.0.0',
+  network: ['a.example', 'b.example'],
+  async onFileReady(file, ctx) {
+    const answers = await Promise.allSettled([
+      ctx.fetch('https://a.example/', { method: 'POST' }),
+      ctx.fetch('https://b.example/', { method: 'POST' }),
+    ])
+    for (const answer of answers)
+      ctx.log(answer.status === 'rejected' ? answer.reason.message : 'ok')
+  },
+})`
+      )
+      network.hosts = { 'a.example': 404 }
+      // a.example answers last, after b.example's request has started.
+      network.during = ({ url }) =>
+        url.hostname === 'a.example'
+          ? new Promise((resolve) => setTimeout(resolve, 100))
+          : Promise.resolve()
+      await upload('harbour.png')
+      await work()
+      expect(
+        (await prisma.pluginRun.findFirstOrThrow()).authorText
+      ).toMatchObject({
+        logs: ['Request to a.example failed with status 404', 'ok'],
+      })
+    })
+
+    it('starts a fresh background streak when turned off and on', async () => {
+      const installed = await discord()
+      await prisma.plugin.update({
+        where: { id: installed.id },
+        data: { backgroundFailures: 9 },
+      })
+      await patch(installed.id, { enabled: false })
+      await patch(installed.id, { enabled: true })
+      expect(
+        await prisma.plugin.findUniqueOrThrow({ where: { id: installed.id } })
+      ).toMatchObject({ backgroundFailures: 0 })
     })
 
     it('sets an expiry on a file that has none, and leaves one that does', async () => {

@@ -83,6 +83,7 @@ The uploader's role still applies, as it is when the plugin runs. When it doesn'
 
 - **Folders** need `folders.manage`, and a plugin never moves a file into a shared folder: **Not moved: folder is shared**.
 - **Tags** need `tags.manage`.
+- **In the background**, the file is already saved, so moving or tagging it also needs `files.update`, as it does when the owner does it themselves.
 - **An expiry** needs `files.delete` to delete or `files.share` to make private, and applies only to an upload that doesn't already expire.
 - **Uploads whose settings were fixed in advance** keep their folder, visibility and expiry through upload checks: an upload URL an [agent](/guide/agents) made, and uploads with a [token bound to an upload profile](/api/authentication#bind-uploads-to-a-profile). Upload checks can still rename, tag or refuse them. Once saved, they are the owner's to change like any file, and a background plugin can change them as the owner could.
 - **Files from an archive** keep the archive's folders. Each extracted file is checked on its own, and all of an archive's files share 30 seconds of checking.
@@ -157,7 +158,7 @@ After 10 background runs in a row fail for good, Flare pauses the plugin's backg
 - The row says **Paused**, and the page says **Paused after its last 10 runs failed.** with **Resume**. Its upload check, if it has one, still runs.
 - New files are **Held**: Flare keeps their runs, at most 7 days, until you decide.
 
-Fix the cause, for example by pasting a new webhook URL in the plugin's settings, then choose **Resume**. Flare asks **Send N held runs?**: choose **Send** to run them now, or **Skip them**.
+Each background run that works, or turning the plugin off and on, starts the count again; turning it off and on doesn't resume a pause. Fix the cause, for example by pasting a new webhook URL in the plugin's settings, then choose **Resume**. Flare asks **Send N held runs?**: choose **Send** to run them now, or **Skip them**.
 
 <Screenshot src="/screenshots/plugins/paused.webp" alt="Post to Discord on the Plugins page: the list on the left, under In the background, marks it Paused; a warning says Paused after its last 10 runs failed. 1 run is held until you resume it, with a Resume button; its settings show the Discord webhook URL as Saved; Activity lists a Held run for low-tide.png, then Failed: discord.com answered 404 for the files before it" caption="A paused plugin, after Discord refused a made-up webhook 10 times. Its Activity shows why it stopped." />
 

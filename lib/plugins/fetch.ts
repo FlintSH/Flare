@@ -204,7 +204,7 @@ export function checkRequest(
 export async function pluginFetch(
   args: FetchArgs,
   context: FetchContext
-): Promise<{ status: number; retryAfterMs?: number }> {
+): Promise<{ status: number; host: string; retryAfterMs?: number }> {
   const { url, method, headers, body } = checkRequest(args, context)
   const record: RequestRecord = { method, host: url.hostname, status: null }
   context.requests.push(record)
@@ -236,6 +236,7 @@ export async function pluginFetch(
     record.bytes = response.bytes
     return {
       status: response.status,
+      host: url.hostname,
       ...(response.status === 429 && {
         retryAfterMs: retryAfterMs(response.headers['retry-after']),
       }),

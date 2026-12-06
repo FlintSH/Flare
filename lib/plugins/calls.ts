@@ -20,7 +20,6 @@ import { addFileExpiration, fileExpiry } from '@/lib/files/expiry'
 import { insertFolder } from '@/lib/folders/service'
 import { nameKey } from '@/lib/library/names'
 import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
-import { hasPermission } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
 
 import {
@@ -103,14 +102,34 @@ export class RunCalls {
   private writes = 0
   /** A dry run's store. */
   private readonly memory = new Map<string, { value: unknown; bytes: number }>()
+  /** Calls still being answered. */
+  private readonly pending = new Set<Promise<CallAnswer>>()
+  private closed = false
 
   constructor(private readonly context: RunCallContext) {}
 
+  /**
+   * Waits for every call the run started, then takes no more. A plugin
+   * that didn't await a call, or threw while one was going, can end before
+   * the call does; the run is recorded, and its slot given back, only once
+   * the call is done too.
+   */
+  async settle() {
+    while (this.pending.size) await Promise.allSettled([...this.pending])
+    this.closed = true
+  }
+
   /** For `RunRequest.onCall`. */
-  readonly answer = async (
-    name: string,
-    args: unknown
-  ): Promise<CallAnswer> => {
+  readonly answer = (name: string, args: unknown): Promise<CallAnswer> => {
+    if (this.closed)
+      return Promise.resolve({ error: { message: 'The run has ended' } })
+    const call = this.call(name, args)
+    this.pending.add(call)
+    void call.finally(() => this.pending.delete(call)).catch(() => {})
+    return call
+  }
+
+  private async call(name: string, args: unknown): Promise<CallAnswer> {
     try {
       switch (name) {
         case 'fetch':
@@ -156,7 +175,8 @@ export class RunCalls {
     const response = this.context.dry
       ? this.simulate(checkRequest((args ?? {}) as never, context))
       : await pluginFetch((args ?? {}) as never, context)
-    const host = this.requests.at(-1)!.host
+    // From this request's own answer: others can be going at the same time.
+    const { host } = response
     if (response.status >= 200 && response.status < 300)
       return { value: { status: response.status, ok: true } }
     if (response.retryAfterMs !== undefined)
@@ -172,11 +192,12 @@ export class RunCalls {
 
   private simulate({ url, method }: ReturnType<typeof checkRequest>): {
     status: number
+    host: string
     retryAfterMs?: number
   } {
     const status = this.context.dry!.respond[url.hostname] ?? 200
     this.requests.push({ method, host: url.hostname, status })
-    return { status }
+    return { status, host: url.hostname }
   }
 
   private where(key: string) {
@@ -323,7 +344,7 @@ export class RunCalls {
       })
       if (!file) throw new FileGone()
       if (changes.visibility) {
-        if (!hasPermission(access, 'files.share')) drop('visibility', 'role')
+        if (!allows(access, 'shareFiles')) drop('visibility', 'role')
         else if (file.visibility !== 'PRIVATE') {
           await audited(() =>
             tx.file.update({
@@ -387,7 +408,7 @@ export class RunCalls {
         }
       }
       if (changes.tags?.length) {
-        if (!hasPermission(access, 'tags.manage')) drop('tags', 'role')
+        if (!allows(access, 'tagFiles')) drop('tags', 'role')
         else {
           const tagIds = await audited(() =>
             tagIdsFor(tx, actor.id, changes.tags!)

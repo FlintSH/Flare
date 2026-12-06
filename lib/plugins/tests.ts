@@ -208,6 +208,7 @@ async function fileCase(
     },
     onCall: calls.answer,
   })
+  await calls.settle()
   return {
     status: 'background',
     ending: runEnding(outcome, calls),

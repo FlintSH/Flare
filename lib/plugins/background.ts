@@ -323,6 +323,7 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
       wallMs: BACKGROUND.wallMs,
       onCall: calls.answer,
     })
+    await calls.settle()
   } finally {
     release()
   }
