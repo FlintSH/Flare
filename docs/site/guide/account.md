@@ -161,24 +161,48 @@ To free space, download anything you need and delete unwanted files. Switching f
 
 ## Export your data
 
-Choose **Export all data** under **Profile → Your data**. Flare builds the ZIP while your browser downloads it, reading one file at a time from storage. The browser saves it as `flare-data-export-` followed by the time the export started, in milliseconds, for example `flare-data-export-1767225600000.zip`. Allow enough disk space on your device. You can keep using Flare in the same tab while it works: the export continues, and the ZIP downloads when it's ready. Closing or reloading the tab cancels the export, and Flare stops reading your files on the server too.
+Choose **Export all data** under **Profile → Your data**. Flare prepares the ZIP on the server, so you don't have to keep the page open: leave, close the tab, or sign out, and the export keeps going. Come back to **Profile → Your data** to download it.
 
-While the export runs, the button shows **Preparing…** with the percentage of your files already added to the ZIP, and the bar below it fills to match. The percentage holds while Flare reads a large file, so a slow export can stay on one number for a while. Each export reports only its own progress: a new export starts from 0%, and exports running in two tabs at once each show their own. Progress comes from the Flare process building your ZIP. On an instance running [several application replicas](/hosting/#multiple-replicas-and-serverless-hosts) that don't keep your requests on one replica, it can stay at 0% while the download still completes.
+While it works, the **Export** card shows what Flare is adding: your files, with how many are done (**2,104 of 5,330 files**), how much of their size has been read, and the names of the files going in now. The bar follows the size read, so one large video moves it as much as hundreds of small screenshots. Choose **Cancel** to stop; Flare deletes what it wrote. Last comes **Finishing up…**, while Flare adds `user-data.json` and closes the ZIP. When other accounts' exports are ahead of yours, the card says **Waiting for other exports to finish…** until yours starts, and after a storage hiccup it says **Trying again…** while Flare starts it over.
+
+<Screenshot src="/screenshots/data-export/export-running.png" alt="Export card while an export is prepared: Adding your files, 42.4 MB of 1.9 GB beside a progress bar, the names IMG_3024.jpg, IMG_2986.jpg and IMG_2799.jpg fading from newest to oldest, then 1,024 of 1,500 files, You can leave this page, and a Cancel button" caption="An export of a demonstration account with 1,500 files. The newest file name is at the top." />
+
+When it finishes, the card says **Your export is ready** with the ZIP's size, how many files it holds, and when it will be deleted. Choose **Download** to save it. Your browser downloads it like any other file, with its own progress and pause, so even a very large export never has to fit in the page's memory; on local storage an interrupted download can resume where it stopped, and on S3 the download comes straight from the bucket. You can download it as many times as you like until it expires, and the saved name is `flare-data-export-` followed by the time the export started, in milliseconds, for example `flare-data-export-1767225600000.zip`. Choose **Delete** to remove it sooner.
+
+<Screenshot src="/screenshots/data-export/export-ready.png" alt="Export card reading Your export is ready, 1.9 GB, 1,500 files, available until Dec 9, 4:56 PM, with Delete and Download buttons" caption="The finished export, ready to download until the time shown." />
+
+Your administrator chooses how long finished exports are kept, from one hour to 30 days; a new instance keeps them for 3 days. Flare then deletes the ZIP from storage, and the card offers **Export all data** again. Your account has one export at a time. To make a fresh one, choose **Delete**, then **Export all data**. Deleting your account also deletes its export. A page left open shows the current state again when you come back to it, and its buttons only act on the export it shows: if another tab has started, replaced or deleted an export meanwhile, the page shows that one instead of changing it.
 
 The archive contains:
 
-- `user-data.json` with basic account details, file metadata, saved OCR text, and shortened URLs with click counts.
-- Available uploaded files under `files/`, in one folder per upload date (`files/2026-10-01/report.pdf`). Entries use each file's display name.
+- Your uploaded files under `files/`, in one folder per upload date (`files/2026-10-01/report.pdf`). Entries use each file's display name.
+- `user-data.json` with basic account details, every file's metadata (including saved OCR text, its folder path such as `Work/Reports`, its tags, and `entry`, the name of its copy in the ZIP), and shortened URLs with click counts. Flare writes it after the files, so each `entry` names a file the ZIP holds; a file missing from storage has `"entry": null`.
+- `skipped-files.txt`, only when some files were missing from storage, listing which ones are not in the ZIP.
 
-Two files with the same name from the same day both appear. The older one keeps the plain name and the others get a number before the extension: `report.pdf`, `report (2).pdf`, `report (3).pdf`. Names that differ only in capitals, such as `Report.PDF` and `report.pdf`, count as the same name, because Windows and macOS would otherwise overwrite one with the other when extracting.
+The export includes files uploaded up to the moment you chose **Export all data**. Files you upload while it runs are left out; export again to include them. A file you delete while it runs is still included if Flare had already reached it, and otherwise left out; either way `user-data.json` describes exactly what the ZIP holds.
 
-This is a personal content export. It is not a full instance backup or a one-click restore package. Current exports do not include folder/tag organization, upload profiles, appearance preferences, API credentials, webhook configuration, authenticator setup secrets, either recovery-code set, passkeys, the passkey requirement, active-session records, login history, or instance audit events. Export profile recipes separately if you want to keep those settings.
+Two files with the same name from the same day both appear. The older one keeps the plain name and the others get a number before the extension: `report.pdf`, `report (2).pdf`, `report (3).pdf`. Names that differ only in capitals, such as `Report.PDF` and `report.pdf`, count as the same name, because Windows and macOS would otherwise overwrite one with the other when extracting. Photos, video, audio and other already compressed files are stored in the ZIP as they are, which keeps large exports fast; text and JSON are compressed.
 
-If Flare refuses to start the export, **Couldn’t export data** gives its reason, for example **Permission denied** after your role changed, or **Please try again.** when it gives none. Earlier versions showed only the status, such as **Export failed with status: 403**.
+This is a personal content export. It is not a full instance backup or a one-click restore package. It does not include upload profiles, appearance preferences, API credentials, webhook configuration, authenticator setup secrets, either recovery-code set, passkeys, the passkey requirement, active-session records, login history, or instance audit events. Export profile recipes separately if you want to keep those settings.
 
-An [AI agent you connected](./agents#export-your-account) can download the same export through a one-time link, without the progress display. That link gives every file in your account to whoever has it, so read the guide before you ask for one.
+### If an export fails or is missing files
 
-Inspect the archive and open important files before deleting their originals. A file that storage cannot open, for example because it is missing, is skipped and the rest of the export continues. If storage fails partway through a file, the download stops with an error rather than saving an archive with a cut-off file; start the export again. If an expected file is absent, or an export keeps failing, download the file individually if possible and ask the administrator to check storage.
+- **A file missing from storage** is skipped and the rest of the export continues. A file on storage Flare can no longer reach, such as an old bucket after a storage change, fails the export instead, so an export never leaves it out without saying. The ready card says how many were missing, and `skipped-files.txt` lists them. Ask the administrator to check storage for them.
+- **Storage fails or refuses**, for example during an outage, partway through, stops answering for 10 minutes, has broken settings, or the server restarts: Flare starts that export again by itself, up to three tries in all. If the last try fails too, the card shows **The export stopped before it finished.** with **Try again**. Flare never offers a ZIP with a cut-off file.
+- **The Export card is missing**: exporting needs **Export account** (`profile.export`) together with **View files** and **View shortened links**. Ask an administrator about your roles. Losing any of them also stops you downloading an export that is already ready. On S3, a download link Flare already handed out keeps working until it expires, at most six hours later.
+- **Sign in again to keep this page up to date.** means your session ended while the page was open. The export carries on; sign in and come back to **Profile → Your data**. Until then, the card's buttons stay off, so the page can't replace an export it can't see.
+- **You no longer have access to exports.** means your role lost one of the permissions above while the page was open. The card's buttons turn off.
+- **Couldn’t check on your export. Reload the page to try again.** means Flare refused the check for another reason. Reload the page.
+- **Can’t reach Flare right now. Trying again…** means the page lost its connection. The export carries on on the server, and the card catches up once the connection is back.
+- **Couldn’t start the export** gives the server's reason, for example **Permission denied** after your role changed.
+
+Inspect the archive and open important files before deleting their originals.
+
+### Earlier versions
+
+Before this change, **Export all data** built the ZIP while the browser downloaded it, held the whole download in the tab's memory before saving it, and stopped if you closed or reloaded the tab; very large accounts could fail to export. `user-data.json` now also gives each file's `entry`, `folder` and `tags`. `GET /api/profile/export` still streams the ZIP as before for a browser session or the account's legacy upload token (named tokens can't use it; agents use [`export_account`](./agents#export-your-account) instead). Its old `id` parameter and the `/api/profile/export/progress` stream are gone.
+
+An [AI agent you connected](./agents#export-your-account) can download the same ZIP through a one-time link. That link gives every file in your account to whoever has it, so read the guide before you ask for one.
 
 ## Integrations and connected tools
 

@@ -19,6 +19,10 @@ import { HttpError } from '@/lib/http/errors'
 import { stripAdminScopes } from '@/lib/integrations/admin-scopes'
 import { loggers } from '@/lib/logger'
 import { storageSettingsSchema } from '@/lib/storage/settings'
+import {
+  EXPORT_LIFETIME_DEFAULT_HOURS,
+  EXPORT_LIFETIME_MAX_HOURS,
+} from '@/lib/users/export-shared'
 
 const logger = loggers.config
 
@@ -81,6 +85,13 @@ export const configSchema = z.object({
           value: z.number(),
           unit: z.string(),
         }),
+        /** How long a finished data export stays downloadable. */
+        exportLifetimeHours: z
+          .number()
+          .int()
+          .min(1)
+          .max(EXPORT_LIFETIME_MAX_HOURS)
+          .default(EXPORT_LIFETIME_DEFAULT_HOURS),
       }),
       credits: z.object({
         showFooter: z.boolean(),

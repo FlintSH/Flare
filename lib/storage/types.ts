@@ -20,13 +20,19 @@ export interface StorageProvider {
   /** Immutable, nonsecret identity of the backend this instance actually uses. */
   readonly target: Readonly<StorageTarget>
   uploadFile(file: Buffer, path: string, mimeType: string): Promise<void>
+  /**
+   * `sizeHint` is roughly how many bytes the stream will carry, when that is
+   * known, so S3 can choose parts large enough for its 10,000-part limit.
+   */
   uploadStream(
     stream: Readable,
     path: string,
     mimeType: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    sizeHint?: number
   ): Promise<{ size: number }>
-  deleteFile(path: string): Promise<void>
+  /** `signal` asks the provider to stop; a local delete can only check it first. */
+  deleteFile(path: string, signal?: AbortSignal): Promise<void>
   getFileStream(
     path: string,
     range?: RangeOptions,
@@ -79,7 +85,11 @@ export interface StorageProvider {
   getDownloadUrl(
     path: string,
     filename?: string,
-    contentType?: string
+    contentType?: string,
+    /** How long a signed URL works, in seconds; six hours when not given. */
+    expiresIn?: number,
+    /** When `expiresIn` counts from; now when not given. */
+    signedAt?: Date
   ): Promise<string | null>
 }
 

@@ -1,9 +1,8 @@
-import { GET as PROGRESS } from '@/app/api/profile/export/progress/route'
 import { GET } from '@/app/api/profile/export/route'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,7 +22,6 @@ import yauzl from 'yauzl'
 
 import { configureAuditWriter } from '@/lib/audit'
 import { S3StorageProvider } from '@/lib/storage/providers/s3'
-import { newExportId } from '@/lib/users/export-id'
 
 type ExportFile = {
   name: string
@@ -35,13 +33,14 @@ type ExportFile = {
   isOcrProcessed: boolean
   ocrText: string | null
   isPaste: boolean
+  storageTarget?: unknown
 }
 
 const state = vi.hoisted(() => ({
   files: [] as ExportFile[],
   provider: undefined as unknown,
   localStreams: [] as import('node:fs').ReadStream[],
-  sessionUser: 'export-owner',
+  hangStat: null as Promise<never> | null,
 }))
 
 // Record local read streams, so a test can check they are closed.
@@ -59,12 +58,18 @@ vi.mock('node:fs', async (importOriginal) => {
   }
 })
 
+// A volume that stops answering, for one test.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    stat: ((...args: Parameters<typeof actual.stat>) =>
+      state.hangStat ?? actual.stat(...args)) as typeof actual.stat,
+  }
+})
+
 vi.mock('@/lib/http/access', () => ({
   requireAccount: async () => ({ id: 'export-owner' }),
-  requireSession: async () => ({
-    session: { user: { id: state.sessionUser } },
-    user: { id: state.sessionUser },
-  }),
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -75,10 +80,35 @@ vi.mock('@/lib/database/prisma', () => ({
         email: 'owner@example.test',
         createdAt: new Date('2026-01-01T00:00:00Z'),
         updatedAt: new Date('2026-01-01T00:00:00Z'),
-        files: state.files,
-        shortenedUrls: [],
       }),
     },
+    // Pages through the files as the export asks for them, in their order.
+    file: {
+      findMany: async ({
+        take,
+        where,
+      }: {
+        take: number
+        where: { OR?: [unknown, { id: { gt: string } }] }
+      }) => {
+        const rows = state.files.map((file, index) => ({
+          ...file,
+          id: `file-${String(index).padStart(6, '0')}`,
+          folderId: null,
+          tags: [],
+        }))
+        // The rows are already in upload order, so the page starts after the
+        // last one by id.
+        const after = where.OR?.[1].id.gt
+        const start = after ? rows.findIndex((row) => row.id > after) : 0
+        if (start === -1) return []
+        return rows.slice(start, start + take)
+      },
+      // Every file the export is asked about still has its record.
+      count: async () => 1,
+    },
+    vaultFolder: { findMany: async () => [] },
+    shortenedUrl: { findMany: async () => [] },
   },
 }))
 vi.mock('@/lib/storage', () => ({
@@ -113,12 +143,22 @@ function s3Provider(
     opened,
     provider: {
       kind: 's3',
+      target: {
+        provider: 's3',
+        bucket: 'export-bucket',
+        region: 'test',
+        endpoint: '',
+        forcePathStyle: false,
+      },
       getFileStream: async (path: string) => {
         opened.push(path)
         const custom = open?.(path)
         if (custom) return custom
         const bytes = objects[path]
-        if (!bytes) throw new Error(`NoSuchKey: ${path}`)
+        if (!bytes)
+          throw Object.assign(new Error(`NoSuchKey: ${path}`), {
+            name: 'NoSuchKey',
+          })
         // Several chunks, so the archive reads the source over multiple turns.
         const chunks: Buffer[] = []
         for (let offset = 0; offset < bytes.length; offset += 16 * 1024)
@@ -159,31 +199,9 @@ async function unzip(archive: Buffer) {
   return entries
 }
 
-function exportRequest(id?: string) {
-  return GET(
-    new Request(`https://flare.test/api/profile/export${id ? `?id=${id}` : ''}`)
-  )
+function exportRequest() {
+  return GET(new Request('https://flare.test/api/profile/export'))
 }
-
-function progressRequest(id: string, signal?: AbortSignal) {
-  return PROGRESS(
-    new Request(`https://flare.test/api/profile/export/progress?id=${id}`, {
-      signal,
-    })
-  )
-}
-
-/** The percentages a progress stream reported, once it has ended. */
-async function reported(progress: Response) {
-  expect(progress.status).toBe(200)
-  return (await progress.text())
-    .split('\n\n')
-    .filter(Boolean)
-    .map((event) => JSON.parse(event.replace(/^data: /, '')).progress as number)
-}
-
-const ascending = (values: number[]) =>
-  values.every((value, index) => index === 0 || values[index - 1] <= value)
 
 const originalCwd = process.cwd()
 let root: string
@@ -197,7 +215,6 @@ beforeEach(async () => {
   configureAuditWriter(async () => {})
   state.files = []
   state.localStreams = []
-  state.sessionUser = 'export-owner'
 })
 
 afterEach(async () => {
@@ -240,9 +257,7 @@ describe('profile data export from S3 storage', () => {
       exportFile('third.bin', 'uploads/o/3/third.bin'),
     ]
 
-    const id = newExportId()
-    const response = await exportRequest(id)
-    const progress = await progressRequest(id)
+    const response = await exportRequest()
     const entries = await unzip(Buffer.from(await response.arrayBuffer()))
 
     expect(entries.get('files/2026-10-01/first.bin')).toEqual(
@@ -273,11 +288,22 @@ describe('profile data export from S3 storage', () => {
       'files',
       'shortenedUrls',
     ])
-    const percentages = await reported(progress)
-    expect(percentages.at(-1)).toBe(100)
-    expect(ascending(percentages)).toBe(true)
-    // A finished export is forgotten, so nothing is left to report.
-    expect(await reported(await progressRequest(id))).toEqual([])
+    // Each file names its entry, so its metadata can be matched to its bytes.
+    expect(userData.files[0]).toEqual({
+      name: 'first.bin',
+      mimeType: 'application/octet-stream',
+      size: 0.01,
+      visibility: 'PRIVATE',
+      uploadedAt: '2026-10-01T12:00:00.000Z',
+      isOcrProcessed: false,
+      ocrText: null,
+      isPaste: false,
+      path: 'uploads/o/1/first.bin',
+      entry: 'files/2026-10-01/first.bin',
+      folder: null,
+      tags: [],
+    })
+    expect(entries.has('skipped-files.txt')).toBe(false)
   })
 
   it('gives files that share a name and day separate archive entries', async () => {
@@ -332,6 +358,48 @@ describe('profile data export from S3 storage', () => {
 
     expect(entries.has('files/2026-10-01/missing.txt')).toBe(false)
     expect(entries.get('files/2026-10-01/kept.txt')?.toString()).toBe('kept')
+    expect(entries.get('skipped-files.txt')?.toString()).toContain(
+      '\nfiles/2026-10-01/missing.txt\n'
+    )
+  })
+
+  it('fails instead of skipping when storage itself is failing', async () => {
+    const { provider } = s3Provider({}, () => {
+      throw Object.assign(new Error('Service unavailable'), {
+        name: 'ServiceUnavailable',
+      })
+    })
+    state.provider = provider
+    state.files = [
+      exportFile('a.txt', 'uploads/o/1/a.txt'),
+      exportFile('b.txt', 'uploads/o/2/b.txt'),
+    ]
+
+    // An outage must not finish as an export with every file left out.
+    const response = await exportRequest()
+    await expect(response.arrayBuffer()).rejects.toThrow()
+  })
+
+  it('pages through more files than one database read returns', async () => {
+    const objects: Record<string, Buffer> = {}
+    state.files = []
+    for (let index = 0; index < 1_203; index++) {
+      const path = `uploads/o/${index}/f.txt`
+      objects[path] = Buffer.from(String(index))
+      state.files.push(exportFile(`f${index}.txt`, path))
+    }
+    state.provider = s3Provider(objects).provider
+
+    const response = await exportRequest()
+    const entries = await unzip(Buffer.from(await response.arrayBuffer()))
+
+    const userData = JSON.parse(entries.get('user-data.json')!.toString())
+    expect(userData.files).toHaveLength(1_203)
+    expect(userData.files.at(-1).entry).toBe('files/2026-10-01/f1202.txt')
+    expect(entries.get('files/2026-10-01/f1202.txt')?.toString()).toBe('1202')
+    expect(
+      [...entries.keys()].filter((name) => name.startsWith('files/'))
+    ).toHaveLength(1_203)
   })
 
   it('fails the download instead of truncating a file when storage breaks mid-read', async () => {
@@ -347,12 +415,8 @@ describe('profile data export from S3 storage', () => {
     state.provider = provider
     state.files = [exportFile('broken.bin', 'uploads/o/1/broken.bin')]
 
-    const id = newExportId()
-    const response = await exportRequest(id)
-    const progress = await progressRequest(id)
+    const response = await exportRequest()
     await expect(response.arrayBuffer()).rejects.toThrow()
-    expect(await reported(progress)).not.toContain(100)
-    expect(await reported(await progressRequest(id))).toEqual([])
   })
 
   it('stops reading storage when the download is cancelled', async () => {
@@ -373,9 +437,7 @@ describe('profile data export from S3 storage', () => {
       exportFile('later.bin', 'uploads/o/2/later.bin'),
     ]
 
-    const id = newExportId()
-    const response = await exportRequest(id)
-    const progress = await progressRequest(id)
+    const response = await exportRequest()
     const reader = response.body!.getReader()
     for (let received = 0; received < 256 * 1024;) {
       const { value } = await reader.read()
@@ -386,8 +448,6 @@ describe('profile data export from S3 storage', () => {
 
     expect(source?.destroyed).toBe(true)
     expect(opened).toEqual(['uploads/o/1/large.bin'])
-    expect(await reported(progress)).not.toContain(100)
-    expect(await reported(await progressRequest(id))).toEqual([])
   })
 
   it('stops when the client leaves before reading any of the response', async () => {
@@ -409,23 +469,19 @@ describe('profile data export from S3 storage', () => {
 
     // Leaving before the response starts, as a reload can, means nothing
     // ever reads or cancels the body. Only the request signal reports it.
-    const id = newExportId()
     const client = new AbortController()
     const response = await GET(
-      new Request(`https://flare.test/api/profile/export?id=${id}`, {
+      new Request('https://flare.test/api/profile/export', {
         signal: client.signal,
       })
     )
     expect(response.status).toBe(200)
-    const progress = await progressRequest(id)
     await delay(20)
     client.abort()
     await delay(50)
 
     expect(source?.destroyed).toBe(true)
     expect(opened).toEqual(['uploads/o/1/large.bin'])
-    expect(await reported(progress)).not.toContain(100)
-    expect(await reported(await progressRequest(id))).toEqual([])
   })
 
   it('reads one storage object at a time, at the pace of the download', async () => {
@@ -476,6 +532,32 @@ describe('profile data export from S3 storage', () => {
     ])
   }, 30_000)
 
+  it('keeps small files waiting in storage, not in memory, while the reader stalls', async () => {
+    const objects: Record<string, Buffer> = {}
+    state.files = []
+    for (let index = 0; index < 6_000; index++) {
+      const path = `uploads/o/${index}/f.bin`
+      objects[path] = randomBytes(4 * 1024)
+      state.files.push(exportFile(`f${index}.bin`, path))
+    }
+    const { provider, opened } = s3Provider(objects)
+    state.provider = provider
+
+    const response = await exportRequest()
+    const reader = response.body!.getReader()
+    await reader.read()
+    await delay(300)
+    // Only what the ZIP's own buffers hold (a few MB) has been read, not the
+    // library: waiting for each source to end, not for its entry to be
+    // written, read 5,457 of these 6,000 files.
+    expect(opened.length).toBeLessThan(1_500)
+    // And reading has stopped, not just slowed.
+    const settled = opened.length
+    await delay(500)
+    expect(opened.length).toBe(settled)
+    await reader.cancel()
+  })
+
   it('names entries from the last part of a legacy saved path', async () => {
     const { provider } = s3Provider({
       'uploads/o/1/shot.png': Buffer.from('windows path'),
@@ -496,6 +578,35 @@ describe('profile data export from S3 storage', () => {
     expect(entries.get('files/2026-10-01/notes.txt')?.toString()).toBe(
       'posix path'
     )
+  })
+})
+
+describe('profile data export after a storage change', () => {
+  it('reads a file from the storage its record names, not the current one', async () => {
+    await mkdir(join(root, 'uploads/o/1'), { recursive: true })
+    await writeFile(join(root, 'uploads/o/1/before.txt'), 'kept on disk')
+    const { provider, opened } = s3Provider({
+      'uploads/o/2/after.txt': Buffer.from('in the bucket'),
+    })
+    state.provider = provider
+    state.files = [
+      {
+        ...exportFile('before.txt', 'uploads/o/1/before.txt'),
+        storageTarget: { provider: 'local' },
+      },
+      exportFile('after.txt', 'uploads/o/2/after.txt'),
+    ]
+
+    const response = await exportRequest()
+    const entries = await unzip(Buffer.from(await response.arrayBuffer()))
+
+    expect(entries.get('files/2026-10-01/before.txt')?.toString()).toBe(
+      'kept on disk'
+    )
+    expect(entries.get('files/2026-10-01/after.txt')?.toString()).toBe(
+      'in the bucket'
+    )
+    expect(opened).toEqual(['uploads/o/2/after.txt'])
   })
 })
 
@@ -522,6 +633,19 @@ describe('profile data export from local storage', () => {
     expect(state.localStreams.every((stream) => stream.closed)).toBe(true)
   })
 
+  it('fails, rather than skipping files, when local storage refuses to look', async () => {
+    await mkdir(join(root, 'uploads/o/1'), { recursive: true })
+    await writeFile(join(root, 'uploads/o/1/kept.txt'), 'local bytes')
+    await chmod(join(root, 'uploads/o'), 0o000)
+    state.files = [exportFile('kept.txt', 'uploads/o/1/kept.txt')]
+    try {
+      const response = await exportRequest()
+      await expect(response.arrayBuffer()).rejects.toThrow()
+    } finally {
+      await chmod(join(root, 'uploads/o'), 0o755)
+    }
+  })
+
   it('closes the open file when the download is cancelled', async () => {
     await mkdir(join(root, 'uploads/o/1'), { recursive: true })
     await writeFile(
@@ -533,9 +657,7 @@ describe('profile data export from local storage', () => {
       exportFile('later.bin', 'uploads/o/1/later.bin'),
     ]
 
-    const id = newExportId()
-    const response = await exportRequest(id)
-    const progress = await progressRequest(id)
+    const response = await exportRequest()
     const reader = response.body!.getReader()
     for (let received = 0; received < 256 * 1024;) {
       const { value } = await reader.read()
@@ -546,130 +668,6 @@ describe('profile data export from local storage', () => {
 
     expect(state.localStreams).toHaveLength(1)
     expect(state.localStreams[0].closed).toBe(true)
-    expect(await reported(progress)).not.toContain(100)
-    expect(await reported(await progressRequest(id))).toEqual([])
-  })
-})
-
-describe('following export progress', () => {
-  /** An export of `count` small objects, each a few bytes. */
-  function smallExport(count: number) {
-    const objects: Record<string, Buffer> = {}
-    state.files = []
-    for (let index = 1; index <= count; index++) {
-      objects[`uploads/o/${index}/file-${index}.txt`] = Buffer.from(`${index}`)
-      state.files.push(
-        exportFile(`file-${index}.txt`, `uploads/o/${index}/file-${index}.txt`)
-      )
-    }
-    state.provider = s3Provider(objects).provider
-  }
-
-  it('keeps two exports by one account apart', async () => {
-    // Incompressible and far larger than the response buffers, so the second
-    // export can't finish while nobody reads it.
-    state.files = [exportFile('large.bin', 'uploads/o/1/large.bin')]
-    state.provider = s3Provider({
-      'uploads/o/1/large.bin': randomBytes(4 * 1024 * 1024),
-    }).provider
-    const first = newExportId()
-    const second = newExportId()
-    const firstResponse = await exportRequest(first)
-    const secondResponse = await exportRequest(second)
-    const firstProgress = await progressRequest(first)
-    const secondProgress = await progressRequest(second)
-
-    await firstResponse.arrayBuffer()
-    await secondResponse.body!.cancel()
-
-    expect((await reported(firstProgress)).at(-1)).toBe(100)
-    // The first export finishing never reaches the second one's progress.
-    expect(await reported(secondProgress)).not.toContain(100)
-  })
-
-  it('starts the next export from its own progress, not a leftover 100', async () => {
-    smallExport(2)
-    // Nobody follows this export, so nothing reads its final 100.
-    const first = newExportId()
-    await (await exportRequest(first)).arrayBuffer()
-    expect(await reported(await progressRequest(first))).toEqual([])
-
-    const next = newExportId()
-    expect(await reported(await progressRequest(next))).toEqual([])
-    const nextResponse = await exportRequest(next)
-    const nextProgress = await progressRequest(next)
-    await nextResponse.arrayBuffer()
-    const percentages = await reported(nextProgress)
-
-    expect(percentages[0]).toBeLessThan(100)
-    expect(percentages.at(-1)).toBe(100)
-  })
-
-  it('reports an export only to the account that started it', async () => {
-    smallExport(1)
-    const id = newExportId()
-    const response = await exportRequest(id)
-
-    state.sessionUser = 'someone-else'
-    expect(await reported(await progressRequest(id))).toEqual([])
-
-    state.sessionUser = 'export-owner'
-    const progress = await progressRequest(id)
-    await response.arrayBuffer()
-    expect((await reported(progress)).at(-1)).toBe(100)
-  })
-
-  it('ends the progress stream when its client disconnects', async () => {
-    let source: Readable | undefined
-    state.provider = s3Provider({}, () => {
-      source = new Readable({
-        read() {
-          setTimeout(() => this.push(randomBytes(64 * 1024)), 2)
-        },
-      })
-      return source
-    }).provider
-    state.files = [exportFile('large.bin', 'uploads/o/1/large.bin')]
-    const id = newExportId()
-    const response = await exportRequest(id)
-    const client = new AbortController()
-    const progress = await progressRequest(id, client.signal)
-    await delay(20)
-
-    client.abort()
-    // The stream ends although the export is still running.
-    expect(await reported(progress)).not.toContain(100)
-
-    await response.body!.cancel()
-    await delay(20)
-    expect(source?.destroyed).toBe(true)
-  })
-
-  it('requires the id of the export to follow', async () => {
-    const response = await PROGRESS(
-      new Request('https://flare.test/api/profile/export/progress')
-    )
-
-    expect(response.status).toBe(400)
-    expect(await response.json()).toEqual({ error: 'Missing export id.' })
-  })
-
-  it('refuses a malformed export id before reading anything', async () => {
-    const { provider, opened } = s3Provider({
-      'uploads/o/1/kept.txt': Buffer.from('kept'),
-    })
-    state.provider = provider
-    state.files = [exportFile('kept.txt', 'uploads/o/1/kept.txt')]
-
-    for (const id of ['too-short', 'not/a/valid/export/id', 'x'.repeat(65)]) {
-      const download = await exportRequest(encodeURIComponent(id))
-      expect(download.status).toBe(400)
-      expect(await download.json()).toEqual({ error: 'Invalid export id.' })
-      const progress = await progressRequest(encodeURIComponent(id))
-      expect(progress.status).toBe(400)
-      expect(await progress.json()).toEqual({ error: 'Invalid export id.' })
-    }
-    expect(opened).toEqual([])
   })
 })
 
@@ -774,5 +772,125 @@ describe('profile data export through the S3 provider', () => {
 
     expect(closed).toEqual([endless])
     expect(requested).toEqual([endless])
+  })
+})
+
+describe('the export archive', () => {
+  const account = {
+    id: 'export-owner',
+    name: 'Export Owner',
+    email: 'owner@example.test',
+    createdAt: new Date('2026-01-01T00:00:00Z'),
+    updatedAt: new Date('2026-01-01T00:00:00Z'),
+  }
+
+  it('counts as complete only once the ZIP has closed', async () => {
+    const { accountArchive } = await import('@/lib/users/export-archive')
+    state.files = [exportFile('a.txt', 'uploads/o/1/a.txt')]
+    const { provider } = s3Provider({ 'uploads/o/1/a.txt': Buffer.from('a') })
+    const options = { storage: provider as never, snapshotAt: new Date() }
+
+    const whole = accountArchive(account, {
+      ...options,
+      signal: new AbortController().signal,
+    })
+    for await (const _chunk of whole.archive);
+    expect(whole.complete()).toBe(true)
+
+    // Cancelled: the stream may end quietly, but the ZIP isn't whole.
+    const cancel = new AbortController()
+    const cut = accountArchive(account, { ...options, signal: cancel.signal })
+    cancel.abort()
+    for await (const _chunk of cut.archive);
+    expect(cut.complete()).toBe(false)
+  })
+
+  it('fails the next run while a local read the volume never answered is outstanding', async () => {
+    const { accountArchive } = await import('@/lib/users/export-archive')
+    state.files = [exportFile('a.txt', 'uploads/o/1/a.txt')]
+    const options = {
+      storage: { kind: 'local' } as never,
+      snapshotAt: new Date(),
+    }
+    let answer = () => {}
+    state.hangStat = new Promise<never>((_, reject) => {
+      answer = () =>
+        reject(Object.assign(new Error('gone'), { code: 'ENOENT' }))
+    })
+    try {
+      const cancel = new AbortController()
+      const stuck = accountArchive(account, {
+        ...options,
+        signal: cancel.signal,
+      })
+      void (async () => {
+        for await (const _chunk of stuck.archive);
+      })().catch(() => {})
+      await delay(50)
+      // The stall watchdog stops the run; the volume still hasn't answered.
+      cancel.abort(new Error('stalled'))
+      await delay(10)
+      state.hangStat = null
+      const next = accountArchive(account, {
+        ...options,
+        signal: new AbortController().signal,
+      })
+      await expect(
+        (async () => {
+          for await (const _chunk of next.archive);
+        })()
+      ).rejects.toThrow('has not answered an earlier request')
+    } finally {
+      answer()
+      state.hangStat = null
+      await delay(10)
+    }
+  })
+
+  it('settles and removes its spool when stopped while finishing', async () => {
+    const { accountArchive } = await import('@/lib/users/export-archive')
+    state.files = [exportFile('a.txt', 'uploads/o/1/a.txt')]
+    const { provider } = s3Provider({ 'uploads/o/1/a.txt': Buffer.from('a') })
+    const cancel = new AbortController()
+    const built = accountArchive(account, {
+      storage: provider as never,
+      snapshotAt: new Date(),
+      signal: cancel.signal,
+    })
+    // Stopped just as it starts closing the spool, before user-data.json.
+    let stage = built.progress.stage
+    Object.defineProperty(built.progress, 'stage', {
+      get: () => stage,
+      set: (next) => {
+        stage = next
+        if (next === 'finishing') cancel.abort()
+      },
+    })
+    // The worker's upload stops on the same signal; only the spool is checked.
+    built.archive.resume()
+    const spools = async () =>
+      (await readdir(tmpdir())).filter((name) =>
+        name.startsWith(`flare-export-${process.pid}-`)
+      )
+    await vi.waitFor(() => expect(cancel.signal.aborted).toBe(true))
+    await vi.waitFor(async () => expect(await spools()).toEqual([]))
+    expect(built.complete()).toBe(false)
+  })
+
+  it('removes spools a stopped process left, but not a running one’s', async () => {
+    const { removeAbandonedSpools } = await import('@/lib/users/export-archive')
+    // Same PID as this process but not its own: a crash before a restart.
+    const stale = join(tmpdir(), `flare-export-${process.pid}-stale`)
+    const live = join(tmpdir(), `flare-export-${process.ppid}-live`)
+    await mkdir(stale, { recursive: true })
+    await mkdir(live, { recursive: true })
+    try {
+      await removeAbandonedSpools()
+      expect(existsSync(stale)).toBe(false)
+      expect(existsSync(live)).toBe(true)
+    } finally {
+      await rm(stale, { recursive: true, force: true })
+      await rm(live, { recursive: true, force: true })
+    }
   })
 })

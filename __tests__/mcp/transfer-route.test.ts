@@ -1274,46 +1274,36 @@ describe('downloading the account export through a transfer URL', () => {
     expect(await response.text()).toBe('PKzip')
   })
 
-  it('exports the account its row names, under an id of its own, until the request ends', async () => {
+  it('exports the account its row names, until the request ends', async () => {
     const { secret } = transfer('export')
     const controller = new AbortController()
     await (await download(secret, { signal: controller.signal })).text()
     expect(mocks.exportData).toHaveBeenCalledOnce()
     const [userId, options] = mocks.exportData.mock.calls[0] as [
       string,
-      { exportId: string; signal: AbortSignal },
+      { signal: AbortSignal },
     ]
     expect(userId).toBe('owner')
-    expect(Object.keys(options).sort()).toEqual(['exportId', 'signal'])
-    expect(options.exportId).toMatch(/^[0-9a-f]{32}$/)
+    expect(Object.keys(options)).toEqual(['signal'])
     expect(options.signal.aborted).toBe(false)
     controller.abort()
     expect(options.signal.aborted).toBe(true)
   })
 
-  it('exports nothing the request names: not another account, not an id of its choosing', async () => {
+  it('exports nothing the request names, not another account', async () => {
     const first = transfer('export')
     const second = transfer('export')
-    const chosen = 'a'.repeat(32)
     for (const { secret } of [first, second])
       await (
         await GET(
-          new Request(
-            url(secret, `?id=${chosen}&user=other&userId=other&account=other`),
-            { headers: { 'X-User-Id': 'other' } }
-          ),
+          new Request(url(secret, '?user=other&userId=other&account=other'), {
+            headers: { 'X-User-Id': 'other' },
+          }),
           at(secret)
         )
       ).text()
-    const calls = mocks.exportData.mock.calls as [
-      string,
-      { exportId: string },
-    ][]
+    const calls = mocks.exportData.mock.calls as [string, object][]
     expect(calls.map(([userId]) => userId)).toEqual(['owner', 'owner'])
-    // A new id each time, and never the one the request asked for.
-    const ids = calls.map(([, { exportId }]) => exportId)
-    expect(new Set(ids).size).toBe(2)
-    expect(ids).not.toContain(chosen)
   })
 
   it('records the export under its own action, with the account as its target', async () => {

@@ -103,6 +103,7 @@ import {
   SETTINGS_SECTIONS,
   SETTINGS_SECTION_ALIASES,
 } from '@/lib/preferences/navigation'
+import { EXPORT_LIFETIME_CHOICES } from '@/lib/users/export-shared'
 import { cn } from '@/lib/utils'
 
 import { useHydrated } from '@/hooks/use-hydrated'
@@ -269,7 +270,7 @@ function settingsSections(
     {
       id: 'storage',
       title: 'Storage',
-      description: 'Provider, upload size, quotas',
+      description: 'Provider, upload size, exports, quotas',
       icon: HardDrive,
       dirty: !deepEqual(
         savedConfig.settings.general.storage,
@@ -1645,6 +1646,7 @@ function FileStorageCard({ form }: { form: SettingsForm }) {
           <S3Settings form={form} />
         )}
         <MaxUploadSize form={form} />
+        <ExportLifetime form={form} />
       </CardContent>
     </Card>
   )
@@ -1924,6 +1926,70 @@ function MaxUploadSize({ form }: { form: SettingsForm }) {
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+/** A lifetime saved through the API need not be one of the choices. */
+function lifetimeLabel(hours: number) {
+  const choice = EXPORT_LIFETIME_CHOICES.find((item) => item.hours === hours)
+  if (choice) return choice.label
+  return hours % 24 === 0
+    ? `${hours / 24} days`
+    : `${hours} ${hours === 1 ? 'hour' : 'hours'}`
+}
+
+function ExportLifetime({ form }: { form: SettingsForm }) {
+  const {
+    getFieldClasses,
+    handleSettingChange,
+    isFieldChanged,
+    workingConfig,
+  } = form
+  const { storage } = workingConfig.settings.general
+  const hours = storage.exportLifetimeHours
+  const choices = EXPORT_LIFETIME_CHOICES.some((item) => item.hours === hours)
+    ? EXPORT_LIFETIME_CHOICES
+    : [...EXPORT_LIFETIME_CHOICES, { hours, label: lifetimeLabel(hours) }].sort(
+        (a, b) => a.hours - b.hours
+      )
+  return (
+    <div className="space-y-2">
+      <Label htmlFor="export-lifetime">Keep finished data exports for</Label>
+      <div className="flex shrink-0 items-center gap-2">
+        <Select
+          value={String(hours)}
+          onValueChange={(value) =>
+            handleSettingChange('general', {
+              storage: { ...storage, exportLifetimeHours: Number(value) },
+            })
+          }
+        >
+          <SelectTrigger
+            id="export-lifetime"
+            className={cn(
+              'w-40',
+              getFieldClasses('general', ['storage', 'exportLifetimeHours'])
+            )}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {choices.map((choice) => (
+              <SelectItem key={choice.hours} value={String(choice.hours)}>
+                {choice.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {isFieldChanged('general', ['storage', 'exportLifetimeHours']) && (
+          <ChangeIndicator />
+        )}
+      </div>
+      <p className="text-pretty text-sm text-muted-foreground">
+        Exports use storage space until they are deleted, but don&apos;t count
+        toward quotas.
+      </p>
     </div>
   )
 }

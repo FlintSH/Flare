@@ -84,6 +84,9 @@ const storageSchema = z.object({
   quotas_enabled: z.boolean(),
   default_quota: sizeSchema.describe('Storage each account may use'),
   max_upload_size: sizeSchema,
+  export_lifetime_hours: z
+    .number()
+    .describe('Hours a finished data export stays downloadable'),
 })
 
 const themeSchema = z.object({
@@ -481,6 +484,7 @@ export async function readSections(
       quotas_enabled: storage.quotas.enabled,
       default_quota: { ...storage.quotas.default },
       max_upload_size: { ...storage.maxUploadSize },
+      export_lifetime_hours: storage.exportLifetimeHours,
     }
   if (wanted.has('credits'))
     answer.credits = { show_footer: credits.showFooter }

@@ -680,6 +680,7 @@ export function startSearchIndexWorker(): IntervalWorker {
     },
   })
   return {
+    wake: indexing.wake,
     stop() {
       switches.stop()
       indexing.stop()

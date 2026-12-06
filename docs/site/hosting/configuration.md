@@ -250,6 +250,7 @@ The following paths are relative to `settings` in Flare's saved configuration. T
 | `general.storage.s3.secretAccessKey`               | Empty string       | Configured S3 credential secret; protect database backups                                                                     |
 | `general.storage.s3.endpoint`                      | Empty string       | Optional custom S3 API endpoint; saved settings normalize a missing scheme to HTTPS and remove trailing slashes               |
 | `general.storage.s3.forcePathStyle`                | `false`            | Use path-style addressing with a custom endpoint                                                                              |
+| `general.storage.exportLifetimeHours`              | `72`               | Hours a finished [data export](./storage#data-exports) stays downloadable, whole hours from 1 to 720                          |
 | `general.storage.quotas.enabled`                   | `false`            | Apply the shared allowance to accounts without `quotas.bypass` or Administrator                                               |
 | `general.storage.quotas.default.value`             | `10`               | Allowance amount per account without quota bypass                                                                             |
 | `general.storage.quotas.default.unit`              | `GB`               | Dashboard choices are MB or GB, using binary units; any unit other than `GB` is read as MB                                    |

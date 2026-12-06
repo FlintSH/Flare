@@ -186,8 +186,14 @@ export const API_COVERAGE: Record<
     PATCH: tools('update_profile'),
   },
   '/api/profile/export': { GET: tools('export_account') },
-  // The export page follows its own download through this stream.
-  '/api/profile/export/progress': { GET: browser },
+  // The export page prepares exports in the background; agents get the
+  // same ZIP streamed from export_account's one-time URL.
+  '/api/profile/export/prepared': {
+    GET: browser,
+    POST: browser,
+    DELETE: browser,
+  },
+  '/api/profile/export/prepared/download': { GET: browser },
   '/api/customization/preferences': {
     GET: tools('get_account'),
     PATCH: tools('update_profile'),

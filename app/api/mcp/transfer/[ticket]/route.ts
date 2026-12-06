@@ -43,7 +43,6 @@ import { uploadLimiter } from '@/lib/security/rate-limit'
 import { directUpload } from '@/lib/uploads/direct'
 import { uploadRoutes } from '@/lib/uploads/http'
 import { exportAccountData } from '@/lib/users/export'
-import { newExportId } from '@/lib/users/export-id'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -287,8 +286,6 @@ async function sendExport(request: Request, transfer: Transfer) {
   if (!(await claimExport(transfer.id))) throw inUse()
   try {
     const { filename, body } = await exportAccountData(principal.user.id, {
-      // Its own, so nobody else's progress stream can follow this export.
-      exportId: newExportId(),
       signal: request.signal,
     })
     // From its first byte the URL is used up; it goes when the download ends.

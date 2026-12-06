@@ -59,6 +59,7 @@ model User {
   oauthCodes                  OAuthCode[]
   agentConnections            AgentConnection[]
   webhooks                    Webhook[]
+  dataExport                  DataExport?
 
   @@index([inviteId])
 }
@@ -590,6 +591,48 @@ model ShortenedUrl {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt(sort: Desc)])
+}
+
+/// An account's data export, built by a background worker into one ZIP in
+/// storage and kept for download until `expiresAt`. An account has at most
+/// one: starting another replaces it.
+model DataExport {
+  id            String    @id @default(cuid())
+  userId        String    @unique
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// `queued`, `running`, `ready` or `failed`.
+  status        String    @default("queued")
+  /// While running: `files`, then `finishing` (user-data.json and the end of the ZIP).
+  stage         String?
+  /// Files uploaded up to this moment are exported; later ones are not.
+  snapshotAt    DateTime  @default(now())
+  files         Int       @default(0)
+  /// Bytes of stored files to read, from the sizes Flare recorded.
+  bytes         BigInt    @default(0)
+  filesDone     Int       @default(0)
+  bytesDone     BigInt    @default(0)
+  /// The archive entry being written now, as `files/<date>/<name>`.
+  current       String?
+  /// Files storage could not open, listed in the ZIP's skipped-files.txt.
+  skipped       Int       @default(0)
+  /// Where the ZIP is written, set when a worker starts on it.
+  path          String?
+  storageTarget Json?
+  /// Bytes of the finished ZIP.
+  size          BigInt?
+  /// Why the export failed, in words the account owner can read.
+  error         String?
+  attempts      Int       @default(0)
+  leaseId       String?
+  leaseUntil    DateTime?
+  createdAt     DateTime  @default(now())
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  expiresAt     DateTime?
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, leaseUntil])
+  @@index([expiresAt])
 }
 
 model Config {
