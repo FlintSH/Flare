@@ -91,6 +91,7 @@ const ALL_SCOPES = [
   'admin:users',
   'admin:content',
   'admin:settings',
+  'plugins:draft',
 ]
 
 const client = {
@@ -1414,6 +1415,7 @@ describe('POST /api/oauth/authorize: the decision', () => {
                 'admin:users',
                 'admin:content',
                 'admin:settings',
+                'plugins:draft',
               ],
             },
             createdAt: { lte: expect.any(Date) },

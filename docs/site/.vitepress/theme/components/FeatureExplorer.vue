@@ -207,7 +207,7 @@ const features = [
   [
     'Automate',
     'Write plugins',
-    'Write a plugin in Flare’s editor, try it on a sample upload or one of your files, and share it as a link others install from their own Flare. Updates show what changed before they apply.',
+    'Write a plugin in Flare’s editor, or have an AI agent write one and save it for you to review. Try it on a sample upload or one of your files, and share it as a link others install from their own Flare. Updates show what changed before they apply.',
     '/admin/write-plugins',
   ],
   [

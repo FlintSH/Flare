@@ -156,7 +156,7 @@ describe('the tool list and the catalog', () => {
     expect(sorted(defined)).toEqual(sorted(TOOL_NAMES))
   })
 
-  it('has the 29 tools of an account, then invites and administration, in the order clients list them', () => {
+  it('has the 29 tools of an account, then invites, administration and plugins, in the order clients list them', () => {
     expect(TOOL_NAMES).toEqual([
       'get_account',
       'search_files',
@@ -204,8 +204,15 @@ describe('the tool list and the catalog', () => {
       'update_email_settings',
       'send_test_email',
       'update_instance_appearance',
+      'plugin_guide',
+      'list_plugins',
+      'read_plugin',
+      'check_plugin',
+      'try_plugin',
+      'save_plugin_draft',
+      'read_plugin_runs',
     ])
-    expect(TOOL_NAMES).toHaveLength(46)
+    expect(TOOL_NAMES).toHaveLength(53)
   })
 
   it('lets exactly the tools whose rows have moderation needs take an account', () => {
@@ -629,6 +636,27 @@ const DESIGN: Record<
     scopes: ['admin:settings'],
     permissions: ['appearance.manage'],
   },
+  // Plugins (PR 2 of the plugin plan): the scope and the key permission,
+  // and a real file to try needs what reading files needs.
+  plugin_guide: { scopes: ['plugins:draft'], permissions: ['plugins.manage'] },
+  list_plugins: { scopes: ['plugins:draft'], permissions: ['plugins.manage'] },
+  read_plugin: { scopes: ['plugins:draft'], permissions: ['plugins.manage'] },
+  check_plugin: { scopes: ['plugins:draft'], permissions: ['plugins.manage'] },
+  try_plugin: {
+    scopes: ['plugins:draft'],
+    permissions: ['plugins.manage'],
+    effects: {
+      file_id: { scopes: ['files:read'], permissions: ['files.read'] },
+    },
+  },
+  save_plugin_draft: {
+    scopes: ['plugins:draft'],
+    permissions: ['plugins.manage'],
+  },
+  read_plugin_runs: {
+    scopes: ['plugins:draft'],
+    permissions: ['plugins.manage'],
+  },
 }
 
 type Mirror = {
@@ -1000,6 +1028,27 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
     update_instance_appearance: {
       session: [['POST', 'app/api/customization/route.ts']],
     },
+    // The guide mirrors the handbook, not a route: it needs what every
+    // plugin route needs.
+    plugin_guide: {},
+    list_plugins: { session: [['GET', 'app/api/plugins/route.ts']] },
+    read_plugin: {
+      session: [
+        ['GET', 'app/api/plugins/[id]/route.ts'],
+        ['GET', 'app/api/plugins/[id]/source/route.ts'],
+      ],
+    },
+    check_plugin: { session: [['POST', 'app/api/plugins/inspect/route.ts']] },
+    try_plugin: {
+      session: [['POST', 'app/api/plugins/try/route.ts']],
+      effects: { file_id: { routes: [['GET', '/api/files']] } },
+    },
+    save_plugin_draft: {
+      session: [['POST', 'app/api/plugins/drafts/route.ts']],
+    },
+    read_plugin_runs: {
+      session: [['GET', 'app/api/plugins/[id]/runs/route.ts']],
+    },
   }
 
 function expectMirrors(needs: ToolNeeds, mirror: Mirror, what: string) {
@@ -1159,8 +1208,9 @@ describe('the authorization matrix', () => {
         !MIRRORS[name].session?.length &&
         !MIRRORS[name].anyOfEffects
     )
-    // Only the tool that describes the connection itself has neither.
-    expect(unmirrored).toEqual(['get_account'])
+    // Only the tool that describes the connection itself has neither, and
+    // the plugin guide, which mirrors the handbook.
+    expect(unmirrored).toEqual(['get_account', 'plugin_guide'])
   })
 
   it('needs for the upload profile list what the profile list route requires', () => {
@@ -1406,6 +1456,13 @@ describe('annotations', () => {
       'list_roles',
       'get_instance_settings',
       'search_audit_log',
+      'plugin_guide',
+      'list_plugins',
+      'read_plugin',
+      'check_plugin',
+      // A simulation: nothing is sent, saved or changed.
+      'try_plugin',
+      'read_plugin_runs',
     ])
     for (const name of readTools) {
       const { annotations }: ToolRow = TOOL_CATALOG[name]
@@ -1442,6 +1499,8 @@ describe('annotations', () => {
       'update_instance_settings',
       'update_email_settings',
       'update_instance_appearance',
+      // It replaces the account's earlier draft of the same plugin.
+      'save_plugin_draft',
     ])
   })
 
@@ -1599,6 +1658,7 @@ describe('where a scope works', () => {
       'admin:users',
       'admin:content',
       'admin:settings',
+      'plugins:draft',
       'mcp',
     ])
     for (const scope of mcpOnly) {

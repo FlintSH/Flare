@@ -22,6 +22,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import type { Inspected, PluginReview } from '@/lib/plugins/install'
 import { originWords } from '@/lib/plugins/origin'
+import { type Replaces, editDraftPage } from '@/lib/plugins/paths'
 import { hostList } from '@/lib/plugins/policy'
 import type { PluginDetail } from '@/lib/plugins/service'
 import type { TestReport } from '@/lib/plugins/tests'
@@ -29,7 +30,13 @@ import { cn } from '@/lib/utils'
 
 import { useToast } from '@/hooks/use-toast'
 
-import { NEW_PLUGIN, editPage, keepEditing, pluginPage } from './handoff'
+import {
+  NEW_PLUGIN,
+  editPage,
+  editorKey,
+  keepEditing,
+  pluginPage,
+} from './handoff'
 import { PluginIcon } from './plugin-icon'
 import {
   AuthorTests,
@@ -50,8 +57,15 @@ import { useLeaveWarning } from './use-leave-warning'
 export type ReviewRequest =
   | { example: string }
   | { link: string }
-  | { source: string; from: 'file' | 'editor'; name?: string }
+  | {
+      source: string
+      from: 'file' | 'editor'
+      name?: string
+      /** Edit code on a draft: the draft the code started from. */
+      replaces?: Replaces
+    }
   | { latest: true }
+  | { draft: string }
 
 const lines = (text: string) => text.replace(/\n$/, '').split('\n').length
 
@@ -75,7 +89,9 @@ export function ReviewPlugin({
       body:
         'latest' in request
           ? { pluginId, latest: true }
-          : { ...request, ...(pluginId && { pluginId }) },
+          : 'draft' in request
+            ? request
+            : { ...request, ...(pluginId && { pluginId }) },
       fallback: 'Could not read the plugin again.',
     })
     if (!read.ok) throw new Error('This plugin has problems now.')
@@ -129,7 +145,7 @@ function Review({
 
   // Installs or updates, then opens the plugin's page.
   async function save(
-    busyWith: Exclude<Busy, null>,
+    busyWith: Exclude<Busy, null | 'discard'>,
     url: string,
     body: object
   ) {
@@ -140,7 +156,7 @@ function Review({
         body,
         fallback: SAVE_FALLBACK[busyWith],
       })
-      if (fromEditor) keepEditing(update?.pluginId ?? 'new', null)
+      if (fromEditor) keepEditing(editorFor(request, update), null)
       toast(
         update
           ? { title: `${plugin.name} updated` }
@@ -175,9 +191,7 @@ function Review({
       return
     }
     void save('update', `/api/plugins/${update.pluginId}/update`, {
-      ...('latest' in request
-        ? { latest: true }
-        : { source: review.source, from: 'editor' }),
+      ...nextVersion(request, review),
       sourceHash: review.sourceHash,
       installedHash: update.installedHash,
       settingsHash: update.settingsHash,
@@ -185,6 +199,8 @@ function Review({
       ...(secrets && { secrets }),
     })
   }
+
+  const onDiscard = useDiscard(review.draft?.id, setBusy, setError)
 
   const runTests = () =>
     apiRequest<TestReport>('/api/plugins/try', {
@@ -198,7 +214,7 @@ function Review({
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
-      <ReviewHeader review={review} fromEditor={fromEditor} newer={newer} />
+      <ReviewHeader review={review} request={request} newer={newer} />
       <Notices review={review} newer={newer} />
 
       {update?.secrets && (
@@ -236,34 +252,172 @@ function Review({
         />
       )}
 
-      <AuthorTests cases={review.tests} run={runTests} off={off} />
+      <AuthorTests
+        cases={review.tests}
+        run={runTests}
+        off={off}
+        saved={review.draft?.tests}
+      />
 
       <SourceSection review={review} />
 
-      {!review.installedId && !update && (
-        <InstallBar
-          name={manifest.name}
-          off={off}
-          busy={busy}
-          problem={problem}
-          onInstall={install}
-        />
-      )}
-
-      {update && !update.same && !review.installedId && (
-        <UpdateBar
-          update={update}
-          newer={newer}
-          busy={busy}
-          problem={problem}
-          onApply={apply}
-        />
-      )}
+      <ReviewActions
+        review={review}
+        newer={newer}
+        off={off}
+        busy={busy}
+        problem={problem}
+        onInstall={install}
+        onApply={apply}
+        onDiscard={onDiscard}
+      />
     </div>
   )
 }
 
-type Busy = 'on' | 'off' | 'update' | null
+type Busy = 'on' | 'off' | 'update' | 'discard' | null
+
+const DISCARD_FAILED = 'Could not discard the draft.'
+
+/** Discard draft: off Waiting for review, back to the list. */
+function useDiscard(
+  id: string | undefined,
+  setBusy: (busy: Busy) => void,
+  setError: (error: string) => void
+) {
+  const router = useRouter()
+  const { toast } = useToast()
+  if (!id) return undefined
+  return async () => {
+    setBusy('discard')
+    setError('')
+    try {
+      await apiRequest(`/api/plugins/drafts/${id}`, {
+        method: 'DELETE',
+        fallback: DISCARD_FAILED,
+      })
+      toast({ title: 'Draft discarded' })
+      router.push('/dashboard/plugins')
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : DISCARD_FAILED)
+      setBusy(null)
+    }
+  }
+}
+
+/** The bar at the bottom: install, update, or a draft with nothing to update. */
+function ReviewActions({
+  review,
+  newer,
+  off,
+  busy,
+  problem,
+  onInstall,
+  onApply,
+  onDiscard,
+}: {
+  review: PluginReview
+  newer: string | null
+  off: boolean
+  busy: Busy
+  problem: React.ReactNode
+  onInstall: (enabled: boolean) => void
+  onApply: () => void
+  onDiscard?: () => void
+}) {
+  const { update } = review
+  if (update?.same)
+    return onDiscard ? (
+      <SaveBar sticky title="Nothing to update" description={problem}>
+        <DiscardButton busy={busy} onDiscard={onDiscard} />
+      </SaveBar>
+    ) : null
+  if (review.installedId) return null
+  return update ? (
+    <UpdateBar
+      update={update}
+      newer={newer}
+      busy={busy}
+      problem={problem}
+      onApply={onApply}
+      onDiscard={onDiscard}
+    />
+  ) : (
+    <InstallBar
+      name={review.manifest.name}
+      off={off}
+      busy={busy}
+      problem={problem}
+      onInstall={onInstall}
+      onDiscard={onDiscard}
+    />
+  )
+}
+
+/** What applying sends for the version under review. */
+function nextVersion(request: ReviewRequest, review: PluginReview) {
+  if ('latest' in request) return { latest: true }
+  if ('draft' in request) return { draft: request.draft }
+  return {
+    source: review.source,
+    from: 'editor',
+    ...('replaces' in request && { replaces: request.replaces }),
+  }
+}
+
+/** The editor a review came from, for its code left there. */
+function editorFor(request: ReviewRequest, update: PluginReview['update']) {
+  return editorKey(
+    update?.pluginId ?? null,
+    'replaces' in request ? request.replaces?.id : undefined
+  )
+}
+
+function DiscardButton({
+  busy,
+  onDiscard,
+}: {
+  busy: Busy
+  onDiscard: () => void
+}) {
+  return (
+    <Button variant="ghost" onClick={onDiscard} disabled={busy !== null}>
+      {busy === 'discard' && <Loader2 className="animate-spin" />}
+      Discard draft
+    </Button>
+  )
+}
+
+/**
+ * A draft Flare can't read any more, for example after an upgrade that
+ * reads plugins more strictly: fix it in the editor, or discard it.
+ */
+export function UnreadableDraft({ id }: { id: string }) {
+  const [busy, setBusy] = useState<Busy>(null)
+  const [error, setError] = useState('')
+  const onDiscard = useDiscard(id, setBusy, setError)
+  return (
+    <div className="mx-auto max-w-3xl space-y-3">
+      <Alert variant="info">
+        <AlertDescription>
+          Flare can’t read this draft any more.
+        </AlertDescription>
+      </Alert>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button asChild variant="outline">
+          {/* The new plugin's editor sends it on to its plugin's, if it has one. */}
+          <Link href={editDraftPage(id, null)}>Edit code</Link>
+        </Button>
+        {onDiscard && <DiscardButton busy={busy} onDiscard={onDiscard} />}
+      </div>
+    </div>
+  )
+}
 
 /** The version an update moves to, when it's a new version number. */
 function newerVersion({ manifest, update }: PluginReview) {
@@ -326,12 +480,15 @@ function InstallBar({
   busy,
   problem,
   onInstall,
+  onDiscard,
 }: {
   name: string
   off: boolean
   busy: Busy
   problem: React.ReactNode
   onInstall: (enabled: boolean) => void
+  /** Reviewing a draft. */
+  onDiscard?: () => void
 }) {
   return (
     <SaveBar
@@ -344,6 +501,7 @@ function InstallBar({
           : undefined)
       }
     >
+      {onDiscard && <DiscardButton busy={busy} onDiscard={onDiscard} />}
       <Button
         variant="outline"
         onClick={() => onInstall(false)}
@@ -366,12 +524,15 @@ function UpdateBar({
   busy,
   problem,
   onApply,
+  onDiscard,
 }: {
   update: Update
   newer: string | null
   busy: Busy
   problem: React.ReactNode
   onApply: () => void
+  /** Reviewing a draft. */
+  onDiscard?: () => void
 }) {
   return (
     <SaveBar
@@ -379,9 +540,13 @@ function UpdateBar({
       title={newer ? `Update to ${newer}` : 'Apply these changes'}
       description={problem ?? keptWords(update)}
     >
-      <Button variant="outline" asChild>
-        <Link href={pluginPage(update.pluginId)}>Not now</Link>
-      </Button>
+      {onDiscard ? (
+        <DiscardButton busy={busy} onDiscard={onDiscard} />
+      ) : (
+        <Button variant="outline" asChild>
+          <Link href={pluginPage(update.pluginId)}>Not now</Link>
+        </Button>
+      )}
       <Button onClick={onApply} disabled={busy !== null}>
         {busy === 'update' && <Loader2 className="animate-spin" />}
         {newer ? 'Update' : 'Apply'}
@@ -455,29 +620,35 @@ function ReviewSettings({
   )
 }
 
+/**
+ * Where it came from, under the title: an agent's draft names the agent,
+ * a draft saved in the editor names who saved it.
+ */
+function fromWords(review: PluginReview) {
+  if (review.draft && review.from.kind !== 'agent')
+    return `Saved by ${review.draft.by}`
+  if (review.update && review.from.kind === 'editor') return 'Edited here'
+  return originWords(review.from)
+}
+
 function ReviewHeader({
   review,
-  fromEditor,
+  request,
   newer,
 }: {
   review: PluginReview
-  fromEditor: boolean
+  request: ReviewRequest
   newer: string | null
 }) {
   const { manifest, update } = review
-  const back = update
-    ? fromEditor
-      ? editPage(update.pluginId)
-      : pluginPage(update.pluginId)
-    : fromEditor
-      ? NEW_PLUGIN
-      : '/dashboard/plugins'
+  const fromEditor = 'from' in request && request.from === 'editor'
+  const back = backTo(review, request)
   const versions =
     update && newer ? `${update.installedVersion} → ${newer}` : manifest.version
-  const from =
-    update && review.from.kind === 'editor'
-      ? 'Edited here'
-      : originWords(review.from)
+  const from = fromWords(review)
+  // Beside the title, or under it on a phone.
+  const edit =
+    review.draft && editDraftPage(review.draft.id, update?.pluginId ?? null)
   return (
     <>
       <Link
@@ -489,7 +660,7 @@ function ReviewHeader({
       </Link>
       <header className="flex items-start gap-4 pb-2">
         <PluginIcon name={manifest.icon} size="lg" />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-semibold tracking-tight">
             {update ? `Update ${manifest.name}` : manifest.name}
           </h1>
@@ -501,10 +672,41 @@ function ReviewHeader({
           <p className="mt-2 text-xs text-muted-foreground">
             {versions} · {from}
           </p>
+          {edit && (
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="mt-3 sm:hidden"
+            >
+              <Link href={edit}>Edit code</Link>
+            </Button>
+          )}
         </div>
+        {edit && (
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="hidden shrink-0 sm:inline-flex"
+          >
+            <Link href={edit}>Edit code</Link>
+          </Button>
+        )}
       </header>
     </>
   )
+}
+
+/** Back from the review: to the editor it came from, or to Plugins. */
+function backTo(review: PluginReview, request: ReviewRequest) {
+  const pluginId = review.update?.pluginId ?? null
+  if (review.draft) return '/dashboard/plugins'
+  if ('replaces' in request && request.replaces)
+    return editDraftPage(request.replaces.id, pluginId)
+  if ('from' in request && request.from === 'editor')
+    return pluginId ? editPage(pluginId) : NEW_PLUGIN
+  return pluginId ? pluginPage(pluginId) : '/dashboard/plugins'
 }
 
 /** Why there's nothing to install, and what an update adds or stops. */
@@ -529,6 +731,16 @@ function Notices({
             >
               Open it
             </Link>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {update && review.draft?.writtenFor && (
+        <Alert variant="warning">
+          <AlertTriangle aria-hidden="true" />
+          <AlertDescription>
+            Written for {review.draft.writtenFor}. {update.installedVersion} is
+            installed now, so these changes also undo what changed since.
           </AlertDescription>
         </Alert>
       )}

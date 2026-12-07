@@ -12,7 +12,7 @@ A plugin is a short program that runs for every account's files, in a sandbox on
 
 What a plugin may do is fixed when it's installed, and the review shows it first.
 
-Flare comes with three plugins. You can also install one from a link or a file, or [write your own](./write-plugins).
+Flare comes with three plugins. You can also install one from a link or a file, [write your own](./write-plugins), or install a [draft](#drafts-waiting-for-review) that someone saved for review, or that an agent wrote.
 
 | Plugin               | What it does                                                                                                            | Settings                                                                                    |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -80,6 +80,35 @@ From then on, each new file that anyone with the link can open is posted to the 
 A setting like **Discord webhook URL** is a secret: a web address that works like a password. Flare keeps it encrypted and shows only **Saved** once it's set. It never appears on the plugin's page, in Activity or in the audit log. To change it, type a new one; to keep it, leave the field as it is. The plugin can send requests to it but can't read it, print it or store it.
 
 A secret must start with `https://`, have no user name, password or port, and be on a website the plugin names. Otherwise saving says why, for example **Discord webhook URL: this plugin can only send to discord.com, not example.com**.
+
+## Drafts waiting for review
+
+A draft is a plugin, or a new version of one, saved for someone to review instead of installed. People save drafts with **Save draft** in the [editor](./write-plugins#save-a-draft), and agents with [Write plugins](./write-plugins#write-plugins-with-an-agent). Nothing in a draft runs until someone installs it, and only a person who manages plugins can install one, in the browser.
+
+Drafts appear first on **Admin → Plugins**, under **Waiting for review**, newest first, for everyone who manages plugins. Each row shows the plugin's name, with the version when it would change an installed plugin, and who saved it, for example **Alex Morgan’s agent (Claude Code)**: the account whose agent saved it, then the name the agent gave itself when it connected. When Flare's run of its tests failed, the row says so instead, for example **1 of 3 tests failed**.
+
+To review one:
+
+1. Choose it under **Waiting for review**. Its review is the same as any plugin's: **Update …** with its **Changes** when it changes an installed plugin, otherwise the review before installing.
+2. Under the name, the review says who saved it: **Written by Alex Morgan’s agent (Claude Code)**, or **Saved by Alex Morgan** for a draft saved in the editor.
+3. **Tests** shows Flare's own run of the plugin's tests, made when it was saved, for example **All 3 passed when it was saved**. An agent can't report results of its own. Choose **Run again** to run them with the settings you entered.
+4. Choose **Install and turn on**, **Install off** or, for a new version, **Update**. Installing or updating takes the draft off the list. Or choose **Discard draft**: it goes, and nothing was installed.
+
+To change it first, choose **Edit code**. The editor opens with the draft's code; **Review** from there installs your version, and **Save draft** saves your version for review instead, in both cases taking the original off the list.
+
+If the plugin was updated after the draft was written, the review warns first, for example **Written for 1.0.0. 1.1.0 is installed now, so these changes also undo what changed since.** Read **Changes** before you update. A draft whose code is now the installed version's says **Nothing to update**; discard it. A draft Flare can no longer read, for example after an upgrade that reads plugins more strictly, says **Flare can’t read this draft any more.** with **Edit code**, to fix it in the editor, and **Discard draft**.
+
+Saving a draft records `plugin_draft.upsert`, and discarding one `plugin_draft.deleteMany`. Installing from a draft records `plugin.create` or `plugin.update` as usual. A plugin installed from an agent's draft says **Written by Alex Morgan’s agent (Claude Code)** where others say where they came from. Like one written here, it has nowhere to check for updates.
+
+<Screenshot src="/screenshots/plugins/drafts-waiting.webp" alt="Admin Plugins on desktop: the list on the left starts with Waiting for review, holding Tag documents 1.1.0 by Alex Morgan’s agent (Claude Code) and Invoice folder with 1 of 3 tests failed in amber, both with dashed borders; under them, Upload checks, in the order they run, lists 1 Sort screenshots, selected, and 2 Tag documents; the page shows Sort screenshots switched On with its Folder setting, Activity and What it can do" caption="Two drafts an agent saved through the MCP server, above the installed plugins, on a disposable demonstration instance." />
+
+<Screenshot src="/screenshots/plugins/draft-review.webp" alt="The review of a draft: Update Tag documents, Tags PDFs and Word files as documents., 1.0.0 → 1.1.0 · Written by Alex Morgan’s agent (Claude Code), with an Edit code button on the right; What it can do; Tests says All 3 passed when it was saved, with Run again, and lists Tags a PDF, Tags a Word file and Leaves images alone, each checked; Changes says 15 lines added, 3 removed, and shows the version, the description and the list of document types changed; a bar says Update to 1.1.0, Settings and activity are kept., with Discard draft and Update" caption="An agent’s draft of a new version, with Flare’s own run of its tests, on a disposable demonstration instance." />
+
+::: details The review on a phone
+<div style="max-width: 390px; margin-inline: auto">
+<Screenshot src="/screenshots/plugins/draft-review-phone.webp" alt="The same draft review on a phone: a Plugins back link, Update Tag documents with its description and Written by Alex Morgan’s agent (Claude Code), an Edit code button under it, What it can do, and the bar at the bottom with Update to 1.1.0, Update and Discard draft" caption="On a phone, Edit code sits under the title." />
+</div>
+:::
 
 ## What a plugin can do
 
@@ -252,7 +281,7 @@ Updating records `plugin.update`. If the plugin changed again while you had the 
 
 ## Turn a plugin off or remove it
 
-The switch on a plugin's page turns it on and off, with no other change. **⋯ → Download** saves its source as a `.ts` file. **⋯ → Remove** asks first: the plugin stops running, and its settings, kept data and Activity are deleted, waiting runs included. Files it already changed stay as they are. Each change is recorded as `plugin.update` or `plugin.delete`.
+The switch on a plugin's page turns it on and off, with no other change. **⋯ → Download** saves its source as a `.ts` file. **⋯ → Remove** asks first: the plugin stops running, and its settings, kept data and Activity are deleted, waiting runs included. Files it already changed stay as they are. Drafts of new versions stay under **Waiting for review**, as new plugins. Each change is recorded as `plugin.update` or `plugin.delete`.
 
 Turning a background plugin off holds the runs that were waiting, and new files aren't queued for it while it's off. When you turn it back on, the page asks **Send N held runs?**, as after a pause.
 
@@ -266,12 +295,14 @@ To stop all plugins without the dashboard, for example while you investigate a p
 
 ## In the audit log
 
-Filter **Category** to `plugins` for installs, setting changes, turning on and off, resuming, moves and removals: `plugin.create`, `plugin.update` and `plugin.delete`, attributed to the administrator who made them. A pause is `plugin.updateMany` by **System**. A folder or tag a plugin creates, a tag it adds to a file, and a file it makes private or sets to expire are recorded in their usual categories (`folder.create`, `tag.create`, `file_tag.createMany`, `file.update`) with the plugin's ID and name in the details, attributed to the file's owner, and without the folder or tag name. See [audit log](./audit#plugins).
+Filter **Category** to `plugins` for installs, setting changes, turning on and off, resuming, moves and removals: `plugin.create`, `plugin.update` and `plugin.delete`, attributed to the administrator who made them. Drafts saved and discarded are `plugin_draft.upsert` and `plugin_draft.deleteMany`, attributed to the person who saved or discarded them; an agent's save is attributed to the account it acts for, beside its `mcp.save_plugin_draft` call. A pause is `plugin.updateMany` by **System**. A folder or tag a plugin creates, a tag it adds to a file, and a file it makes private or sets to expire are recorded in their usual categories (`folder.create`, `tag.create`, `file_tag.createMany`, `file.update`) with the plugin's ID and name in the details, attributed to the file's owner, and without the folder or tag name. See [audit log](./audit#plugins).
 
 ## Upgrading from an earlier version
 
 Upgrading adds the Plugins page and its tables, and changes nothing else: no plugin is installed until someone installs one, and uploads are saved as before. Administrator holds `plugins.manage` from the start. Add it to another role in **Admin → Roles** to delegate plugins.
 
 Plugins installed before background plugins arrived keep working as they were. **Post to Discord** appears under **Add plugin**. A plugin written for a newer Flare, for example one with actions, can't be installed and says what it needs.
+
+Upgrading to this version adds drafts: **Waiting for review** on the Plugins page, **Save draft** in the editor, and the **Write plugins** permission for agents, which only appears where [administration through MCP](./agents#administration-through-mcp) is on. Nothing changes for plugins already installed.
 
 From this version, **Add plugin** also installs from a link or a file, and **⋯** on a plugin adds **Edit code**, and **Check for update** for plugins from a link or from Flare. Plugins installed earlier say **Comes with Flare**, and show **Update available** when a later Flare brings a newer copy. Installing from a link makes Flare's server fetch it; see [configuration](/hosting/configuration#plugins) if your server can only reach some websites.

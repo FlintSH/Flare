@@ -33,6 +33,7 @@ Everything Flare does. Pick one to see how it works.
 | Sort, tag or refuse uploads automatically                      | [Plugins](./admin/plugins)                                                                                                                                |
 | Post new files to a Discord channel                            | [Post to Discord](./admin/plugins#post-to-discord)                                                                                                        |
 | Write your own plugin, or share one as a link                  | [Write a plugin](./admin/write-plugins) → [install from a link](./admin/plugins#from-a-link)                                                              |
+| Have an AI agent write a plugin for you to review              | [Write plugins with an agent](./admin/write-plugins#write-plugins-with-an-agent) → [drafts waiting for review](./admin/plugins#drafts-waiting-for-review) |
 | Build a web app or PWA on top of your files                    | [Call Flare from a web app](./api/authentication#call-flare-from-a-web-app) → [`FLARE_CORS_ORIGINS`](./hosting/configuration#cross-origin-browser-access) |
 
 ## Before you choose Flare {#know-what-you-are-choosing}

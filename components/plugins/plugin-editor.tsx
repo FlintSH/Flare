@@ -38,19 +38,24 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import { apiRequest } from '@/lib/client/request'
 import { describeChanges } from '@/lib/plugins/changes'
+import type { SavedDraft } from '@/lib/plugins/drafts'
 import type { Inspected } from '@/lib/plugins/install'
 import type {
   PluginHook,
   PluginManifest,
   PluginProblem,
 } from '@/lib/plugins/manifest'
+import { type Replaces, draftPage } from '@/lib/plugins/paths'
 import type { TestReport, TrialRun } from '@/lib/plugins/tests'
 import { cn } from '@/lib/utils'
+
+import { useToast } from '@/hooks/use-toast'
 
 import {
   INSTALL_PAGE,
   NEW_PLUGIN,
   clearHandoff,
+  editorKey,
   handOff,
   keepEditing,
   peekHandoff,
@@ -66,6 +71,7 @@ import {
   draftFor,
   valuesFor,
 } from './settings-draft'
+import { testOutcome } from './test-words'
 import { useLeaveWarning } from './use-leave-warning'
 
 export interface EditedPlugin {
@@ -74,6 +80,9 @@ export interface EditedPlugin {
   version: string
   source: string
 }
+
+/** A draft opened with Edit code on its review. */
+export type EditedDraft = Replaces & { source: string }
 
 const STARTER = `import { definePlugin } from 'flare-plugin'
 
@@ -236,17 +245,25 @@ function useSourceCheck(source: string, pluginId: string | null) {
 
 function EditorHeader({
   plugin,
-  dirty,
+  status,
   reviewing,
   canReview,
   onReview,
+  canSave,
+  saving,
+  onSaveDraft,
 }: {
   plugin: EditedPlugin | null
-  dirty: boolean
+  /** Under the title: whether the code is saved, and where. */
+  status: string
   reviewing: boolean
   canReview: boolean
   onReview: () => void
+  canSave: boolean
+  saving: boolean
+  onSaveDraft: () => void
 }) {
+  const busy = reviewing || saving
   return (
     <>
       <Link
@@ -261,18 +278,77 @@ function EditorHeader({
           <h1 className="break-words text-2xl font-semibold tracking-tight">
             {plugin ? plugin.name : 'New plugin'}
           </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {editedWords(plugin, dirty)}
-          </p>
+          <p className="mt-1 text-xs text-muted-foreground">{status}</p>
         </div>
-        <Button onClick={onReview} disabled={reviewing || !canReview}>
-          {reviewing && <Loader2 className="animate-spin" />}
-          Review
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            onClick={onSaveDraft}
+            disabled={busy || !canSave}
+          >
+            {saving && <Loader2 className="animate-spin" />}
+            Save draft
+          </Button>
+          <Button onClick={onReview} disabled={busy || !canReview}>
+            {reviewing && <Loader2 className="animate-spin" />}
+            Review
+          </Button>
+        </div>
       </header>
     </>
   )
 }
+
+/**
+ * Save draft: keeps the code under Waiting for review for later, or for
+ * another administrator, and goes back to the list. Problems Flare finds
+ * come back to the code.
+ */
+function useSaveDraft(
+  key: string,
+  source: string,
+  pluginId: string | null,
+  draft: EditedDraft | null,
+  onProblems: (problems: PluginProblem[]) => void
+) {
+  const router = useRouter()
+  const { toast } = useToast()
+  const [saving, setSaving] = useState(false)
+  async function saveDraft() {
+    setSaving(true)
+    let left = false
+    try {
+      const saved = await apiRequest<SavedDraft>('/api/plugins/drafts', {
+        body: {
+          source,
+          ...(pluginId && { pluginId }),
+          ...(draft && { replaces: replacing(draft) }),
+        },
+        fallback: DRAFT_FAILED,
+      })
+      if (saved.ok) {
+        keepEditing(key, null)
+        toast({
+          title: 'Draft saved',
+          description: 'It’s waiting for review on Plugins.',
+        })
+        router.push('/dashboard/plugins')
+        left = true
+      } else onProblems(saved.problems)
+    } catch (failure) {
+      toast({
+        variant: 'destructive',
+        title: 'Not saved',
+        description: errorWords(failure, DRAFT_FAILED),
+      })
+    }
+    // Still on this page: Save draft can be pressed again.
+    if (!left) setSaving(false)
+  }
+  return { saving, saveDraft }
+}
+
+const DRAFT_FAILED = 'Could not save the draft.'
 
 /** Puts the cursor at the start of `line` and scrolls to it. */
 function moveTo(editor: EditorView | null, line: number) {
@@ -283,29 +359,64 @@ function moveTo(editor: EditorView | null, line: number) {
   editor.focus()
 }
 
-/** Under the title: whether the code differs from the installed version. */
-function editedWords(plugin: EditedPlugin | null, dirty: boolean) {
+const replacing = ({ id, sourceHash }: EditedDraft): Replaces => ({
+  id,
+  sourceHash,
+})
+
+/** Under the title: whether the code differs from the draft or the installed version. */
+function editedWords(
+  plugin: EditedPlugin | null,
+  draft: EditedDraft | null,
+  source: string
+) {
+  if (draft)
+    return source === draft.source
+      ? 'Waiting for review'
+      : 'Changed since the draft · Not saved'
   if (!plugin) return 'Not saved'
-  return dirty ? `Changed since ${plugin.version} · Not saved` : 'No changes'
+  return source !== plugin.source
+    ? `Changed since ${plugin.version} · Not saved`
+    : 'No changes'
 }
 
 /**
- * The source to start from: one handed over (Open in editor), the code
- * left for a review while the plugin hasn't changed, or the plugin's own.
+ * What code left for a review was based on: the draft as it was opened, or
+ * the installed source. Changed since, the code left behind is dropped.
  */
-function startingSource(key: string, plugin: EditedPlugin | null) {
-  const handed = plugin ? null : peekHandoff(NEW_PLUGIN)
+const baseOf = (plugin: EditedPlugin | null, draft: EditedDraft | null) =>
+  draft ? `draft:${draft.sourceHash}` : (plugin?.source ?? null)
+
+/**
+ * The source to start from: one handed over (Open in editor), the code
+ * left for a review while what it was based on hasn't changed, a draft
+ * being edited, or the plugin's own.
+ */
+function startingSource(
+  key: string,
+  plugin: EditedPlugin | null,
+  draft: EditedDraft | null
+) {
+  const handed = plugin || draft ? null : peekHandoff(NEW_PLUGIN)
   if (handed?.kind === 'source') return handed.source
-  return stillEditing(key, plugin?.source ?? null) ?? plugin?.source ?? STARTER
+  return (
+    stillEditing(key, baseOf(plugin, draft)) ??
+    draft?.source ??
+    plugin?.source ??
+    STARTER
+  )
 }
 
 export function PluginEditor({
   plugin,
+  draft,
   reference,
   off,
 }: {
   /** The installed plugin being edited, or null for a new one. */
   plugin: EditedPlugin | null
+  /** The draft being edited, of a new version of `plugin` or of a new plugin. */
+  draft: EditedDraft | null
   /** The handbook's plugin reference for this version of Flare. */
   reference: string
   /** `FLARE_PLUGINS=off`: Try it can't run. */
@@ -313,20 +424,30 @@ export function PluginEditor({
 }) {
   const router = useRouter()
   const id = useId()
-  const key = plugin?.id ?? 'new'
-  const [source, setSource] = useState(() => startingSource(key, plugin))
+  const key = editorKey(plugin?.id ?? null, draft?.id)
+  const [source, setSource] = useState(() => startingSource(key, plugin, draft))
   const pluginId = plugin?.id ?? null
   const { checked, setChecked, readable, checkError, setCheckError } =
     useSourceCheck(source, pluginId)
   const [tab, setTab] = useState<'code' | 'try'>('code')
   const [reviewing, setReviewing] = useState(false)
   const view = useRef<EditorView | null>(null)
+  const { saving, saveDraft } = useSaveDraft(
+    key,
+    source,
+    pluginId,
+    draft,
+    (found) => {
+      setChecked({ source, result: { ok: false, problems: found } })
+      setTab('code')
+    }
+  )
 
   const saved = plugin?.source ?? null
   const dirty = saved === null || source !== saved
   // What closing the tab would lose: changes since it opened, or since saved.
   const [opened] = useState(source)
-  useLeaveWarning(source !== (saved ?? opened))
+  useLeaveWarning(source !== (draft?.source ?? saved ?? opened))
 
   useEffect(() => {
     keepEditing(key, null)
@@ -347,6 +468,11 @@ export function PluginEditor({
   }
 
   async function review() {
+    // The draft as it was saved: its own review, with Flare's test run.
+    if (draft && source === draft.source) {
+      router.push(draftPage(draft.id))
+      return
+    }
     setReviewing(true)
     try {
       const read =
@@ -359,12 +485,16 @@ export function PluginEditor({
         setReviewing(false)
         return
       }
-      keepEditing(key, source, plugin?.source ?? null)
+      keepEditing(key, source, baseOf(plugin, draft))
       const to = pluginId ? updatePage(pluginId) : INSTALL_PAGE
       handOff(to, {
         kind: 'review',
         review: read.review,
-        request: { source, from: 'editor' },
+        request: {
+          source,
+          from: 'editor',
+          ...(draft && { replaces: replacing(draft) }),
+        },
       })
       router.push(pluginId ? `${to}?from=editor` : to)
     } catch (failure) {
@@ -377,10 +507,13 @@ export function PluginEditor({
     <div className="mx-auto max-w-7xl space-y-5">
       <EditorHeader
         plugin={plugin}
-        dirty={dirty}
+        status={editedWords(plugin, draft, source)}
         reviewing={reviewing}
         canReview={dirty && problems.length === 0}
         onReview={review}
+        canSave={dirty && problems.length === 0 && source !== draft?.source}
+        saving={saving}
+        onSaveDraft={saveDraft}
       />
 
       <Tabs
@@ -1058,12 +1191,4 @@ function TrialResult({ trial }: { trial: Trial & { ok: true } }) {
 const lowerFirst = (text: string) => text[0].toLowerCase() + text.slice(1)
 
 /** "Tests: all 3 passed", or what failed and what the time limit left out. */
-function testWords({ results, passed, failed, notRun }: TestReport) {
-  const total = results.length + notRun
-  const outcome = failed
-    ? `${failed} of ${total} failed`
-    : notRun
-      ? `${passed} of ${total} passed`
-      : `all ${passed} passed`
-  return `Tests: ${outcome}${notRun ? `, ${notRun} not run` : ''}`
-}
+const testWords = (report: TestReport) => `Tests: ${testOutcome(report)}`

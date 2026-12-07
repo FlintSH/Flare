@@ -34,7 +34,11 @@ import { TokenLifetime } from '@/components/integrations/token-lifetime'
 import { Button } from '@/components/ui/button'
 import { DialogTrigger } from '@/components/ui/dialog'
 
-import { ADMIN_SCOPES, API_SCOPES } from '@/lib/integrations/bearer-routes'
+import {
+  ADMIN_SCOPES,
+  API_SCOPES,
+  isAdminScope,
+} from '@/lib/integrations/bearer-routes'
 
 const session = vi.hoisted(() => ({
   permissions: ['administrator'] as string[],
@@ -58,6 +62,7 @@ const ADMIN_LABELS = [
   'Manage users and roles',
   'Moderate content',
   'Change instance settings',
+  'Write plugins',
 ]
 const checkbox = (name: string) =>
   screen.getByRole('checkbox', { name: new RegExp(`^${name}`) })
@@ -147,7 +152,7 @@ describe('the Administration group', () => {
   })
 
   it('is not there when the server does not offer its scopes', () => {
-    consent(everything.filter((scope) => !scope.startsWith('admin:')))
+    consent(everything.filter((scope) => !isAdminScope(scope)))
     pickCustom()
     expect(group('Administration')).toBeNull()
     expect(screen.queryByText(/act on other accounts/)).toBeNull()
@@ -368,13 +373,13 @@ describe('connected agents with administration permissions', () => {
     })
   })
 
-  it('locks all four on a connection that holds none', () => {
+  it('locks all five on a connection that holds none', () => {
     list([connection(['files:read', 'files:content', 'urls:read'])])
     fireEvent.click(screen.getByRole('button', { name: 'Edit permissions' }))
     pickCustom()
     for (const label of ADMIN_LABELS)
       expect((checkbox(label) as HTMLInputElement).disabled, label).toBe(true)
-    expect(screen.getAllByText(SIGN_IN_ONLY_REASON)).toHaveLength(4)
+    expect(screen.getAllByText(SIGN_IN_ONLY_REASON)).toHaveLength(5)
   })
 
   it('offers none while administration through MCP is off', () => {

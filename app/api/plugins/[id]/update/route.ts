@@ -12,9 +12,9 @@ const api = routes('/api/plugins/[id]/update', {
 })
 
 /**
- * Applies a new version the admin reviewed, from the editor or the
- * plugin's own latest. 409 when the new source, the installed one or its
- * saved settings changed since the review.
+ * Applies a new version the admin reviewed: from the editor, a draft, or
+ * the plugin's own latest. 409 when the new source, the installed one or
+ * its saved settings changed since the review.
  */
 export const POST = api(async (request, { params }: Context) => {
   await requireSession(request, ADMIN_PERMISSIONS.managePlugins)

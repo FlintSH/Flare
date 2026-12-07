@@ -174,6 +174,7 @@ suite('plugins against disposable PostgreSQL', () => {
     network.links = {}
     vi.stubEnv('FLARE_PLUGINS', '')
     await prisma.pluginRun.deleteMany()
+    await prisma.pluginDraft.deleteMany()
     await prisma.plugin.deleteMany()
     await prisma.auditEvent.deleteMany()
     await prisma.event.deleteMany()
@@ -2041,6 +2042,470 @@ export default definePlugin({
         passed: 1,
         failed: 0,
         sourceHash: hash(TAGGER),
+      })
+    })
+
+    describe('drafts and agents', () => {
+      type Saved = {
+        ok: boolean
+        draft: {
+          id: string
+          by: string
+          plugin: { id: string } | null
+          tests: { passed: number; failed: number; notRun: number } | null
+        }
+        problems?: Array<{ message: string; line?: number }>
+      }
+      const drafts = () =>
+        import('@/app/api/plugins/drafts/route').then((route) => route)
+      const saveDraft = async (body: unknown) =>
+        post(await drafts(), '/api/plugins/drafts', body) as Promise<{
+          status: number
+          body: Saved & { error?: string }
+        }>
+      const discard = async (id: string) => {
+        const route = await import('@/app/api/plugins/drafts/[id]/route')
+        const response = await route.DELETE(
+          json(`/api/plugins/drafts/${id}`, 'DELETE'),
+          context(id)
+        )
+        return response.status
+      }
+      const listed = async () =>
+        (await (
+          await plugins.GET(json('/api/plugins', 'GET'), {} as never)
+        ).json()) as {
+          drafts: Array<{ id: string; by: string; name: string }>
+        }
+      const NEWER = TAGGER.replace("version: '1.0.0'", "version: '1.1.0'")
+
+      /** What an MCP call is handed, for an agent acting as `userId`. */
+      function agent(userId = 'plugin-owner') {
+        return {
+          principal: {
+            user: { id: userId },
+            name: 'Sam Rivera',
+            scopes: ['plugins:draft', 'files:read'],
+            credentialKey: 'connection:test',
+            via: 'Claude Code',
+            can: () => true,
+          },
+          request: new Request('http://localhost/api/mcp'),
+          origin: 'https://files.example.test',
+          moderating: null,
+          mayModerate: false,
+          requireModeration() {},
+          allows: () => true,
+          requireEffect() {},
+          recheck: async () => {},
+        } as never
+      }
+      /** A tool's structured answer, as loosely as the checks read it. */
+      type Answer = Record<string, unknown> & {
+        runs: Array<Record<string, unknown>>
+      }
+      async function tool(name: string, args: unknown, userId?: string) {
+        const { pluginTools } = await import('@/lib/mcp/tools/plugins')
+        const found = pluginTools.find((item) => item.name === name)!
+        return (await found.run(args as never, agent(userId)))
+          .structured as Answer
+      }
+
+      it('saves a draft from the editor with Flare’s own test run, and replaces it when saved again', async () => {
+        const first = await saveDraft({ source: TAGGER })
+        expect(first.status).toBe(201)
+        expect(first.body.draft).toMatchObject({
+          by: 'Sam Rivera',
+          plugin: null,
+          tests: { passed: 1, failed: 0, notRun: 0 },
+        })
+        const again = await saveDraft({
+          source: TAGGER.replace("'document'", "'paper'").replace(
+            "tags: ['document'] } }",
+            "tags: ['paper'] } }"
+          ),
+        })
+        expect(again.body.draft.id).toBe(first.body.draft.id)
+        expect(await prisma.pluginDraft.count()).toBe(1)
+        expect((await listed()).drafts).toEqual([
+          expect.objectContaining({
+            id: first.body.draft.id,
+            by: 'Sam Rivera',
+          }),
+        ])
+        // Another administrator's draft of the same plugin is their own.
+        state.userId = 'plugin-admin'
+        await saveDraft({ source: TAGGER })
+        expect(await prisma.pluginDraft.count()).toBe(2)
+        // The review shows Flare's run, and who saved it.
+        const read = await review({ draft: first.body.draft.id })
+        expect(read.body.review.draft).toMatchObject({
+          by: 'Sam Rivera',
+          tests: { passed: 1, failed: 0 },
+          writtenFor: null,
+        })
+        expect(read.body.review.from).toEqual({ kind: 'editor' })
+        expect(
+          await prisma.auditEvent.count({
+            where: { targetType: 'plugin_draft' },
+          })
+        ).toBeGreaterThan(0)
+      })
+
+      it('shows a stored test run only while it ran against the draft’s source', async () => {
+        const saved = await saveDraft({ source: TAGGER })
+        await prisma.pluginDraft.update({
+          where: { id: saved.body.draft.id },
+          data: {
+            testRun: {
+              sourceHash: hash(NEWER),
+              passed: 9,
+              failed: 0,
+              notRun: 0,
+              results: [],
+            },
+          },
+        })
+        const read = await review({ draft: saved.body.draft.id })
+        expect(read.body.review.draft.tests).toBeNull()
+      })
+
+      it('answers problems instead of saving, and refuses what isn’t worth reviewing', async () => {
+        const broken = await saveDraft({
+          source: TAGGER.replace("version: '1.0.0'", "version: 'one'"),
+        })
+        expect(broken.body.ok).toBe(false)
+        expect(broken.body.problems?.[0]).toMatchObject({ line: 5 })
+        const installed = await post(plugins, '/api/plugins', {
+          source: TAGGER,
+          from: 'editor',
+          sourceHash: hash(TAGGER),
+          enabled: true,
+        })
+        const same = await saveDraft({ source: TAGGER })
+        expect(same.status).toBe(409)
+        vi.stubEnv('FLARE_PLUGINS', 'off')
+        expect((await saveDraft({ source: NEWER })).status).toBe(409)
+        vi.stubEnv('FLARE_PLUGINS', '')
+        await prisma.pluginDraft.createMany({
+          data: Array.from({ length: 20 }, (_, index) => ({
+            key: `draft-${index}`,
+            name: `Draft ${index}`,
+            version: '1.0.0',
+            source: TAGGER,
+            sourceHash: hash(TAGGER),
+            authorId: 'plugin-owner',
+          })),
+        })
+        const full = await saveDraft({ source: NEWER })
+        expect(full.status).toBe(429)
+        expect(full.body.error).toBe(
+          'You have 20 drafts waiting. Install or discard some first.'
+        )
+        expect(
+          await prisma.pluginDraft.count({ where: { key: 'tag-documents' } })
+        ).toBe(0)
+        expect(installed.status).toBe(201)
+      })
+
+      it('installs a new plugin from its draft only as reviewed, and takes it off the list', async () => {
+        const saved = await saveDraft({ source: TAGGER })
+        const id = saved.body.draft.id
+        const stale = await post(plugins, '/api/plugins', {
+          draft: id,
+          sourceHash: hash(NEWER),
+          enabled: true,
+        })
+        expect(stale.status).toBe(409)
+        expect(await prisma.pluginDraft.count()).toBe(1)
+        const installed = await post(plugins, '/api/plugins', {
+          draft: id,
+          sourceHash: hash(TAGGER),
+          enabled: true,
+        })
+        expect(installed.status).toBe(201)
+        expect(installed.body.origin).toEqual({ kind: 'editor' })
+        expect(await prisma.pluginDraft.count()).toBe(0)
+        expect((await review({ draft: id })).status).toBe(404)
+      })
+
+      it('applies a draft of a new version, says when it was written for an earlier one, and refuses it for another plugin', async () => {
+        const installed = await post(plugins, '/api/plugins', {
+          source: TAGGER,
+          from: 'editor',
+          sourceHash: hash(TAGGER),
+          enabled: true,
+        })
+        const pluginId = installed.body.id as string
+        // Matched to the installed plugin by its id, without naming it.
+        const saved = await saveDraft({ source: NEWER })
+        expect(saved.body.draft.plugin).toEqual(
+          expect.objectContaining({ id: pluginId })
+        )
+        // The installed plugin moves on before anyone reviews the draft.
+        const between = TAGGER.replace("version: '1.0.0'", "version: '1.0.5'")
+        const first = await review({
+          source: between,
+          from: 'editor',
+          pluginId,
+        })
+        await apply(pluginId, {
+          source: between,
+          from: 'editor',
+          sourceHash: hash(between),
+          installedHash: hash(TAGGER),
+          settingsHash: first.body.review.update.settingsHash,
+        })
+        const read = await review({ draft: saved.body.draft.id })
+        expect(read.body.review.update).toMatchObject({
+          installedVersion: '1.0.5',
+        })
+        expect(read.body.review.draft.writtenFor).toBe('1.0.0')
+        const other = await post(plugins, '/api/plugins', {
+          source: TAGGER.replace("name: 'Tag documents'", "name: 'Other'"),
+          from: 'editor',
+          sourceHash: hash(
+            TAGGER.replace("name: 'Tag documents'", "name: 'Other'")
+          ),
+          enabled: false,
+        })
+        const wrong = await apply(other.body.id, {
+          draft: saved.body.draft.id,
+          sourceHash: hash(NEWER),
+          installedHash: hash(between),
+          settingsHash: read.body.review.update.settingsHash,
+        })
+        expect(wrong.status).toBe(409)
+        const applied = await apply(pluginId, {
+          draft: saved.body.draft.id,
+          sourceHash: hash(NEWER),
+          installedHash: hash(between),
+          settingsHash: read.body.review.update.settingsHash,
+        })
+        expect(applied.status).toBe(200)
+        expect(applied.body.version).toBe('1.1.0')
+        expect(await prisma.pluginDraft.count()).toBe(0)
+      })
+
+      it('discards a draft, and keeps drafts of a removed plugin as new plugins', async () => {
+        const saved = await saveDraft({ source: TAGGER })
+        expect(await discard(saved.body.draft.id)).toBe(200)
+        expect(await discard(saved.body.draft.id)).toBe(404)
+        const installed = await post(plugins, '/api/plugins', {
+          source: TAGGER,
+          from: 'editor',
+          sourceHash: hash(TAGGER),
+          enabled: false,
+        })
+        const draft = await saveDraft({ source: NEWER })
+        expect(draft.body.draft.plugin).not.toBeNull()
+        await plugin.DELETE(
+          json(`/api/plugins/${installed.body.id}`, 'DELETE'),
+          context(installed.body.id)
+        )
+        // Someone's work waits on: it is reviewed as a new plugin now.
+        expect((await listed()).drafts).toEqual([
+          expect.objectContaining({ id: draft.body.draft.id, plugin: null }),
+        ])
+        const read = await review({ draft: draft.body.draft.id })
+        expect(read.body.review.update).toBeUndefined()
+        expect(read.body.review.draft.writtenFor).toBeNull()
+      })
+
+      it('saves a draft without tests while the account is trying another plugin', async () => {
+        const { trySource } = await import('@/lib/plugins/service')
+        const slow = TAGGER.replace(
+          "    if (upload.type === 'application/pdf')",
+          "    while (upload.name === 'slow.pdf') {}\n    if (upload.type === 'application/pdf')"
+        )
+        const trying = trySource('plugin-owner', {
+          source: slow,
+          trigger: 'upload',
+          sample: { name: 'slow.pdf', type: 'application/pdf' },
+        })
+        const saved = await saveDraft({ source: NEWER })
+        await trying
+        expect(saved.status).toBe(201)
+        expect(saved.body.draft.tests).toBeNull()
+        const read = await review({ draft: saved.body.draft.id })
+        expect(read.body.review.draft.tests).toBeNull()
+      })
+
+      it('refuses to save over your own draft when it was saved again since you opened it', async () => {
+        const first = await saveDraft({ source: TAGGER })
+        const opened = { id: first.body.draft.id, sourceHash: hash(TAGGER) }
+        // Your agent saves a newer version of it meanwhile.
+        const newer = await tool('save_plugin_draft', { source: NEWER })
+        expect(newer.draft_id).toBe(first.body.draft.id)
+        const stale = await saveDraft({
+          source: TAGGER.replace("'document'", "'paper'"),
+          replaces: opened,
+        })
+        expect(stale.status).toBe(409)
+        expect(stale.body.error).toBe(
+          'This draft was saved again since you opened it. Open it again to see the new version.'
+        )
+        const kept = await prisma.pluginDraft.findUniqueOrThrow({
+          where: { id: first.body.draft.id },
+        })
+        expect(kept).toMatchObject({
+          sourceHash: hash(NEWER),
+          via: 'Claude Code',
+        })
+      })
+
+      it('opens a draft in the editor it belongs in, and takes it off the list once the edit is saved or installed', async () => {
+        const { draftToEdit } = await import('@/lib/plugins/drafts')
+        const saved = await saveDraft({ source: TAGGER })
+        const id = saved.body.draft.id
+        const opened = await draftToEdit(id, null)
+        expect(opened).toEqual({
+          ok: true,
+          draft: { id, source: TAGGER, sourceHash: hash(TAGGER) },
+        })
+        expect(await draftToEdit(id, 'someone-else')).toEqual({
+          ok: false,
+          to: `/dashboard/plugins/new?draft=${id}`,
+        })
+        expect(await draftToEdit('gone', null)).toEqual({
+          ok: false,
+          to: '/dashboard/plugins/install?draft=gone',
+        })
+        const replaces = { id, sourceHash: hash(TAGGER) }
+        // Another administrator edits it and saves their own draft over it.
+        state.userId = 'plugin-admin'
+        const edited = TAGGER.replace("'document'", "'paper'")
+        const mine = await saveDraft({ source: edited, replaces })
+        expect(mine.status).toBe(201)
+        expect(
+          await prisma.pluginDraft.findMany({ select: { id: true } })
+        ).toEqual([{ id: mine.body.draft.id }])
+        // Installing an edit of a draft that was saved again since keeps it.
+        const again = { id: mine.body.draft.id, sourceHash: hash(TAGGER) }
+        const kept = await post(plugins, '/api/plugins', {
+          source: NEWER,
+          from: 'editor',
+          replaces: again,
+          sourceHash: hash(NEWER),
+          enabled: false,
+        })
+        expect(kept.status).toBe(201)
+        expect(await prisma.pluginDraft.count()).toBe(1)
+        // Applying an edit of the draft as it was opened takes it off.
+        const pluginId = kept.body.id as string
+        const opening = await draftToEdit(mine.body.draft.id, pluginId)
+        expect(opening).toMatchObject({ ok: true })
+        const read = await review({ source: edited, from: 'editor', pluginId })
+        const applied = await apply(pluginId, {
+          source: edited,
+          from: 'editor',
+          replaces: { id: mine.body.draft.id, sourceHash: hash(edited) },
+          sourceHash: hash(edited),
+          installedHash: hash(NEWER),
+          settingsHash: read.body.review.update.settingsHash,
+        })
+        expect(applied.status).toBe(200)
+        expect(await prisma.pluginDraft.count()).toBe(0)
+      })
+
+      it('lets an agent check, try and save a draft, naming the agent, and installs it as written by that agent', async () => {
+        const problems = await tool('check_plugin', {
+          source: TAGGER.replace("version: '1.0.0'", "version: 'one'"),
+        })
+        expect(problems).toMatchObject({ ok: false, problems: [{ line: 5 }] })
+        const checked = await tool('check_plugin', { source: TAGGER })
+        expect(checked).toMatchObject({
+          ok: true,
+          id: 'tag-documents',
+          tests: 1,
+          powers: [expect.objectContaining({ when: expect.any(String) })],
+        })
+        const tried = await tool('try_plugin', {
+          source: TAGGER,
+          upload: { name: 'invoice.pdf', type: 'application/pdf' },
+        })
+        expect(tried).toMatchObject({
+          ok: true,
+          run: {
+            trigger: 'upload',
+            ending: 'done',
+            changes: { tags: ['document'] },
+          },
+          tests: { passed: 1, failed: 0, not_run: 0 },
+        })
+        expect(await prisma.file.count()).toBe(0)
+        const saved = await tool('save_plugin_draft', { source: TAGGER })
+        expect(saved).toMatchObject({
+          name: 'Tag documents',
+          review_url: `https://files.example.test/dashboard/plugins/install?draft=${saved.draft_id}`,
+          tests: { passed: 1, failed: 0, not_run: 0 },
+        })
+        const listedByAgent = await tool('list_plugins', {})
+        expect(listedByAgent.drafts).toEqual([
+          expect.objectContaining({
+            id: saved.draft_id,
+            by: 'Sam Rivera’s agent (Claude Code)',
+          }),
+        ])
+        const installed = await post(plugins, '/api/plugins', {
+          draft: saved.draft_id,
+          sourceHash: hash(TAGGER),
+          enabled: true,
+        })
+        expect(installed.body.origin).toEqual({
+          kind: 'agent',
+          by: 'Sam Rivera',
+          via: 'Claude Code',
+        })
+        await expect(
+          tool('save_plugin_draft', {
+            source: TAGGER.replace("version: '1.0.0'", "version: 'one'"),
+          })
+        ).rejects.toThrow(/Line 5, column \d+: /)
+      })
+
+      it('never answers a secret, and shows what a plugin wrote only on the agent’s own runs', async () => {
+        const discordPlugin = await install('post-to-discord', {
+          webhook: 'https://discord.com/api/webhooks/1/abc',
+        })
+        const read = await tool('read_plugin', { plugin: 'post-to-discord' })
+        expect(read.id).toBe(discordPlugin.id)
+        expect(read.settings).toContainEqual(
+          expect.objectContaining({
+            name: 'webhook',
+            type: 'secret',
+            saved: true,
+          })
+        )
+        expect(JSON.stringify(read.settings)).not.toContain('api/webhooks')
+        expect(read.network).toEqual(['discord.com'])
+        const blocker = await install('block-file-types')
+        expect(
+          (
+            await upload(
+              'setup.exe',
+              Buffer.from('MZ\x90\x00'),
+              'application/x-msdownload'
+            )
+          ).status
+        ).toBe(422)
+        const mine = await tool('read_plugin_runs', { plugin: blocker.id })
+        expect(mine.runs[0]).toMatchObject({
+          outcome: 'refused',
+          mine: true,
+          detail: { text: 'Refused: Programs can’t be uploaded here.' },
+        })
+        const theirs = await tool(
+          'read_plugin_runs',
+          { plugin: blocker.id, failed: false },
+          'plugin-admin'
+        )
+        expect(theirs.runs[0]).toMatchObject({
+          outcome: 'refused',
+          mine: false,
+        })
+        expect(theirs.runs[0].detail).toBeUndefined()
+        expect(JSON.stringify(theirs)).not.toContain('Programs can’t')
       })
     })
   })

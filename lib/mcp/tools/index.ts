@@ -7,6 +7,7 @@ import { instanceTools } from './instance'
 import { invitesTools } from './invites'
 import { linksTools } from './links'
 import { organizeTools } from './organize'
+import { pluginTools } from './plugins'
 import { profileTools } from './profile'
 import { rolesTools } from './roles'
 import { tagsTools } from './tags'
@@ -33,4 +34,5 @@ export const TOOLS: ToolDefinition[] = [
   ...usersTools,
   ...rolesTools,
   ...instanceTools,
+  ...pluginTools,
 ] as ToolDefinition[]

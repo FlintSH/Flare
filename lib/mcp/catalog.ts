@@ -577,6 +577,58 @@ export const TOOL_CATALOG = {
     permissions: admin('manageAppearance'),
     annotations: administer,
   },
+  // Plugins: agents write, check, try and save drafts; only a person
+  // installs one, in the browser.
+  plugin_guide: {
+    title: 'How to write a plugin',
+    scopes: ['plugins:draft'],
+    permissions: admin('managePlugins'),
+    annotations: read,
+  },
+  list_plugins: {
+    title: 'List plugins',
+    scopes: ['plugins:draft'],
+    permissions: admin('managePlugins'),
+    annotations: read,
+  },
+  read_plugin: {
+    title: 'Read a plugin',
+    scopes: ['plugins:draft'],
+    permissions: admin('managePlugins'),
+    annotations: read,
+  },
+  check_plugin: {
+    title: 'Check a plugin',
+    scopes: ['plugins:draft'],
+    permissions: admin('managePlugins'),
+    annotations: read,
+  },
+  // A simulation in the dry-run host: nothing is sent, saved or changed.
+  try_plugin: {
+    title: 'Try a plugin',
+    scopes: ['plugins:draft'],
+    permissions: admin('managePlugins'),
+    effects: {
+      file_id: {
+        scopes: ['files:read'],
+        permissions: route('GET', '/api/files'),
+      },
+    },
+    annotations: read,
+  },
+  // Replaces the account's earlier draft of the same plugin.
+  save_plugin_draft: {
+    title: 'Save a plugin draft',
+    scopes: ['plugins:draft'],
+    permissions: admin('managePlugins'),
+    annotations: administer,
+  },
+  read_plugin_runs: {
+    title: 'Plugin activity',
+    scopes: ['plugins:draft'],
+    permissions: admin('managePlugins'),
+    annotations: read,
+  },
 } as const satisfies Record<string, ToolRow>
 
 export type ToolName = keyof typeof TOOL_CATALOG

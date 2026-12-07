@@ -55,6 +55,9 @@ export const DRY_RUNS = {
   totalMs: 10_000,
 } as const
 
+/** Drafts waiting for review that one person, or their agents, may keep. */
+export const DRAFTS = { perAuthor: 20 } as const
+
 /** A plugin's source, as installed. */
 export const SOURCE_BYTES = 1 * MiB
 

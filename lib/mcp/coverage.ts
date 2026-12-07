@@ -22,7 +22,7 @@ export const UNEXPOSED_REASONS = {
   maintenance:
     'Starting and stopping background work across every account stays in the browser.',
   plugins:
-    'Plugins run code on every account’s uploads, so they are installed and changed only in the browser.',
+    'Plugins run code on every account’s uploads, so a person reviews, installs and changes them in the browser; agents save drafts for them.',
 } as const
 export type UnexposedReason = keyof typeof UNEXPOSED_REASONS
 
@@ -373,12 +373,28 @@ export const API_COVERAGE: Record<
       'update_instance_settings'
     ),
   },
-  '/api/plugins': { GET: plugins, POST: plugins },
-  '/api/plugins/inspect': { POST: plugins },
-  '/api/plugins/try': { POST: plugins },
-  '/api/plugins/{id}': { GET: plugins, PATCH: plugins, DELETE: plugins },
-  '/api/plugins/{id}/runs': { GET: plugins },
-  '/api/plugins/{id}/source': { GET: plugins },
+  '/api/plugins': { GET: tools('list_plugins'), POST: plugins },
+  '/api/plugins/drafts': { POST: tools('save_plugin_draft') },
+  '/api/plugins/drafts/{id}': { DELETE: plugins },
+  '/api/plugins/inspect': {
+    POST: noted(
+      'check_plugin reads a source it is given; it does not fetch links or check for updates.',
+      'check_plugin'
+    ),
+  },
+  '/api/plugins/try': {
+    POST: noted(
+      'try_plugin runs a source it is given; read_plugin gives an installed one’s source to run.',
+      'try_plugin'
+    ),
+  },
+  '/api/plugins/{id}': {
+    GET: tools('read_plugin'),
+    PATCH: plugins,
+    DELETE: plugins,
+  },
+  '/api/plugins/{id}/runs': { GET: tools('read_plugin_runs') },
+  '/api/plugins/{id}/source': { GET: tools('read_plugin') },
   '/api/plugins/{id}/update': { POST: plugins },
   '/api/settings/search-index': {
     GET: not('maintenance'),

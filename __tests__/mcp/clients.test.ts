@@ -960,6 +960,7 @@ describe('what a permission picker starts on', () => {
       'admin:users',
       'admin:content',
       'admin:settings',
+      'plugins:draft',
     ]
     expect(available.filter(handPickedScope)).toEqual(handPicked)
     // No preset holds one, whatever the role can use.

@@ -17,6 +17,13 @@ import { lockPluginChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 
 import { type SourceDiff, diffSources } from './diff'
+import {
+  type DraftView,
+  draftOrigin,
+  draftTarget,
+  draftView,
+  loadDraft,
+} from './drafts'
 import { type ExampleKey, hashSource, readExample } from './examples'
 import {
   type PluginHook,
@@ -25,6 +32,7 @@ import {
   readPlugin,
 } from './manifest'
 import { type OriginView, type StoredOrigin, originView } from './origin'
+import type { Replaces } from './paths'
 import {
   PERMISSION_WORDS,
   type PowerBlock,
@@ -56,7 +64,15 @@ import { pluginsOn } from './switch'
 export type SourceInput =
   | { example: ExampleKey }
   | { link: string }
-  | { source: string; from: 'file' | 'editor'; name?: string }
+  | {
+      source: string
+      from: 'file' | 'editor'
+      name?: string
+      /** Edit code on a draft: the draft it started from. */
+      replaces?: Replaces
+    }
+  /** A draft waiting for review. */
+  | { draft: string }
 
 /** A power block on the review, with what an update adds marked. */
 export type ReviewBlock = PowerBlock & {
@@ -111,6 +127,8 @@ export interface PluginReview {
   /** A plugin already installed with this one's id. */
   installedId: string | null
   update?: UpdateReview
+  /** Reviewing a draft: who saved it, and Flare's run of its tests. */
+  draft?: DraftView
 }
 
 export type Inspected =
@@ -130,6 +148,10 @@ async function sourceOf(
     }
   }
   if ('link' in input) return fromLink(input.link)
+  if ('draft' in input) {
+    const row = await loadDraft(input.draft)
+    return { source: row.source, origin: draftOrigin(row) }
+  }
   return {
     source: input.source,
     origin:
@@ -317,7 +339,7 @@ async function buildReview(
     waiting: await waitingRuns(row.id, row.sourceHash),
     diff: diffSources(row.source, source),
     detaches:
-      origin.kind === 'editor' &&
+      (origin.kind === 'editor' || origin.kind === 'agent') &&
       (stored.kind === 'link' || stored.kind === 'example'),
   }
   return review
@@ -331,6 +353,7 @@ async function buildReview(
 export async function inspectSource(
   input: SourceInput & { pluginId?: string }
 ): Promise<Inspected> {
+  if ('draft' in input) return reviewDraft(input.draft)
   const row = input.pluginId ? await installedRow(input.pluginId) : undefined
   if (input.pluginId && !row) throw new PluginError('Plugin not found.', 404)
   const { source, origin } = await sourceOf(input)
@@ -340,6 +363,26 @@ export async function inspectSource(
     ok: true,
     review: await buildReview(source, origin, read.manifest, row ?? undefined),
   }
+}
+
+/**
+ * A draft's review: as a new version of the plugin it changes, or of one
+ * installed since with the same id; otherwise as a new plugin.
+ */
+export async function reviewDraft(id: string): Promise<Inspected> {
+  const draft = await loadDraft(id)
+  const target = await draftTarget(draft)
+  const row = target ? await installedRow(target) : null
+  const read = readPlugin(draft.source)
+  if (!read.ok) return { ok: false, problems: read.problems }
+  const review = await buildReview(
+    draft.source,
+    draftOrigin(draft),
+    read.manifest,
+    row ?? undefined
+  )
+  review.draft = await draftView(draft, row)
+  return { ok: true, review }
 }
 
 /** The review of an example, for its install page. */
@@ -412,6 +455,21 @@ function alreadyInstalled(error: unknown, name: string): never {
   throw error
 }
 
+/**
+ * Installing or applying a draft takes it off the list, and so does
+ * installing code that Edit code started from one, unless it was saved
+ * again since.
+ */
+async function takeDraftOff(
+  tx: Prisma.TransactionClient,
+  input: { sourceHash: string; draft?: string; replaces?: Replaces }
+) {
+  const where = input.draft
+    ? { id: input.draft, sourceHash: input.sourceHash }
+    : input.replaces
+  if (where) await tx.pluginDraft.deleteMany({ where })
+}
+
 /** Installs a plugin the admin reviewed. */
 export async function installPlugin(
   actorId: string,
@@ -433,6 +491,7 @@ export async function installPlugin(
     const plugin = await prisma.$transaction(async (tx) => {
       await lockPluginChanges(tx)
       const last = await tx.plugin.aggregate({ _max: { position: true } })
+      await takeDraftOff(tx, input)
       return tx.plugin.create({
         data: {
           key: manifest.id,
@@ -468,7 +527,7 @@ function originAfter(
   next: StoredOrigin,
   version: string
 ): StoredOrigin {
-  if (next.kind !== 'editor') return next
+  if (next.kind !== 'editor' && next.kind !== 'agent') return next
   switch (before.kind) {
     case 'example':
       return { kind: 'edited', version, from: 'Flare' }
@@ -481,13 +540,36 @@ function originAfter(
   }
 }
 
+/** A draft's source, as a new version of `pluginId`. */
+async function draftFor(pluginId: string, id: string) {
+  const draft = await loadDraft(id)
+  if ((await draftTarget(draft)) !== pluginId)
+    throw new PluginError('This draft is for another plugin.', 409)
+  return { source: draft.source, origin: draftOrigin(draft) }
+}
+
+/** Where a new version comes from. */
+function nextSource(
+  row: InstalledRow,
+  input: { source: string } | { latest: true } | { draft: string }
+) {
+  if ('latest' in input) return latestOf(row)
+  if ('draft' in input) return draftFor(row.id, input.draft)
+  return sourceOf({ source: input.source, from: 'editor' })
+}
+
 /**
- * Applies a new version the admin reviewed: from the editor, or the
- * plugin's own latest. Settings it still has are kept, and Activity stays.
+ * Applies a new version the admin reviewed: from the editor, a draft, or
+ * the plugin's own latest. Settings it still has are kept, and Activity
+ * stays.
  */
 export async function applyUpdate(
   pluginId: string,
-  input: ({ source: string; from: 'editor' } | { latest: true }) & {
+  input: (
+    | { source: string; from: 'editor'; replaces?: Replaces }
+    | { latest: true }
+    | { draft: string }
+  ) & {
     sourceHash: string
     installedHash: string
     settingsHash: string
@@ -498,10 +580,7 @@ export async function applyUpdate(
 ) {
   const first = await installedRow(pluginId)
   if (!first) throw new PluginError('Plugin not found.', 404)
-  const { source, origin } =
-    'latest' in input
-      ? await latestOf(first)
-      : await sourceOf({ source: input.source, from: 'editor' })
+  const { source, origin } = await nextSource(first, input)
   if (hashSource(source) !== input.sourceHash)
     throw new PluginError(CHANGED, 409)
   const { manifest, code } = readable(source)
@@ -607,6 +686,7 @@ export async function applyUpdate(
         },
         select: { storeGen: true },
       })
+      await takeDraftOff(tx, input)
       // A new host gets nothing the earlier version kept: its data goes.
       if (added.length)
         await tx.pluginStore.deleteMany({

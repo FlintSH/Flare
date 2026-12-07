@@ -408,13 +408,15 @@ describe.each(ERAS)('tools/list for a %s client', (era) => {
     }
   })
 
-  it('declares an output schema for every tool but read_file, whose blocks are its answer', async () => {
+  it('declares an output schema for every tool but read_file and plugin_guide, whose blocks are their answer', async () => {
     const tools = await list(principal(EVERY_SCOPE))
     const without = tools
       .filter((tool) => tool.outputSchema === undefined)
       .map((tool) => tool.name)
     // A client given structured content shows the model that and drops the
     // text and the picture beside it, so read_file promises none.
+    // plugin_guide, an administration tool these scopes don't list, answers
+    // its guide, types and examples as text blocks the same way.
     expect(without).toEqual(['read_file'])
     for (const tool of tools) {
       if (tool.name === 'read_file') continue
@@ -427,7 +429,7 @@ describe.each(ERAS)('tools/list for a %s client', (era) => {
     // The definitions say the same.
     expect(
       TOOLS.filter((tool) => tool.blocksOnly).map((tool) => tool.name)
-    ).toEqual(['read_file'])
+    ).toEqual(['read_file', 'plugin_guide'])
   })
 })
 

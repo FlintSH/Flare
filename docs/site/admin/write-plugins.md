@@ -1,6 +1,6 @@
 ---
 title: Write a plugin
-description: Write a Flare plugin in the editor, try it on a sample upload or one of your files, install it, and share it as a link. With the full reference for plugin files.
+description: Write a Flare plugin in the editor or with an agent, try it on a sample upload or one of your files, save it as a draft or install it, and share it as a link. With the full reference for plugin files.
 ---
 
 # Write a plugin
@@ -15,15 +15,17 @@ A plugin is one TypeScript or JavaScript file. Write it in Flare's editor, try i
 4. Choose **Review**. The review lists what the plugin can do, its settings, its tests and its source.
 5. Choose **Install and turn on**, or **Install off**.
 
-<Screenshot src="/screenshots/plugins/editor.webp" alt="The plugin editor on desktop: the title New plugin with Not saved under it and a Review button; on the left, Code says No problems above the code of Tag documents, with Ctrl+Enter tries it. and a Plugin reference link under the code; on the right, Try it says Before an upload is saved, with Name invoice.pdf, Type application/pdf and MB 1, the line Nothing is changed or sent., a Try it button, and the result: Done with the time it took, Would be tagged document, Tests: all 2 passed" caption="Trying the starting plugin on a sample PDF, on a disposable demonstration instance." />
+To finish later, or to leave it for someone else to review, choose **Save draft** instead of **Review**; see [save a draft](#save-a-draft).
+
+<Screenshot src="/screenshots/plugins/editor.webp" alt="The plugin editor on desktop: the title New plugin with Not saved under it, and Save draft and Review buttons; on the left, Code says No problems above the code of Tag documents, with Ctrl+Enter tries it. and a Plugin reference link under the code; on the right, Try it says Before an upload is saved, with Name invoice.pdf, Type application/pdf and MB 1, the line Nothing is changed or sent., a Try it button, and the result: Done with the time it took, Would be tagged document, Tests: all 2 passed" caption="Trying the starting plugin on a sample PDF, on a disposable demonstration instance." />
 
 ::: details The editor on a phone
 <div style="max-width: 390px; margin-inline: auto">
-<Screenshot src="/screenshots/plugins/editor-phone.webp" alt="The plugin editor on a phone: New plugin with a Review button, then tabs Code and Try it with Try it selected, showing Before an upload is saved, the sample upload invoice.pdf, application/pdf, 1 MB, a Try it button and the result Done, Would be tagged document, Tests: all 2 passed" caption="On a phone, Code and Try it are tabs." />
+<Screenshot src="/screenshots/plugins/editor-phone.webp" alt="The plugin editor on a phone: New plugin with Save draft and Review buttons, then tabs Code and Try it with Try it selected, showing Before an upload is saved, the sample upload invoice.pdf, application/pdf, 1 MB, a Try it button and the result Done, Would be tagged document, Tests: all 2 passed" caption="On a phone, Code and Try it are tabs." />
 </div>
 :::
 
-Nothing is saved until you install. The code lives only in this browser tab: going back from the review to the editor keeps it, and closing or reloading the tab after a change, in the editor or its review, asks first. To keep a copy, install the plugin off, or copy the code somewhere.
+Nothing is saved until you install it or choose **Save draft**. Until then, the code lives only in this browser tab: going back from the review to the editor keeps it, and closing or reloading the tab after a change, in the editor or its review, asks first. To keep a copy, install the plugin off, or copy the code somewhere.
 
 ## The editor
 
@@ -42,6 +44,43 @@ Nothing is uploaded, changed, saved or sent: every request gets `200`, and what 
 ## Edit an installed plugin
 
 Open the plugin, choose **⋯ → Edit code**, change it and choose **Review**. The review shows what changed, and applying it updates the plugin in place; see [update a plugin](./plugins#update-a-plugin). A plugin that came from a link or with Flare stops getting updates from there once you edit it. Code you left for a review comes back in the editor only while the plugin is unchanged: once it's updated, **Edit code** opens the new version.
+
+## Save a draft
+
+**Save draft**, beside **Review**, keeps the code under **Waiting for review** on **Admin → Plugins** without installing anything: to finish later, or for someone else who manages plugins to review. Flare reads it first, and when it has problems, marks them in the code and saves nothing. Then it runs the plugin's tests, keeps the results with the draft, and opens the Plugins page with **Draft saved**. When Flare is busy testing other plugins, the draft is saved without them, and the review offers **Run tests**.
+
+- **One draft of each plugin for each person.** Saving a plugin with the same `id` again replaces your earlier draft of it. Other people's drafts of it stay theirs.
+- **From Edit code**, the draft is a new version of that plugin. A new plugin's draft whose `id` matches an installed plugin is reviewed as a new version of it.
+- **Up to 20 drafts each**: past that, **You have 20 drafts waiting. Install or discard some first.**
+- **Unchanged code isn't saved**: saving the installed version's own code says **This is the installed version already. Change something first.**
+
+To pick a draft up again, open it under **Waiting for review** and choose **Edit code**. The editor says **Waiting for review** under the title until you change the code. Saving your changes as a draft, or installing them, takes the draft you started from off the list, unless someone saved it again in the meantime: then theirs stays, beside yours. When that newer save is of your own draft, for example by your agent, **Save draft** stops with **This draft was saved again since you opened it. Open it again to see the new version.** rather than overwrite it. See [drafts waiting for review](./plugins#drafts-waiting-for-review) for the review itself.
+
+## Write plugins with an agent
+
+An agent connected to Flare's [MCP server](/guide/agents) can write a plugin, test it and save it as a draft for you to review. It can't install one, turn one on or change its settings, and it never sees secret settings.
+
+1. An administrator turns on [administration through MCP](./agents#administration-through-mcp). **Write plugins** is one of its permissions.
+2. Give the agent **Write plugins**: tick it under **Administration** when you connect the agent with **Custom**, or on a token with **Agent access**. Your role needs `plugins.manage`. As with every administration permission, a connection that holds it ends after 30 days, and a token must expire within 90 days. See [administer the instance](/guide/agents#administer-the-instance).
+3. Ask for the plugin you want. For example:
+
+   ```text
+   Write a Flare plugin that moves uploads named like invoice-*.pdf into a folder called Invoices
+   and tags them invoice. Call plugin_guide first, test it with try_plugin, and save a draft
+   when every test passes. Then give me the review link.
+   ```
+
+4. Open the link the agent gives you, or **Admin → Plugins**, and choose the draft under **Waiting for review**. The review says who wrote it, for example **Written by Alex Morgan’s agent (Claude Code)**, and shows Flare's own run of its tests.
+
+What the agent does, with the [plugin tools](/api/mcp#plugins):
+
+- `plugin_guide` gives it this page's reference for the Flare you run: the rules, the `flare-plugin` types, the limits and the plugins that come with Flare.
+- `check_plugin` reads its code as installing would and answers each problem with its line, and what the review will say the plugin can do. It runs nothing.
+- `try_plugin` runs the plugin's tests, and a sample upload or one of your files, as a simulation, like **Try it** in the editor. Nothing is sent, saved or changed. Trying one of your files also needs **Read files**.
+- `save_plugin_draft` saves it under **Waiting for review** and answers the review link. Flare runs the tests again as it saves; the review shows that run, not what the agent reported.
+- To change or fix an installed plugin, `read_plugin` gives it the plugin's source and settings, without secret values, and `read_plugin_runs` its recent runs, newest first, or only the failed ones. It saves the new version as a draft with the plugin's `plugin_id`.
+
+Review an agent's draft as you would any plugin from someone else: read **What it can do** and the code. Text in file names and in the files an agent read can steer it, so a draft can do more than you asked for. What it may do is fixed when you install it, and only you install it.
 
 ## What a plugin looks like
 

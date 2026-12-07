@@ -11,7 +11,8 @@ const api = routes('/api/plugins/inspect', {
 
 /**
  * Reads a plugin without running it: the review for installing it, or for
- * applying it to an installed plugin, or that plugin's latest version. A
+ * applying it to an installed plugin, or that plugin's latest version, or
+ * a draft's review with Flare's run of its tests. A
  * link is fetched by the server. A source Flare can't read answers
  * `{ ok: false, problems }`, each with its line when it has one.
  */

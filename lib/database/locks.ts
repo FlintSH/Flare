@@ -97,6 +97,11 @@ export async function lockPluginQueue(tx: Tx, userId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347222, hashtext(${userId}))`
 }
 
+/** One account's plugin drafts, while a save counts and writes them. */
+export async function lockPluginDrafts(tx: Tx, userId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347223, hashtext(${userId}))`
+}
+
 /** What one plugin keeps for one account (`ctx.store`), while it is written. */
 export async function lockPluginStore(
   tx: Tx,

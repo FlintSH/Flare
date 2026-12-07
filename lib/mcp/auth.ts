@@ -37,6 +37,11 @@ export type AgentPrincipal = {
   scopes: readonly string[]
   /** What identifies the credential in rate limits and transfer URLs. */
   credentialKey: string
+  /**
+   * The name the client goes by: the one it gave itself when the person
+   * connected it, or the token's name. Shown on the drafts it saves.
+   */
+  via?: string
 } & ToolSubject
 
 type Policy = Awaited<ReturnType<typeof accountPolicy>>
@@ -80,6 +85,7 @@ async function tokenPrincipal(
     name: account.name,
     scopes: scopes.filter((scope) => scope !== MCP_SCOPE),
     credentialKey: `token:${token.id}`,
+    via: token.name,
     can: (permission: Permission) => hasPermission(user, permission),
   }
 }
@@ -122,6 +128,7 @@ async function connectionPrincipal(
     name: account.name,
     scopes,
     credentialKey,
+    via: connection.clientName,
     can: (permission: Permission) => hasPermission(user, permission),
   }
 }

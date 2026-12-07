@@ -114,6 +114,13 @@ export const API_SCOPE_CATALOG = [
     surfaces: ['mcp'],
   },
   {
+    scope: 'plugins:draft',
+    label: 'Write plugins',
+    description: 'Read, check and try plugins, and save drafts for review',
+    group: 'administration',
+    surfaces: ['mcp'],
+  },
+  {
     scope: 'mcp',
     label: 'Agent access',
     description: 'Use this token with the MCP server',
@@ -135,6 +142,7 @@ export const ADMIN_SCOPES = [
   'admin:users',
   'admin:content',
   'admin:settings',
+  'plugins:draft',
 ] as const satisfies readonly ApiScope[]
 
 export function isAdminScope(scope: string): boolean {

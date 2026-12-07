@@ -228,6 +228,23 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
         ? {}
         : { settingsKeys: changedSettings(before?.settings, row.settings) },
   },
+  // A plugin waiting for review: who saved it, through which agent, and the
+  // source it holds, by hash. Installing or applying it is audited on Plugin.
+  PluginDraft: {
+    category: 'plugins',
+    target: 'plugin_draft',
+    fields: [
+      'id',
+      'pluginId',
+      'key',
+      'name',
+      'version',
+      'sourceHash',
+      'authorId',
+      'via',
+    ],
+    name: (row) => row.name,
+  },
   // A plugin's runs are its Activity, apart from the log. What a run changed
   // is audited by the writes it made, named for the plugin.
   PluginRun: null,

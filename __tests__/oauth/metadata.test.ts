@@ -55,6 +55,7 @@ const SCOPES = [
   'admin:users',
   'admin:content',
   'admin:settings',
+  'plugins:draft',
 ]
 
 const events: Partial<AuditInput>[] = []

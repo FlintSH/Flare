@@ -36,6 +36,7 @@ import type { TestReport } from '@/lib/plugins/tests'
 import { cn } from '@/lib/utils'
 
 import type { SettingRow, SettingsDraft } from './settings-draft'
+import { testOutcome } from './test-words'
 
 /**
  * Who it runs for, then each trigger with what it sees and can do there,
@@ -320,21 +321,67 @@ function CaseMark({ result }: { result: CaseResult | undefined }) {
   )
 }
 
+const upperFirst = (text: string) => text[0].toUpperCase() + text.slice(1)
+
+/** One test: its name, what it tries and expects, and what it got instead. */
+function CaseRow({
+  test,
+  result,
+}: {
+  test: CaseView
+  result: TestReport['results'][number] | undefined
+}) {
+  return (
+    <li className="flex gap-3 py-3 text-sm">
+      <CaseMark result={result} />
+      <span className="min-w-0 flex-1">
+        <span className="block">{test.name}</span>
+        <span className="mt-0.5 block break-words text-xs text-muted-foreground">
+          {test.input === test.name
+            ? test.expected
+            : `${test.input} → ${test.expected}`}
+        </span>
+        {result && !result.pass && (
+          <span className="mt-1 block break-words text-xs text-destructive">
+            Got: {result.got}
+          </span>
+        )}
+      </span>
+    </li>
+  )
+}
+
+/** The line under Tests: how they went, or why nothing ran. */
+function testsStatus(
+  report: TestReport | null,
+  saved: TestReport | null,
+  off: boolean
+) {
+  if (off) return 'Plugins are off on this server, so tests can’t run.'
+  if (!report) return 'Runs as a simulation. Nothing is changed.'
+  const when = report === saved ? ' when it was saved' : ''
+  return `${upperFirst(testOutcome(report))}${when}`
+}
+
 /**
  * The tests a plugin's author wrote. Opening a review runs nothing; Run
- * tests runs them as a simulation, which changes nothing.
+ * tests runs them as a simulation, which changes nothing. A draft's start
+ * with Flare's run from when it was saved.
  */
 export function AuthorTests({
   cases,
   run,
   off = false,
+  saved = null,
 }: {
   cases: CaseView[]
   run: () => Promise<TestReport>
   /** `FLARE_PLUGINS=off`: nothing runs, tests included. */
   off?: boolean
+  /** A draft's tests as Flare ran them when it was saved. */
+  saved?: TestReport | null
 }) {
-  const [report, setReport] = useState<TestReport | null>(null)
+  const [report, setReport] = useState<TestReport | null>(saved)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
   async function start() {
@@ -349,13 +396,9 @@ export function AuthorTests({
     }
     setRunning(false)
   }
-  const status = off
-    ? 'Plugins are off on this server, so tests can’t run.'
-    : !report
-      ? 'Runs as a simulation. Nothing is changed.'
-      : report.failed
-        ? `${report.failed} of ${report.results.length} failed`
-        : `All ${report.passed} passed`
+  const status = cases.length
+    ? testsStatus(report, saved, off)
+    : 'Its author didn’t include any.'
   return (
     <section className={pagePanelClassName} aria-labelledby="plugin-tests">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -366,11 +409,13 @@ export function AuthorTests({
           <p
             className={cn(
               'mt-1 text-xs',
-              report?.failed ? 'text-destructive' : 'text-muted-foreground'
+              report?.failed || report?.notRun
+                ? 'text-destructive'
+                : 'text-muted-foreground'
             )}
             aria-live="polite"
           >
-            {cases.length ? status : 'Its author didn’t include any.'}
+            {status}
           </p>
         </div>
         {cases.length > 0 && (
@@ -393,28 +438,10 @@ export function AuthorTests({
       )}
       {cases.length > 0 && (
         <ul className="mt-4 divide-y divide-border/60 border-t border-border/60">
-          {cases.map((test, index) => {
-            const result = report?.results[index]
-            return (
-              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- cases are fixed and can share a name
-              <li key={index} className="flex gap-3 py-3 text-sm">
-                <CaseMark result={result} />
-                <span className="min-w-0 flex-1">
-                  <span className="block">{test.name}</span>
-                  <span className="mt-0.5 block break-words text-xs text-muted-foreground">
-                    {test.input === test.name
-                      ? test.expected
-                      : `${test.input} → ${test.expected}`}
-                  </span>
-                  {result && !result.pass && (
-                    <span className="mt-1 block break-words text-xs text-destructive">
-                      Got: {result.got}
-                    </span>
-                  )}
-                </span>
-              </li>
-            )
-          })}
+          {cases.map((test, index) => (
+            // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- cases are fixed and can share a name
+            <CaseRow key={index} test={test} result={report?.results[index]} />
+          ))}
         </ul>
       )}
       {report && report.notRun > 0 && (

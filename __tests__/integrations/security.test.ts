@@ -86,6 +86,7 @@ describe('scoped API tokens', () => {
       'admin:users',
       'admin:content',
       'admin:settings',
+      'plugins:draft',
       'mcp',
     ])
     for (const scope of mcpOnly) {
@@ -137,6 +138,7 @@ describe('scoped API tokens', () => {
       'admin:users',
       'admin:content',
       'admin:settings',
+      'plugins:draft',
       'mcp',
     ]
     const app = resolve(process.cwd(), 'app')
@@ -155,9 +157,13 @@ describe('scoped API tokens', () => {
             .replace(/\/route\.ts$/, '')
             .replace(/\[[^\]]+\]/g, 'abc')
       )
-    // The administration routes are among them.
+    // The administration and plugin routes are among them.
     expect(paths).toEqual(
       expect.arrayContaining([
+        '/api/plugins',
+        '/api/plugins/drafts',
+        '/api/plugins/inspect',
+        '/api/plugins/try',
         '/api/users',
         '/api/users/abc',
         '/api/roles',

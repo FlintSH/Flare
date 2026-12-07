@@ -15,6 +15,10 @@ export const editPage = (id: string) => `/dashboard/plugins/${id}/edit`
 export const updatePage = (id: string) => `/dashboard/plugins/${id}/update`
 export const pluginPage = (id: string) => `/dashboard/plugins?plugin=${id}`
 
+/** Which editor code left for a review belongs to: a draft's, a plugin's, or a new one's. */
+export const editorKey = (pluginId: string | null, draftId?: string) =>
+  draftId ? `draft:${draftId}` : (pluginId ?? 'new')
+
 export type Handoff =
   | { kind: 'review'; review: PluginReview; request: ReviewRequest }
   | { kind: 'source'; source: string; name?: string }

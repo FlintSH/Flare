@@ -1498,8 +1498,8 @@ function McpServerCard({
                 className="text-pretty text-sm text-muted-foreground"
               >
                 Agents can be given permission to manage users, roles, other
-                accounts&apos; content and instance settings, up to what the
-                account&apos;s role allows.
+                accounts&apos; content, instance settings and plugin drafts, up
+                to what the account&apos;s role allows.
                 {!can('administrator') &&
                   ' Only an administrator can change this.'}
               </p>

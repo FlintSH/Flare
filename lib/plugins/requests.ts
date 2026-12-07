@@ -18,11 +18,22 @@ const settings = z.record(z.string(), z.unknown())
 export const hash = z.string().regex(/^[a-f0-9]{64}$/)
 
 const example = { example: z.enum(EXAMPLES) }
+const draft = { draft: z.string().min(1).max(64) }
 const link = { link: z.string().min(1).max(2048) }
+/**
+ * Edit code on a draft: the draft the code started from, taken off the
+ * list once this is installed or saved, unless it was saved again since.
+ */
+const replaces = {
+  replaces: z
+    .strictObject({ id: z.string().min(1).max(64), sourceHash: hash })
+    .optional(),
+}
 const written = {
   source,
   from: z.enum(['file', 'editor']),
   name: z.string().max(200).optional(),
+  ...replaces,
 }
 
 const installing = {
@@ -36,6 +47,7 @@ export const installInput = z.union([
   z.strictObject({ ...example, ...installing }),
   z.strictObject({ ...link, ...installing }),
   z.strictObject({ ...written, ...installing }),
+  z.strictObject({ ...draft, ...installing }),
 ])
 
 /** Review it as a new version of this plugin. */
@@ -45,6 +57,8 @@ export const inspectInput = z.union([
   z.strictObject({ ...example, ...pluginId }),
   z.strictObject({ ...link, ...pluginId }),
   z.strictObject({ ...written, ...pluginId }),
+  /** A draft: as a new version of the plugin it changes, or a new plugin. */
+  z.strictObject(draft),
   /** Check for update: the plugin's link fetched again, or Flare's copy. */
   z.strictObject({
     pluginId: z.string().min(1).max(64),
@@ -63,9 +77,18 @@ const applying = {
 }
 
 export const updateInput = z.union([
-  z.strictObject({ source, from: z.literal('editor'), ...applying }),
+  z.strictObject({
+    source,
+    from: z.literal('editor'),
+    ...replaces,
+    ...applying,
+  }),
   z.strictObject({ latest: z.literal(true), ...applying }),
+  z.strictObject({ ...draft, ...applying }),
 ])
+
+/** Save draft, from the editor: a new plugin, or a new version of `pluginId`. */
+export const draftInput = z.strictObject({ source, ...pluginId, ...replaces })
 
 export const trialInput = z.strictObject({
   source,

@@ -141,7 +141,13 @@ describe('cleaning up after agent sign-in', () => {
           // Ended, pairless, or holding an administration scope 30 days on.
           sql: `SELECT c."id" FROM "AgentConnection" AS c WHERE c."revokedAt" IS NOT NULL OR NOT EXISTS ( SELECT 1 FROM "AgentToken" AS t WHERE t."connectionId" = c."id" ) OR ( c."scopes" && ?::text[] AND c."createdAt" <= (?::timestamptz AT TIME ZONE 'UTC') ) ORDER BY c."id" LIMIT ? FOR UPDATE OF c SKIP LOCKED`,
           values: [
-            ['admin:read', 'admin:users', 'admin:content', 'admin:settings'],
+            [
+              'admin:read',
+              'admin:users',
+              'admin:content',
+              'admin:settings',
+              'plugins:draft',
+            ],
             new Date('2026-10-22T12:00:00.000Z'),
             1000,
           ],
@@ -163,6 +169,7 @@ describe('cleaning up after agent sign-in', () => {
                     'admin:users',
                     'admin:content',
                     'admin:settings',
+                    'plugins:draft',
                   ],
                 },
                 createdAt: { lte: new Date('2026-10-22T12:00:00.000Z') },

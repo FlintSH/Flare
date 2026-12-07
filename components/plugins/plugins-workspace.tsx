@@ -52,13 +52,14 @@ import {
 import { Switch } from '@/components/ui/switch'
 
 import { apiRequest } from '@/lib/client/request'
+import type { DraftSummary, PluginsView } from '@/lib/plugins/drafts'
 import type { Inspected } from '@/lib/plugins/install'
 import { FAILURE_STREAK } from '@/lib/plugins/limits'
 import { originWords, updatable } from '@/lib/plugins/origin'
+import { draftPage } from '@/lib/plugins/paths'
 import type {
   ExampleSummary,
   PluginDetail,
-  PluginList,
   RunView,
 } from '@/lib/plugins/service'
 import { cn } from '@/lib/utils'
@@ -88,7 +89,7 @@ export function PluginsWorkspace({
   picked: initialPick,
   runs: initialRuns,
 }: {
-  initial: PluginList
+  initial: PluginsView
   /** The plugin in the address, if any. */
   picked: string | null
   /** The first page of Activity for the plugin shown first, read with the page. */
@@ -117,7 +118,7 @@ export function PluginsWorkspace({
   }
 
   async function reload() {
-    const fresh = await apiRequest<PluginList>('/api/plugins', {
+    const fresh = await apiRequest<PluginsView>('/api/plugins', {
       fallback: 'Could not load plugins.',
     })
     setList(fresh)
@@ -163,11 +164,15 @@ export function PluginsWorkspace({
         </Alert>
       )}
       {plugins.length === 0 || !shown ? (
-        <NoPlugins examples={list.examples} />
+        <>
+          {list.drafts.length > 0 && <WaitingForReview drafts={list.drafts} />}
+          <NoPlugins examples={list.examples} />
+        </>
       ) : (
         <div className="grid min-w-0 gap-6 lg:grid-cols-[300px_minmax(0,1fr)] lg:gap-9">
           <InstalledList
             plugins={plugins}
+            drafts={list.drafts}
             shownId={shown.id}
             onPick={pick}
             className={cn(explicit && 'hidden lg:block')}
@@ -211,11 +216,13 @@ export function PluginsWorkspace({
 
 function InstalledList({
   plugins,
+  drafts,
   shownId,
   onPick,
   className,
 }: {
   plugins: PluginDetail[]
+  drafts: DraftSummary[]
   shownId: string
   onPick: (id: string) => void
   className?: string
@@ -244,10 +251,76 @@ function InstalledList({
     )
   return (
     <aside className={cn('min-w-0 space-y-6', className)}>
+      {drafts.length > 0 && <WaitingForReview drafts={drafts} />}
       {group('plugins-checks', 'Upload checks, in the order they run', checks)}
       {group('plugins-others', 'In the background', others)}
     </aside>
   )
+}
+
+/** Drafts an agent or the editor saved, each opening its review. */
+function WaitingForReview({ drafts }: { drafts: DraftSummary[] }) {
+  return (
+    <section aria-labelledby="plugins-drafts" className="space-y-2">
+      <h2
+        id="plugins-drafts"
+        className="px-1 text-xs font-medium text-muted-foreground"
+      >
+        Waiting for review
+      </h2>
+      <ul className="space-y-1">
+        {drafts.map((draft) => (
+          <li key={draft.id}>
+            <DraftRow draft={draft} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function DraftRow({ draft }: { draft: DraftSummary }) {
+  const failing =
+    draft.tests && (draft.tests.failed || draft.tests.notRun)
+      ? draft.tests
+      : null
+  return (
+    <Link
+      href={draftPage(draft.id)}
+      className="flex w-full items-center gap-3 rounded-xl border border-dashed border-border px-3 py-2.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+    >
+      <PluginIcon name={draft.icon} size="sm" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">
+          {draft.plugin ? `${draft.name} ${draft.version}` : draft.name}
+        </span>
+        <span
+          className={cn(
+            'mt-0.5 block truncate text-xs',
+            failing ? 'text-warning' : 'text-muted-foreground'
+          )}
+        >
+          {failing ? draftTestWords(failing) : draft.by}
+        </span>
+      </span>
+      <ChevronRight
+        className="h-4 w-4 shrink-0 text-muted-foreground"
+        aria-hidden="true"
+      />
+    </Link>
+  )
+}
+
+/** "1 of 3 tests failed", or how many the time limit left out. */
+function draftTestWords({
+  passed,
+  failed,
+  notRun,
+}: NonNullable<DraftSummary['tests']>) {
+  const total = passed + failed + notRun
+  return failed
+    ? `${failed} of ${total} tests failed`
+    : `${notRun} of ${total} tests not run`
 }
 
 function PluginRow({

@@ -62,6 +62,7 @@ model User {
   installedPlugins            Plugin[]
   pluginRuns                  PluginRun[]
   pluginStores                PluginStore[]
+  pluginDrafts                PluginDraft[]
 
   @@index([inviteId])
 }
@@ -761,6 +762,7 @@ model Plugin {
   updatedAt          DateTime      @updatedAt
   runs               PluginRun[]
   stores             PluginStore[]
+  drafts             PluginDraft[]
 }
 
 /// One run of a plugin, for its Activity. `changes` and the error code are
@@ -807,6 +809,39 @@ model PluginRun {
   @@index([createdAt])
   @@index([status, availableAt])
   @@index([pluginId, status])
+}
+
+/// A new plugin, or a new version of an installed one, waiting for an
+/// administrator to review it. Saving one never installs or runs it with any
+/// power: Flare runs its tests in the dry-run host and keeps the results
+/// with the source they ran against.
+model PluginDraft {
+  id          String   @id @default(cuid())
+  /// The installed plugin it changes; null for a new plugin, or once that plugin is removed.
+  pluginId    String?
+  plugin      Plugin?  @relation(fields: [pluginId], references: [id], onDelete: SetNull)
+  /// The manifest's id. Saving again replaces the author's draft of it.
+  key         String
+  name        String
+  version     String
+  source      String
+  sourceHash  String
+  /// The installed version's hash when it was saved, for a change.
+  baseHash    String?
+  baseVersion String?
+  /// Flare's own run of its tests on save: { sourceHash, results, passed,
+  /// failed, notRun, at }, or null when the dry-run host was busy.
+  testRun     Json?
+  authorId    String
+  author      User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  /// The name the agent's connection or token goes by; null when a person
+  /// saved it in the editor.
+  via         String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([authorId, key])
+  @@index([pluginId])
 }
 
 /// What a background hook keeps between runs, for each person it runs for.
