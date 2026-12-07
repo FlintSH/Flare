@@ -12,7 +12,7 @@ const api = routes('/api/plugins/types', {
  * itself: saved into a project, they type a plugin with nothing installed.
  */
 export const GET = api(async (request) => {
-  await requireSession(request, ADMIN_PERMISSIONS.managePlugins)
+  await requireSession(request, ADMIN_PERMISSIONS.writePlugins)
   return new Response(await pluginTypes('ambient'), {
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',

@@ -17,6 +17,7 @@ import { SaveBar } from '@/components/shared/save-bar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
@@ -30,6 +31,7 @@ import { cn } from '@/lib/utils'
 
 import { useToast } from '@/hooks/use-toast'
 
+import { AUDIENCE_WORDS, type Audience } from './audience'
 import {
   NEW_PLUGIN,
   editPage,
@@ -142,6 +144,10 @@ function Review({
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState('')
   const [changed, setChanged] = useState(false)
+  // Installing: who it will run for. A suggestion is offered by default.
+  const [audience, setAudience] = useState<Audience>(
+    review.draft?.suggested ? 'opt-in' : 'everyone'
+  )
 
   // Installs or updates, then opens the plugin's page.
   async function save(
@@ -182,6 +188,7 @@ function Review({
       sourceHash: review.sourceHash,
       enabled,
       settings: entered(),
+      audience,
     })
 
   function apply() {
@@ -233,7 +240,17 @@ function Review({
           What it can do
         </h2>
         <PluginPowers
-          runsFor={review.runsFor}
+          runsFor={
+            update ? (
+              review.runsFor
+            ) : (
+              <RunsForChoice
+                value={audience}
+                onChange={setAudience}
+                disabled={busy !== null}
+              />
+            )
+          }
           powers={review.powers}
           notes={
             update?.storeCleared
@@ -249,6 +266,7 @@ function Review({
           rows={rows}
           draft={draft}
           onChange={setValue}
+          optIn={!update && audience === 'opt-in'}
         />
       )}
 
@@ -601,6 +619,36 @@ function peopleWords({
     .join(' ')
 }
 
+/** Installing a plugin: Runs for, as a choice. */
+function RunsForChoice({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: Audience
+  onChange: (audience: Audience) => void
+  disabled: boolean
+}) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <label htmlFor="review-audience">Runs for</label>
+      <NativeSelect
+        id="review-audience"
+        value={value}
+        onChange={(event) => onChange(event.target.value as Audience)}
+        disabled={disabled}
+        className="h-7 w-auto text-xs"
+      >
+        {Object.entries(AUDIENCE_WORDS).map(([key, label]) => (
+          <option key={key} value={key}>
+            {label}
+          </option>
+        ))}
+      </NativeSelect>
+    </span>
+  )
+}
+
 /**
  * On install, every setting. On update, only the ones it asks about, and
  * which saved values it doesn't accept.
@@ -610,11 +658,14 @@ function ReviewSettings({
   rows,
   draft,
   onChange,
+  optIn,
 }: {
   review: PluginReview
   rows: SettingRow[]
   draft: SettingsDraft
   onChange: (name: string, value: string | boolean) => void
+  /** Installing it for people who turn it on: these are only a fallback. */
+  optIn: boolean
 }) {
   const reset = (update?.resetSettings ?? []).map(
     (name) => manifest.settings[name].label
@@ -627,6 +678,12 @@ function ReviewSettings({
       {reset.length > 0 && (
         <p className="mt-1 text-sm text-muted-foreground">
           This version doesn’t accept the saved {hostList(reset)}.
+        </p>
+      )}
+      {optIn && (
+        <p className="mt-1 text-sm text-muted-foreground">
+          Each person who turns it on fills in their own. These are used if it
+          runs for everyone.
         </p>
       )}
       <div className="mt-5">
@@ -643,10 +700,10 @@ function ReviewSettings({
 
 /**
  * Where it came from, under the title: an agent's draft names the agent,
- * a draft saved in the editor names who saved it.
+ * a suggestion who suggested it, a draft saved in the editor who saved it.
  */
 function fromWords(review: PluginReview) {
-  if (review.draft && review.from.kind !== 'agent')
+  if (review.draft && review.from.kind === 'editor')
     return `Saved by ${review.draft.by}`
   if (review.update && review.from.kind === 'editor') return 'Edited here'
   return originWords(review.from)

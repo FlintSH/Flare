@@ -41,6 +41,8 @@ const installing = {
   sourceHash: hash,
   enabled: z.boolean(),
   settings: settings.optional(),
+  /** Who it runs for; everyone when left out. */
+  audience: z.enum(['everyone', 'opt-in']).optional(),
 }
 
 export const installInput = z.union([

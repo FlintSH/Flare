@@ -116,6 +116,12 @@ export const PERMISSION_GROUPS = [
         label: 'Personal appearance',
         description: 'Customize your own dashboard appearance.',
       },
+      {
+        key: 'plugins.suggest',
+        label: 'Suggest plugins',
+        description:
+          'Write plugins in Profile and send them to administrators for review. None of their code runs until an administrator tests or installs it.',
+      },
     ],
   },
   {
@@ -282,10 +288,14 @@ export type Permission =
 export const ALL_PERMISSIONS: readonly Permission[] = PERMISSION_GROUPS.flatMap(
   (group) => group.permissions.map((permission) => permission.key)
 )
+/** In a default group, but an administrator gives it to whom they choose. */
+const NOT_BY_DEFAULT: readonly Permission[] = ['plugins.suggest']
 export const DEFAULT_PERMISSIONS: readonly Permission[] =
   PERMISSION_GROUPS.filter((group) =>
     ['files', 'links', 'account'].includes(group.id)
-  ).flatMap((group) => group.permissions.map((permission) => permission.key))
+  )
+    .flatMap((group) => group.permissions.map((permission) => permission.key))
+    .filter((permission) => !NOT_BY_DEFAULT.includes(permission))
 
 export interface RoleSummary {
   id: string

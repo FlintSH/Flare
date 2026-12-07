@@ -411,7 +411,9 @@ async function buildReview(
         : null,
     diff: diffSources(row.source, source),
     detaches:
-      (origin.kind === 'editor' || origin.kind === 'agent') &&
+      (origin.kind === 'editor' ||
+        origin.kind === 'agent' ||
+        origin.kind === 'suggested') &&
       (stored.kind === 'link' || stored.kind === 'example'),
   }
   return review
@@ -587,6 +589,7 @@ export async function installPlugin(
     sourceHash: string
     enabled: boolean
     settings?: Record<string, unknown>
+    audience?: 'everyone' | 'opt-in'
   }
 ) {
   const { source, origin } = await sourceOf(input)
@@ -596,7 +599,9 @@ export async function installPlugin(
   if (input.enabled && !pluginsOn())
     throw new PluginError('Plugins are turned off on this server.', 409)
   const values = settingsFor(manifest, {}, input.settings)
-  if (input.enabled) requireFilled(manifest, values)
+  const audience = input.audience === 'opt-in' ? 'OPT_IN' : 'EVERYONE'
+  // People who turn it on fill in their own settings.
+  if (input.enabled && audience === 'EVERYONE') requireFilled(manifest, values)
   try {
     const plugin = await prisma.$transaction(async (tx) => {
       await lockPluginChanges(tx)
@@ -617,6 +622,7 @@ export async function installPlugin(
             network: manifest.network,
           },
           status: input.enabled ? 'ON' : 'OFF',
+          audience,
           position: (last._max.position ?? 0) + 1,
           settings: values as Prisma.InputJsonObject,
           installedById: actorId,
@@ -654,6 +660,8 @@ function originAfter(
         version,
         from: agentWords(before.by, before.via),
       }
+    case 'suggested':
+      return { kind: 'edited', version, from: `${before.by}’s suggestion` }
     default:
       return before
   }

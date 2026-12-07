@@ -13,3 +13,10 @@ export interface Replaces {
   id: string
   sourceHash: string
 }
+
+/** Profile › Plugins, where people turn plugins on and see their suggestions. */
+export const MY_PLUGINS_PAGE = '/dashboard/profile?section=plugins'
+
+/** Suggest a plugin: the editor in Profile, new or for one of your suggestions. */
+export const suggestPage = (draftId?: string) =>
+  `/dashboard/profile/plugins/new${draftId ? `?draft=${encodeURIComponent(draftId)}` : ''}`

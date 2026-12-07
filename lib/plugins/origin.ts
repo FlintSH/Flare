@@ -13,6 +13,8 @@ export type StoredOrigin =
   | { kind: 'editor' }
   /** Saved by an agent as a draft: the account it acted for, and the name its connection goes by. */
   | { kind: 'agent'; by: string; via?: string }
+  /** Sent by someone who suggests plugins, from their profile. */
+  | { kind: 'suggested'; by: string }
   /** A plugin from Flare, a link, a file or an agent, changed in the editor: it no longer updates. */
   | { kind: 'edited'; version: string; from: string }
 
@@ -45,6 +47,8 @@ export function originWords(origin: OriginView): string {
       return 'Written here'
     case 'agent':
       return `Written by ${agentWords(origin.by, origin.via)}`
+    case 'suggested':
+      return `Suggested by ${origin.by}`
     case 'edited':
       return `Edited here, based on ${origin.version} from ${origin.from}`
   }

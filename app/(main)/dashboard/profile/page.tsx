@@ -7,7 +7,7 @@ import { getConfig } from '@/lib/config'
 import { readPersonalAppearance } from '@/lib/customization/schema'
 import { prisma } from '@/lib/database/prisma'
 import { readPersonalEmbed } from '@/lib/embeds/schema'
-import { myPlugins } from '@/lib/plugins/mine'
+import { myPlugins, suggestsPlugins } from '@/lib/plugins/mine'
 import {
   PROFILE_SECTIONS,
   PROFILE_SECTION_ALIASES,
@@ -56,7 +56,10 @@ export default async function ProfilePage({
     redirect(SIGN_IN_PATH)
   }
 
-  const [config, plugins] = await Promise.all([getConfig(), myPlugins(user.id)])
+  const [config, plugins] = await Promise.all([
+    getConfig(),
+    myPlugins(user.id, { suggests: suggestsPlugins(session.user) }),
+  ])
   const { brand, sharing } = config.settings.customization.published
   const quota = storageQuotaBytes(config, session.user)
   const quotasEnabled = quota !== null
@@ -92,7 +95,9 @@ export default async function ProfilePage({
       initialPreference={readPersonalAppearance(user.preferences)}
       initialEmbed={readPersonalEmbed(user.preferences)}
       plugins={
-        plugins.offered.length || plugins.everyone.length ? plugins : null
+        plugins.offered.length || plugins.everyone.length || plugins.suggestions
+          ? plugins
+          : null
       }
       // The embed preview names the instance. Its logos, which the layout
       // already sends, stay out of this page.

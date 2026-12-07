@@ -5,7 +5,7 @@ description: Write a Flare plugin in the editor or with an agent, try it on a sa
 
 # Write a plugin
 
-A plugin is one TypeScript or JavaScript file. Write it in Flare's editor, try it on a sample, and install it after the same review as any other [plugin](./plugins). Writing and installing plugins needs `plugins.manage`.
+A plugin is one TypeScript or JavaScript file. Write it in Flare's editor, try it on a sample, and install it after the same review as any other [plugin](./plugins). Writing and installing plugins needs `plugins.manage`. People with `plugins.suggest` write them in **Profile → Plugins** instead and send them to you for review, without **Try it**; see [suggest a plugin](/guide/plugins#suggest-a-plugin).
 
 ## Your first plugin
 
@@ -89,7 +89,7 @@ Review an agent's draft as you would any plugin from someone else: read **What i
 
 Write plugins in your own editor, with completion and type errors, and run their tests in a terminal the way **Run tests** does.
 
-**Types.** In the plugin editor, **Download types** saves `flare-plugin.d.ts`, the `flare-plugin` types of the Flare you run. It's the file `GET /api/plugins/types` answers, which needs `plugins.manage` and a browser session. Put it beside your plugin files with this `tsconfig.json`, and TypeScript, and editors that use it, check `import { definePlugin } from 'flare-plugin'` against it with nothing installed:
+**Types.** In the plugin editor, **Download types** saves `flare-plugin.d.ts`, the `flare-plugin` types of the Flare you run. It's the file `GET /api/plugins/types` answers, which needs `plugins.manage` or `plugins.suggest` and a browser session. Put it beside your plugin files with this `tsconfig.json`, and TypeScript, and editors that use it, check `import { definePlugin } from 'flare-plugin'` against it with nothing installed:
 
 ```json
 {
@@ -144,7 +144,7 @@ Tests: all 3 passed
 - It exits with `0` when every test passed, `1` when one failed or didn't run in time, or the plugin has a problem, and `2` when it can't read the file or doesn't know the command. `--json` prints the results as **Run tests** answers them in the API, with the plugin's `id`, `name` and `version`.
 - The package's version is the Flare version it was built from, and so are its types and checks: a plugin whose `requires.flare` is newer is refused, as that Flare would refuse it.
 
-When its tests pass, bring the plugin into Flare: choose the file under **Add plugin** (see [install a plugin](./plugins#install-a-plugin)), paste it into the editor, or have an agent save it as a draft.
+When its tests pass, bring the plugin into Flare: choose the file under **Add plugin** (see [install a plugin](./plugins#install-a-plugin)), paste it into the editor, or have an agent save it as a draft. Someone who suggests plugins pastes it into **Suggest a plugin** and sends it for review.
 
 ## What a plugin looks like
 

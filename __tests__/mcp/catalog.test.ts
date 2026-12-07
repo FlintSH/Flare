@@ -672,6 +672,12 @@ type Mirror = {
    */
   session?: [method: string, file: string][]
   /**
+   * Of a session route's alternatives, the only ones the tool takes, on
+   * purpose: agents write plugins only for people who manage them, while
+   * people who suggest plugins do it in the browser.
+   */
+  only?: Permission[]
+  /**
    * What the user edit route asks of these fields (`userUpdatePermission`,
    * which `PUT /api/users` checks before anything else).
    */
@@ -716,6 +722,7 @@ const ADMIN_ROUTE_PERMISSIONS: Record<string, readonly Permission[]> = {
   manageEmailSettings: ['settings.email'],
   manageAppearance: ['appearance.manage'],
   managePlugins: ['plugins.manage'],
+  writePlugins: ['plugins.manage', 'plugins.suggest'],
   readAuditLog: ['audit.read'],
   readSearchIndex: ['settings.read'],
   manageSearchIndex: ['settings.general'],
@@ -1029,7 +1036,10 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
       session: [['POST', 'app/api/customization/route.ts']],
     },
     // The guide hands over the types this route serves, with the handbook.
-    plugin_guide: { session: [['GET', 'app/api/plugins/types/route.ts']] },
+    plugin_guide: {
+      session: [['GET', 'app/api/plugins/types/route.ts']],
+      only: ['plugins.manage'],
+    },
     list_plugins: { session: [['GET', 'app/api/plugins/route.ts']] },
     read_plugin: {
       session: [
@@ -1037,13 +1047,17 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         ['GET', 'app/api/plugins/[id]/source/route.ts'],
       ],
     },
-    check_plugin: { session: [['POST', 'app/api/plugins/inspect/route.ts']] },
+    check_plugin: {
+      session: [['POST', 'app/api/plugins/inspect/route.ts']],
+      only: ['plugins.manage'],
+    },
     try_plugin: {
       session: [['POST', 'app/api/plugins/try/route.ts']],
       effects: { file_id: { routes: [['GET', '/api/files']] } },
     },
     save_plugin_draft: {
       session: [['POST', 'app/api/plugins/drafts/route.ts']],
+      only: ['plugins.manage'],
     },
     read_plugin_runs: {
       session: [['GET', 'app/api/plugins/[id]/runs/route.ts']],
@@ -1086,6 +1100,13 @@ function expectMirrors(needs: ToolNeeds, mirror: Mirror, what: string) {
       ).toEqual(requirement)
       alternatives = requirement
     } else required.add(requirement![0])
+  }
+  if (mirror.only) {
+    expect(alternatives, `${what}: narrows a route's alternatives`).toEqual(
+      expect.arrayContaining(mirror.only)
+    )
+    alternatives = undefined
+    for (const permission of mirror.only) required.add(permission)
   }
   for (const field of mirror.userEdit ?? [])
     required.add(userUpdatePermission([field]))

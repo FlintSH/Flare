@@ -230,8 +230,8 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
         ? {}
         : { settingsKeys: changedSettings(before?.settings, row.settings) },
   },
-  // A plugin waiting for review: who saved it, through which agent, and the
-  // source it holds, by hash. Installing or applying it is audited on Plugin.
+  // A plugin waiting for review: who saved it, through which agent or as a
+  // suggestion, and the source it holds, by hash. Installing or applying it is audited on Plugin.
   PluginDraft: {
     category: 'plugins',
     target: 'plugin_draft',
@@ -244,6 +244,7 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
       'sourceHash',
       'authorId',
       'via',
+      'suggested',
     ],
     name: (row) => row.name,
   },

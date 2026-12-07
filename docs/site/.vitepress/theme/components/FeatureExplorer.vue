@@ -207,7 +207,7 @@ const features = [
   [
     'Automate',
     'Plugins you turn on',
-    'Turn on the plugins an administrator offers, for your own files only, with your own settings. Your profile shows what each does to your files and what runs for everyone, and lets you resume one that paused for you.',
+    'Turn on the plugins an administrator offers, for your own files only, with your own settings. Your profile shows what each does to your files and what runs for everyone, lets you resume one that paused for you and, if your administrator allows it, write a plugin for them to review.',
     '/guide/plugins',
   ],
   [

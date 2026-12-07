@@ -18,7 +18,6 @@ import CodeMirror, {
   EditorView,
   type Extension,
   RangeSetBuilder,
-  StateEffect,
   StateField,
 } from '@uiw/react-codemirror'
 import { ChevronLeft, Loader2, Play } from 'lucide-react'
@@ -73,6 +72,14 @@ import {
   draftFor,
   valuesFor,
 } from './settings-draft'
+import {
+  NO_PROBLEMS,
+  STARTER,
+  checkWords,
+  errorWords,
+  moveTo,
+  setProblems,
+} from './source-check'
 import { testOutcome } from './test-words'
 import { useLeaveWarning } from './use-leave-warning'
 
@@ -85,33 +92,6 @@ export interface EditedPlugin {
 
 /** A draft opened with Edit code on its review. */
 export type EditedDraft = Replaces & { source: string }
-
-const STARTER = `import { definePlugin } from 'flare-plugin'
-
-export default definePlugin({
-  name: 'Tag documents',
-  version: '1.0.0',
-  description: 'Tags PDFs as documents.',
-  permissions: ['files:organize'],
-
-  onUpload(upload) {
-    if (upload.type === 'application/pdf') return { tags: ['document'] }
-  },
-
-  tests: [
-    {
-      name: 'Tags a PDF',
-      upload: { name: 'invoice.pdf', type: 'application/pdf' },
-      expect: { changes: { tags: ['document'] } },
-    },
-    {
-      name: 'Leaves images alone',
-      upload: { name: 'photo.png', type: 'image/png' },
-      expect: null,
-    },
-  ],
-})
-`
 
 const CHECK_AFTER_MS = 500
 
@@ -139,10 +119,6 @@ function whenChoices(
 type Trial =
   | { ok: true; run: TrialRun; tests: TestReport }
   | { ok: false; problems: PluginProblem[] }
-
-const NO_PROBLEMS: PluginProblem[] = []
-
-const setProblems = StateEffect.define<PluginProblem[]>()
 
 /** The lines Flare found problems on, tinted until the next check. */
 const problemLines = StateField.define<DecorationSet>({
@@ -208,9 +184,6 @@ const shortcut = () =>
 
 const CHECK_FAILED = 'Flare couldn’t check the plugin.'
 
-const errorWords = (failure: unknown, fallback: string) =>
-  failure instanceof Error ? failure.message : fallback
-
 /** Reads the source as the editor's, without installing or running it. */
 function inspectSource(
   source: string,
@@ -225,7 +198,7 @@ function inspectSource(
 }
 
 /** Flare reads the source a moment after typing stops. */
-function useSourceCheck(source: string, pluginId: string | null) {
+export function useSourceCheck(source: string, pluginId: string | null) {
   const [checked, setChecked] = useState<{
     source: string
     result: Inspected
@@ -364,15 +337,6 @@ function useSaveDraft(
 }
 
 const DRAFT_FAILED = 'Could not save the draft.'
-
-/** Puts the cursor at the start of `line` and scrolls to it. */
-function moveTo(editor: EditorView | null, line: number) {
-  if (!editor) return
-  const { doc } = editor.state
-  const at = doc.line(Math.min(Math.max(line, 1), doc.lines)).from
-  editor.dispatch({ selection: { anchor: at }, scrollIntoView: true })
-  editor.focus()
-}
 
 const replacing = ({ id, sourceHash }: EditedDraft): Replaces => ({
   id,
@@ -598,19 +562,7 @@ export function PluginEditor({
   )
 }
 
-/** The line above the code: what Flare's last check found. */
-function checkWords(
-  checkError: string,
-  current: boolean,
-  problems: PluginProblem[]
-) {
-  if (checkError) return checkError
-  if (!current) return 'Checking…'
-  if (!problems.length) return 'No problems'
-  return `${problems.length} ${problems.length === 1 ? 'problem' : 'problems'}`
-}
-
-function CodePanel({
+export function CodePanel({
   id,
   source,
   onChange,
@@ -620,6 +572,7 @@ function CodePanel({
   reference,
   onCreate,
   onTry,
+  hint,
   onJump,
 }: {
   id: string
@@ -631,7 +584,9 @@ function CodePanel({
   stale: boolean
   reference: string
   onCreate: (view: EditorView) => void
-  onTry: () => void
+  /** Ctrl+Enter: Try it. Without it, `hint` takes the shortcut's place. */
+  onTry?: () => void
+  hint?: React.ReactNode
   onJump: (line: number) => void
 }) {
   return (
@@ -689,7 +644,11 @@ function CodePanel({
           </ul>
         )}
         <p className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-muted-foreground">
-          <span suppressHydrationWarning>{shortcut()} tries it.</span>
+          {onTry ? (
+            <span suppressHydrationWarning>{shortcut()} tries it.</span>
+          ) : (
+            <span>{hint}</span>
+          )}
           <span className="flex flex-wrap gap-x-4 gap-y-1">
             <a
               href="/api/plugins/types"
@@ -723,7 +682,7 @@ function SourceEditor({
   value: string
   onChange: (value: string) => void
   onCreate: (view: EditorView) => void
-  onTry: () => void
+  onTry?: () => void
   describedBy: string
 }) {
   const grammar = useCodeGrammar('typescript')
@@ -758,7 +717,7 @@ function SourceEditor({
           autocompletion: false,
         }}
         onKeyDownCapture={(event) => {
-          if (!isModEnter(event)) return
+          if (!onTry || !isModEnter(event)) return
           event.preventDefault()
           event.stopPropagation()
           onTry()

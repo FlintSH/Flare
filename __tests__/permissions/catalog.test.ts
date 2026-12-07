@@ -21,6 +21,9 @@ describe('role permission contracts', () => {
     ).toBe(true)
     expect(DEFAULT_PERMISSIONS).toContain('files.upload')
     expect(DEFAULT_PERMISSIONS).not.toContain('administrator')
+    // Listed under Account, but given only to whom an administrator chooses.
+    expect(ALL_PERMISSIONS).toContain('plugins.suggest')
+    expect(DEFAULT_PERMISSIONS).not.toContain('plugins.suggest')
     expect(
       DEFAULT_PERMISSIONS.some((permission) =>
         /^(users|content|settings|roles)\./.test(permission)

@@ -1527,7 +1527,7 @@ These tools exist for an account whose role allows them, and the administration 
 | `/api/plugins/actions`               | GET           | Never: plugin actions |                                                                                                                      |
 | `/api/plugins/mine`                  | GET           | Never: your plugins   |                                                                                                                      |
 | `/api/plugins/mine/{id}`             | PATCH         | Never: your plugins   |                                                                                                                      |
-| `/api/plugins/drafts`                | POST          | `save_plugin_draft`   |                                                                                                                      |
+| `/api/plugins/drafts`                | POST          | `save_plugin_draft`   | Agents save drafts for people who manage plugins; a suggestion is sent from Profile › Plugins.                       |
 | `/api/plugins/drafts/{id}`           | DELETE        | Never: plugins        |                                                                                                                      |
 | `/api/plugins/inspect`               | POST          | `check_plugin`        | check_plugin reads a source it is given; it does not fetch links or check for updates.                               |
 | `/api/plugins/try`                   | POST          | `try_plugin`          | try_plugin runs a source it is given; read_plugin gives an installed one’s source to run.                            |

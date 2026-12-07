@@ -4,7 +4,8 @@
  * plugin author can count on.
  */
 
-const MiB = 1024 * 1024
+const KiB = 1024
+const MiB = 1024 * KiB
 
 /** Each run's interpreter. */
 export const SANDBOX = {
@@ -115,6 +116,23 @@ export const ACTIONS = {
   requests: 5,
   /** How long a yes to an action that sends requests holds. */
   confirmMs: 120_000,
+} as const
+
+/**
+ * Someone who suggests plugins without managing them. Suggest a plugin
+ * checks the code after each pause in typing, and sends it on Send for
+ * review; each costs a point for every `pointBytes` of source, or part,
+ * from a budget per account each minute, since reading a source takes the
+ * server's time.
+ */
+export const SUGGESTIONS = {
+  /** The largest suggestion. */
+  sourceBytes: 256 * KiB,
+  pointBytes: 16 * KiB,
+  /** 120 checks of a plugin up to 16 KB. */
+  checkPoints: 120,
+  /** 20 sends of a plugin up to 16 KB. */
+  sendPoints: 20,
 } as const
 
 /** What a background hook keeps for each person (`ctx.store`). */

@@ -70,6 +70,7 @@ import { cn } from '@/lib/utils'
 import { useToast } from '@/hooks/use-toast'
 
 import { AddPluginDialog, ExampleLink } from './add-plugin'
+import { AUDIENCE_WORDS } from './audience'
 import { editPage, handOff, updatePage } from './handoff'
 import { PluginIcon } from './plugin-icon'
 import { PluginPowers, SettingsFields } from './plugin-parts'
@@ -320,7 +321,11 @@ function DraftRow({ draft }: { draft: DraftSummary }) {
             failing ? 'text-warning' : 'text-muted-foreground'
           )}
         >
-          {failing ? draftTestWords(failing) : draft.by}
+          {failing
+            ? draftTestWords(failing)
+            : draft.suggested
+              ? `Suggested by ${draft.by}`
+              : draft.by}
         </span>
       </span>
       <ChevronRight
@@ -577,11 +582,6 @@ function peopleWords(on: number) {
   if (!on) return 'Nobody has turned it on yet'
   return `On for ${on.toLocaleString()} ${on === 1 ? 'person' : 'people'}`
 }
-
-const AUDIENCE_WORDS = {
-  everyone: 'Everyone',
-  'opt-in': 'People who turn it on',
-} as const
 
 /**
  * Who it runs for: every account, or only the people who turn it on in

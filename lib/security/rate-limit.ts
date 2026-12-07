@@ -81,10 +81,12 @@ export const findLimiter = requestLimit('find', 120)
 /** A 429 once this account has spent `limiter`, otherwise null. */
 export async function rateLimitAccount(
   userId: string,
-  limiter: RateLimiterMemory
+  limiter: RateLimiterMemory,
+  /** What this request costs, for one that costs more than another. */
+  points = 1
 ): Promise<Response | null> {
   try {
-    await limiter.consume(`user:${userId}`)
+    await limiter.consume(`user:${userId}`, points)
     return null
   } catch {
     return new Response(JSON.stringify({ error: 'Too many requests' }), {

@@ -55,7 +55,7 @@ async function DraftReview({ id }: { id: string }) {
       <div className="mx-auto max-w-3xl">
         <Alert variant="info">
           <AlertDescription>
-            This draft was installed or discarded.{' '}
+            This draft was installed, discarded or withdrawn.{' '}
             <Link
               href="/dashboard/plugins"
               className="font-medium underline underline-offset-4"

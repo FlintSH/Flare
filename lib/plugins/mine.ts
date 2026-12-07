@@ -7,8 +7,13 @@ import type { Prisma } from '@prisma/client'
 
 import { lockPluginChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import {
+  type PermissionSubject,
+  hasPermission,
+} from '@/lib/permissions/catalog'
 
 import { releaseHeld } from './background'
+import { type MySuggestion, mySuggestions } from './drafts'
 import { FAILURE_STREAK } from './limits'
 import { type SettingField, storedManifest } from './manifest'
 import { RUN_ORDER } from './people'
@@ -52,9 +57,24 @@ export interface EveryonePlugin {
 export interface MyPlugins {
   offered: OfferedPlugin[]
   everyone: EveryonePlugin[]
+  /** Their drafts waiting for review; null unless they suggest plugins. */
+  suggestions: MySuggestion[] | null
   /** `FLARE_PLUGINS=off`: nothing runs. */
   off: boolean
 }
+
+export interface MyPluginsOptions {
+  /** List their suggestions: see `suggestsPlugins`. */
+  suggests?: boolean
+}
+
+/**
+ * Someone who suggests plugins from their profile: they may suggest them
+ * but not manage them. Administrators write them on the Plugins page.
+ */
+export const suggestsPlugins = (user: PermissionSubject) =>
+  hasPermission(user, 'plugins.suggest') &&
+  !hasPermission(user, 'plugins.manage')
 
 const select = {
   id: true,
@@ -65,10 +85,9 @@ const select = {
   audience: true,
 } satisfies Prisma.PluginSelect
 
-/** The plugins that are on, as `userId`'s profile shows them, in run order. */
-export async function myPlugins(userId: string): Promise<MyPlugins> {
-  if (!pluginsOn()) return { offered: [], everyone: [], off: true }
-  const rows = await prisma.plugin.findMany({
+/** The plugins that are on, with `userId`'s own row, in run order. */
+function pluginRows(userId: string) {
+  return prisma.plugin.findMany({
     where: { status: 'ON' },
     orderBy: RUN_ORDER,
     select: {
@@ -85,6 +104,19 @@ export async function myPlugins(userId: string): Promise<MyPlugins> {
       },
     },
   })
+}
+
+/** The plugins that are on, as `userId`'s profile shows them, in run order. */
+export async function myPlugins(
+  userId: string,
+  { suggests = false }: MyPluginsOptions = {}
+): Promise<MyPlugins> {
+  if (!pluginsOn())
+    return { offered: [], everyone: [], suggestions: null, off: true }
+  const [rows, suggestions] = await Promise.all([
+    pluginRows(userId),
+    suggests ? mySuggestions(userId) : null,
+  ])
   const offeredIds = rows
     .filter((row) => row.audience === 'OPT_IN')
     .map((row) => row.id)
@@ -143,7 +175,7 @@ export async function myPlugins(userId: string): Promise<MyPlugins> {
       held: heldBy.get(row.id) ?? 0,
     })
   }
-  return { offered, everyone, off: false }
+  return { offered, everyone, suggestions, off: false }
 }
 
 export interface MyPluginChange {
@@ -163,7 +195,8 @@ export interface MyPluginChange {
 export async function updateMyPlugin(
   userId: string,
   pluginId: string,
-  input: MyPluginChange
+  input: MyPluginChange,
+  options: MyPluginsOptions = {}
 ): Promise<MyPlugins> {
   if (!pluginsOn())
     throw new PluginError('Plugins are turned off on this server.', 409)
@@ -239,5 +272,5 @@ export async function updateMyPlugin(
     else if (resume && input.resume)
       await releaseHeld(tx, pluginId, input.resume, userId)
   })
-  return myPlugins(userId)
+  return myPlugins(userId, options)
 }

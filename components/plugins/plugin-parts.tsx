@@ -4,7 +4,7 @@
  * Pieces the Plugins page and the review screen share: what a plugin can
  * do, its settings, its author's tests and its source.
  */
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import {
   Ban,
@@ -57,7 +57,8 @@ export function PluginPowers({
   powers,
   notes = {},
 }: {
-  runsFor: string
+  /** Who it runs for, in words, or the review's Runs for choice. */
+  runsFor: ReactNode
   /** With what an update adds marked, on the review. */
   powers: Array<PowerBlock & { fresh?: boolean; freshLines?: string[] }>
   /** A line under a trigger's block, such as what an update clears. */

@@ -17,6 +17,7 @@ import type { MyPlugins, OfferedPlugin } from '@/lib/plugins/mine'
 
 import { useToast } from '@/hooks/use-toast'
 
+import { MySuggestions } from './my-suggestions'
 import { PluginIcon } from './plugin-icon'
 import { SettingsFields } from './plugin-parts'
 import { draftFor, valuesFor } from './settings-draft'
@@ -27,7 +28,7 @@ const message = (error: unknown, fallback: string) =>
 /**
  * Profile › Plugins: the plugins an administrator lets people turn on for
  * their own files, each with its switch and their own settings, then the
- * plugins that run for everyone.
+ * plugins that run for everyone, then Suggest a plugin for those who may.
  */
 export function ProfilePlugins({ initial }: { initial: MyPlugins }) {
   const [view, setView] = useState(initial)
@@ -91,6 +92,7 @@ export function ProfilePlugins({ initial }: { initial: MyPlugins }) {
           </CardContent>
         </Card>
       )}
+      {view.suggestions && <MySuggestions initial={view.suggestions} />}
     </div>
   )
 }

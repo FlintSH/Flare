@@ -862,12 +862,21 @@ model PluginDraft {
   version     String
   source      String
   sourceHash  String
+  /// The manifest's description and icon as saved, so lists don't read
+  /// the source again. Null when it has none, or for a draft saved before
+  /// these were kept.
+  description String?
+  icon        String?
   /// The installed version's hash when it was saved, for a change.
   baseHash    String?
   baseVersion String?
   /// Flare's own run of its tests on save: { sourceHash, results, passed,
-  /// failed, notRun, at }, or null when the dry-run host was busy.
+  /// failed, notRun, at }, or null when the dry-run host was busy or it's
+  /// a suggestion.
   testRun     Json?
+  /// Saved by someone who suggests plugins but can't manage them: its code
+  /// never ran, not even its tests, until an administrator asks.
+  suggested   Boolean  @default(false)
   authorId    String
   author      User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
   /// The name the agent's connection or token goes by; null when a person

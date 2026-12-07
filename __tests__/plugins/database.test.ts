@@ -3440,6 +3440,265 @@ export default definePlugin({
         expect(theirs.runs[0].detail).toBeUndefined()
         expect(JSON.stringify(theirs)).not.toContain('Programs can’t')
       })
+
+      describe('suggestions from people who suggest plugins', () => {
+        const OTHER = TAGGER.replace(
+          "name: 'Tag documents'",
+          "name: 'Tag invoices'"
+        )
+        async function suggester() {
+          const role = await prisma.role.create({
+            data: {
+              name: 'Suggesters',
+              permissions: ['plugins.suggest'],
+              position: 1,
+            },
+          })
+          await prisma.user.update({
+            where: { id: 'plugin-owner' },
+            data: { roles: { set: [{ id: role.id }] } },
+          })
+          state.userId = 'plugin-owner'
+        }
+        const mine = async () => {
+          const route = await import('@/app/api/plugins/mine/route')
+          const response = await route.GET(
+            json('/api/plugins/mine', 'GET'),
+            {} as never
+          )
+          return (await response.json()) as {
+            offered: Array<{ name: string; on: boolean }>
+            suggestions: Array<Record<string, unknown>> | null
+          }
+        }
+
+        it('saves a suggestion without running any of it, and only its author withdraws it', async () => {
+          // Off by default: nobody can suggest until an administrator says so.
+          expect(catalog.DEFAULT_PERMISSIONS).not.toContain('plugins.suggest')
+          await prisma.user.update({
+            where: { id: 'plugin-owner' },
+            data: { roles: { set: [] } },
+          })
+          expect((await saveDraft({ source: TAGGER })).status).toBe(403)
+          expect(
+            (await review({ source: TAGGER, from: 'editor' })).status
+          ).toBe(403)
+          expect((await mine()).suggestions).toBeNull()
+          await suggester()
+          // Checked as it's typed, as a new plugin only.
+          expect(
+            (await review({ source: TAGGER, from: 'editor' })).body
+          ).toMatchObject({ ok: true })
+          expect((await review({ example: 'sort-screenshots' })).status).toBe(
+            403
+          )
+          expect(
+            (await review({ link: 'https://example.com/plugin.ts' })).status
+          ).toBe(403)
+          // Never run on the server, not even as a dry run.
+          expect(
+            (
+              await post(trial, '/api/plugins/try', {
+                source: TAGGER,
+                trigger: 'upload',
+                sample: { name: 'invoice.pdf', type: 'application/pdf' },
+              })
+            ).status
+          ).toBe(403)
+          const saved = await saveDraft({ source: TAGGER })
+          expect(saved).toMatchObject({
+            status: 201,
+            body: {
+              ok: true,
+              draft: { suggested: true, tests: null, by: 'Sam Rivera' },
+            },
+          })
+          const id = saved.body.draft.id
+          expect(
+            await prisma.pluginDraft.findUniqueOrThrow({ where: { id } })
+          ).toMatchObject({ suggested: true, testRun: null })
+          // The audit log tells a suggestion from an administrator's draft.
+          const sent = await prisma.auditEvent.findFirstOrThrow({
+            where: { action: 'plugin_draft.upsert', targetId: id },
+          })
+          expect(JSON.stringify(sent.details)).toContain('"suggested":true')
+          expect(JSON.stringify(sent.details)).not.toContain('definePlugin')
+          expect((await mine()).suggestions).toEqual([
+            expect.objectContaining({
+              id,
+              name: 'Tag documents',
+              version: '1.0.0',
+              plugin: null,
+            }),
+          ])
+          // Not a new version of an installed plugin, named by its id.
+          state.userId = 'plugin-admin'
+          const installed = await install('sort-screenshots')
+          const theirs = await saveDraft({ source: OTHER })
+          expect(
+            (await listed()).drafts.find((draft) => draft.id === id)
+          ).toMatchObject({ suggested: true, by: 'Sam Rivera' })
+          state.userId = 'plugin-owner'
+          expect(
+            (await saveDraft({ source: TAGGER, pluginId: installed.id })).status
+          ).toBe(403)
+          expect(
+            (
+              await review({
+                source: TAGGER,
+                from: 'editor',
+                pluginId: installed.id,
+              })
+            ).status
+          ).toBe(403)
+          // Someone else's draft is not theirs to withdraw, or to replace.
+          expect(await discard(theirs.body.draft.id)).toBe(404)
+          const again = await saveDraft({
+            source: TAGGER.replace("version: '1.0.0'", "version: '1.0.1'"),
+            replaces: { id: theirs.body.draft.id, sourceHash: hash(OTHER) },
+          })
+          expect(again).toMatchObject({ status: 201, body: { draft: { id } } })
+          expect(
+            await prisma.pluginDraft.count({
+              where: { id: theirs.body.draft.id },
+            })
+          ).toBe(1)
+          expect(await discard(id)).toBe(200)
+          expect((await mine()).suggestions).toEqual([])
+          // Downloading the types is fine: they're only types.
+          const { GET } = await import('@/app/api/plugins/types/route')
+          expect(
+            (await GET(json('/api/plugins/types', 'GET'), {} as never)).status
+          ).toBe(200)
+          // Lists show the description and icon kept when it was saved,
+          // without reading its source again.
+          const described = TAGGER.replace(
+            "version: '1.0.0',",
+            "version: '1.0.0',\n  description: 'Tags PDFs.',\n  icon: 'tag',"
+          )
+          const kept = (await saveDraft({ source: described })).body.draft
+          expect(kept).toMatchObject({ description: 'Tags PDFs.', icon: 'tag' })
+          await prisma.pluginDraft.update({
+            where: { id: kept.id },
+            data: { source: 'not read by lists' },
+          })
+          expect((await mine()).suggestions).toEqual([
+            expect.objectContaining({ id: kept.id, icon: 'tag' }),
+          ])
+          state.userId = 'plugin-admin'
+          expect(
+            (await listed()).drafts.find((draft) => draft.id === kept.id)
+          ).toMatchObject({ description: 'Tags PDFs.', icon: 'tag' })
+        })
+
+        it('limits what someone who suggests plugins checks and sends by its size, never an administrator', async () => {
+          await suggester()
+          const { SUGGESTIONS } = await import('@/lib/plugins/limits')
+          const { suggestionChecks: checks, suggestionSends: sends } =
+            await import('@/lib/plugins/suggestion-limits')
+          const keys = ['user:plugin-owner', 'user:plugin-admin']
+          const forget = () =>
+            Promise.all(
+              keys.flatMap((key) => [sends.delete(key), checks.delete(key)])
+            )
+          await forget()
+          state.accountLimits = true
+          try {
+            // Each 16 KB of source, or part of it, costs a point.
+            await sends.consume(keys[0], SUGGESTIONS.sendPoints - 1)
+            expect((await saveDraft({ source: TAGGER })).status).toBe(201)
+            expect(await saveDraft({ source: TAGGER })).toMatchObject({
+              status: 429,
+              body: { error: 'Too many requests' },
+            })
+            // With two points left, a short check fits and a long one doesn't.
+            await checks.consume(keys[0], SUGGESTIONS.checkPoints - 2)
+            const check = { source: TAGGER, from: 'editor' }
+            expect((await review(check)).status).toBe(200)
+            const long = `${TAGGER}\n// ${'x'.repeat(40 * 1024)}`
+            expect(
+              (await review({ source: long, from: 'editor' })).status
+            ).toBe(429)
+            // Past the largest suggestion, it's refused before it's read.
+            await forget()
+            const huge = `${TAGGER}\n// ${'x'.repeat(SUGGESTIONS.sourceBytes)}`
+            expect(
+              (await review({ source: huge, from: 'editor' })).status
+            ).toBe(413)
+            expect((await saveDraft({ source: huge })).status).toBe(413)
+            // Someone who manages plugins spends neither budget.
+            state.userId = 'plugin-admin'
+            await sends.consume(keys[1], SUGGESTIONS.sendPoints)
+            await checks.consume(keys[1], SUGGESTIONS.checkPoints)
+            expect((await review(check)).status).toBe(200)
+            expect(
+              (await review({ source: huge, from: 'editor' })).status
+            ).toBe(200)
+            expect((await saveDraft({ source: OTHER })).status).toBe(201)
+          } finally {
+            state.accountLimits = false
+            await forget()
+          }
+        })
+
+        it('is reviewed, tested and offered by an administrator', async () => {
+          await suggester()
+          const { id } = (await saveDraft({ source: TAGGER })).body.draft
+          state.userId = 'plugin-admin'
+          const read = await review({ draft: id })
+          expect(read.body.review).toMatchObject({
+            from: { kind: 'suggested', by: 'Sam Rivera' },
+            draft: { suggested: true, tests: null },
+          })
+          // Its tests run when an administrator asks.
+          expect(
+            (await post(trial, '/api/plugins/try', { source: TAGGER })).body
+          ).toMatchObject({ passed: 1, failed: 0 })
+          const installed = await post(plugins, '/api/plugins', {
+            draft: id,
+            sourceHash: hash(TAGGER),
+            enabled: true,
+            audience: 'opt-in',
+          })
+          expect(installed).toMatchObject({
+            status: 201,
+            body: {
+              audience: 'opt-in',
+              enabled: true,
+              origin: { kind: 'suggested', by: 'Sam Rivera' },
+            },
+          })
+          expect(await prisma.pluginDraft.count()).toBe(0)
+          state.userId = 'plugin-owner'
+          const view = await mine()
+          expect(view.suggestions).toEqual([])
+          expect(view.offered).toEqual([
+            expect.objectContaining({ name: 'Tag documents', on: false }),
+          ])
+          // Offered, a required setting is each person's to fill in.
+          state.userId = 'plugin-admin'
+          const { sourceHash } = await examples.readExample('post-to-discord')
+          expect(
+            (
+              await post(plugins, '/api/plugins', {
+                example: 'post-to-discord',
+                sourceHash,
+                enabled: true,
+              })
+            ).status
+          ).toBe(400)
+          expect(
+            (
+              await post(plugins, '/api/plugins', {
+                example: 'post-to-discord',
+                sourceHash,
+                enabled: true,
+                audience: 'opt-in',
+              })
+            ).body
+          ).toMatchObject({ audience: 'opt-in', enabled: true })
+        })
+      })
     })
   })
 

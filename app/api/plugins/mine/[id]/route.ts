@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { requireSession } from '@/lib/http/access'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
-import { updateMyPlugin } from '@/lib/plugins/mine'
+import { suggestsPlugins, updateMyPlugin } from '@/lib/plugins/mine'
 
 type Context = { params: Promise<{ id: string }> }
 
@@ -28,10 +28,11 @@ const changeSchema = z
  * in, saves their own settings for it, or resumes it for them.
  */
 export const PATCH = api(async (request, { params }: Context) => {
-  const session = await requireSession(request)
+  const { user } = await requireSession(request)
   return updateMyPlugin(
-    session.user.id,
+    user.id,
     (await params).id,
-    await readJson(request, changeSchema, { limit: 64 * 1024 })
+    await readJson(request, changeSchema, { limit: 64 * 1024 }),
+    { suggests: suggestsPlugins(user) }
   )
 })

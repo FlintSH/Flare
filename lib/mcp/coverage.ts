@@ -383,7 +383,12 @@ export const API_COVERAGE: Record<
   '/api/plugins/actions': { GET: pluginActions },
   '/api/plugins/mine': { GET: myPlugins },
   '/api/plugins/mine/{id}': { PATCH: myPlugins },
-  '/api/plugins/drafts': { POST: tools('save_plugin_draft') },
+  '/api/plugins/drafts': {
+    POST: noted(
+      'Agents save drafts for people who manage plugins; a suggestion is sent from Profile › Plugins.',
+      'save_plugin_draft'
+    ),
+  },
   '/api/plugins/drafts/{id}': { DELETE: plugins },
   '/api/plugins/inspect': {
     POST: noted(

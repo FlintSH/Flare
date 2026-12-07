@@ -42,4 +42,9 @@ export const ADMIN_PERMISSIONS = {
   manageSearchIndex: ['settings.general'],
   /** Install, set up, turn on or off, reorder, test and remove plugins. */
   managePlugins: ['plugins.manage'],
+  /**
+   * Write plugins: administrators, and people who suggest them. Each route
+   * limits what a suggestion can do; its code never runs on the server.
+   */
+  writePlugins: ['plugins.manage', 'plugins.suggest'],
 } as const satisfies Record<string, readonly Permission[]>
