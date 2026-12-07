@@ -5,6 +5,8 @@
     "components/**/*.{ts,tsx}",
     "lib/**/*.{ts,tsx}",
     "hooks/**/*.{ts,tsx}",
+    "packages/flare-plugin/build.mjs",
+    "packages/flare-plugin/src/*.{ts,mjs}",
     "proxy.ts"
   ],
   "project": ["**/*.{ts,tsx}"],

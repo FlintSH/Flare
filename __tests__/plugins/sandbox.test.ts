@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -7,6 +8,7 @@ import {
   type CallAnswer,
   PluginsBusy,
   type RunOutcome,
+  enclosingModules,
   runInHost,
   stopHosts,
   takeSlot,
@@ -489,5 +491,82 @@ export default definePlugin({
       'Flare is testing other plugins'
     )
     await first
+  })
+})
+
+describe('the host process', () => {
+  it('reads QuickJS from the node_modules it sits in, on Windows too', () => {
+    expect(
+      enclosingModules(
+        '/srv/flare/node_modules/.pnpm/quickjs-emscripten-core@0.32.0/node_modules/quickjs-emscripten-core'
+      )
+    ).toBe(
+      '/srv/flare/node_modules/.pnpm/quickjs-emscripten-core@0.32.0/node_modules'
+    )
+    expect(
+      enclosingModules(
+        'C:\\Users\\ana\\plugins\\node_modules\\@jitl\\quickjs-wasmfile-release-sync'
+      )
+    ).toBe('C:\\Users\\ana\\plugins\\node_modules')
+    expect(() => enclosingModules('/srv/quickjs')).toThrow('node_modules')
+  })
+
+  it('stops one that is still starting when the hosts stop', async () => {
+    stopHosts()
+    const release = await takeSlot('background')
+    try {
+      // Gives up long before the host is ready, leaving it starting.
+      const outcome = await runInHost('background', {
+        code: hook('onUpload() {}'),
+        kind: 'hook',
+        name: 'onUpload',
+        input: upload,
+        context: {
+          settings: {},
+          run: { id: 'run-1', trigger: 'upload' },
+          instance: { url: 'https://files.example.test', version: '3.1.0' },
+        },
+        cpuMs: 500,
+        wallMs: 1,
+      })
+      expect(outcome).toMatchObject({
+        status: 'error',
+        error: { code: 'wall' },
+      })
+    } finally {
+      release()
+    }
+    const host = (globalThis as Record<symbol, { starting?: ChildProcess }>)[
+      Symbol.for('flare.plugins.host.background')
+    ]
+    const starting = host.starting
+    if (!starting) throw new Error('expected a host starting')
+    const exited = new Promise((resolve) =>
+      starting.once('exit', (_code, signal) => resolve(signal))
+    )
+    stopHosts()
+    expect(await exited).toBe('SIGTERM')
+    expect(host.starting).toBeNull()
+    // Stopping isn't a failure to start: the next run starts a host at once.
+    const next = await takeSlot('background')
+    try {
+      expect(
+        await runInHost('background', {
+          code: hook('onUpload() {}'),
+          kind: 'hook',
+          name: 'onUpload',
+          input: upload,
+          context: {
+            settings: {},
+            run: { id: 'run-2', trigger: 'upload' },
+            instance: { url: 'https://files.example.test', version: '3.1.0' },
+          },
+          cpuMs: 500,
+          wallMs: 5_000,
+        })
+      ).toMatchObject({ status: 'ok' })
+    } finally {
+      next()
+    }
   })
 })

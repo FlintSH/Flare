@@ -1028,9 +1028,8 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
     update_instance_appearance: {
       session: [['POST', 'app/api/customization/route.ts']],
     },
-    // The guide mirrors the handbook, not a route: it needs what every
-    // plugin route needs.
-    plugin_guide: {},
+    // The guide hands over the types this route serves, with the handbook.
+    plugin_guide: { session: [['GET', 'app/api/plugins/types/route.ts']] },
     list_plugins: { session: [['GET', 'app/api/plugins/route.ts']] },
     read_plugin: {
       session: [
@@ -1208,9 +1207,8 @@ describe('the authorization matrix', () => {
         !MIRRORS[name].session?.length &&
         !MIRRORS[name].anyOfEffects
     )
-    // Only the tool that describes the connection itself has neither, and
-    // the plugin guide, which mirrors the handbook.
-    expect(unmirrored).toEqual(['get_account', 'plugin_guide'])
+    // Only the tool that describes the connection itself has neither.
+    expect(unmirrored).toEqual(['get_account'])
   })
 
   it('needs for the upload profile list what the profile list route requires', () => {

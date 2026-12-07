@@ -25,6 +25,7 @@ import {
 } from './limits'
 import { NETWORK_HOSTS, PLUGIN_PERMISSIONS } from './manifest'
 import { PERMISSION_WORDS } from './policy'
+import { standaloneTypes } from './types'
 
 const seconds = (ms: number) => `${ms / 1000} s`
 const mb = (bytes: number) => `${bytes / (1024 * 1024)} MB`
@@ -127,7 +128,7 @@ An action appears only on a person's own files, never anyone else's. \`file\` ha
 - \`settings\`: the settings as the administrator filled them in.
 - \`log(...)\`: writes to the run's log, shown only to the person it ran for. \`console.log\` is the same.
 - \`run\`: \`{ id, trigger }\`, \`trigger\` being \`upload\`, \`fileReady\` or \`action\`.
-- \`instance\`: \`{ url, version }\` of this Flare.
+- \`instance\`: \`{ url, version }\` of this Flare. In a test, \`url\` is \`https://flare.example\`.
 
 ## Tests
 
@@ -158,17 +159,22 @@ ${PLUGIN_ICONS.map((icon) => `\`${icon}\``).join(', ')}.
 `
 }
 
-/** The \`flare-plugin\` types, with the icon list written out so they stand alone. */
-async function typesText() {
-  const sdk = await readFile(
+let sdk: Promise<string> | undefined
+
+/**
+ * The \`flare-plugin\` types as this Flare has them, standing alone: for
+ * \`plugin_guide\` (\`module\`) and \`GET /api/plugins/types\` (\`ambient\`).
+ */
+export async function pluginTypes(form: 'module' | 'ambient') {
+  sdk ??= readFile(
     join(/* turbopackIgnore: true */ process.cwd(), 'lib', 'plugins', 'sdk.ts'),
     'utf8'
-  )
-  const icons = PLUGIN_ICONS.map((icon) => `'${icon}'`).join(' | ')
-  return sdk.replace(
-    /import type \{ PluginIcon \} from '\.\/icons'\n\nexport type \{ PluginIcon \}/,
-    `/** The icons a plugin can name. */\nexport type PluginIcon = ${icons}`
-  )
+  ).catch((error) => {
+    // Read again next time instead of keeping the failure.
+    sdk = undefined
+    throw error
+  })
+  return standaloneTypes(await sdk, { version: getBuildInfo().version, form })
 }
 
 export interface PluginGuide {
@@ -183,7 +189,10 @@ let cached: PluginGuide | undefined
 export async function pluginGuide(): Promise<PluginGuide> {
   if (cached) return cached
   const { version } = getBuildInfo()
-  const [types, examples] = await Promise.all([typesText(), listExamples()])
+  const [types, examples] = await Promise.all([
+    pluginTypes('module'),
+    listExamples(),
+  ])
   cached = {
     version,
     guide: guideText(version),

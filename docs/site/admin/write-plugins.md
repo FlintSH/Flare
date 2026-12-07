@@ -17,7 +17,7 @@ A plugin is one TypeScript or JavaScript file. Write it in Flare's editor, try i
 
 To finish later, or to leave it for someone else to review, choose **Save draft** instead of **Review**; see [save a draft](#save-a-draft).
 
-<Screenshot src="/screenshots/plugins/editor.webp" alt="The plugin editor on desktop: the title New plugin with Not saved under it, and Save draft and Review buttons; on the left, Code says No problems above the code of Tag documents, with Ctrl+Enter tries it. and a Plugin reference link under the code; on the right, Try it says Before an upload is saved, with Name invoice.pdf, Type application/pdf and MB 1, the line Nothing is changed or sent., a Try it button, and the result: Done with the time it took, Would be tagged document, Tests: all 2 passed" caption="Trying the starting plugin on a sample PDF, on a disposable demonstration instance." />
+<Screenshot src="/screenshots/plugins/editor.webp" alt="The plugin editor on desktop: the title New plugin with Not saved under it, and Save draft and Review buttons; on the left, Code says No problems above the code of Tag documents, with Ctrl+Enter tries it. and Download types and Plugin reference links under the code; on the right, Try it says Before an upload is saved, with Name invoice.pdf, Type application/pdf and MB 1, the line Nothing is changed or sent., a Try it button, and the result: Done with the time it took, Would be tagged document, Tests: all 2 passed" caption="Trying the starting plugin on a sample PDF, on a disposable demonstration instance." />
 
 ::: details The editor on a phone
 <div style="max-width: 390px; margin-inline: auto">
@@ -41,7 +41,7 @@ Nothing is uploaded, changed, saved or sent: every request gets `200`, an action
 
 <Screenshot src="/screenshots/plugins/editor-action.webp" alt="Editing Copy as Markdown: the code on the left with its markdown action; on the right, Try it says When someone picks Copy as Markdown, with Your file set to floor-plan.png, and the result Done, Would copy and the Markdown image link for floor-plan.png, then Tests: all 3 passed" caption="Trying an action on one of your own images. Only files it's for are offered." />
 
-**Plugin reference**, under the code, opens this page for the version of Flare you run.
+**Plugin reference**, under the code, opens this page for the version of Flare you run. **Download types** saves `flare-plugin.d.ts`, for writing plugins in your own editor; see [write plugins on your machine](#write-plugins-on-your-machine).
 
 ## Edit an installed plugin
 
@@ -79,10 +79,72 @@ What the agent does, with the [plugin tools](/api/mcp#plugins):
 - `plugin_guide` gives it this page's reference for the Flare you run: the rules, the `flare-plugin` types, the limits and the plugins that come with Flare.
 - `check_plugin` reads its code as installing would and answers each problem with its line, and what the review will say the plugin can do. It runs nothing.
 - `try_plugin` runs the plugin's tests, and a sample upload, or a hook or action on one of your files, as a simulation, like **Try it** in the editor. Nothing is sent, saved or changed. Trying one of your files also needs **Read files**.
+- An agent that can run commands can also run the tests itself with [`npx --no flare-plugin test`](#write-plugins-on-your-machine) before it saves.
 - `save_plugin_draft` saves it under **Waiting for review** and answers the review link. Flare runs the tests again as it saves; the review shows that run, not what the agent reported.
 - To change or fix an installed plugin, `read_plugin` gives it the plugin's source and settings, without secret values, and `read_plugin_runs` its recent runs, newest first, or only the failed ones. It saves the new version as a draft with the plugin's `plugin_id`.
 
 Review an agent's draft as you would any plugin from someone else: read **What it can do** and the code. Text in file names and in the files an agent read can steer it, so a draft can do more than you asked for. What it may do is fixed when you install it, and only you install it.
+
+## Write plugins on your machine
+
+Write plugins in your own editor, with completion and type errors, and run their tests in a terminal the way **Run tests** does.
+
+**Types.** In the plugin editor, **Download types** saves `flare-plugin.d.ts`, the `flare-plugin` types of the Flare you run. It's the file `GET /api/plugins/types` answers, which needs `plugins.manage` and a browser session. Put it beside your plugin files with this `tsconfig.json`, and TypeScript, and editors that use it, check `import { definePlugin } from 'flare-plugin'` against it with nothing installed:
+
+```json
+{
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "nodenext",
+    "strict": true
+  }
+}
+```
+
+Without a `tsconfig.json` they don't read the file, and report `Cannot find module 'flare-plugin'`. Without `target`, they check against old JavaScript and flag `async` and `includes`. The package below has the same types and works with the same `tsconfig.json`; without `module`, TypeScript can't find it.
+
+**Tests.** The `flare-plugin` package runs a plugin's tests with Flare's own code. It isn't on npm yet: build it in a checkout of Flare at the version your server runs, with pnpm, then install it from that folder where you keep your plugins. Running it needs Node.js 22.13 or later.
+
+```sh
+cd ~/Flare
+pnpm install
+pnpm build:plugin-package
+
+cd ~/my-plugins
+npm install --save-dev ~/Flare/packages/flare-plugin/dist
+npx --no flare-plugin test sort-screenshots.ts
+```
+
+`--no` keeps npx from downloading a package of that name from npm when this one isn't installed: Flare doesn't publish one there.
+
+```text
+Sort screenshots 1.0.0
+
+  ✓ Moves a screenshot
+  ✓ Uses the folder you set
+  ✓ Leaves other files alone
+
+Tests: all 3 passed
+```
+
+- It reads the plugin as installing does. A problem is printed with its line, such as `tag-documents.ts:7:3: permissions.0: Invalid option: expected one of "files:organize"|"files:share"|"files:delete"|"uploads:refuse"`, and nothing runs.
+- Then it runs the [tests](#tests) in the same sandbox as **Run tests**, with the same limits. Nothing is sent, kept or changed: each request gets the status its case names, 200 otherwise, and a secret stands in as `https://` and the first website in `network`. Settings start from their defaults, with each case's own over them.
+- A failed case shows what it expected, what the plugin did, and what it logged:
+
+  ```text
+    ✗ Tags a PDF
+      a.pdf → Tagged document
+      Got: Tagged doc
+      log: saw a.pdf
+    ✓ b.png
+
+  Tests: 1 of 2 failed
+  ```
+
+- It exits with `0` when every test passed, `1` when one failed or didn't run in time, or the plugin has a problem, and `2` when it can't read the file or doesn't know the command. `--json` prints the results as **Run tests** answers them in the API, with the plugin's `id`, `name` and `version`.
+- The package's version is the Flare version it was built from, and so are its types and checks: a plugin whose `requires.flare` is newer is refused, as that Flare would refuse it.
+
+When its tests pass, bring the plugin into Flare: choose the file under **Add plugin** (see [install a plugin](./plugins#install-a-plugin)), paste it into the editor, or have an agent save it as a draft.
 
 ## What a plugin looks like
 
@@ -332,6 +394,7 @@ tests: [
 
 - `settings` sets values for the case, over the defaults. A secret is given as its URL, or stands in as `https://` and the first website in `network`.
 - `name` is shown in the results; the sample's name otherwise.
+- `instance.url` is `https://flare.example` in a test, like the sample links, so a test passes the same on every Flare and [on your machine](#write-plugins-on-your-machine).
 
 All of a plugin's tests run within 10 seconds.
 

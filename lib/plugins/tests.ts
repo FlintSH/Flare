@@ -6,9 +6,15 @@
  * one. Only someone who manages plugins can start one, and only when they
  * ask (Run tests); reading a plugin never runs anything.
  */
-import { actionCalls, actionEnding, pickedFile } from './actions'
-import { runEnding } from './background'
-import { RunCalls, type SimulatedRequest } from './calls'
+import { type DryAnswers, DryCalls, type SimulatedRequest } from './calls'
+import {
+  type PickedFile,
+  actionCalls,
+  actionEnding,
+  parseAnswer,
+  pickedFile,
+  runEnding,
+} from './endings'
 import { PluginsBusy, type RunOutcome, runInHost, takeSlot } from './host'
 import { instanceInfo } from './instance'
 import { ACTIONS, DRY_RUNS } from './limits'
@@ -31,7 +37,6 @@ import {
   readUploadResult,
 } from './results'
 import { settingsForRun } from './settings'
-import { parseAnswer } from './uploads'
 
 export interface TestReport {
   results: CaseResult[]
@@ -42,6 +47,13 @@ export interface TestReport {
 }
 
 const BUSY = 'Flare is testing other plugins. Try again in a moment.'
+
+/**
+ * The address a test case runs on, `instance.url` included: made up, so a
+ * case can expect an exact link whatever the instance's address, and passes
+ * the same with `npx flare-plugin test`.
+ */
+const TEST_ORIGIN = 'https://flare.example'
 
 /** People with a dry run going: one each. */
 function testing(): Set<string> {
@@ -122,7 +134,7 @@ async function runCases(
               ? 'fileReady'
               : 'upload',
         },
-        instance: instanceInfo(),
+        instance: { ...instanceInfo(), url: TEST_ORIGIN },
       },
       cpuMs: DRY_RUNS.cpuMs,
       wallMs: Math.min(DRY_RUNS.wallMs, left),
@@ -199,12 +211,9 @@ async function uploadCase(
     : { status: 'error', message: read.message, logs: outcome.logs }
 }
 
-/**
- * A sample file's link in a test case: made up, on `flare.example`, so a
- * case can expect an exact link whatever the instance's address.
- */
+/** A sample file's link in a test case. */
 export function sampleAddress(view: { name: string }, path: '' | '/raw') {
-  return `https://flare.example/test/${encodeURIComponent(view.name)}${path}`
+  return `${TEST_ORIGIN}/test/${encodeURIComponent(view.name)}${path}`
 }
 
 /** The link a sample file has for a background hook: only when anyone could open it. */
@@ -221,32 +230,34 @@ function actionDryCalls(
   manifest: PluginManifest,
   view: UploadView,
   secrets: Record<string, string>,
-  dry: { respond: Readonly<Record<string, number>>; detail?: boolean },
+  dry: DryAnswers,
   userId = 'test'
 ) {
-  return new RunCalls({
-    plugin: {
-      id: manifest.id,
-      name: manifest.name,
-      permissions: [],
-      network: manifest.network,
+  return new DryCalls(
+    {
+      plugin: {
+        id: manifest.id,
+        name: manifest.name,
+        permissions: [],
+        network: manifest.network,
+      },
+      storeGen: 0,
+      actor: { id: userId, name: null },
+      fileId: 'test',
+      view,
+      secrets,
+      send: { limit: ACTIONS.requests },
     },
-    storeGen: 0,
-    actor: { id: userId, name: null },
-    fileId: 'test',
-    view,
-    secrets,
-    send: { limit: ACTIONS.requests },
-    dry,
-  })
+    dry
+  )
 }
 
 /** An action's run, from what the sandbox answered. */
 async function actionRun(
   key: string,
-  input: ReturnType<typeof pickedFile>,
+  input: PickedFile,
   request: CaseRequest,
-  calls: RunCalls
+  calls: DryCalls
 ): Promise<Extract<CaseRun, { status: 'action' }>> {
   const outcome = await runInHost('dry', {
     ...request,
@@ -302,20 +313,22 @@ async function fileCase(
   secrets: Record<string, string>,
   request: CaseRequest
 ): Promise<CaseRun> {
-  const calls = new RunCalls({
-    plugin: {
-      id: manifest.id,
-      name: manifest.name,
-      permissions: manifest.permissions,
-      network: manifest.network,
+  const calls = new DryCalls(
+    {
+      plugin: {
+        id: manifest.id,
+        name: manifest.name,
+        permissions: manifest.permissions,
+        network: manifest.network,
+      },
+      storeGen: 0,
+      actor: { id: 'test', name: null },
+      fileId: 'test',
+      view,
+      secrets,
     },
-    storeGen: 0,
-    actor: { id: 'test', name: null },
-    fileId: 'test',
-    view,
-    secrets,
-    dry: { respond: test.respond ?? {} },
-  })
+    { respond: test.respond ?? {} }
+  )
   const outcome = await runInHost('dry', {
     ...request,
     name: 'onFileReady',
@@ -367,7 +380,7 @@ export type TrialSample =
       trigger: 'action'
       /** The action's name in `actions`. */
       action: string
-      picked: ReturnType<typeof pickedFile>
+      picked: PickedFile
     }
 
 /**
@@ -446,20 +459,22 @@ export function runTrial(
               logs: done.logs,
             }
     } else {
-      const calls = new RunCalls({
-        plugin: {
-          id: input.manifest.id,
-          name: input.manifest.name,
-          permissions: input.manifest.permissions,
-          network: input.manifest.network,
+      const calls = new DryCalls(
+        {
+          plugin: {
+            id: input.manifest.id,
+            name: input.manifest.name,
+            permissions: input.manifest.permissions,
+            network: input.manifest.network,
+          },
+          storeGen: 0,
+          actor: { id: input.userId, name: null },
+          fileId: 'try',
+          view: sample.view,
+          secrets,
         },
-        storeGen: 0,
-        actor: { id: input.userId, name: null },
-        fileId: 'try',
-        view: sample.view,
-        secrets,
-        dry: { respond: {}, detail: true },
-      })
+        { respond: {}, detail: true }
+      )
       const outcome = await runInHost('dry', {
         ...request,
         name: 'onFileReady',

@@ -343,6 +343,9 @@ importers:
       prettier:
         specifier: ^3.9.9
         version: 3.9.9
+      rolldown:
+        specifier: ^1.2.15
+        version: 1.2.15
       tailwindcss:
         specifier: ^3.4.19
         version: 3.4.19(yaml@2.9.1)

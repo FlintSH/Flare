@@ -18,6 +18,7 @@
 /out/
 
 # production
+/packages/flare-plugin/dist/
 /build
 
 # misc

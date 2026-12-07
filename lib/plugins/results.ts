@@ -7,8 +7,8 @@
 import { folderNameSchema } from '@/lib/folders/schema'
 import { tagNameSchema } from '@/lib/tags/schema'
 
-import type { RunEnding } from './background'
 import { type Expiry, type UploadChanges, describeChanges } from './changes'
+import type { RunEnding } from './endings'
 import type { RequestRecord } from './fetch'
 import { ACTIONS } from './limits'
 import {

@@ -16,8 +16,9 @@
     "dev": "next dev",
     "postinstall": "prisma generate",
     "build": "next build",
+    "build:plugin-package": "node packages/flare-plugin/build.mjs",
     "start": "next start",
-    "lint": "eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/ app components lib hooks proxy.ts instrumentation.ts",
+    "lint": "eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/ app components lib hooks packages/flare-plugin/src packages/flare-plugin/build.mjs proxy.ts instrumentation.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
@@ -142,6 +143,7 @@
     "postcss": "^8.5.28",
     "postcss-load-config": "^6.0.1",
     "prettier": "^3.9.9",
+    "rolldown": "^1.2.15",
     "tailwindcss": "^3.4.19",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"

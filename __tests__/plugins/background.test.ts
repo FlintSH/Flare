@@ -5,8 +5,9 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { valuesFor } from '@/components/plugins/settings-draft'
 
 import { renderAccountEmail } from '@/lib/email/templates'
-import { retryDelayMs, runEnding } from '@/lib/plugins/background'
-import { RunCalls } from '@/lib/plugins/calls'
+import { retryDelayMs } from '@/lib/plugins/background'
+import { DryCalls } from '@/lib/plugins/calls'
+import { runEnding } from '@/lib/plugins/endings'
 import { readExample } from '@/lib/plugins/examples'
 import {
   CallRefused,
@@ -524,20 +525,22 @@ describe('a background run simulated for a test', () => {
     hasPassword: false,
   }
   const simulated = (permissions: string[] = ['files:organize']) =>
-    new RunCalls({
-      plugin: {
-        id: 'test',
-        name: 'Test',
-        permissions: permissions as never,
-        network: ['discord.com'],
+    new DryCalls(
+      {
+        plugin: {
+          id: 'test',
+          name: 'Test',
+          permissions: permissions as never,
+          network: ['discord.com'],
+        },
+        storeGen: 0,
+        actor: { id: 'test', name: null },
+        fileId: 'test',
+        view,
+        secrets: { webhook: 'https://discord.com/api/webhooks/1/abc' },
       },
-      storeGen: 0,
-      actor: { id: 'test', name: null },
-      fileId: 'test',
-      view,
-      secrets: { webhook: 'https://discord.com/api/webhooks/1/abc' },
-      dry: { respond: { 'discord.com': 503 } },
-    })
+      { respond: { 'discord.com': 503 } }
+    )
 
   it('answers with the status the case names, sending nothing', async () => {
     const calls = simulated()
@@ -606,6 +609,15 @@ describe('a background run simulated for a test', () => {
     expect(
       await simulated([]).answer('file.update', { visibility: 'private' })
     ).toEqual({ error: { message: expect.stringContaining('files:share') } })
+  })
+
+  it('keeps every change of updates called together', async () => {
+    const calls = simulated()
+    await Promise.all([
+      calls.answer('file.update', { tags: ['posted'] }),
+      calls.answer('file.update', { folder: 'Shared' }),
+    ])
+    expect(calls.applied).toEqual({ tags: ['posted'], folder: 'Shared' })
   })
 })
 

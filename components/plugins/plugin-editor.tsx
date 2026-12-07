@@ -690,14 +690,23 @@ function CodePanel({
         )}
         <p className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-muted-foreground">
           <span suppressHydrationWarning>{shortcut()} tries it.</span>
-          <a
-            href={reference}
-            target="_blank"
-            rel="noreferrer"
-            className="font-medium text-foreground underline-offset-4 hover:underline"
-          >
-            Plugin reference
-          </a>
+          <span className="flex flex-wrap gap-x-4 gap-y-1">
+            <a
+              href="/api/plugins/types"
+              download="flare-plugin.d.ts"
+              className="font-medium text-foreground underline-offset-4 hover:underline"
+            >
+              Download types
+            </a>
+            <a
+              href={reference}
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-foreground underline-offset-4 hover:underline"
+            >
+              Plugin reference
+            </a>
+          </span>
         </p>
       </div>
     </section>

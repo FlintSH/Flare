@@ -503,6 +503,30 @@ suite('plugins against disposable PostgreSQL', () => {
     expect(listed.off).toBe(true)
   })
 
+  it('hands plugin managers the types as this Flare has them', async () => {
+    const { GET } = await import('@/app/api/plugins/types/route')
+    const { pluginTypes } = await import('@/lib/plugins/guide')
+    const download = () => GET(json('/api/plugins/types', 'GET'), {} as never)
+    state.userId = 'plugin-admin'
+    const answer = await download()
+    expect(answer.status).toBe(200)
+    expect(answer.headers.get('Content-Disposition')).toBe(
+      'attachment; filename="flare-plugin.d.ts"'
+    )
+    expect(answer.headers.get('Cache-Control')).toBe('private, no-store')
+    const text = await answer.text()
+    expect(text).toBe(await pluginTypes('ambient'))
+    expect(text).toContain("declare module 'flare-plugin' {")
+    state.userId = 'plugin-owner'
+    await prisma.user.update({
+      where: { id: 'plugin-owner' },
+      data: { roles: { set: [] } },
+    })
+    expect((await download()).status).toBe(403)
+    state.userId = ''
+    expect((await download()).status).toBe(401)
+  })
+
   it('needs plugins.manage and refuses a second copy', async () => {
     state.userId = 'plugin-owner'
     await prisma.user.update({
@@ -1194,8 +1218,8 @@ export default definePlugin({
           select: { key: true, value: true },
         })
       ).toEqual([{ key: 'count', value: 2 }])
-      const { RunCalls } = await import('@/lib/plugins/calls')
-      const calls = new RunCalls({
+      const { LiveCalls } = await import('@/lib/plugins/live-calls')
+      const calls = new LiveCalls({
         plugin: {
           id: installed.id,
           name: 'Count',

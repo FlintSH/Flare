@@ -131,10 +131,7 @@ describe('the coverage contract', () => {
 
   it('names every tool somewhere, so the handbook can say what each replaces', () => {
     const named = new Set(entries.flatMap(([, coverage]) => toolsOf(coverage)))
-    // The plugin guide stands in for the handbook, not a route.
-    expect(TOOL_NAMES.filter((name) => !named.has(name))).toEqual([
-      'plugin_guide',
-    ])
+    expect(TOOL_NAMES.filter((name) => !named.has(name))).toEqual([])
   })
 
   it.each(entries)(

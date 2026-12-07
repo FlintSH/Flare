@@ -115,6 +115,8 @@ type Running = {
 type HostState = {
   child: ChildProcess | null
   ready: Promise<ChildProcess> | null
+  /** One still starting, so stopping hosts stops it too. */
+  starting: ChildProcess | null
   busy: number
   waiters: Waiter[]
   runs: Map<number, Running>
@@ -132,6 +134,7 @@ function state(kind: HostKind): HostState {
   return (store[Symbol.for(`flare.plugins.host.${kind}`)] ??= {
     child: null,
     ready: null,
+    starting: null,
     busy: 0,
     waiters: [],
     runs: new Map(),
@@ -141,9 +144,48 @@ function state(kind: HostKind): HostState {
   })
 }
 
+/**
+ * Where the host script and the QuickJS packages are. Flare's own directory
+ * by default; the `flare-plugin` package points it at itself.
+ */
+let location: { root: string; script: string } | null = null
+
+/**
+ * Runs hosts from `script`, loading QuickJS from the packages `root`'s
+ * `package.json` resolves. For the `flare-plugin` package.
+ */
+export function locateSandbox(root: string, script: string) {
+  location = { root, script }
+}
+
+function hostScript() {
+  // The path is built in the call, as in `lib/runtime/model-process.ts`,
+  // so the bundler leaves it alone instead of resolving it as a module.
+  return (
+    location?.script ??
+    join(
+      /* turbopackIgnore: true */ process.cwd(),
+      'scripts',
+      'plugins',
+      'host.mjs'
+    )
+  )
+}
+
+/**
+ * The node_modules a package's directory sits in, which also holds its
+ * dependencies' links that Node reads while resolving them. Either
+ * separator, so the `flare-plugin` command works on Windows too.
+ */
+export function enclosingModules(directory: string) {
+  const at = directory.replaceAll('\\', '/').lastIndexOf('/node_modules/')
+  if (at < 0) throw new Error(`QuickJS isn't in a node_modules: ${directory}`)
+  return directory.slice(0, at + '/node_modules'.length)
+}
+
 /** The QuickJS files the host loads, and the directories it may read. */
 function sandboxFiles() {
-  const root = /* turbopackIgnore: true */ process.cwd()
+  const root = location?.root ?? /* turbopackIgnore: true */ process.cwd()
   const require = createRequire(join(root, 'package.json'))
   const core = realpathSync(require.resolve('quickjs-emscripten-core'))
   const variant = realpathSync(
@@ -158,10 +200,6 @@ function sandboxFiles() {
       directory = dirname(directory)
     return directory
   }
-  // The node_modules a package sits in also holds its dependencies' links,
-  // which Node reads while resolving them.
-  const enclosing = (directory: string) =>
-    directory.slice(0, directory.lastIndexOf('/node_modules/') + 13)
   return {
     paths: {
       core: core.replace(/\.js$/, '.mjs'),
@@ -169,9 +207,11 @@ function sandboxFiles() {
       wasm: join(dirname(variant), 'emscripten-module.wasm'),
     },
     readable: [
-      join(root, 'scripts', 'plugins', 'host.mjs'),
+      hostScript(),
       ...new Set(
-        [core, variant, ...types].map((entry) => enclosing(packageRoot(entry)))
+        [core, variant, ...types].map((entry) =>
+          enclosingModules(packageRoot(entry))
+        )
       ),
     ],
   }
@@ -192,32 +232,29 @@ function fail(host: HostState, child: ChildProcess, message: string) {
   }
 }
 
+/** A host stopped on purpose before it was ready. */
+class HostStopped extends Error {
+  constructor() {
+    super('The plugin host was stopped')
+  }
+}
+
 function start(kind: HostKind): Promise<ChildProcess> {
   const host = state(kind)
   if (host.ready) return host.ready
-  host.ready = new Promise<ChildProcess>((resolve, reject) => {
+  const ready = new Promise<ChildProcess>((resolve, reject) => {
     const files = sandboxFiles()
-    // The path is built in the call, as in `lib/runtime/model-process.ts`,
-    // so the bundler leaves it alone instead of resolving it as a module.
-    const child = fork(
-      join(
-        /* turbopackIgnore: true */ process.cwd(),
-        'scripts',
-        'plugins',
-        'host.mjs'
-      ),
-      [JSON.stringify(files.paths)],
-      {
-        // Nothing of Flare's environment, its secrets included, reaches it.
-        env: {} as NodeJS.ProcessEnv,
-        execArgv: [
-          '--permission',
-          ...files.readable.map((path) => `--allow-fs-read=${path}`),
-          '--max-old-space-size=192',
-        ],
-        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-      }
-    )
+    const child = fork(hostScript(), [JSON.stringify(files.paths)], {
+      // Nothing of Flare's environment, its secrets included, reaches it.
+      env: {} as NodeJS.ProcessEnv,
+      execArgv: [
+        '--permission',
+        ...files.readable.map((path) => `--allow-fs-read=${path}`),
+        '--max-old-space-size=192',
+      ],
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    })
+    host.starting = child
     let errors = ''
     const startup = setTimeout(() => {
       reject(new Error('The plugin host did not start'))
@@ -229,6 +266,7 @@ function start(kind: HostKind): Promise<ChildProcess> {
     child.on('message', (message: Record<string, unknown>) => {
       if (message.ready) {
         clearTimeout(startup)
+        if (host.starting === child) host.starting = null
         host.child = child
         resolve(child)
         // Also when the run that started it gave up waiting: a host nobody
@@ -252,12 +290,18 @@ function start(kind: HostKind): Promise<ChildProcess> {
     })
     child.on('exit', (code, signal) => {
       clearTimeout(startup)
+      if (host.starting === child) host.starting = null
       if (host.child === child) {
         host.child = null
         host.ready = null
       }
       const detail = errors.trim().split('\n').slice(-3).join(' ')
-      reject(new Error(`The plugin host exited (${signal ?? code}) ${detail}`))
+      // SIGTERM is Flare stopping it, which isn't a failure to start.
+      reject(
+        signal === 'SIGTERM'
+          ? new HostStopped()
+          : new Error(`The plugin host exited (${signal ?? code}) ${detail}`)
+      )
       if (signal !== 'SIGTERM')
         loggers.plugins.warn('A plugin host stopped', {
           kind,
@@ -268,15 +312,17 @@ function start(kind: HostKind): Promise<ChildProcess> {
       fail(host, child, 'The plugin host stopped')
     })
   })
-  host.ready.catch((error: unknown) => {
-    host.ready = null
+  host.ready = ready
+  ready.catch((error: unknown) => {
+    if (host.ready === ready) host.ready = null
+    if (error instanceof HostStopped) return
     host.failedUntil = Date.now() + RETRY_START_MS
     loggers.plugins.warn('A plugin host could not start', {
       kind,
       error: error instanceof Error ? error.message : String(error),
     })
   })
-  return host.ready
+  return ready
 }
 
 /**
@@ -466,7 +512,9 @@ export function stopHosts() {
   for (const kind of Object.keys(HOSTS) as HostKind[]) {
     const host = state(kind)
     host.child?.kill('SIGTERM')
+    host.starting?.kill('SIGTERM')
     host.child = null
+    host.starting = null
     host.ready = null
     host.failedUntil = 0
     if (host.idle) clearTimeout(host.idle)

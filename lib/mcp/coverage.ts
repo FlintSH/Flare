@@ -401,6 +401,12 @@ export const API_COVERAGE: Record<
   '/api/plugins/{id}/runs': { GET: tools('read_plugin_runs') },
   '/api/plugins/{id}/source': { GET: tools('read_plugin') },
   '/api/plugins/{id}/update': { POST: plugins },
+  '/api/plugins/types': {
+    GET: noted(
+      'plugin_guide gives the same types as a module; the download declares the module itself, to drop beside plugin files.',
+      'plugin_guide'
+    ),
+  },
   '/api/settings/search-index': {
     GET: not('maintenance'),
     POST: not('maintenance'),

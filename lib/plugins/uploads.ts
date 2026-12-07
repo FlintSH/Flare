@@ -23,6 +23,7 @@ import { hasPermission } from '@/lib/permissions/catalog'
 import type { UserAccess } from '@/lib/permissions/server'
 import type { ResolvedUploadOptions } from '@/lib/uploads/schema'
 
+import { parseAnswer } from './endings'
 import { PluginsBusy, type RunOutcome, runInHost, takeSlot } from './host'
 import { instanceInfo } from './instance'
 import { UPLOAD_CHECKS } from './limits'
@@ -435,17 +436,6 @@ function withoutGone(
     kept.changes = combineChanges(kept.changes, step.changes)
   }
   return kept
-}
-
-/** A hook's answer as the sandbox sent it: JSON text, or nothing. */
-export function parseAnswer(value: unknown): unknown {
-  if (typeof value !== 'string') return value
-  try {
-    return JSON.parse(value)
-  } catch {
-    // Not JSON: readUploadResult refuses it with a message for the author.
-    return Symbol.for('unreadable')
-  }
 }
 
 async function recordRuns(

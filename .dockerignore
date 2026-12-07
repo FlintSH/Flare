@@ -8,6 +8,8 @@ README.md
 docs
 .github
 __tests__
+# The flare-plugin npm package builds outside the image.
+packages
 scripts/timeline
 .env
 .env.*

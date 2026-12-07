@@ -19,11 +19,12 @@ import { fileUrls } from '@/lib/files/urls'
 import { loggers } from '@/lib/logger'
 import { mbToBytes } from '@/lib/utils/size'
 
-import { RunCalls } from './calls'
+import { runEnding } from './endings'
 import { scrubSecrets } from './fetch'
 import { PluginsBusy, type RunOutcome, runInHost, takeSlot } from './host'
 import { instanceInfo } from './instance'
 import { BACKGROUND, FAILURE_STREAK } from './limits'
+import { LiveCalls } from './live-calls'
 import { type PluginPermission, storedManifest } from './manifest'
 import { countFailure, countSuccess, notifyFailing } from './notices'
 import type { UploadView } from './results'
@@ -159,43 +160,6 @@ export async function claimRuns(limit: number): Promise<ClaimedRun[]> {
   `
 }
 
-/** How a run ended, from what the sandbox answered and what its calls did. */
-export type RunEnding =
-  | { status: 'done' }
-  | { status: 'failed'; code: string }
-  | { status: 'retry'; code: string; afterMs?: number }
-
-/**
- * Returning ends a run as done. `Fail`, a 4xx answer other than 408 or 429
- * that the plugin didn't catch, a call Flare refused, or a missing hook ends
- * it as failed at once, since trying again can't help. Anything else (time
- * limits, network errors, 408, 429, 5xx, a thrown error) is tried again.
- */
-export function runEnding(
-  outcome: RunOutcome,
-  calls: { refused: boolean; retryAfterMs?: number }
-): RunEnding {
-  if (outcome.status === 'ok') return { status: 'done' }
-  if (outcome.status === 'missing') return { status: 'failed', code: 'missing' }
-  const { error } = outcome
-  if (error.name === 'Fail') return { status: 'failed', code: 'fail' }
-  if (
-    error.name === 'FetchError' &&
-    error.status !== undefined &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    error.status !== 408 &&
-    error.status !== 429
-  )
-    return { status: 'failed', code: 'http' }
-  if (calls.refused) return { status: 'failed', code: 'refused' }
-  return {
-    status: 'retry',
-    code: error.code ?? 'error',
-    ...(calls.retryAfterMs !== undefined && { afterMs: calls.retryAfterMs }),
-  }
-}
-
 /** When attempt `attempts` failed, the wait before the next. */
 export function retryDelayMs(attempts: number, retryAfterMs?: number) {
   const delays = BACKGROUND.retryDelaysMs
@@ -308,7 +272,7 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
     await recordHealth(plugin.id, false, claimed.sourceHash)
     return
   }
-  const calls = new RunCalls({
+  const calls = new LiveCalls({
     plugin: {
       id: plugin.id,
       name: plugin.name,

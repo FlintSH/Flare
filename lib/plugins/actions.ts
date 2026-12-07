@@ -22,7 +22,6 @@ import { loggers } from '@/lib/logger'
 import { mbToBytes } from '@/lib/utils/size'
 
 import type { Grant } from './background'
-import { RunCalls } from './calls'
 import {
   type ActionQuestion,
   type Binding,
@@ -32,97 +31,23 @@ import {
   settingsDigest,
   spendConfirmation,
 } from './confirmations'
+import {
+  type ActionEnding,
+  actionCalls,
+  actionEnding,
+  pickedFile,
+} from './endings'
 import { CallRefused, scrubSecrets } from './fetch'
-import { type CallAnswer, type RunOutcome, runInHost, takeSlot } from './host'
+import { type RunOutcome, runInHost, takeSlot } from './host'
 import { instanceInfo } from './instance'
 import { ACTIONS, FAILURE_STREAK } from './limits'
+import { LiveCalls } from './live-calls'
 import { storedManifest } from './manifest'
 import { type ActionEntry, actionFits } from './menu'
 import { countFailure, countSuccess, notifyFailing } from './notices'
-import { type ActionResult, type UploadView, readActionResult } from './results'
+import type { ActionResult, UploadView } from './results'
 import { secretValues, settingsForRun } from './settings'
 import { pluginsOn } from './switch'
-import { parseAnswer } from './uploads'
-
-/** The file an action gets: its details, and its links as the person who picked it can open them. */
-export interface PickedFile extends UploadView {
-  /** Its share page. It never carries a password. */
-  url: string
-  /** Its bytes, or null for a file with a password: that link would carry it. */
-  rawUrl: string | null
-}
-
-export function pickedFile(
-  view: UploadView,
-  links: { page: string; content: string }
-): PickedFile {
-  return {
-    ...view,
-    url: links.page,
-    rawUrl: view.hasPassword ? null : links.content,
-  }
-}
-
-const REFUSED: Record<string, string> = {
-  'store.get':
-    'Actions keep nothing between runs; only onFileReady has a store',
-  'store.set':
-    'Actions keep nothing between runs; only onFileReady has a store',
-  'store.delete':
-    'Actions keep nothing between runs; only onFileReady has a store',
-  'file.update': 'Actions can’t change files',
-}
-
-/** Answers an action's host calls other than `fetch`: every one is refused. */
-export async function refuseActionCall(name: string): Promise<CallAnswer> {
-  return {
-    error: { message: REFUSED[name] ?? `${name} is not available here` },
-  }
-}
-
-/** An action's host calls: `fetch` through `calls`, the rest refused. */
-export function actionCalls(calls: RunCalls) {
-  return (name: string, args: unknown): Promise<CallAnswer> =>
-    name === 'fetch' ? calls.answer(name, args) : refuseActionCall(name)
-}
-
-/** How an action's run ended, from what the sandbox answered. */
-export type ActionEnding =
-  | { status: 'done'; result: ActionResult | null }
-  | {
-      status: 'failed'
-      /** Flare's reason: `result`, `missing`, or the sandbox's own. */
-      code: string
-      message: string
-      line?: number
-      column?: number
-    }
-
-export function actionEnding(outcome: RunOutcome, key: string): ActionEnding {
-  if (outcome.status === 'missing')
-    return {
-      status: 'failed',
-      code: 'missing',
-      message: `actions.${key}.run is not a function`,
-    }
-  if (outcome.status === 'error')
-    return {
-      status: 'failed',
-      code:
-        outcome.error.name === 'Fail'
-          ? 'fail'
-          : (outcome.error.code ?? 'error'),
-      message: outcome.error.message,
-      ...(outcome.error.line !== undefined && { line: outcome.error.line }),
-      ...(outcome.error.column !== undefined && {
-        column: outcome.error.column,
-      }),
-    }
-  const read = readActionResult(parseAnswer(outcome.value))
-  return read.ok
-    ? { status: 'done', result: read.result }
-    : { status: 'failed', code: 'result', message: read.message }
-}
 
 /** A plugin's action, as a file menu offers it. */
 export interface MenuAction extends ActionEntry {
@@ -408,7 +333,7 @@ export async function runPluginAction(
   const startedAt = new Date()
   const started = performance.now()
   const stop = { why: null as string | null }
-  let calls: RunCalls
+  let calls: LiveCalls
   let outcome: RunOutcome | null = null
   try {
     let binding: Binding | null = null
@@ -418,7 +343,7 @@ export async function runPluginAction(
       binding = yes.binding
     }
     const holds = binding
-    calls = new RunCalls({
+    calls = new LiveCalls({
       plugin: { id: plugin.id, name: plugin.name, permissions: [], network },
       storeGen: 0,
       actor: { id: input.userId, name: null },

@@ -244,7 +244,10 @@ export interface PluginContext<S> {
     /** What started it: `upload`, `fileReady` or `action`. */
     trigger: 'upload' | 'fileReady' | 'action'
   }
-  /** The Flare it runs on: its address (`https://files.example.com`) and version. */
+  /**
+   * The Flare it runs on: its address (`https://files.example.com`) and
+   * version. In a test, the address is `https://flare.example`.
+   */
   instance: { url: string; version: string }
 }
 
