@@ -1138,6 +1138,18 @@ body {
     border-radius: 3px;
     box-shadow: 0 0 0 1.5px hsl(var(--foreground) / 0.55);
   }
+  /* The chip rings above replace the shared checkbox focus shadow, so
+     focus keeps its ring outside them. */
+  :is(
+      .glass-chip-media,
+      [data-preview='image'] .glass-chip,
+      .glass-chip
+    ).glass-chip
+    input[type='checkbox']:focus-visible {
+    box-shadow:
+      0 0 0 2px hsl(var(--background)),
+      0 0 0 4px hsl(var(--ring));
+  }
   /* Icons in a photo chip follow its white text, whatever colour they
      carry elsewhere (the expiry timer is Primary on a plain chip). */
   :is(.glass-chip-media, [data-preview='image'] .glass-chip).glass-chip svg {
@@ -1162,7 +1174,8 @@ body {
       var(--tw-shadow);
   }
 
-  :is(input, textarea).glass-well {
+  /* :where keeps this at class weight, so a caller's bg-transparent wins. */
+  :where(input, textarea).glass-well {
     background-color: var(--field-well, var(--well));
   }
 
