@@ -201,7 +201,10 @@ export function PluginActionQuestion() {
         if (!open) closeQuestion()
       }}
     >
+      {/* Each question is a dialog of its own, opening with Cancel focused,
+          so an Enter meant for the last one can't answer the next unread. */}
       <AlertDialogContent
+        key={question?.ask.token}
         onCloseAutoFocus={(event) => {
           const target = question?.returnTo
           if (!target?.isConnected) return

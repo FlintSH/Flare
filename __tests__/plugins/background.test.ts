@@ -32,7 +32,11 @@ import {
 
 // Requests to `local.origin` go to a server on this machine, as if it were
 // the public host named; anything else takes the real path.
-const local = vi.hoisted(() => ({ origin: '' }))
+const local = vi.hoisted(() => ({
+  origin: '',
+  /** Runs while the address is looked up. */
+  resolving: null as null | (() => void),
+}))
 vi.mock('@/lib/integrations/security', async (original) => {
   const actual = await original<typeof import('@/lib/integrations/security')>()
   return {
@@ -42,6 +46,7 @@ vi.mock('@/lib/integrations/security', async (original) => {
       options?: { allowPrivate?: boolean }
     ) => {
       if (!local.origin) return actual.resolveWebhookTarget(value, options)
+      local.resolving?.()
       const url = new URL(value)
       return {
         url: new URL(`${url.pathname}${url.search}`, local.origin),
@@ -280,7 +285,7 @@ describe('fetch', () => {
     ).toThrow(`A run can send at most ${BACKGROUND.requests} requests`)
   })
 
-  it('counts requests in flight together against the limit, and leaves out one stopped before it was sent', async () => {
+  it('counts requests in flight together against the limit', async () => {
     const sent = (count: number) =>
       Array.from({ length: count }, (): RequestRecord => ({
         method: 'GET',
@@ -309,17 +314,6 @@ describe('fetch', () => {
       Array.from({ length: 4 }, () => pluginFetch(call, context(background)))
     )
     expect(background).toHaveLength(BACKGROUND.requests)
-    // A request the check stops wasn't sent, so it isn't listed.
-    const stopped = sent(1)
-    await expect(
-      pluginFetch(call, {
-        ...context(stopped),
-        beforeSend: async () => {
-          throw new CallRefused('harbour.png changed. Try again.')
-        },
-      })
-    ).rejects.toThrow('harbour.png changed. Try again.')
-    expect(stopped).toHaveLength(1)
   })
 
   it('never sends to a private address, whatever the webhook setting says', async () => {
@@ -371,6 +365,7 @@ describe('fetch', () => {
 
     afterEach(() => {
       local.origin = ''
+      local.resolving = null
       seen = []
       answer = { status: 204, headers: {} }
     })
@@ -383,6 +378,33 @@ describe('fetch', () => {
         requests,
       }))
     }
+
+    it('checks once more after the address is found, and leaves out a request it stops', async () => {
+      local.origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      // The file changes while the address is looked up.
+      let changed = false
+      local.resolving = () => {
+        changed = true
+      }
+      const requests: RequestRecord[] = [
+        { method: 'POST', host: 'discord.com', status: 204 },
+      ]
+      await expect(
+        pluginFetch(
+          { target: { url: 'https://discord.com/api/webhooks/1/abc' } },
+          {
+            ...context(requests),
+            limit: 5,
+            beforeSend: async () => {
+              if (changed)
+                throw new CallRefused('harbour.png changed. Try again.')
+            },
+          }
+        )
+      ).rejects.toThrow('harbour.png changed. Try again.')
+      expect(seen).toEqual([])
+      expect(requests).toHaveLength(1)
+    })
 
     it('sends to a secret URL with the plugin’s JSON and Flare’s own headers', async () => {
       const { result, requests } = await send({

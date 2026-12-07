@@ -80,8 +80,8 @@ export interface FetchContext {
   /** At most this many a run; a background run's limit otherwise. */
   limit?: number
   /**
-   * Called just before each request leaves, after it's checked. Throwing
-   * `CallRefused` keeps it from being sent.
+   * Called just before each request leaves, once it's checked and its
+   * address found. Throwing `CallRefused` keeps it from being sent.
    */
   beforeSend?: () => Promise<void>
 }
@@ -213,16 +213,9 @@ export async function pluginFetch(
 ): Promise<{ status: number; host: string; retryAfterMs?: number }> {
   const { url, method, headers, body } = checkRequest(args, context)
   // Counted before anything is awaited, so calls in flight together can't
-  // all pass the limit. One that `beforeSend` stops was never sent.
+  // all pass the limit.
   const record: RequestRecord = { method, host: url.hostname, status: null }
   context.requests.push(record)
-  if (context.beforeSend)
-    try {
-      await context.beforeSend()
-    } catch (error) {
-      context.requests.splice(context.requests.indexOf(record), 1)
-      throw error
-    }
   let target: Awaited<ReturnType<typeof resolveWebhookTarget>>
   try {
     target = await resolveWebhookTarget(url.href, { allowPrivate: false })
@@ -231,6 +224,16 @@ export async function pluginFetch(
     record.error = 'address'
     throw new FetchFailed(url.hostname, 'address')
   }
+  // Last, once nothing else is waited for before it leaves, so a change
+  // made while the address was looked up still stops it. One it stops was
+  // never sent, so it isn't listed.
+  if (context.beforeSend)
+    try {
+      await context.beforeSend()
+    } catch (error) {
+      context.requests.splice(context.requests.indexOf(record), 1)
+      throw error
+    }
   try {
     const response = await sendPinned({
       url: target.url,
