@@ -136,6 +136,12 @@ const ICONS: Record<PluginIconName, LucideIcon> = {
   code: Code,
 }
 
+/** The icon a plugin names, bare, for a menu item; a puzzle piece when it names none. */
+export function PluginMenuIcon({ name }: { name: string | null | undefined }) {
+  const Icon = ICONS[name as PluginIconName] ?? Puzzle
+  return <Icon aria-hidden="true" />
+}
+
 /** The icon a plugin names in its `icon` field, on a tile; a puzzle piece when it names none. */
 export function PluginIcon({
   name,

@@ -49,8 +49,8 @@ export type CallAnswer =
 
 export interface RunRequest {
   code: string
-  kind: 'hook'
-  /** The hook. */
+  kind: 'hook' | 'action'
+  /** The hook, or the action's name in `actions`. */
   name: string
   input: unknown
   context: {
@@ -327,6 +327,11 @@ function scheduleIdleStop(kind: HostKind) {
     } else scheduleIdleStop(kind)
   }, IDLE_MS)
   host.idle.unref()
+}
+
+/** Slots no run holds right now. */
+export function freeSlots(kind: HostKind) {
+  return HOSTS[kind].slots - state(kind).busy
 }
 
 /**

@@ -96,6 +96,14 @@ describe('plugin notices', () => {
     expect(mocks.queued[0].subject).toContain('Post to Discord is failing')
   })
 
+  it('says when only its actions paused themselves', async () => {
+    await notifyFailing(plugin, 'actions')
+    expect(mocks.queued[0]).toMatchObject({
+      subject: 'Post to Discord’s actions paused themselves',
+      text: expect.stringContaining('left out of file menus'),
+    })
+  })
+
   it('asks everyone with an address when Everyone may manage plugins', async () => {
     mocks.everyone = ['plugins.manage']
     await notifyFailing(plugin, 'upload')

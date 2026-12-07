@@ -12,6 +12,8 @@ describe('plugin_guide', () => {
     for (const permission of PLUGIN_PERMISSIONS)
       expect(guide).toContain(`\`${permission}\``)
     for (const hook of PLUGIN_HOOKS) expect(guide).toContain(`## ${hook}(`)
+    expect(guide).toContain('## actions')
+    expect(guide).toContain('`{ copy: text }`')
     for (const type of [
       'text',
       'number',

@@ -62,6 +62,56 @@ export interface FileInfo {
   rawUrl: string | null
 }
 
+/**
+ * The file someone picked an action on, as they can open it. No other
+ * detail of it reaches a plugin.
+ */
+export interface PickedFile extends Omit<FileInfo, 'url' | 'rawUrl'> {
+  /**
+   * Its share page, even when it's private: then it opens only for its
+   * owner. It never carries a password.
+   */
+  url: string
+  /**
+   * A direct link to its bytes, or null for a file with a password, whose
+   * direct link would carry it.
+   */
+  rawUrl: string | null
+}
+
+/** What an action hands back: text to copy, a message to show, or nothing. */
+export type ActionResult =
+  /** Copied for the person who picked it, who sees "Copied". Up to 10,000 characters. */
+  | { copy: string }
+  /** Shown to the person who picked it. Up to 120 characters. */
+  | { toast: string }
+
+/** What an action gets besides its file. */
+export interface ActionContext<S> extends PluginContext<S> {
+  run: { id: string; trigger: 'action' }
+}
+
+/** A command a plugin adds to the file menu. */
+export interface PluginAction<S> {
+  /** The menu item, up to 40 characters: `Copy as Markdown`. */
+  title: string
+  icon?: PluginIcon
+  /**
+   * The files it appears on: MIME types (`image/png`, `image/*`) and
+   * extensions (`.md`). Every file when left out.
+   */
+  for?: readonly string[]
+  /**
+   * Runs when someone picks it on one of their own files. It can't change
+   * the file, keeps nothing between runs and, in this version, has no
+   * network. Throw `Fail` to tell them why it can't.
+   */
+  run(
+    file: PickedFile,
+    ctx: ActionContext<S>
+  ): ActionResult | void | Promise<ActionResult | void>
+}
+
 /** When a file expires and what happens then. */
 export interface Expiry {
   /** How long after the upload: `1h`, `1d`, `1w` or `30d`. */
@@ -178,8 +228,8 @@ export interface PluginContext<S> {
      * send it as an idempotency key.
      */
     id: string
-    /** What started it: `upload` or `fileReady`. */
-    trigger: 'upload' | 'fileReady'
+    /** What started it: `upload`, `fileReady` or `action`. */
+    trigger: 'upload' | 'fileReady' | 'action'
   }
   /** The Flare it runs on: its address (`https://files.example.com`) and version. */
   instance: { url: string; version: string }
@@ -279,8 +329,27 @@ export interface FileReadyTest<S = Record<string, SettingField>> {
   }
 }
 
+/** A sample file someone picks an action on, and what the action should do. */
+export interface ActionTest<S = Record<string, SettingField>> {
+  /** Shown in results; defaults to the file's name. */
+  name?: string
+  /** The action's name in `actions`. */
+  action: string
+  /**
+   * The file. Its links are made up, on `https://flare.example`:
+   * `https://flare.example/test/<name>` and the same with `/raw`.
+   */
+  file: SampleFile
+  settings?: TestSettings<S>
+  /**
+   * `null`: hands back nothing and ends as done. `outcome` is how it ends:
+   * `done` or `failed`.
+   */
+  expect: null | { result?: ActionResult; outcome?: 'done' | 'failed' }
+}
+
 export type PluginTest<S = Record<string, SettingField>> =
-  UploadTest<S> | FileReadyTest<S>
+  UploadTest<S> | FileReadyTest<S> | ActionTest<S>
 
 /** A plugin. Everything but the functions must be written as literal values. */
 export interface Plugin<S extends Record<string, SettingField>> {
@@ -316,6 +385,11 @@ export interface Plugin<S extends Record<string, SettingField>> {
    * when it throws, up to 5 tries; throw `Fail` to stop.
    */
   onFileReady?(file: FileInfo, ctx: FileReadyContext<S>): void | Promise<void>
+  /**
+   * Commands in the file menu, by name: up to 5. Each appears on its
+   * owner's own files that match its `for`.
+   */
+  actions?: Record<string, PluginAction<NoInfer<S>>>
   tests?: readonly PluginTest<NoInfer<S>>[]
 }
 

@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest'
 
 import type { PluginPermission } from '@/lib/plugins/manifest'
 import { PLUGIN_PERMISSIONS } from '@/lib/plugins/manifest'
+import { actionFits, filesWords } from '@/lib/plugins/menu'
 import { PERMISSION_WORDS, powers } from '@/lib/plugins/policy'
 import {
+  type CaseRun,
   combineChanges,
+  describeCase,
   describeChangedFields,
   judgeCase,
+  readActionResult,
   readUploadResult,
 } from '@/lib/plugins/results'
 
@@ -184,5 +188,206 @@ describe('review words', () => {
     expect(powers(['onUpload'], ['files:delete'])).toEqual(none)
     for (const permission of PLUGIN_PERMISSIONS)
       expect(PERMISSION_WORDS[permission]).toBeTruthy()
+  })
+})
+
+describe('what an action returns', () => {
+  it('takes nothing, text to copy or a message to show', () => {
+    expect(readActionResult(undefined)).toEqual({ ok: true, result: null })
+    expect(readActionResult(null)).toEqual({ ok: true, result: null })
+    expect(readActionResult({ copy: '![a](b)' })).toEqual({
+      ok: true,
+      result: { copy: '![a](b)' },
+    })
+    // A message is trimmed; copied text is kept exactly as written.
+    expect(readActionResult({ toast: '  Posted  ' })).toEqual({
+      ok: true,
+      result: { toast: 'Posted' },
+    })
+    expect(readActionResult({ copy: ' a\n' })).toEqual({
+      ok: true,
+      result: { copy: ' a\n' },
+    })
+  })
+
+  it('fails anything else, saying why', () => {
+    const fails = (value: unknown) => {
+      const read = readActionResult(value)
+      expect(read.ok).toBe(false)
+      return read.ok ? '' : read.message
+    }
+    expect(fails({ copy: 'a', toast: 'b' })).toMatch(/returns \{ copy/)
+    expect(fails('text')).toMatch(/returns \{ copy/)
+    expect(fails([{ copy: 'a' }])).toMatch(/returns \{ copy/)
+    expect(fails({ copy: 3 })).toMatch(/returns \{ copy/)
+    expect(fails({ copy: '' })).toBe('copy is empty')
+    expect(fails({ toast: '   ' })).toBe('toast is empty')
+    expect(fails({ copy: 'a'.repeat(10_001) })).toBe(
+      'copy is longer than 10,000 characters'
+    )
+    expect(fails({ toast: 'a'.repeat(121) })).toBe(
+      'toast is longer than 120 characters'
+    )
+    expect(readActionResult({ copy: 'a'.repeat(10_000) }).ok).toBe(true)
+    expect(readActionResult({ toast: 'a'.repeat(120) }).ok).toBe(true)
+  })
+})
+
+describe('judging an action case', () => {
+  const file = { name: 'cat.png', type: 'image/png' }
+  const done = (
+    result: { copy: string } | { toast: string } | null
+  ): CaseRun => ({ status: 'action', ending: 'done', result, logs: [] })
+  const failed: CaseRun = {
+    status: 'action',
+    ending: 'failed',
+    result: null,
+    message: 'No alt text',
+    line: 4,
+    logs: [],
+  }
+
+  it('compares what it handed back', () => {
+    const test = {
+      action: 'markdown',
+      file,
+      expect: { result: { copy: '![cat.png](x)' } },
+    }
+    expect(judgeCase(test, done({ copy: '![cat.png](x)' }))).toMatchObject({
+      pass: true,
+      got: 'Copied “![cat.png](x)”',
+    })
+    expect(judgeCase(test, done({ copy: '[cat.png](x)' }))).toMatchObject({
+      pass: false,
+      detail: 'Expected: Copies “![cat.png](x)”',
+    })
+    expect(judgeCase(test, done({ toast: '![cat.png](x)' })).pass).toBe(false)
+    expect(judgeCase(test, done(null))).toMatchObject({
+      pass: false,
+      got: 'Nothing',
+    })
+  })
+
+  it('expects nothing, a failure, or just that it finished', () => {
+    const nothing = { action: 'markdown', file, expect: null }
+    expect(judgeCase(nothing, done(null)).pass).toBe(true)
+    expect(judgeCase(nothing, done({ toast: 'Hi' }))).toMatchObject({
+      pass: false,
+      detail: 'Expected nothing',
+    })
+    expect(judgeCase(nothing, failed).pass).toBe(false)
+
+    const fails = {
+      action: 'markdown',
+      file,
+      expect: { outcome: 'failed' as const },
+    }
+    expect(judgeCase(fails, failed)).toMatchObject({
+      pass: true,
+      got: 'Failed: No alt text (line 4)',
+    })
+    expect(judgeCase(fails, done(null))).toMatchObject({
+      pass: false,
+      detail: 'Expected it to end failed',
+    })
+
+    const finishes = {
+      action: 'markdown',
+      file,
+      expect: { outcome: 'done' as const },
+    }
+    expect(judgeCase(finishes, done({ toast: 'Hi' })).pass).toBe(true)
+  })
+
+  it('never passes a case run by the wrong kind of hook', () => {
+    expect(
+      judgeCase(
+        { action: 'markdown', file, expect: null },
+        {
+          status: 'ok',
+          outcome: { changes: {} },
+          logs: [],
+        }
+      )
+    ).toMatchObject({ pass: false, detail: 'Expected an action to run' })
+    expect(judgeCase({ upload: file, expect: null }, done(null))).toMatchObject(
+      { pass: false, detail: 'Expected a hook to run' }
+    )
+  })
+
+  it('reads as the action on the sample file', () => {
+    expect(
+      describeCase(
+        {
+          name: 'A private image',
+          action: 'markdown',
+          file: { ...file, visibility: 'private' },
+          expect: {
+            result: { copy: '[cat.png](https://flare.example/test/cat.png)' },
+          },
+        },
+        {},
+        [{ key: 'markdown', title: 'Copy as Markdown', for: ['image/*'] }]
+      )
+    ).toEqual({
+      name: 'A private image',
+      input: 'Copy as Markdown on cat.png, private',
+      expected: 'Copies “[cat.png](https://flare.example/test/cat.png)”',
+    })
+  })
+})
+
+describe('where an action appears', () => {
+  const png = { type: 'image/png', name: 'Cat.PNG' }
+  it('matches types, type families and extensions, ignoring case', () => {
+    expect(actionFits([], png)).toBe(true)
+    expect(actionFits(['image/*'], png)).toBe(true)
+    expect(actionFits(['image/png'], png)).toBe(true)
+    expect(actionFits(['.png'], png)).toBe(true)
+    expect(actionFits(['video/*', '.md'], png)).toBe(false)
+    expect(actionFits(['image/jpeg'], png)).toBe(false)
+    // An extension is a suffix after something, not the whole name.
+    expect(actionFits(['.md'], { type: 'text/plain', name: '.md' })).toBe(false)
+    expect(actionFits(['image/*'], { type: 'imagery/x', name: 'a' })).toBe(
+      false
+    )
+  })
+
+  it('names the files it appears on', () => {
+    expect(filesWords([])).toBe('files')
+    expect(filesWords(['image/*'])).toBe('images')
+    expect(filesWords(['image/*', 'application/pdf'])).toBe('images or PDFs')
+    expect(filesWords(['image/*', 'video/*', '.md'])).toBe(
+      'images, videos or .md files'
+    )
+  })
+
+  it('reviews each action in its own block', () => {
+    const blocks = powers(
+      ['onUpload'],
+      ['uploads:refuse'],
+      [],
+      [
+        { key: 'markdown', title: 'Copy as Markdown', for: ['image/*'] },
+        { key: 'post', title: 'Post', for: [] },
+      ]
+    )
+    expect(blocks.map((block) => block.trigger)).toEqual([
+      'onUpload',
+      'action:markdown',
+      'action:post',
+    ])
+    expect(blocks[1]).toEqual({
+      trigger: 'action:markdown',
+      title: 'When someone picks Copy as Markdown on one of their own images',
+      lines: [
+        'Sees that file’s name, type, size, folder and visibility',
+        'Gets its links, even if it’s private, but only the page of a file with a password',
+        'Can copy text for them or show them a message',
+      ],
+    })
+    expect(blocks[2].title).toBe(
+      'When someone picks Post on one of their own files'
+    )
   })
 })

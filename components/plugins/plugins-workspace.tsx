@@ -84,6 +84,18 @@ const message = (error: unknown, fallback: string) =>
 const checksUploads = (plugin: PluginDetail) =>
   plugin.hooks.includes('onUpload')
 
+/** What removing a plugin stops, and what goes with it. */
+function removeWords(plugin: PluginDetail) {
+  if (plugin.hooks.includes('onFileReady'))
+    return 'It stops running, and its settings, activity, waiting runs and the data it keeps are deleted.'
+  const stops = checksUploads(plugin)
+    ? plugin.actions.length
+      ? 'It stops checking uploads and leaves file menus'
+      : 'It stops checking uploads'
+    : 'It leaves file menus'
+  return `${stops}, and its settings and activity are deleted.`
+}
+
 export function PluginsWorkspace({
   initial,
   picked: initialPick,
@@ -229,6 +241,9 @@ function InstalledList({
 }) {
   const checks = plugins.filter(checksUploads)
   const others = plugins.filter((plugin) => !checksUploads(plugin))
+  // A plugin with only actions runs from file menus, not in the background.
+  const background = others.filter((plugin) => plugin.hooks.length > 0)
+  const menus = others.filter((plugin) => plugin.hooks.length === 0)
   const group = (id: string, heading: string, items: PluginDetail[]) =>
     items.length > 0 && (
       <section aria-labelledby={id} className="space-y-2">
@@ -253,7 +268,8 @@ function InstalledList({
     <aside className={cn('min-w-0 space-y-6', className)}>
       {drafts.length > 0 && <WaitingForReview drafts={drafts} />}
       {group('plugins-checks', 'Upload checks, in the order they run', checks)}
-      {group('plugins-others', 'In the background', others)}
+      {group('plugins-others', 'In the background', background)}
+      {group('plugins-menus', 'In file menus', menus)}
     </aside>
   )
 }
@@ -500,7 +516,12 @@ function PluginPanel({
           plugin={plugin}
           busy={switching}
           off={off}
-          onResume={() => void change({ resume: true }, 'Not resumed')}
+          onResume={(part) =>
+            void change(
+              part === 'actions' ? { resumeActions: true } : { resume: true },
+              'Not resumed'
+            )
+          }
           onRelease={(held) => void release(held)}
         />
       </section>
@@ -525,6 +546,75 @@ function PluginPanel({
   )
 }
 
+/** Its background part paused itself: what still runs, and Resume. */
+function PausedNotice({
+  plugin,
+  disabled,
+  onResume,
+}: {
+  plugin: PluginDetail
+  disabled: boolean
+  onResume: () => void
+}) {
+  return (
+    <Alert variant="warning" className="mt-5">
+      <AlertTriangle aria-hidden="true" />
+      <AlertDescription className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <span>
+          Paused after its last {FAILURE_STREAK} runs failed.
+          {checksUploads(plugin) && ' Its upload check still runs.'}
+          {plugin.actions.length > 0 &&
+            !plugin.actionsPausedAt &&
+            ' Its actions still work.'}{' '}
+          {plugin.held > 0
+            ? `${runWords(plugin.held)} ${plugin.held === 1 ? 'is' : 'are'} held until you resume it.`
+            : 'New files are held until you resume it.'}
+        </span>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={onResume}
+          disabled={disabled}
+        >
+          Resume
+        </Button>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+/** Its actions paused themselves and left file menus, with Resume. */
+function ActionsPausedNotice({
+  actions,
+  disabled,
+  onResume,
+}: {
+  actions: string[]
+  disabled: boolean
+  onResume: () => void
+}) {
+  return (
+    <Alert variant="warning" className="mt-5">
+      <AlertTriangle aria-hidden="true" />
+      <AlertDescription className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <span>
+          {actions.length === 1
+            ? `${actions[0]} is paused after failing ${FAILURE_STREAK} times in a row. It’s left out of file menus until you resume it.`
+            : `Its actions are paused after failing ${FAILURE_STREAK} times in a row. They’re left out of file menus until you resume them.`}
+        </span>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={onResume}
+          disabled={disabled}
+        >
+          Resume
+        </Button>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 /** What needs the administrator now: a failing check, a pause, held runs. */
 function PluginNotices({
   plugin,
@@ -536,7 +626,7 @@ function PluginNotices({
   plugin: PluginDetail
   busy: boolean
   off: boolean
-  onResume: () => void
+  onResume: (part: 'background' | 'actions') => void
   onRelease: (held: 'send' | 'skip') => void
 }) {
   const failing = plugin.problem?.startsWith('Failing') ?? false
@@ -552,26 +642,18 @@ function PluginNotices({
         </Alert>
       )}
       {plugin.pausedAt && (
-        <Alert variant="warning" className="mt-5">
-          <AlertTriangle aria-hidden="true" />
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <span>
-              Paused after its last {FAILURE_STREAK} runs failed.
-              {checksUploads(plugin) && ' Its upload check still runs.'}{' '}
-              {plugin.held > 0
-                ? `${runWords(plugin.held)} ${plugin.held === 1 ? 'is' : 'are'} held until you resume it.`
-                : 'New files are held until you resume it.'}
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={onResume}
-              disabled={busy || off}
-            >
-              Resume
-            </Button>
-          </AlertDescription>
-        </Alert>
+        <PausedNotice
+          plugin={plugin}
+          disabled={busy || off}
+          onResume={() => onResume('background')}
+        />
+      )}
+      {plugin.actionsPausedAt && (
+        <ActionsPausedNotice
+          actions={plugin.actions}
+          disabled={busy || off}
+          onResume={() => onResume('actions')}
+        />
       )}
       {!plugin.pausedAt && plugin.enabled && plugin.held > 0 && (
         <Alert variant="info" className="mt-5">
@@ -757,10 +839,7 @@ function PluginMenu({
           <AlertDialogHeader>
             <AlertDialogTitle>Remove {plugin.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              {plugin.hooks.includes('onFileReady')
-                ? 'It stops running, and its settings, activity, waiting runs and the data it keeps are deleted.'
-                : 'It stops checking uploads, and its settings and activity are deleted.'}{' '}
-              Files it already changed stay as they are.
+              {removeWords(plugin)} Files it already changed stay as they are.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

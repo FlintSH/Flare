@@ -21,7 +21,14 @@ describe('reading a plugin without running it', () => {
       expect(example.read.ok, example.key).toBe(true)
       if (!example.read.ok) continue
       expect(example.read.manifest.hooks).toEqual(
-        example.key === 'post-to-discord' ? ['onFileReady'] : ['onUpload']
+        example.key === 'post-to-discord'
+          ? ['onFileReady']
+          : example.key === 'copy-as-markdown'
+            ? []
+            : ['onUpload']
+      )
+      expect(example.read.manifest.actions.length).toBe(
+        example.key === 'copy-as-markdown' ? 1 : 0
       )
       expect(example.read.manifest.tests.length).toBeGreaterThan(0)
     }
@@ -105,17 +112,115 @@ describe('reading a plugin without running it', () => {
       'unknown field colour'
     )
     expect(problem(plugin('')).message).toBe(
-      'A plugin needs onUpload or onFileReady'
+      'A plugin needs onUpload, onFileReady or actions'
     )
     expect(problem(plugin("  version: '1.0',\n  onUpload() {},")).message).toBe(
       'version is written twice'
     )
   })
 
-  it('says when a field needs a newer Flare', () => {
-    expect(problem(plugin('  actions: {},\n  onUpload() {},')).message).toBe(
-      'actions need a newer version of Flare.'
+  it('reads actions, keeping their order and noting only that each runs', () => {
+    const read = readPlugin(
+      plugin(`  actions: {
+    markdown: {
+      title: 'Copy as Markdown',
+      icon: 'clipboard-copy',
+      for: ['IMAGE/*', '.MD', 'image/*'],
+      run: (file) => ({ copy: file.name }),
+    },
+    alt: { title: 'Copy alt text', async run() {} },
+  },
+  tests: [
+    { action: 'markdown', file: { name: 'a.png', type: 'image/png' }, expect: { result: { copy: 'a.png' } } },
+  ],`)
     )
+    expect(read.ok).toBe(true)
+    if (!read.ok) return
+    expect(read.manifest.hooks).toEqual([])
+    expect(read.manifest.actions).toEqual([
+      {
+        key: 'markdown',
+        title: 'Copy as Markdown',
+        icon: 'clipboard-copy',
+        for: ['image/*', '.md'],
+      },
+      { key: 'alt', title: 'Copy alt text', for: [] },
+    ])
+    expect(read.manifest.tests).toHaveLength(1)
+  })
+
+  it('says what is wrong with an action', () => {
+    const action = (body: string) =>
+      problem(plugin(`  actions: {\n    markdown: { ${body} },\n  },`)).message
+    expect(action("title: 'Copy'")).toBe(
+      'actions.markdown needs a run function'
+    )
+    expect(action("title: 'Copy', run: 'copy'")).toBe(
+      'actions.markdown.run must be a function'
+    )
+    expect(action("title: 'Copy', for: [kind], run() {}")).toBe(
+      'actions.markdown.for[0] must be written as a literal value'
+    )
+    expect(action("title: 'Copy', for: ['images'], run() {}")).toBe(
+      'actions.markdown.for.0: for lists file types like image/* or application/pdf, or extensions like .md'
+    )
+    expect(action("title: 'Copy', title: 'Again', run() {}")).toBe(
+      'actions.markdown.title is written twice'
+    )
+    expect(problem(plugin('  actions: [],')).message).toBe(
+      'actions must be an object of actions'
+    )
+    const named = (name: string) =>
+      problem(plugin(`  actions: { ${name}: { title: 'A', run() {} } },`))
+        .message
+    const NAMES =
+      'an action’s name starts with a lowercase letter, then up to 39 letters, numbers and dashes'
+    expect(named('Copy')).toBe(`actions.Copy: ${NAMES}`)
+    expect(named("'__proto__'")).toBe(`actions.__proto__: ${NAMES}`)
+    expect(named(`a${'b'.repeat(40)}`)).toBe(
+      `actions.a${'b'.repeat(40)}: ${NAMES}`
+    )
+    expect(
+      problem(
+        plugin(
+          "  actions: { a: { title: 'A', run() {} }, a: { title: 'B', run() {} } },"
+        )
+      ).message
+    ).toBe('actions.a is written twice')
+    // Names an object already has are an action's own, or no action at all.
+    const own = readPlugin(
+      plugin(
+        "  actions: { constructor: { title: 'C', run() {} }, toString: { title: 'S', run() {} } },"
+      )
+    )
+    expect(own.ok && own.manifest.actions.map((entry) => entry.key)).toEqual([
+      'constructor',
+      'toString',
+    ])
+    expect(
+      problem(
+        plugin(
+          "  actions: { a: { title: 'A', run() {} } },\n  tests: [{ action: 'toString', file: { name: 'a', type: 'b/c' }, expect: null }],"
+        )
+      ).message
+    ).toBe('tests: no action is named toString')
+    expect(
+      problem(
+        plugin(
+          "  actions: { a: { title: 'A', run() {} } },\n  tests: [{ action: 'b', file: { name: 'a', type: 'b/c' }, expect: null }],"
+        )
+      ).message
+    ).toBe('tests: no action is named b')
+    expect(
+      problem(
+        plugin(
+          `  actions: { ${['a', 'b', 'c', 'd', 'e', 'f'].map((key) => `${key}: { title: 'A', run() {} }`).join(', ')} },`
+        )
+      ).message
+    ).toBe('actions: A plugin has at most 5 actions')
+  })
+
+  it('says when a field needs a newer Flare', () => {
     expect(
       problem(plugin("  requires: { flare: '99' },\n  onUpload() {},")).message
     ).toMatch(/^Needs Flare 99 or later/)

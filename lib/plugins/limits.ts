@@ -71,7 +71,11 @@ export const FAILURE_STREAK = 10
 export const BACKGROUND = {
   wallMs: 60_000,
   cpuMs: 5_000,
-  /** Runs at once in each Flare process. The queue in the database is the only waiting room. */
+  /**
+   * The background host's slots in each Flare process, shared with actions,
+   * which always keep one: background runs use at most 2 at once. The queue
+   * in the database is the only waiting room.
+   */
   slots: 3,
   /** Tries before a run has failed, and the wait before each retry. */
   attempts: 5,
@@ -88,6 +92,25 @@ export const BACKGROUND = {
   requests: 20,
   updates: 10,
   storeWrites: 100,
+} as const
+
+/**
+ * Actions: commands in the file menu. They run in the background host,
+ * where one slot is always left for them, so a backlog of background runs
+ * can't block the menu. One that finds no free slot is answered at once.
+ */
+export const ACTIONS = {
+  wallMs: 30_000,
+  cpuMs: 2_000,
+  /** Background-host slots background runs leave free for actions. */
+  kept: 1,
+  /** Actions one plugin can add. */
+  perPlugin: 5,
+  /** What an action can hand back: text to copy, and a message. */
+  copyLength: 10_000,
+  toastLength: 120,
+  /** Actions one person can run in a minute. */
+  perMinute: 30,
 } as const
 
 /** What a background hook keeps for each person (`ctx.store`). */

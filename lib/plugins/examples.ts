@@ -13,6 +13,7 @@ export const EXAMPLES = [
   'sort-screenshots',
   'block-file-types',
   'post-to-discord',
+  'copy-as-markdown',
 ] as const
 export type ExampleKey = (typeof EXAMPLES)[number]
 

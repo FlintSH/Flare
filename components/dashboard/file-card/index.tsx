@@ -21,6 +21,10 @@ import {
 } from 'lucide-react'
 
 import { FileActionMenuItems } from '@/components/file/actions/file-action-menu'
+import {
+  PluginActionItems,
+  useFileMenuActions,
+} from '@/components/file/actions/plugin-actions'
 import { useFileActions } from '@/components/file/actions/use-file-actions'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
 import { preloadFileSheet } from '@/components/file/sheet/file-sheet-code'
@@ -94,6 +98,7 @@ export function FileCard({
     onBrowseArchive,
     onEditTags,
   })
+  const pluginActions = useFileMenuActions(file)
   // The sheet a click opens, and the dialogs its menu opens, come ahead of it.
   const preload = () => {
     preloadFileSheet()
@@ -151,7 +156,15 @@ export function FileCard({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
-              <FileActionMenuItems offered={offered} label={menuLabel} />
+              <FileActionMenuItems
+                offered={offered}
+                label={menuLabel}
+                extra={
+                  pluginActions.length > 0 && (
+                    <PluginActionItems file={file} actions={pluginActions} />
+                  )
+                }
+              />
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

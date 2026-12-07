@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { requestOrigin } from '@/lib/embeds/origin'
 import { requireSession } from '@/lib/http/access'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
@@ -49,6 +50,6 @@ export const POST = api(async (request) => {
     limit: SOURCE_BODY_LIMIT,
   })
   return 'trigger' in input
-    ? trySource(user.id, input)
+    ? trySource(user.id, input, requestOrigin(request.headers))
     : testPlugin(user.id, input)
 })

@@ -13,6 +13,8 @@ import {
 const state = vi.hoisted(() => ({
   userId: 'plugin-owner',
   objects: new Map<string, Buffer>(),
+  /** Per-account limits count only in the test about them. */
+  accountLimits: false,
 }))
 vi.mock('@/lib/auth', () => ({
   getAccessSession: async () => {
@@ -31,10 +33,16 @@ vi.mock('@/lib/ocr', () => ({ ocrQueue: { add: vi.fn(async () => {}) } }))
 vi.mock('@/lib/search/visual/indexer', () => ({
   queueUpload: vi.fn(async () => {}),
 }))
-vi.mock('@/lib/security/rate-limit', async (original) => ({
-  ...(await original()),
-  rateLimit: async () => null,
-}))
+vi.mock('@/lib/security/rate-limit', async (original) => {
+  const real = await original<typeof import('@/lib/security/rate-limit')>()
+  return {
+    ...real,
+    rateLimit: async () => null,
+    rateLimitAccount: async (
+      ...args: Parameters<typeof real.rateLimitAccount>
+    ) => (state.accountLimits ? real.rateLimitAccount(...args) : null),
+  }
+})
 vi.mock('@/lib/storage', () => ({ getStorageProvider: async () => storage }))
 // Background hooks send through a stand-in for the network: every name
 // resolves to a public address and each request gets `network.status`.
@@ -231,7 +239,11 @@ suite('plugins against disposable PostgreSQL', () => {
   const context = (id: string) => ({ params: Promise.resolve({ id }) })
 
   async function install(
-    example: 'sort-screenshots' | 'block-file-types' | 'post-to-discord',
+    example:
+      | 'sort-screenshots'
+      | 'block-file-types'
+      | 'post-to-discord'
+      | 'copy-as-markdown',
     settings?: Record<string, unknown>
   ) {
     const { sourceHash } = await examples.readExample(example)
@@ -1495,6 +1507,404 @@ export default definePlugin({
       ).toMatchObject({ errorCode: 'held-expired' })
     })
   })
+  describe('actions', () => {
+    const menu = async () => {
+      const route = await import('@/app/api/plugins/actions/route')
+      const response = await route.GET(
+        json('/api/plugins/actions', 'GET'),
+        {} as never
+      )
+      return (await response.json()) as {
+        actions: Array<{ pluginId: string; key: string; title: string }>
+      }
+    }
+    async function pick(pluginId: string, action: string, fileId: string) {
+      const route =
+        await import('@/app/api/plugins/[id]/actions/[action]/route')
+      const response = await route.POST(
+        json(`/api/plugins/${pluginId}/actions/${action}`, 'POST', { fileId }),
+        { params: Promise.resolve({ id: pluginId, action }) } as never
+      )
+      return { status: response.status, body: await response.json() }
+    }
+    const activity = async (id: string) => {
+      const response = await runs.GET(
+        new Request(`http://localhost/api/plugins/${id}/runs`),
+        context(id)
+      )
+      return (await response.json()) as {
+        runs: Array<{
+          summary: string
+          status: string
+          detail: { text: string | null; error: string | null } | null
+        }>
+      }
+    }
+    const patch = async (id: string, body: unknown) => {
+      const response = await plugin.PATCH(
+        json(`/api/plugins/${id}`, 'PATCH', body),
+        context(id)
+      )
+      return { status: response.status, body: await response.json() }
+    }
+    const ALT = `import { definePlugin, Fail } from 'flare-plugin'
+
+export default definePlugin({
+  name: 'Alt text',
+  version: '1.0.0',
+  icon: 'tag',
+  permissions: ['files:organize'],
+  onUpload: () => ({ tags: ['seen'] }),
+  actions: {
+    alt: {
+      title: 'Copy alt text',
+      async run(file, ctx) {
+        if (file.name.startsWith('plain')) return { toast: 'No alt text yet' }
+        if (file.name.startsWith('odd')) return { copy: 'a', toast: 'b' }
+        if (file.name.startsWith('send')) await ctx.fetch('https://example.org/')
+        if (file.name.startsWith('keep')) await ctx.store.set('seen', true)
+        if (file.name.startsWith('boom')) throw new Error('boom')
+        throw new Fail('Add a description first')
+      },
+    },
+  },
+})
+`
+
+    it('adds Copy as Markdown to images and copies the link the person can open', async () => {
+      const installed = await install('copy-as-markdown')
+      expect((await menu()).actions).toEqual([
+        {
+          key: 'markdown',
+          title: 'Copy as Markdown',
+          icon: 'clipboard-copy',
+          for: ['image/*'],
+          pluginId: installed.id,
+          plugin: 'Copy as Markdown',
+        },
+      ])
+      await upload('harbour.png')
+      const file = await prisma.file.findFirstOrThrow()
+      const raw = `![harbour.png](http://localhost/api/files${file.urlPath})`
+      expect(await pick(installed.id, 'markdown', file.id)).toEqual({
+        status: 200,
+        body: { copy: raw },
+      })
+      // A private file's links still work for its owner.
+      await prisma.file.update({
+        where: { id: file.id },
+        data: { visibility: 'PRIVATE' },
+      })
+      expect((await pick(installed.id, 'markdown', file.id)).body).toEqual({
+        copy: raw,
+      })
+      // A file with a password gets only its page: the raw link would carry it.
+      await prisma.file.update({
+        where: { id: file.id },
+        data: { visibility: 'PUBLIC', password: 'hashed-for-the-test' },
+      })
+      const page = (await pick(installed.id, 'markdown', file.id)).body.copy
+      expect(page).toMatch(/^\[harbour\.png\]\(http:\/\/localhost\/.+\)$/)
+      expect(page).not.toContain('/api/files')
+      expect(page).not.toContain('password')
+
+      const recorded = await prisma.pluginRun.findMany({
+        orderBy: { createdAt: 'asc' },
+      })
+      expect(recorded).toHaveLength(3)
+      expect(recorded[0]).toMatchObject({
+        trigger: 'action',
+        status: 'DONE',
+        fileId: file.id,
+        actorId: 'plugin-owner',
+        attempts: 1,
+        changes: { fields: [], action: 'markdown', handed: 'copy' },
+      })
+      const listed = await activity(installed.id)
+      expect(listed.runs[0]).toMatchObject({
+        status: 'done',
+        summary: 'Copy as Markdown: copied text',
+        detail: { text: expect.stringMatching(/^Copied “\[harbour\.png\]/) },
+      })
+    })
+
+    it('runs only on the person’s own files that it fits', async () => {
+      const installed = await install('copy-as-markdown')
+      await upload('harbour.png')
+      await upload('notes.txt', Buffer.from('hello'), 'text/plain')
+      const image = await prisma.file.findFirstOrThrow({
+        where: { name: 'harbour.png' },
+      })
+      const text = await prisma.file.findFirstOrThrow({
+        where: { name: 'notes.txt' },
+      })
+      expect(await pick(installed.id, 'markdown', text.id)).toEqual({
+        status: 400,
+        body: { error: 'Copy as Markdown doesn’t work on this file.' },
+      })
+      expect(await pick(installed.id, 'nothing', image.id)).toEqual({
+        status: 404,
+        body: { error: 'This action is no longer available.' },
+      })
+      // Someone else's file is not found, even for a plugin manager.
+      state.userId = 'plugin-admin'
+      expect(await pick(installed.id, 'markdown', image.id)).toEqual({
+        status: 404,
+        body: { error: 'File not found' },
+      })
+      state.userId = 'plugin-owner'
+      expect(await prisma.pluginRun.count()).toBe(0)
+
+      await patch(installed.id, { enabled: false })
+      expect((await menu()).actions).toEqual([])
+      expect((await pick(installed.id, 'markdown', image.id)).status).toBe(404)
+      await patch(installed.id, { enabled: true })
+      vi.stubEnv('FLARE_PLUGINS', 'off')
+      expect((await menu()).actions).toEqual([])
+      expect((await pick(installed.id, 'markdown', image.id)).status).toBe(409)
+      state.userId = ''
+      expect((await pick(installed.id, 'markdown', image.id)).status).toBe(401)
+    })
+
+    it('tells the person why it failed, in the plugin’s words only when it used Fail', async () => {
+      const alt = await installSource(ALT)
+      for (const name of [
+        'cover.png',
+        'boom.png',
+        'odd.png',
+        'send.png',
+        'keep.png',
+        'plain.png',
+      ])
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each upload in turn
+        await upload(name)
+      const id = async (name: string) =>
+        (await prisma.file.findFirstOrThrow({ where: { name } })).id
+      expect(await pick(alt.id, 'alt', await id('cover.png'))).toEqual({
+        status: 422,
+        body: { error: 'Copy alt text: Add a description first' },
+      })
+      for (const name of ['boom.png', 'odd.png', 'send.png', 'keep.png'])
+        expect(
+          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- in order, for Activity
+          await pick(alt.id, 'alt', await id(name))
+        ).toEqual({
+          status: 422,
+          body: { error: 'Copy alt text didn’t work.' },
+        })
+      expect(await pick(alt.id, 'alt', await id('plain.png'))).toEqual({
+        status: 200,
+        body: { toast: 'No alt text yet' },
+      })
+      const errors = await prisma.pluginRun.findMany({
+        where: { trigger: 'action' },
+        orderBy: { createdAt: 'asc' },
+        select: { errorCode: true, authorText: true },
+      })
+      expect(errors.map((run) => run.errorCode)).toEqual([
+        'fail',
+        'error',
+        'result',
+        expect.any(String),
+        expect.any(String),
+        null,
+      ])
+      expect(JSON.stringify(errors[3].authorText)).toContain(
+        'Actions can’t use fetch'
+      )
+      expect(JSON.stringify(errors[4].authorText)).toContain(
+        'Actions keep nothing between runs'
+      )
+      const listed = await activity(alt.id)
+      expect(listed.runs.map((run) => run.summary)).toContain(
+        'Copy alt text failed: the plugin ended it'
+      )
+      expect(listed.runs[0]).toMatchObject({
+        summary: 'Copy alt text: showed a message',
+        detail: { text: 'Showed “No alt text yet”' },
+      })
+      // A success ends the streak.
+      expect(
+        await prisma.plugin.findUniqueOrThrow({ where: { id: alt.id } })
+      ).toMatchObject({ actionFailures: 0, actionsPausedAt: null })
+    })
+
+    it('pauses only actions after 10 failures in a row, not counting Fail, and resumes them when asked', async () => {
+      const alt = await installSource(ALT)
+      await upload('boom.png')
+      await upload('cover.png')
+      const file = await prisma.file.findFirstOrThrow({
+        where: { name: 'boom.png' },
+      })
+      const cover = await prisma.file.findFirstOrThrow({
+        where: { name: 'cover.png' },
+      })
+      for (let index = 0; index < 9; index++)
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each run counts in turn
+        expect((await pick(alt.id, 'alt', file.id)).status).toBe(422)
+      // Fail is the plugin answering: it neither counts nor ends the streak.
+      for (let index = 0; index < 3; index++)
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each run counts in turn
+        expect((await pick(alt.id, 'alt', cover.id)).status).toBe(422)
+      expect(
+        await prisma.plugin.findUniqueOrThrow({ where: { id: alt.id } })
+      ).toMatchObject({ actionFailures: 9, actionsPausedAt: null })
+      expect((await pick(alt.id, 'alt', file.id)).status).toBe(422)
+      const paused = await prisma.plugin.findUniqueOrThrow({
+        where: { id: alt.id },
+      })
+      expect(paused).toMatchObject({ actionFailures: 10, pausedAt: null })
+      expect(paused.actionsPausedAt).not.toBeNull()
+      const { pluginsNeedAttention } = await import('@/lib/plugins/notices')
+      expect(await pluginsNeedAttention()).toBe(true)
+      // The pause is audited once, by System; each failure counted isn't.
+      await vi.waitFor(async () =>
+        expect(
+          await prisma.auditEvent.findMany({
+            where: { action: { in: ['plugin.update', 'plugin.updateMany'] } },
+          })
+        ).toEqual([
+          expect.objectContaining({
+            action: 'plugin.updateMany',
+            actorName: 'System',
+          }),
+        ])
+      )
+      expect((await menu()).actions).toEqual([])
+      expect(await pick(alt.id, 'alt', file.id)).toEqual({
+        status: 409,
+        body: { error: 'Copy alt text is paused.' },
+      })
+      expect(
+        await prisma.pluginRun.count({ where: { trigger: 'action' } })
+      ).toBe(13)
+      // Unchecked uploads matter more than a pause, so the row says so first.
+      const problem = async () => {
+        const listed = (await (
+          await plugins.GET(json('/api/plugins', 'GET'), {} as never)
+        ).json()) as { plugins: Array<{ id: string; problem: string | null }> }
+        return listed.plugins.find((row) => row.id === alt.id)?.problem
+      }
+      expect(await problem()).toBe('Paused')
+      await prisma.plugin.update({
+        where: { id: alt.id },
+        data: { uploadFailures: 10 },
+      })
+      expect(await problem()).toBe('Failing: uploads aren’t being checked')
+      // Its upload check still runs.
+      await upload('second.png')
+      const second = await prisma.file.findFirstOrThrow({
+        where: { name: 'second.png' },
+        include: { tags: { include: { tag: true } } },
+      })
+      expect(second.tags.map((link) => link.tag.name)).toEqual(['seen'])
+
+      const detail = (await patch(alt.id, { resumeActions: true })).body
+      expect(detail).toMatchObject({
+        actionsPausedAt: null,
+        enabled: true,
+        actions: ['Copy alt text'],
+      })
+      expect(
+        await prisma.plugin.findUniqueOrThrow({ where: { id: alt.id } })
+      ).toMatchObject({ actionFailures: 0 })
+      // Without an icon of its own, the action shows its plugin's.
+      expect((await menu()).actions).toEqual([
+        expect.objectContaining({ key: 'alt', icon: 'tag' }),
+      ])
+    })
+
+    it('answers busy without recording a run, and background runs leave it a slot', async () => {
+      const { claimable } = await import('@/lib/plugins/worker')
+      const { ACTIONS } = await import('@/lib/plugins/limits')
+      expect(claimable(0)).toBe(3 - ACTIONS.kept)
+      const installed = await install('copy-as-markdown')
+      await upload('harbour.png')
+      const file = await prisma.file.findFirstOrThrow()
+      const { takeSlot, freeSlots } = await import('@/lib/plugins/host')
+      const { BACKGROUND } = await import('@/lib/plugins/limits')
+      const held = await Promise.all(
+        Array.from({ length: BACKGROUND.slots }, () => takeSlot('background'))
+      )
+      expect(freeSlots('background')).toBe(0)
+      expect(claimable(0)).toBeLessThanOrEqual(0)
+      try {
+        const busy = await pick(installed.id, 'markdown', file.id)
+        expect(busy).toEqual({
+          status: 429,
+          body: { error: 'Plugins are busy. Try again.' },
+        })
+      } finally {
+        for (const release of held) release()
+      }
+      expect(await prisma.pluginRun.count()).toBe(0)
+      expect((await pick(installed.id, 'markdown', file.id)).status).toBe(200)
+    })
+
+    it('puts a background run back without spending a try when an action has the slot', async () => {
+      await installSource(`import { definePlugin } from 'flare-plugin'
+
+export default definePlugin({
+  name: 'Ready',
+  version: '1.0.0',
+  onFileReady() {},
+})
+`)
+      await upload('harbour.png')
+      const { claimRuns, executeRun } = await import('@/lib/plugins/background')
+      const { takeSlot } = await import('@/lib/plugins/host')
+      const { BACKGROUND } = await import('@/lib/plugins/limits')
+      const [claimed] = await claimRuns(1)
+      expect(claimed.attempts).toBe(1)
+      const held = await Promise.all(
+        Array.from({ length: BACKGROUND.slots }, () => takeSlot('background'))
+      )
+      try {
+        await executeRun(claimed)
+      } finally {
+        for (const release of held) release()
+      }
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'PENDING',
+        attempts: 0,
+        leaseId: null,
+      })
+      const [again] = await claimRuns(1)
+      await executeRun(again)
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'DONE',
+        attempts: 1,
+      })
+    })
+
+    it('lets each person run 30 actions a minute', async () => {
+      const installed = await install('copy-as-markdown')
+      await upload('harbour.png')
+      const file = await prisma.file.findFirstOrThrow()
+      const { requestLimit } = await import('@/lib/security/rate-limit')
+      const limiter = requestLimit('plugin-actions', 30)
+      const key = `user:${state.userId}`
+      await limiter.delete(key)
+      state.accountLimits = true
+      try {
+        await Promise.all(
+          Array.from({ length: 29 }, () => limiter.consume(key))
+        )
+        expect((await pick(installed.id, 'markdown', file.id)).status).toBe(200)
+        expect(await pick(installed.id, 'markdown', file.id)).toEqual({
+          status: 429,
+          body: { error: 'Too many requests' },
+        })
+        expect(
+          await prisma.pluginRun.count({ where: { trigger: 'action' } })
+        ).toBe(1)
+      } finally {
+        state.accountLimits = false
+        await limiter.delete(key)
+      }
+    })
+  })
+
   describe('writing, installing and updating', () => {
     const LINK = 'https://plugins.example.org/tag-documents.ts'
     const TAGGER = `import { definePlugin } from 'flare-plugin'
@@ -1734,6 +2144,30 @@ export default definePlugin({
       ])
       // Applying the same review again finds it changed.
       expect((await apply(installed.id, body)).status).toBe(409)
+    })
+
+    it('says which actions an update adds to file menus and which it drops', async () => {
+      const installed = await install('copy-as-markdown')
+      const row = await prisma.plugin.findUniqueOrThrow({
+        where: { id: installed.id },
+      })
+      const next = row.source
+        .replace("version: '1.0.0'", "version: '1.1.0'")
+        .replace('    markdown: {', '    html: {')
+        .replaceAll("action: 'markdown'", "action: 'html'")
+        .replace(
+          "title: 'Copy as Markdown',\n      icon",
+          "title: 'Copy as HTML',\n      icon"
+        )
+      const read = await review({
+        source: next,
+        from: 'editor',
+        pluginId: installed.id,
+      })
+      expect(read.body.review.update).toMatchObject({
+        asks: ['add Copy as HTML to the file menu'],
+        stops: ['No longer adds Copy as Markdown to the file menu'],
+      })
     })
 
     it('asks about saved secrets when an update can send them somewhere new', async () => {
@@ -2034,6 +2468,51 @@ export default definePlugin({
         fileId: mine.id,
       })
       expect(theirs.status).toBe(404)
+    })
+
+    it('tries an action on your own file, recording nothing', async () => {
+      const { source } = await examples.readExample('copy-as-markdown')
+      await upload('harbour.png')
+      const mine = await prisma.file.findFirstOrThrow()
+      const tried = await post(trial, '/api/plugins/try', {
+        source,
+        trigger: 'action',
+        action: 'markdown',
+        fileId: mine.id,
+      })
+      expect(tried.body).toMatchObject({
+        ok: true,
+        run: {
+          trigger: 'action',
+          ending: 'done',
+          result: {
+            copy: `![harbour.png](http://localhost/api/files${mine.urlPath})`,
+          },
+        },
+        tests: { passed: 3, failed: 0 },
+      })
+      expect(await prisma.pluginRun.count()).toBe(0)
+      expect(
+        (
+          await post(trial, '/api/plugins/try', {
+            source,
+            trigger: 'action',
+            action: 'html',
+            fileId: mine.id,
+          })
+        ).body.error
+      ).toBe('Choose one of the plugin’s actions.')
+      state.userId = 'plugin-admin'
+      expect(
+        (
+          await post(trial, '/api/plugins/try', {
+            source,
+            trigger: 'action',
+            action: 'markdown',
+            fileId: mine.id,
+          })
+        ).status
+      ).toBe(404)
     })
 
     it('runs the tests of a source under review', async () => {
@@ -2511,6 +2990,39 @@ export default definePlugin({
             source: TAGGER.replace("version: '1.0.0'", "version: 'one'"),
           })
         ).rejects.toThrow(/Line 5, column \d+: /)
+      })
+
+      it('lets an agent try an action on the account’s own file, with links at the address it connected to', async () => {
+        const { source } = await examples.readExample('copy-as-markdown')
+        await upload('harbour.png')
+        const mine = await prisma.file.findFirstOrThrow()
+        await expect(
+          tool('try_plugin', { source, action: 'markdown' })
+        ).rejects.toThrow('Give the `file_id` to run the action on.')
+        const tried = await tool('try_plugin', {
+          source,
+          action: 'markdown',
+          file_id: mine.id,
+        })
+        expect(tried).toMatchObject({
+          ok: true,
+          run: {
+            trigger: 'action',
+            ending: 'done',
+            result: {
+              copy: `![harbour.png](https://files.example.test/api/files${mine.urlPath})`,
+            },
+          },
+          tests: { passed: 3, failed: 0, not_run: 0 },
+        })
+        expect(await prisma.pluginRun.count()).toBe(0)
+        await expect(
+          tool(
+            'try_plugin',
+            { source, action: 'markdown', file_id: mine.id },
+            'plugin-admin'
+          )
+        ).rejects.toThrow(/own files/)
       })
 
       it('never answers a secret, and shows what a plugin wrote only on the agent’s own runs', async () => {

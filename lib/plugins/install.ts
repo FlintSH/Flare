@@ -41,9 +41,9 @@ import type { Replaces } from './paths'
 import {
   PERMISSION_WORDS,
   type PowerBlock,
-  RUNS_FOR,
   hostList,
   powers,
+  runsFor,
 } from './policy'
 import { type CaseView, describeCase } from './results'
 import {
@@ -225,6 +225,7 @@ function abilities(manifest: PluginManifest, network: readonly string[]) {
     hooks: manifest.hooks,
     permissions: manifest.permissions,
     network,
+    actions: manifest.actions,
   }
 }
 type Abilities = ReturnType<typeof abilities>
@@ -247,6 +248,10 @@ export function newAbilities(before: Abilities, next: Abilities): string[] {
   const permissions = new Set(before.permissions)
   const network = new Set(before.network)
   for (const hook of next.hooks) if (!hooks.has(hook)) asks.push(STARTS[hook])
+  const actions = new Set(before.actions.map((action) => action.key))
+  for (const action of next.actions)
+    if (!actions.has(action.key))
+      asks.push(`add ${action.title} to the file menu`)
   for (const permission of next.permissions)
     if (!permissions.has(permission))
       asks.push(lowerFirst(PERMISSION_WORDS[permission]))
@@ -257,9 +262,19 @@ export function newAbilities(before: Abilities, next: Abilities): string[] {
 
 /** The power blocks, with what's new since `before` marked. */
 function markFresh(next: Abilities, before?: Abilities): ReviewBlock[] {
-  const blocks = powers(next.hooks, next.permissions, next.network)
+  const blocks = powers(
+    next.hooks,
+    next.permissions,
+    next.network,
+    next.actions
+  )
   if (!before) return blocks
-  const old = powers(before.hooks, before.permissions, before.network)
+  const old = powers(
+    before.hooks,
+    before.permissions,
+    before.network,
+    before.actions
+  )
   return blocks.map((block) => {
     const was = old.find((item) => item.trigger === block.trigger)
     if (!was) return { ...block, fresh: true }
@@ -292,9 +307,11 @@ async function buildReview(
     source,
     sourceHash,
     manifest,
-    runsFor: RUNS_FOR,
+    runsFor: runsFor(manifest.hooks, manifest.actions),
     powers: markFresh(next),
-    tests: manifest.tests.map((test) => describeCase(test, manifest.settings)),
+    tests: manifest.tests.map((test) =>
+      describeCase(test, manifest.settings, manifest.actions)
+    ),
     installedId: sameKey && sameKey.id !== row?.id ? sameKey.id : null,
   }
   if (!row) return review
@@ -325,9 +342,16 @@ async function buildReview(
     installedVersion: row.version,
     same: row.sourceHash === sourceHash,
     asks: newAbilities(before, next),
-    stops: before.hooks
-      .filter((hook) => !hooks.has(hook))
-      .map((hook) => STOPS[hook]),
+    stops: [
+      ...before.hooks
+        .filter((hook) => !hooks.has(hook))
+        .map((hook) => STOPS[hook]),
+      ...before.actions
+        .filter(
+          (action) => !next.actions.some((entry) => entry.key === action.key)
+        )
+        .map((action) => `No longer adds ${action.title} to the file menu`),
+    ],
     askSettings: Object.keys(manifest.settings).filter(
       (name) => !(name in installed.settings) || asked.has(name)
     ),
@@ -697,6 +721,7 @@ export async function applyUpdate(
           // New code starts a fresh streak; a pause still needs Resume.
           uploadFailures: 0,
           backgroundFailures: 0,
+          actionFailures: 0,
         },
         select: { storeGen: true },
       })

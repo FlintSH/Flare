@@ -33,11 +33,13 @@ Nothing is saved until you install it or choose **Save draft**. Until then, the 
 
 **Try it** runs the code as it stands, unsaved, as a simulation:
 
-- **When**, for a plugin with both hooks, picks which one runs. **Before an upload is saved** runs `onUpload` on a sample you describe: its name, its type, and its size in MB. **After a file is ready** runs `onFileReady` on **Your file**, one of your 25 newest files, with its real name, type, size, folder and visibility, and its link if it has a public one.
+- **When**, for a plugin with more than one hook or action, picks what runs. **Before an upload is saved** runs `onUpload` on a sample you describe: its name, its type, and its size in MB. **After a file is ready** runs `onFileReady` on **Your file**, one of your 25 newest files, with its real name, type, size, folder and visibility, and its link if it has a public one. **When someone picks Copy as Markdown** runs that action on **Your file**, one of your 25 newest files that it's for, with the links it would get: even a private file's, and only the page of a file with a password.
 - **Settings** are the plugin's settings for this run, starting from their defaults. A secret setting stands in as `https://` and the first website in `network`; Try it never uses a saved secret.
-- The result says how the run ended (**Done**, **Would refuse it:** and the message, **Would be tried again later**, or **Failed** with the line), what it would change, the requests it would send with their method, address and body (a secret's path shows as `/…`), what it logged, and how its own tests went, for example **Tests: all 2 passed**, or **Tests: 3 of 5 passed, 2 not run** when the tests reached their time limit.
+- The result says how the run ended (**Done**, **Would refuse it:** and the message, **Would be tried again later**, or **Failed** with the line), what an action would hand back (**Would copy** and the text, **Would show “…”**, or **Hands back nothing**), what it would change, the requests it would send with their method, address and body (a secret's path shows as `/…`), what it logged, and how its own tests went, for example **Tests: all 2 passed**, or **Tests: 3 of 5 passed, 2 not run** when the tests reached their time limit.
 
 Nothing is uploaded, changed, saved or sent: every request gets `200`, and what the plugin keeps lasts only for the run. Try it runs one simulation at a time for each person, like **Run tests**; while Flare is busy with others, it says **Flare is testing other plugins. Try again in a moment.** With `FLARE_PLUGINS=off`, nothing runs.
+
+<Screenshot src="/screenshots/plugins/editor-action.webp" alt="Editing Copy as Markdown: the code on the left with its markdown action; on the right, Try it says When someone picks Copy as Markdown, with Your file set to floor-plan.png, and the result Done, Would copy and the Markdown image link for floor-plan.png, then Tests: all 3 passed" caption="Trying an action on one of your own images. Only files it's for are offered." />
 
 **Plugin reference**, under the code, opens this page for the version of Flare you run.
 
@@ -76,7 +78,7 @@ What the agent does, with the [plugin tools](/api/mcp#plugins):
 
 - `plugin_guide` gives it this page's reference for the Flare you run: the rules, the `flare-plugin` types, the limits and the plugins that come with Flare.
 - `check_plugin` reads its code as installing would and answers each problem with its line, and what the review will say the plugin can do. It runs nothing.
-- `try_plugin` runs the plugin's tests, and a sample upload or one of your files, as a simulation, like **Try it** in the editor. Nothing is sent, saved or changed. Trying one of your files also needs **Read files**.
+- `try_plugin` runs the plugin's tests, and a sample upload, or a hook or action on one of your files, as a simulation, like **Try it** in the editor. Nothing is sent, saved or changed. Trying one of your files also needs **Read files**.
 - `save_plugin_draft` saves it under **Waiting for review** and answers the review link. Flare runs the tests again as it saves; the review shows that run, not what the agent reported.
 - To change or fix an installed plugin, `read_plugin` gives it the plugin's source and settings, without secret values, and `read_plugin_runs` its recent runs, newest first, or only the failed ones. It saves the new version as a draft with the plugin's `plugin_id`.
 
@@ -134,7 +136,7 @@ export default definePlugin({
 A plugin file follows these rules:
 
 - It exports the plugin written in place: `export default definePlugin({ ... })`.
-- It imports only from `flare-plugin`: `definePlugin`, and `Fail` and `FetchError` for background hooks. Nothing else can be imported or required, and the code has no network, file or process access of its own.
+- It imports only from `flare-plugin`: `definePlugin`, `Fail` for background hooks and actions, and `FetchError` for background hooks. Nothing else can be imported or required, and the code has no network, file or process access of its own.
 - Everything but the functions is written as literal values: strings, numbers, `true`, `false`, `null`, arrays and objects, with each field written out. Flare reads them without running the code, which is how the review knows what a plugin does before it runs.
 - TypeScript may only add types. Use a union of strings instead of an `enum`, and a plain object instead of a `namespace`.
 - The whole file is at most 1 MB.
@@ -156,8 +158,9 @@ A plugin file follows these rules:
 | `permissions` | No       | What it may change, from `files:organize`, `files:share`, `files:delete` and `uploads:refuse`; see [what a plugin can do](./plugins#what-a-plugin-can-do) |
 | `network`     | No       | The websites a background hook may send to, by exact name, such as `['discord.com']`. Up to 10, lowercase, with no wildcards, ports or IP addresses       |
 | `settings`    | No       | The plugin's settings form, up to 20 fields; see [settings](#settings)                                                                                    |
-| `onUpload`    | One of   | The upload check; see [onUpload](#onupload)                                                                                                               |
-| `onFileReady` | these    | The background hook; see [onFileReady](#onfileready)                                                                                                      |
+| `onUpload`    | At least | The upload check; see [onUpload](#onupload)                                                                                                               |
+| `onFileReady` | one of   | The background hook; see [onFileReady](#onfileready)                                                                                                      |
+| `actions`     | these    | Commands for file menus, up to 5; see [actions](#actions)                                                                                                 |
 | `tests`       | No       | Up to 50 sample cases; see [tests](#tests)                                                                                                                |
 
 ### Settings
@@ -225,13 +228,48 @@ Runs in the background seconds after each new file is published. It gets what `o
 
 A run that throws, or runs out of time, is tried again, 5 times in all. Throw `Fail` to end it as failed without trying again: `throw new Fail('No channel set')`. Because a run can repeat, send `run.id` as an idempotency key when a service accepts one; it's the same on every try. See [in the background](./plugins#in-the-background).
 
+### actions
+
+```ts
+actions: {
+  markdown: {
+    title: 'Copy as Markdown',
+    icon: 'clipboard-copy',
+    for: ['image/*'],
+    run: (file) => ({
+      copy: file.rawUrl ? `![${file.name}](${file.rawUrl})` : `[${file.name}](${file.url})`,
+    }),
+  },
+},
+```
+
+Each action has a name, here `markdown`: a lowercase letter, then letters, numbers and dashes, up to 40 characters. Tests name the action by it, and Activity finds the action's title by it, so keep it from one version to the next. A plugin has at most 5.
+
+| Field   | Required | What it is                                                                                                                          |
+| ------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `title` | Yes      | The menu item, up to 40 characters                                                                                                  |
+| `icon`  | No       | One of the [icons](#icons), shown beside the title. The plugin's own otherwise                                                      |
+| `for`   | No       | The files it appears on, 1 to 20 of: a type (`image/png`), a kind of type (`image/*`) or an extension (`.md`). Every file otherwise |
+| `run`   | Yes      | `run(file, ctx)`, which runs when someone picks it                                                                                  |
+
+It appears on each person's own files that match `for`, never on anyone else's, and runs while they wait. `file` has what `onUpload` gets, plus `url`, its share page, and `rawUrl`, its contents. Both work for the person who picked it even when the file is private, since they own it. `rawUrl` is `null` for a file with a password, whose link would have to carry it: link to `url`, which asks for the password. Both start with the address the person opened Flare at.
+
+An action can't change the file, send requests or keep data: `ctx` has only [what every run gets](#what-every-run-gets). It returns nothing, or one of:
+
+| Return            | Does                                                                   |
+| ----------------- | ---------------------------------------------------------------------- |
+| `{ copy: text }`  | Copies the text for them, up to 10,000 characters. They see **Copied** |
+| `{ toast: text }` | Shows them the message, up to 120 characters                           |
+
+Returning nothing shows **Done**. To tell them why it can't, throw `Fail`: `throw new Fail('Add a description first')` shows **Copy alt text: Add a description first**. Anything else that throws, runs too long or returns something else shows **Copy alt text didn’t work.**, and the reason is in Activity. Ten of those in a row pause the plugin's actions; `Fail` doesn't count toward them. See [when a plugin fails](./plugins#actions).
+
 ### What every run gets
 
 | Name       | What it is                                                                                     |
 | ---------- | ---------------------------------------------------------------------------------------------- |
 | `settings` | The settings, as the administrator filled them in                                              |
 | `log(...)` | Writes to the run's log, shown in Activity to the person it ran for. `console.log` is the same |
-| `run`      | `{ id, trigger }`, where `trigger` is `upload` or `fileReady`                                  |
+| `run`      | `{ id, trigger }`, where `trigger` is `upload`, `fileReady` or `action`                        |
 | `instance` | `{ url, version }`: this Flare's address, such as `https://files.example.com`, and version     |
 
 ### Tests
@@ -257,6 +295,17 @@ tests: [
 
 - An `upload` case runs `onUpload`. Its sample has `name` and `type`, and optionally `size` (1,024 bytes otherwise), `folder`, `visibility` and `hasPassword`. `expect` is `null` for no change, `{ changes }`, or `{ refuse }`.
 - A `file` case runs `onFileReady` on a sample file with the same fields. `respond` sets the status each website answers, such as `{ 'discord.com': 429 }`, 200 otherwise. `expect` is `null` for nothing sent and no change, or any of `requests` (each `{ method, host }`), `changes` and `outcome` (`done`, `retry` or `failed`).
+- An `action` case runs the action of that name on a sample `file` with the same fields. Its links are made up, so a case can expect them exactly: `https://flare.example/test/` and the file's name for `url`, and the same with `/raw` for `rawUrl`. `expect` is `null` for nothing handed back, or any of `result` (`{ copy }` or `{ toast }`, compared exactly) and `outcome` (`done` or `failed`).
+
+  ```ts
+  {
+    name: 'Copies a link to the page of an image with a password',
+    action: 'markdown',
+    file: { name: 'draft-cover.png', type: 'image/png', hasPassword: true },
+    expect: { result: { copy: '[draft-cover.png](https://flare.example/test/draft-cover.png)' } },
+  }
+  ```
+
 - `settings` sets values for the case, over the defaults. A secret is given as its URL, or stands in as `https://` and the first website in `network`.
 - `name` is shown in the results; the sample's name otherwise.
 
@@ -268,7 +317,7 @@ All of a plugin's tests run within 10 seconds.
 
 ### Limits
 
-A run has the [limits](./plugins#limits) of where it runs: for example 1 second of processor time for an upload check and 5 for a background run, and 32 MB of memory.
+A run has the [limits](./plugins#limits) of where it runs: for example 1 second of processor time for an upload check, 5 for a background run and 2 for an action, and 32 MB of memory.
 
 ## Share a plugin
 

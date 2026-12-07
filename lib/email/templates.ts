@@ -15,6 +15,7 @@ export type AccountEmailKind =
   | 'test'
   | 'plugin_failing'
   | 'plugin_paused'
+  | 'plugin_actions_paused'
 
 export interface AccountEmailInput {
   kind: AccountEmailKind
@@ -120,6 +121,12 @@ export function renderAccountEmail(
     plugin_paused: {
       subject: `${plugin} paused itself`,
       body: `The plugin ${plugin} failed 10 times in a row on ${instance}, so Flare paused its background hook. New files are held until you resume it on the Plugins page, where its Activity shows why.`,
+      action: 'Open Plugins',
+      optional: true,
+    },
+    plugin_actions_paused: {
+      subject: `${plugin}’s actions paused themselves`,
+      body: `The actions of the plugin ${plugin} failed 10 times in a row on ${instance}, so Flare paused them. They’re left out of file menus until you resume them on the Plugins page, where its Activity shows why.`,
       action: 'Open Plugins',
       optional: true,
     },

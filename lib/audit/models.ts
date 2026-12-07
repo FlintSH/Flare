@@ -220,8 +220,9 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
       'status',
       'position',
       'pausedAt',
+      'actionsPausedAt',
     ],
-    counters: ['uploadFailures', 'backgroundFailures'],
+    counters: ['uploadFailures', 'backgroundFailures', 'actionFailures'],
     select: { settings: true },
     details: (row, before, operation) =>
       operation.startsWith('delete')

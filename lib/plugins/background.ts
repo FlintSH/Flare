@@ -21,7 +21,7 @@ import { mbToBytes } from '@/lib/utils/size'
 
 import { RunCalls } from './calls'
 import { scrubSecrets } from './fetch'
-import { type RunOutcome, runInHost, takeSlot } from './host'
+import { PluginsBusy, type RunOutcome, runInHost, takeSlot } from './host'
 import { instanceInfo } from './instance'
 import { BACKGROUND } from './limits'
 import { type PluginPermission, storedManifest } from './manifest'
@@ -321,7 +321,20 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
     view: found.view,
     secrets,
   })
-  const release = await takeSlot('background', performance.now() + 1_000)
+  let release: () => void
+  try {
+    release = await takeSlot('background', performance.now() + 1_000)
+  } catch (error) {
+    if (!(error instanceof PluginsBusy)) throw error
+    // An action took the slot first: the run waits for the next poll,
+    // without spending one of its tries.
+    await finish({
+      status: 'PENDING',
+      attempts: { decrement: 1 },
+      availableAt: new Date(),
+    })
+    return
+  }
   let outcome: RunOutcome
   try {
     outcome = await runInHost('background', {

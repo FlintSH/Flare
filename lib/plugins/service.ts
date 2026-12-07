@@ -5,6 +5,7 @@ import { lockPluginChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 
+import { ownPickedFile } from './actions'
 import {
   type Grant,
   WAITING,
@@ -20,6 +21,7 @@ import {
   readExample,
 } from './examples'
 import type { RequestRecord } from './fetch'
+import { instanceInfo } from './instance'
 import { ACTIVITY, FAILURE_STREAK } from './limits'
 import {
   type PluginManifest,
@@ -28,10 +30,13 @@ import {
   readPlugin,
   storedManifest,
 } from './manifest'
+import { actionFits } from './menu'
 import { type OriginView, type StoredOrigin, originView } from './origin'
-import { type PowerBlock, RUNS_FOR, powers } from './policy'
+import { type PowerBlock, powers, runsFor } from './policy'
 import {
+  type ActionResult,
   type UploadChanges,
+  actionResultWords,
   describeChangedFields,
   describeChanges,
 } from './results'
@@ -70,6 +75,8 @@ export interface PluginSummary {
   /** 1 for the first upload check, in run order. */
   order: number
   hooks: string[]
+  /** Its actions' titles, as file menus show them. */
+  actions: string[]
   /** Shown on its row only when something is wrong. */
   problem: string | null
   origin: OriginView
@@ -99,6 +106,8 @@ export interface PluginDetail extends PluginSummary {
   network: string[]
   /** When its background hook paused itself, or null. */
   pausedAt: string | null
+  /** When its actions paused themselves, or null. */
+  actionsPausedAt: string | null
   /** Background runs held until someone sends or skips them. */
   held: number
 }
@@ -116,6 +125,7 @@ const select = {
   settings: true,
   uploadFailures: true,
   pausedAt: true,
+  actionsPausedAt: true,
   sourceHash: true,
   createdAt: true,
   installedBy: { select: { name: true } },
@@ -133,9 +143,10 @@ export const settingsOf = (row: { settings: Prisma.JsonValue }) =>
   (row.settings ?? {}) as Record<string, unknown>
 
 function problem(row: Row, failedToday: number): string | null {
-  if (row.pausedAt) return 'Paused'
+  // Unchecked uploads come first: a pause stops only that plugin's own part.
   if (row.uploadFailures >= FAILURE_STREAK)
     return 'Failing: uploads aren’t being checked'
+  if (row.pausedAt || row.actionsPausedAt) return 'Paused'
   if (failedToday) return `${failedToday} failed today`
   return null
 }
@@ -168,6 +179,7 @@ function summary(
     enabled: row.status === 'ON',
     order,
     hooks: manifest.hooks,
+    actions: manifest.actions.map((action) => action.title),
     problem: problem(row, failedToday),
     origin: originView(row.origin as unknown as StoredOrigin),
     update: shippedUpdate(row, shipped),
@@ -208,8 +220,13 @@ function detail(
   const grant = grantedOf(row)
   return {
     ...summary(row, order, failedToday, shipped),
-    runsFor: RUNS_FOR,
-    powers: powers(manifest.hooks, grant.permissions, grant.network),
+    runsFor: runsFor(manifest.hooks, manifest.actions),
+    powers: powers(
+      manifest.hooks,
+      grant.permissions,
+      grant.network,
+      manifest.actions
+    ),
     settings: Object.entries(manifest.settings).map(([name, field]) => ({
       name,
       field,
@@ -222,6 +239,7 @@ function detail(
     tests: manifest.tests.length,
     network: grant.network,
     pausedAt: row.pausedAt?.toISOString() ?? null,
+    actionsPausedAt: row.actionsPausedAt?.toISOString() ?? null,
     held,
   }
 }
@@ -325,6 +343,8 @@ export async function updatePlugin(
     move?: 'up' | 'down'
     /** Lets a paused background hook run again. Its held runs stay held. */
     resume?: true
+    /** Puts paused actions back in file menus. */
+    resumeActions?: true
     /** Sends or skips the background runs held while it was off or paused. */
     held?: 'send' | 'skip'
   }
@@ -376,16 +396,26 @@ export async function updatePlugin(
             })
       }
     }
-    if (input.resume && row.pausedAt && !pluginsOn())
+    if (
+      ((input.resume && row.pausedAt) ||
+        (input.resumeActions && row.actionsPausedAt)) &&
+      !pluginsOn()
+    )
       throw new PluginError('Plugins are turned off on this server.', 409)
     const resume = input.resume && row.pausedAt !== null
+    const resumeActions = input.resumeActions && row.actionsPausedAt !== null
     // Sent while it can't run, they would only be held again.
     if (input.held === 'send' && (!enabled || (row.pausedAt && !resume)))
       throw new PluginError(
         'Turn this plugin on, and resume it if it’s paused, before sending its held runs.',
         409
       )
-    if (input.settings || input.enabled !== undefined || resume)
+    if (
+      input.settings ||
+      input.enabled !== undefined ||
+      resume ||
+      resumeActions
+    )
       await tx.plugin.update({
         where: { id },
         data: {
@@ -395,9 +425,14 @@ export async function updatePlugin(
           ...(input.enabled !== undefined && {
             status: input.enabled ? 'ON' : 'OFF',
             // Turning it back on starts a fresh streak for each part.
-            ...(input.enabled && { uploadFailures: 0, backgroundFailures: 0 }),
+            ...(input.enabled && {
+              uploadFailures: 0,
+              backgroundFailures: 0,
+              actionFailures: 0,
+            }),
           }),
           ...(resume && { pausedAt: null, backgroundFailures: 0 }),
+          ...(resumeActions && { actionsPausedAt: null, actionFailures: 0 }),
         },
       })
     // Its waiting runs wait for someone to send or skip them.
@@ -496,11 +531,14 @@ export async function trySource(
   userId: string,
   input: {
     source: string
-    trigger: 'upload' | 'fileReady'
+    trigger: 'upload' | 'fileReady' | 'action'
+    action?: string
     sample?: { name: string; type: string; size?: number }
     fileId?: string
     settings?: Record<string, unknown>
-  }
+  },
+  /** Where an action's links point: the address the request reached Flare at. */
+  origin = instanceInfo().url
 ): Promise<
   | { ok: true; run: TrialRun; tests: TestReport }
   | { ok: false; problems: PluginProblem[] }
@@ -522,7 +560,17 @@ export async function trySource(
     settingsError(error)
   }
   let sample: TrialSample
-  if (input.trigger === 'upload') {
+  if (input.trigger === 'action') {
+    const action = manifest.actions.find((entry) => entry.key === input.action)
+    if (!action) throw new PluginError('Choose one of the plugin’s actions.')
+    const own = input.fileId
+      ? await ownPickedFile(input.fileId, userId, origin)
+      : null
+    if (!own) throw new PluginError('Choose one of your own files.', 404)
+    if (!actionFits(action.for, own.view))
+      throw new PluginError(`${action.title} doesn’t work on this file.`)
+    sample = { trigger: 'action', action: action.key, picked: own.picked }
+  } else if (input.trigger === 'upload') {
     if (!input.sample) throw new PluginError('Give a name and type to try.')
     sample = {
       trigger: 'upload',
@@ -614,7 +662,9 @@ function failureWords(
   requests: RequestRecord[]
 ) {
   if (code === 'missing')
-    return `${trigger === 'fileReady' ? 'onFileReady' : 'onUpload'} is missing`
+    return trigger === 'action'
+      ? 'its run function is missing'
+      : `${trigger === 'fileReady' ? 'onFileReady' : 'onUpload'} is missing`
   if (code === 'http') {
     const answered = requests.findLast(
       (request) => request.status !== null && request.status >= 400
@@ -643,6 +693,23 @@ function waitWords(until: Date) {
     Math.round((until.getTime() - Date.now()) / 60_000)
   )
   return minutes < 60 ? `in ${minutes} min` : `in ${Math.round(minutes / 60)} h`
+}
+
+const HANDED_WORDS = {
+  copy: 'copied text',
+  toast: 'showed a message',
+  none: 'nothing to show',
+}
+
+/** An action's run: "Copy as Markdown: copied text", in Flare's words. */
+function actionSummary(
+  run: { status: string; errorCode: string | null; trigger: string },
+  changes: StoredChanges,
+  title: string
+) {
+  if (run.status === 'FAILED')
+    return `${title} failed: ${failureWords(run.errorCode, run.trigger, [])}`
+  return `${title}: ${HANDED_WORDS[changes.handed ?? 'none']}`
 }
 
 /** A line for any run: what came of it, the same for everyone. */
@@ -719,12 +786,17 @@ type StoredChanges = {
   fields?: string[]
   refused?: boolean
   dropped?: Array<{ field: string; reason: DropReason }>
+  /** An action's name, and what kind of thing it handed back. */
+  action?: string
+  handed?: 'copy' | 'toast' | null
 }
 type AuthorText = {
   values?: UploadChanges
   refusal?: string
   logs?: string[]
   error?: string
+  /** What an action handed back. */
+  result?: ActionResult
 }
 
 /**
@@ -737,7 +809,10 @@ export async function pluginRuns(
   viewerId: string,
   options: { before?: string; take?: number; failed?: boolean } = {}
 ): Promise<{ runs: RunView[]; next: string | null }> {
-  await requireRow(pluginId)
+  const row = await requireRow(pluginId)
+  const titles = new Map(
+    manifestOf(row).actions.map((action) => [action.key, action.title])
+  )
   const take = Math.min(Math.max(options.take ?? 50, 1), 100)
   // `before` is the last run of the previous page. Runs can share a
   // timestamp, so the page continues from the run itself, not its time.
@@ -766,6 +841,10 @@ export async function pluginRuns(
       const mine = run.actorId === viewerId
       const status = STATUS_VIEW[run.status]
       const name = run.fileId ? files.get(run.fileId) : undefined
+      const action =
+        run.trigger === 'action'
+          ? (titles.get(changes.action ?? '') ?? changes.action ?? 'An action')
+          : null
       return {
         id: run.id,
         trigger: run.trigger,
@@ -777,7 +856,7 @@ export async function pluginRuns(
               ? status
               : changes.refused
                 ? 'refused'
-                : changes.fields?.length || requests.length
+                : changes.fields?.length || requests.length || changes.handed
                   ? 'changed'
                   : 'unchanged',
         at: run.createdAt.toISOString(),
@@ -792,7 +871,9 @@ export async function pluginRuns(
         owner: run.actor
           ? { id: run.actor.id, name: run.actor.name ?? 'Someone' }
           : null,
-        summary: runSummary(run, changes, requests),
+        summary: action
+          ? actionSummary(run, changes, action)
+          : runSummary(run, changes, requests),
         notes: (changes.dropped ?? []).map((drop) =>
           noteWords(drop, mine ? text.values?.folder : undefined)
         ),
@@ -807,9 +888,11 @@ export async function pluginRuns(
           ? {
               text: text.refusal
                 ? `Refused: ${text.refusal}`
-                : text.values
-                  ? describeChanges(text.values)
-                  : null,
+                : text.result
+                  ? actionResultWords(text.result, 'did')
+                  : text.values
+                    ? describeChanges(text.values)
+                    : null,
               logs: text.logs ?? [],
               error: text.error ?? null,
             }

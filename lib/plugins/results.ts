@@ -10,14 +10,18 @@ import { tagNameSchema } from '@/lib/tags/schema'
 import type { RunEnding } from './background'
 import { type Expiry, type UploadChanges, describeChanges } from './changes'
 import type { RequestRecord } from './fetch'
+import { ACTIONS } from './limits'
 import {
+  type ActionTestCase,
   type FileTestCase,
   type PluginPermission,
   type PluginTestCase,
   type SettingField,
   type UploadTestCase,
+  isActionCase,
   isFileCase,
 } from './manifest'
+import type { ActionEntry } from './menu'
 
 export { type Expiry, type UploadChanges, describeChanges }
 
@@ -34,6 +38,60 @@ export interface UploadView {
   folder: string | null
   visibility: 'public' | 'private'
   hasPassword: boolean
+}
+
+/** What an action hands back: text to copy, or a message to show. */
+export type ActionResult = { copy: string } | { toast: string }
+
+/**
+ * Reads what an action returned: nothing, `{ copy }` or `{ toast }`.
+ * Anything else fails the run, with a message for the plugin's author.
+ */
+export function readActionResult(
+  value: unknown
+): { ok: true; result: ActionResult | null } | { ok: false; message: string } {
+  if (value === null || value === undefined) return { ok: true, result: null }
+  const fields =
+    typeof value === 'object' && !Array.isArray(value)
+      ? Object.keys(value as object)
+      : []
+  const result = value as Record<string, unknown>
+  if (fields.length === 1 && typeof result.copy === 'string') {
+    if (!result.copy.length) return { ok: false, message: 'copy is empty' }
+    if (result.copy.length > ACTIONS.copyLength)
+      return {
+        ok: false,
+        message: `copy is longer than ${ACTIONS.copyLength.toLocaleString('en-US')} characters`,
+      }
+    return { ok: true, result: { copy: result.copy } }
+  }
+  if (fields.length === 1 && typeof result.toast === 'string') {
+    const toast = result.toast.trim()
+    if (!toast) return { ok: false, message: 'toast is empty' }
+    if (toast.length > ACTIONS.toastLength)
+      return {
+        ok: false,
+        message: `toast is longer than ${ACTIONS.toastLength} characters`,
+      }
+    return { ok: true, result: { toast } }
+  }
+  return {
+    ok: false,
+    message: 'An action returns { copy: text }, { toast: text } or nothing',
+  }
+}
+
+/** An action's result in words: `Copied “![a](…)”`, `Showed “Posted”`. */
+export function actionResultWords(
+  result: ActionResult | null,
+  tense: 'did' | 'will'
+) {
+  if (!result) return 'Nothing'
+  const text = 'copy' in result ? result.copy : result.toast
+  const quoted = `“${text.length > 80 ? `${text.slice(0, 79)}…` : text}”`
+  if ('copy' in result)
+    return `${tense === 'did' ? 'Copied' : 'Copies'} ${quoted}`
+  return `${tense === 'did' ? 'Showed' : 'Shows'} ${quoted}`
 }
 
 const MAX_TAGS = 20
@@ -277,6 +335,12 @@ function expectedForFile(expect: FileTestCase['expect']) {
   return sentence[0].toUpperCase() + sentence.slice(1)
 }
 
+function expectedForAction(expect: ActionTestCase['expect']) {
+  if (expect === null) return 'Nothing'
+  if (expect.outcome === 'failed') return 'Failed'
+  return expect.result ? actionResultWords(expect.result, 'will') : 'Done'
+}
+
 function expectedForUpload(expect: UploadTestCase['expect']) {
   if (expect === null) return 'No change'
   if (expect.refuse !== undefined)
@@ -284,11 +348,17 @@ function expectedForUpload(expect: UploadTestCase['expect']) {
   return describeChanges(expect.changes ?? {})
 }
 
+/** The sample a case runs on: an upload, or a file. */
+export function caseSample(test: PluginTestCase) {
+  return 'upload' in test ? test.upload : test.file
+}
+
 export function describeCase(
   test: PluginTestCase,
-  fields: Record<string, SettingField>
+  fields: Record<string, SettingField>,
+  actions: readonly ActionEntry[] = []
 ): CaseView {
-  const sample = isFileCase(test) ? test.file : test.upload
+  const sample = caseSample(test)
   const words = (value: unknown) =>
     Array.isArray(value) ? value.join(', ') : String(value)
   const where = [
@@ -309,12 +379,17 @@ export function describeCase(
         )
       : []),
   ].filter(Boolean)
+  const picked = isActionCase(test)
+    ? `${actions.find((action) => action.key === test.action)?.title ?? test.action} on `
+    : ''
   return {
     name: test.name ?? sample.name,
-    input: [sample.name, ...where].join(', '),
-    expected: isFileCase(test)
-      ? expectedForFile(test.expect)
-      : expectedForUpload(test.expect),
+    input: picked + [sample.name, ...where].join(', '),
+    expected: isActionCase(test)
+      ? expectedForAction(test.expect)
+      : isFileCase(test)
+        ? expectedForFile(test.expect)
+        : expectedForUpload(test.expect),
   }
 }
 
@@ -331,6 +406,15 @@ export type CaseRun =
       line?: number
       requests: RequestRecord[]
       changes: UploadChanges
+      logs: string[]
+    }
+  | {
+      /** An action's case: how it ended, and what it handed back. */
+      status: 'action'
+      ending: 'done' | 'failed'
+      result: ActionResult | null
+      message?: string
+      line?: number
       logs: string[]
     }
 
@@ -375,8 +459,12 @@ function sameRequests(
 }
 
 function gotWords(run: CaseRun) {
-  if (run.status === 'error')
-    return `Failed: ${run.message}${run.line ? ` (line ${run.line})` : ''}`
+  if (
+    run.status === 'error' ||
+    (run.status === 'action' && run.ending === 'failed')
+  )
+    return `Failed: ${run.message ?? 'it failed'}${run.line ? ` (line ${run.line})` : ''}`
+  if (run.status === 'action') return actionResultWords(run.result, 'did')
   if (run.status === 'background') {
     const parts = [
       ...run.requests.map(
@@ -426,9 +514,30 @@ function judgeFileCase(
   return undefined
 }
 
+function sameResult(expected: ActionResult, got: ActionResult | null) {
+  if (!got) return false
+  return 'copy' in expected
+    ? 'copy' in got && got.copy === expected.copy
+    : 'toast' in got && got.toast === expected.toast
+}
+
+/** Whether an action's case did what it said it would. */
+function judgeActionCase(
+  expect: ActionTestCase['expect'],
+  run: Extract<CaseRun, { status: 'action' }>
+): string | undefined {
+  if (expect === null)
+    return run.ending === 'done' && !run.result ? undefined : 'Expected nothing'
+  const outcome = expect.outcome ?? 'done'
+  if (run.ending !== outcome) return `Expected it to end ${outcome}`
+  if (expect.result && !sameResult(expect.result, run.result))
+    return `Expected: ${actionResultWords(expect.result, 'will')}`
+  return undefined
+}
+
 /** Whether a test case did what it said it would. */
 export function judgeCase(test: PluginTestCase, run: CaseRun): CaseResult {
-  const name = test.name ?? (isFileCase(test) ? test.file : test.upload).name
+  const name = test.name ?? caseSample(test).name
   const got = gotWords(run)
   const result = (pass: boolean, detail?: string): CaseResult => ({
     name,
@@ -437,7 +546,13 @@ export function judgeCase(test: PluginTestCase, run: CaseRun): CaseResult {
     logs: run.logs,
     ...(detail && !pass && { detail }),
   })
+  if (run.status === 'action') {
+    if (!isActionCase(test)) return result(false, 'Expected a hook to run')
+    const problem = judgeActionCase(test.expect, run)
+    return result(!problem, problem)
+  }
   if (run.status === 'error') return result(false, got)
+  if (isActionCase(test)) return result(false, 'Expected an action to run')
   if (run.status === 'background') {
     if (!isFileCase(test)) return result(false, 'Expected an upload check')
     const problem = judgeFileCase(test.expect, run)

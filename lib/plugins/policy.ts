@@ -6,9 +6,13 @@
  * (`results.ts`, `uploads.ts`). Browser-safe.
  */
 import type { PluginHook, PluginPermission } from './manifest'
+import { type ActionEntry, filesWords } from './menu'
+
+/** A hook, or one action: `action:markdown`. */
+export type PowerTrigger = PluginHook | `action:${string}`
 
 export interface PowerBlock {
-  trigger: PluginHook
+  trigger: PowerTrigger
   /** When it runs: "Before each upload is saved". */
   title: string
   lines: string[]
@@ -28,14 +32,31 @@ export function hostList(hosts: readonly string[]) {
     : `${hosts.slice(0, -1).join(', ')} and ${hosts.at(-1)}`
 }
 
+/** "When someone picks Copy as Markdown on one of their own images". */
+export function actionTitle(action: Pick<ActionEntry, 'title' | 'for'>) {
+  return `When someone picks ${action.title} on one of their own ${filesWords(action.for)}`
+}
+
+/**
+ * What an action gets and can do. Actions are read-only and, in this
+ * version, can't send anything, whatever the plugin's permissions and hosts.
+ */
+const ACTION_LINES = [
+  'Sees that file’s name, type, size, folder and visibility',
+  'Gets its links, even if it’s private, but only the page of a file with a password',
+  'Can copy text for them or show them a message',
+]
+
 /**
  * One block per trigger the plugin has, each with what it gets and can do
- * there. `network` is what it may send to, which only background hooks use.
+ * there: its hooks, then each of its actions. `network` is what it may send
+ * to, which only background hooks use.
  */
 export function powers(
   hooks: readonly PluginHook[],
   permissions: readonly PluginPermission[],
-  network: readonly string[] = []
+  network: readonly string[] = [],
+  actions: readonly ActionEntry[] = []
 ): PowerBlock[] {
   const has = (permission: PluginPermission) => permissions.includes(permission)
   const blocks: PowerBlock[] = []
@@ -77,8 +98,24 @@ export function powers(
       lines,
     })
   }
+  for (const action of actions)
+    blocks.push({
+      trigger: `action:${action.key}`,
+      title: actionTitle(action),
+      lines: [...ACTION_LINES],
+    })
   return blocks
 }
 
-/** Who a plugin runs for. Every plugin is instance-wide in this version. */
-export const RUNS_FOR = 'Runs for everyone’s uploads'
+/**
+ * Who a plugin runs for. Every plugin is instance-wide in this version; one
+ * with only actions runs when people pick them on their own files.
+ */
+export function runsFor(
+  hooks: readonly PluginHook[],
+  actions: readonly unknown[]
+) {
+  return hooks.length || !actions.length
+    ? 'Runs for everyone’s uploads'
+    : 'Runs for everyone, on their own files'
+}

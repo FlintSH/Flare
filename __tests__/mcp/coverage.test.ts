@@ -171,6 +171,7 @@ describe('the coverage contract', () => {
       'mcp',
       'maintenance',
       'plugins',
+      'plugin-actions',
     ])
     for (const sentence of Object.values(UNEXPOSED_REASONS)) {
       expect(sentence).toMatch(/^[A-Z]/)

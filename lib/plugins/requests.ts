@@ -92,7 +92,9 @@ export const draftInput = z.strictObject({ source, ...pluginId, ...replaces })
 
 export const trialInput = z.strictObject({
   source,
-  trigger: z.enum(['upload', 'fileReady']),
+  trigger: z.enum(['upload', 'fileReady', 'action']),
+  /** The action to try, by its name in `actions`. */
+  action: z.string().min(1).max(40).optional(),
   /** An upload to try it on. */
   sample: z
     .strictObject({
@@ -101,7 +103,7 @@ export const trialInput = z.strictObject({
       size: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
     })
     .optional(),
-  /** One of the person's own files, for a file-ready hook. */
+  /** One of the person's own files, for a file-ready hook or an action. */
   fileId: z.string().min(1).max(64).optional(),
   settings: settings.optional(),
 })

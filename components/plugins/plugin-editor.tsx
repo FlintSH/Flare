@@ -45,7 +45,9 @@ import type {
   PluginManifest,
   PluginProblem,
 } from '@/lib/plugins/manifest'
+import { type ActionEntry, actionFits } from '@/lib/plugins/menu'
 import { type Replaces, draftPage } from '@/lib/plugins/paths'
+import type { ActionResult } from '@/lib/plugins/results'
 import type { TestReport, TrialRun } from '@/lib/plugins/tests'
 import { cn } from '@/lib/utils'
 
@@ -113,12 +115,25 @@ export default definePlugin({
 
 const CHECK_AFTER_MS = 500
 
-const WHEN: Record<
-  PluginHook,
-  { trigger: TrialRun['trigger']; words: string }
-> = {
-  onUpload: { trigger: 'upload', words: 'Before an upload is saved' },
-  onFileReady: { trigger: 'fileReady', words: 'After a file is ready' },
+const WHEN: Record<PluginHook, string> = {
+  onUpload: 'Before an upload is saved',
+  onFileReady: 'After a file is ready',
+}
+
+/** What Try it can run: a hook, or one action (`action:markdown`). */
+type When = PluginHook | `action:${string}`
+
+function whenChoices(
+  hooks: readonly PluginHook[],
+  actions: readonly ActionEntry[]
+): Array<{ value: When; words: string }> {
+  return [
+    ...hooks.map((hook) => ({ value: hook, words: WHEN[hook] })),
+    ...actions.map((action) => ({
+      value: `action:${action.key}` as const,
+      words: `When someone picks ${action.title}`,
+    })),
+  ]
 }
 
 type Trial =
@@ -407,6 +422,13 @@ function startingSource(
   )
 }
 
+/** What Try it offers before Flare has read the code. */
+const NOT_READ: Pick<PluginManifest, 'hooks' | 'actions' | 'settings'> = {
+  hooks: [],
+  actions: [],
+  settings: {},
+}
+
 export function PluginEditor({
   plugin,
   draft,
@@ -429,6 +451,7 @@ export function PluginEditor({
   const pluginId = plugin?.id ?? null
   const { checked, setChecked, readable, checkError, setCheckError } =
     useSourceCheck(source, pluginId)
+  const tried = readable ?? NOT_READ
   const [tab, setTab] = useState<'code' | 'try'>('code')
   const [reviewing, setReviewing] = useState(false)
   const view = useRef<EditorView | null>(null)
@@ -558,8 +581,9 @@ export function PluginEditor({
             <TryIt
               idPrefix={id}
               source={source}
-              hooks={readable?.hooks ?? []}
-              settings={readable?.settings ?? {}}
+              hooks={tried.hooks}
+              actions={tried.actions}
+              settings={tried.settings}
               ready={current && result?.ok === true}
               off={off}
               onProblems={(found) => {
@@ -739,34 +763,50 @@ function SourceEditor({
 interface FileChoice {
   id: string
   name: string
+  mimeType: string
 }
 
 const TRY_FAILED = 'Could not try the plugin.'
 const FILES_FAILED = 'Could not load your files.'
 
 /** Your recent files, for trying a plugin that runs after a file is ready. */
-function useFileChoices() {
-  const [files, setFiles] = useState<FileChoice[] | null>(null)
+/**
+ * Your 25 newest files, for a run on one of them. For an action, only the
+ * ones it appears on.
+ */
+function useFileChoices(action: ActionEntry | undefined) {
+  const [loaded, setFiles] = useState<FileChoice[] | null>(null)
   const [chosen, setChosen] = useState('')
   const [error, setError] = useState('')
   async function load() {
-    if (files) return
+    if (loaded) return
     try {
       const page = await apiRequest<FileChoice[]>('/api/files?limit=25', {
         fallback: FILES_FAILED,
       })
-      setFiles(page.map(({ id, name }) => ({ id, name })))
+      setFiles(page.map(({ id, name, mimeType }) => ({ id, name, mimeType })))
     } catch (failure) {
       setFiles([])
       setError(errorWords(failure, FILES_FAILED))
     }
   }
+  const files = action
+    ? loaded?.filter((file) =>
+        actionFits(action.for, { type: file.mimeType, name: file.name })
+      )
+    : loaded
   return {
-    files,
-    fileId: chosen || files?.[0]?.id || '',
+    files: files ?? null,
+    fileId: files?.some((file) => file.id === chosen)
+      ? chosen
+      : (files?.[0]?.id ?? ''),
     choose: setChosen,
     load,
     error,
+    /** Said when none of the files is one it can run on. */
+    none: action
+      ? `None of your newest files is one ${action.title} works on.`
+      : 'Upload a file first.',
   }
 }
 
@@ -793,10 +833,21 @@ function useTrial(onProblems: (problems: PluginProblem[]) => void) {
   return { running, error, trial, run }
 }
 
-/** The hook chosen, while the plugin still has it, or its first. */
-function pickHook(hooks: PluginHook[], chosen: PluginHook | null) {
-  if (chosen && hooks.includes(chosen)) return chosen
-  return hooks[0] ?? null
+/** The choice made, while the plugin still has it, or its first. */
+function pickWhen(
+  choices: Array<{ value: When }>,
+  chosen: When | null
+): When | null {
+  if (chosen && choices.some((choice) => choice.value === chosen)) return chosen
+  return choices[0]?.value ?? null
+}
+
+/** The trial request for a choice: a sample upload, or one of your files. */
+function trialFor(when: When, sample: Sample, fileId: string | null) {
+  if (when === 'onUpload')
+    return { trigger: 'upload', sample: sampleUpload(sample) }
+  if (when === 'onFileReady') return { trigger: 'fileReady', fileId }
+  return { trigger: 'action', action: when.slice('action:'.length), fileId }
 }
 
 /** Settings Try it asks for. Secrets use a stand-in, so it skips them. */
@@ -814,6 +865,7 @@ function TryIt({
   idPrefix: id,
   source,
   hooks,
+  actions,
   settings,
   ready,
   off,
@@ -822,33 +874,35 @@ function TryIt({
   idPrefix: string
   source: string
   hooks: PluginHook[]
+  actions: ActionEntry[]
   settings: Record<string, SettingRow['field']>
   ready: boolean
   off: boolean
   onProblems: (problems: PluginProblem[]) => void
 }) {
-  const [chosen, setChosen] = useState<PluginHook | null>(null)
-  const hook = pickHook(hooks, chosen)
+  const [chosen, setChosen] = useState<When | null>(null)
+  const choices = whenChoices(hooks, actions)
+  const hook = pickWhen(choices, chosen)
   const [sample, setSample] = useState<Sample>({
     name: 'photo.png',
     type: 'image/png',
     size: '1',
   })
-  const files = useFileChoices()
+  const files = useFileChoices(
+    actions.find((action) => hook === `action:${action.key}`)
+  )
   const [draft, setDraft] = useState<SettingsDraft>({})
   const rows = trialRows(settings)
   const values = { ...draftFor(rows), ...draft }
   const { running, error, trial, run } = useTrial(onProblems)
   const blocked =
-    off || running || !ready || (hook === 'onFileReady' && !files.fileId)
+    off || running || !ready || (hook !== 'onUpload' && !files.fileId)
 
   function submit() {
     if (!hook || blocked) return
     void run({
       source,
-      ...(hook === 'onUpload'
-        ? { trigger: 'upload', sample: sampleUpload(sample) }
-        : { trigger: 'fileReady', fileId: files.fileId }),
+      ...trialFor(hook, sample, files.fileId),
       settings: valuesFor(rows, values),
     })
   }
@@ -876,7 +930,12 @@ function TryIt({
             submit()
           }}
         >
-          <WhenField id={id} hooks={hooks} hook={hook} onChange={setChosen} />
+          <WhenField
+            id={id}
+            choices={choices}
+            value={hook}
+            onChange={setChosen}
+          />
           {hook === 'onUpload' ? (
             <SampleFields id={id} sample={sample} onChange={setSample} />
           ) : (
@@ -916,31 +975,31 @@ function TryIt({
   )
 }
 
-/** When the trial runs: a choice for a plugin with both hooks. */
+/** What the trial runs: a choice for a plugin with more than one hook or action. */
 function WhenField({
   id,
-  hooks,
-  hook,
+  choices,
+  value,
   onChange,
 }: {
   id: string
-  hooks: PluginHook[]
-  hook: PluginHook
-  onChange: (hook: PluginHook) => void
+  choices: Array<{ value: When; words: string }>
+  value: When
+  onChange: (value: When) => void
 }) {
-  if (hooks.length === 1)
-    return <p className="text-sm text-muted-foreground">{WHEN[hook].words}</p>
+  if (choices.length === 1)
+    return <p className="text-sm text-muted-foreground">{choices[0].words}</p>
   return (
     <div className="space-y-2">
       <Label htmlFor={`${id}-when`}>When</Label>
       <NativeSelect
         id={`${id}-when`}
-        value={hook}
-        onChange={(event) => onChange(event.target.value as PluginHook)}
+        value={value}
+        onChange={(event) => onChange(event.target.value as When)}
       >
-        {hooks.map((item) => (
-          <option key={item} value={item}>
-            {WHEN[item].words}
+        {choices.map((choice) => (
+          <option key={choice.value} value={choice.value}>
+            {choice.words}
           </option>
         ))}
       </NativeSelect>
@@ -1052,7 +1111,7 @@ function FilePicker({
   id: string
   choices: ReturnType<typeof useFileChoices>
 }) {
-  const { files, fileId, choose, load } = choices
+  const { files, fileId, choose, load, none } = choices
   // The list loads when the picker first shows.
   const opened = useRef(false)
   useEffect(() => {
@@ -1064,7 +1123,7 @@ function FilePicker({
     <div className="space-y-2">
       <Label htmlFor={id}>Your file</Label>
       {files && files.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Upload a file first.</p>
+        <p className="text-sm text-muted-foreground">{none}</p>
       ) : (
         <NativeSelect
           id={id}
@@ -1091,9 +1150,44 @@ const ENDINGS: Record<TrialRun['ending'], string> = {
   failed: 'Failed',
 }
 
+/** What an action handed back, as the person who picked it would get it. */
+function ActionAnswer({ result }: { result: ActionResult | null }) {
+  if (!result)
+    return <p className="mt-1 text-muted-foreground">Hands back nothing</p>
+  if ('toast' in result)
+    return (
+      <p className="mt-1 break-words text-muted-foreground">
+        Would show “{result.toast}”
+      </p>
+    )
+  return (
+    <>
+      <p className="mt-1 text-muted-foreground">Would copy</p>
+      <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/50 p-2 font-mono text-[11.5px] leading-relaxed">
+        {result.copy}
+      </pre>
+    </>
+  )
+}
+
+/** What the run would do: hand something back, or change the file. */
+function TrialEffect({ run }: { run: TrialRun }) {
+  if (run.trigger === 'action')
+    return run.ending === 'done' ? (
+      <ActionAnswer result={run.result ?? null} />
+    ) : null
+  if (run.ending === 'refused' || run.ending === 'failed') return null
+  return (
+    <p className="mt-1 text-muted-foreground">
+      {Object.keys(run.changes).length > 0
+        ? `Would be ${lowerFirst(describeChanges(run.changes))}`
+        : 'No change'}
+    </p>
+  )
+}
+
 function TrialResult({ trial }: { trial: Trial & { ok: true } }) {
   const { run, tests } = trial
-  const changed = Object.keys(run.changes).length > 0
   return (
     <div className="mt-6 space-y-4 border-t border-border/60 pt-5 text-sm">
       <div aria-live="polite">
@@ -1118,13 +1212,7 @@ function TrialResult({ trial }: { trial: Trial & { ok: true } }) {
               : run.error.message}
           </p>
         )}
-        {run.ending !== 'refused' && run.ending !== 'failed' && (
-          <p className="mt-1 text-muted-foreground">
-            {changed
-              ? `Would be ${lowerFirst(describeChanges(run.changes))}`
-              : 'No change'}
-          </p>
-        )}
+        <TrialEffect run={run} />
       </div>
       {run.requests.length > 0 && (
         <div>

@@ -2,7 +2,8 @@ import { loggers } from '@/lib/logger'
 import { startIntervalWorker } from '@/lib/runtime/interval-worker'
 
 import { claimRuns, executeRun, sweepQueue } from './background'
-import { BACKGROUND } from './limits'
+import { freeSlots } from './host'
+import { ACTIONS, BACKGROUND } from './limits'
 import { pruneRuns } from './service'
 import { pluginsOn } from './switch'
 
@@ -21,9 +22,21 @@ export function startPluginActivityWorker() {
 const SWEEP_MS = 30_000
 
 /**
+ * How many due runs this process can take when `running` of its own are
+ * going: as many as it has free slots, less the one kept for actions, which
+ * share the background host.
+ */
+export function claimable(running: number) {
+  return Math.min(
+    BACKGROUND.slots - ACTIONS.kept - running,
+    freeSlots('background') - ACTIONS.kept
+  )
+}
+
+/**
  * Runs background hooks: every 2 seconds this process takes as many due
- * runs as it has free slots. Runs go on while the next poll starts, so a
- * slow one never holds up the others.
+ * runs as it has free slots, always leaving one for actions. Runs go on
+ * while the next poll starts, so a slow one never holds up the others.
  */
 export function startPluginRunWorker() {
   let running = 0
@@ -40,7 +53,7 @@ export function startPluginRunWorker() {
         sweptAt = Date.now() + SWEEP_MS
         await sweepQueue()
       }
-      const runs = await claimRuns(BACKGROUND.slots - running)
+      const runs = await claimRuns(claimable(running))
       for (const run of runs) {
         running++
         void executeRun(run)

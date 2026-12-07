@@ -157,6 +157,7 @@ The card's **⋯** menu keeps the quick things:
 - **Browse archive:** browse supported archives of any size, preview images, video, audio, and text inside them, download an entry, or extract into a new folder. See [archives](./archives). Flare offers it for ZIP, TAR, TAR.GZ, GZIP, RAR, and 7z files, recognized by their type or name. An image, video, audio, or PDF file named like an archive, such as `photo.zip`, opens as that file; earlier builds offered **Browse archive** for it.
 - **Copy link:** copy its share-page URL. The link starts with the address you opened Flare at and uses your account's URL ID, not your [vanity URL](./upload-profiles#account-upload-defaults). Links shown after an upload start with the instance's public URL instead, and use your vanity URL when you have one.
 - **Download file:** save a copy to your device.
+- **Actions from plugins**, such as **Copy as Markdown**, in their own group above **Delete file**, when your administrator installed a plugin that adds one for this kind of file. See [actions from plugins](#actions-from-plugins).
 - **Delete file:** permanently remove the file after confirmation.
 
 Earlier versions put every action in this menu and in a row of buttons over the preview on hover; those settings now live in the sheet.
@@ -166,6 +167,28 @@ The sheet shows **Access**, **Folder**, **Tags** and **Activity** to everyone wh
 If a visibility, password, expiration, or delete action fails, its message gives Flare's reason when there is one, for example **File not found** for a file deleted in another tab, or **Permission denied** after your role changed. Without a reason, for example when the connection drops, it says **Please try again.** Earlier versions said **Please try again.** for every failure. After any of these actions succeeds, the library reloads to show the changed file.
 
 When you confirm **Delete file**, the file's size stops counting toward your storage use in **Profile → Your data** at once. Flare removes the stored copy in the same step. If the storage service fails at that moment, the file is still deleted from your library and you see **File deleted**; Flare records the failure for your administrator, who may need to remove the leftover copy.
+
+### Actions from plugins
+
+Your administrator can install [plugins](/admin/plugins) that add actions to file menus. Each appears only on your own files of the kinds it's for, for example **Copy as Markdown** on images. Find them in the card's **⋯** menu, above **Delete file**, and in the file's sheet under **⋯** (**More actions**) next to **Download**. Without any, neither menu changes and the sheet has no **⋯**.
+
+<Screenshot src="/screenshots/plugins/actions-card-menu.webp" alt="The Files page with three cards, release-notes.md, floor-plan.png marked Private and harbour-dawn.png; the menu of harbour-dawn.png is open with Copy link and Download file, then Copy as Markdown in its own group, then Delete file" caption="Copy as Markdown in an image's menu, on a disposable demonstration instance." />
+
+Choose one. It runs on Flare's server, usually in well under a second, and Flare says what came of it:
+
+- **Copied**: the action copied text for you, ready to paste. **Copy as Markdown** copies `![harbour.png](…)` with the file's link, or a link to its page when the file has a password.
+- A short message from the plugin, or **Done**.
+- Why it didn't work, for example **Copy as Markdown didn’t work.**, or the plugin's own reason. Try again later, or ask your administrator: the plugin's Activity says what went wrong. **Plugins are busy. Try again.** means the server is busy for a moment.
+
+If your browser refuses to copy, the message says **Copy as Markdown is ready** with a **Copy** button: choose it to copy the text.
+
+::: details In the sheet, on a phone
+<div style="max-width: 390px; margin-inline: auto">
+<Screenshot src="/screenshots/plugins/actions-sheet-menu-phone.webp" alt="The sheet of harbour-dawn.png on a phone: its preview, link, Access, Password, Expires, Folder and Tags, then Share page, Download and a ⋯ button whose menu shows Copy as Markdown" caption="The sheet's ⋯ button holds the actions for that file." />
+</div>
+:::
+
+An action gets your file's name, type, size, folder and visibility, and its links, which for a private file only you can open. It doesn't change the file or send it anywhere. Links in the copied text start with the address you opened Flare at. An action that keeps failing is paused by Flare and leaves the menus until your administrator fixes it.
 
 ## Work with several files
 

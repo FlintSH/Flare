@@ -1,24 +1,26 @@
 ---
 title: Plugins
-description: Install plugins that check uploads before Flare saves them or act on new files afterwards, from Flare, a link or a file, then set them up, update them, put them in order, and see what they did.
+description: Install plugins that check uploads before Flare saves them, act on new files afterwards, or add actions to file menus, from Flare, a link or a file, then set them up, update them, put them in order, and see what they did.
 ---
 
 # Plugins
 
-A plugin is a short program that runs for every account's files, in a sandbox on your server. It can do two things, depending on how it was written:
+A plugin is a short program that runs for every account's files, in a sandbox on your server. It can do three things, depending on how it was written:
 
 - **Check each upload before Flare saves it.** It can sort the upload into a folder, tag it, rename it, make it private, set it to expire, or refuse it with its own message.
 - **Act on each new file after it's saved**, in the background. It can tag or move the file, make it private, set it to expire, and send the file's details to the websites it names, such as a Discord channel.
+- **Add actions to file menus.** Each person can pick one on their own files, such as **Copy as Markdown** on an image, and gets text to paste or a short message. See [actions in file menus](#actions-in-file-menus).
 
 What a plugin may do is fixed when it's installed, and the review shows it first.
 
-Flare comes with three plugins. You can also install one from a link or a file, [write your own](./write-plugins), or install a [draft](#drafts-waiting-for-review) that someone saved for review, or that an agent wrote.
+Flare comes with four plugins. You can also install one from a link or a file, [write your own](./write-plugins), or install a [draft](#drafts-waiting-for-review) that someone saved for review, or that an agent wrote.
 
 | Plugin               | What it does                                                                                                            | Settings                                                                                    |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | **Sort screenshots** | Moves files whose names start with `Screenshot`, `Screen Shot` or `CleanShot` into a folder, and tags them `screenshot` | **Folder**, `Screenshots` unless you change it                                              |
 | **Block file types** | Refuses uploads whose extension is on its list                                                                          | **Extensions to refuse**, `exe msi bat cmd com scr`; **Message**, what people see           |
 | **Post to Discord**  | Posts the link to each new public image in a Discord channel                                                            | **Discord webhook URL**, required and kept secret; **Only images**, on unless you change it |
+| **Copy as Markdown** | Adds **Copy as Markdown** to the menu of each image, which copies a Markdown image of it, ready for a README            | None                                                                                        |
 
 Plugins live in **Admin → Plugins** (`/dashboard/plugins`). The page and everything on it need the `plugins.manage` permission, which only Administrator has until you [give it to a role](./roles#permission-reference). Give it only to people you would trust with the server: a plugin acts on everyone's files.
 
@@ -81,6 +83,16 @@ A setting like **Discord webhook URL** is a secret: a web address that works lik
 
 A secret must start with `https://`, have no user name, password or port, and be on a website the plugin names. Otherwise saving says why, for example **Discord webhook URL: this plugin can only send to discord.com, not example.com**.
 
+### Actions in file menus
+
+An action is a command a plugin adds to file menus. Once a plugin with one is on, everyone sees it on their own files of the kinds it's for, for example **Copy as Markdown** on images. Nobody sees it on someone else's file, administrators included. How people use them is in [your file library](/guide/library#actions-from-plugins).
+
+With **Copy as Markdown** installed, choosing it on `harbour.png` copies `![harbour.png](https://files.example.com/api/files/alex/harbour.png)`. The link works for whoever can open the file: for a private file, only its owner. A file with a password gets a link to its page instead, `[harbour.png](https://files.example.com/alex/harbour.png)`, which asks for the password. Links start with the address the person opened Flare at.
+
+An action runs while the person waits, for at most 30 seconds, and shows them what came of it: **Copied**, the plugin's own short message, or why it didn't work. It can't change the file, send anything anywhere or keep data, whatever permissions the plugin has. Each run is in the plugin's [Activity](#see-what-a-plugin-did).
+
+<Screenshot src="/screenshots/plugins/copy-as-markdown-review.webp" alt="The review for Copy as Markdown, which comes with Flare: What it can do says Runs for everyone, on their own files, then When someone picks Copy as Markdown on one of their own images, which sees that file’s name, type, size, folder and visibility, gets its links, even if it’s private, but only the page of a file with a password, and can copy text for them or show them a message; Tests says All 3 passed with Copies an image, Copies a private image, which opens only for you, and Copies a link to the page of an image with a password, each with the Markdown it copies; a bar at the bottom offers Install off and Install and turn on" caption="Reviewing Copy as Markdown after Run tests, on a disposable demonstration instance." />
+
 ## Drafts waiting for review
 
 A draft is a plugin, or a new version of one, saved for someone to review instead of installed. People save drafts with **Save draft** in the [editor](./write-plugins#save-a-draft), and agents with [Write plugins](./write-plugins#write-plugins-with-an-agent). Nothing in a draft runs until someone installs it, and only a person who manages plugins can install one, in the browser.
@@ -114,10 +126,11 @@ Saving a draft records `plugin_draft.upsert`, and discarding one `plugin_draft.d
 
 A plugin can do only what it was installed with, and the review lists it before you install, under each place it runs:
 
-| Where it runs                                       | When                                                                                |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| **Before each upload is saved** (an upload check)   | While the upload waits. Its answer decides the upload; the uploader sees the result |
-| **After each new file is ready, in the background** | Seconds after the file is saved, on its own. The uploader never waits for it        |
+| Where it runs                                                                  | When                                                                                |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| **Before each upload is saved** (an upload check)                              | While the upload waits. Its answer decides the upload; the uploader sees the result |
+| **After each new file is ready, in the background**                            | Seconds after the file is saved, on its own. The uploader never waits for it        |
+| **When someone picks Copy as Markdown on one of their own images** (an action) | When a person picks it in a file menu. They wait for its answer                     |
 
 The permissions, and what each lets a plugin do to a file:
 
@@ -128,14 +141,14 @@ The permissions, and what each lets a plugin do to a file:
 | `files:delete`   | With `files:organize`, set it to be deleted after a time, up to 366 days                                                                                                                 |
 | `uploads:refuse` | Refuse the upload with its own message, up to 300 characters                                                                                                                             |
 
-Every plugin sees the file's name, type, size, folder and visibility, and whether it has a password. In the background it also gets the file's link when anyone with the link can open it, meaning a public file without a password. No plugin sees the file's contents, its password, the uploader's other files, or anything about other accounts, and no plugin can read the server's files.
+Every plugin sees the file's name, type, size, folder and visibility, and whether it has a password. In the background it also gets the file's link when anyone with the link can open it, meaning a public file without a password. An action gets the links of the file it was picked on even when it's private, since only its owner can pick it, but for a file with a password only the link to its page. The review says so: **Gets its links, even if it’s private, but only the page of a file with a password**. No plugin sees the file's contents, its password, the uploader's other files, or anything about other accounts, and no plugin can read the server's files.
 
 A background plugin can also:
 
 - **Send requests to the websites it names**, and no others. The review says, for example, **Can send these details to discord.com**. Requests go over HTTPS to the exact names listed, never to a private or local address, and nothing they answer reaches the plugin except the status code.
 - **Keep its own data for each person**, up to 1 MB each, such as a count or the last thing it sent. It sees only the data it kept for the file's owner.
 
-Upload checks can't send requests or keep data.
+Upload checks and actions can't send requests or keep data. Actions can't change the file either: the permissions apply to hooks only, and an action's only power is what it hands back, **Can copy text for them or show them a message**.
 
 The uploader's role still applies, as it is when the plugin runs. When it doesn't allow something a plugin asked for, the file is saved, or stays, without that change and the plugin's Activity says why:
 
@@ -150,7 +163,7 @@ A rename changes the file's name, and its link name follows unless [Randomize fi
 
 ## Put plugins in order
 
-Upload checks run in the order of the list, numbered on each row. Background plugins each run on their own once the file is saved, after every upload check, so their order doesn't matter. Each one sees the upload as the plugins before it left it, so a plugin that renames comes before one that sorts by name. When two plugins set the same thing, the later one wins; tags add up. The first refusal stops the rest.
+Upload checks run in the order of the list, numbered on each row. Background plugins each run on their own once the file is saved, after every upload check, so their order doesn't matter. A plugin with only actions is listed under **In file menus**, and its actions appear in menus in the order it gives them. Each one sees the upload as the plugins before it left it, so a plugin that renames comes before one that sorts by name. When two plugins set the same thing, the later one wins; tags add up. The first refusal stops the rest.
 
 To change the order, open a plugin, choose **⋯**, then **Move up** or **Move down**.
 
@@ -166,16 +179,16 @@ Saving records `plugin.update` with the names of the settings that changed, not 
 
 **Activity**, on each plugin's page, lists its recent runs, newest first: what came of each, the file's name and owner, when, and how long it took. Choose **Failed** to see failures only, and **Show older** for more.
 
-| Mark        | Means                                                                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Green       | It changed the file, for example **Moved and tagged**, or sent it on, for example **Sent to discord.com**                                   |
-| Grey        | **No change**                                                                                                                               |
-| Blue        | **Refused**                                                                                                                                 |
-| Red         | **Failed**, with the reason, for example **Failed: ran too long** or **Failed: discord.com answered 404**. The file has none of the changes |
-| Yellow      | Skipped: **Not checked: busy** or **Not checked: time limit** for an upload check, saved without it; **Not run: …** in the background       |
-| Hollow ring | Not finished: **Waiting**, **Running**, **Retrying in 5 min: discord.com answered 429**, or **Held**                                        |
+| Mark        | Means                                                                                                                                                                                                             |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Green       | It changed the file, for example **Moved and tagged**, sent it on, for example **Sent to discord.com**, or an action handed something back, for example **Copy as Markdown: copied text** or **showed a message** |
+| Grey        | **No change**, or an action with **nothing to show**                                                                                                                                                              |
+| Blue        | **Refused**                                                                                                                                                                                                       |
+| Red         | **Failed**, with the reason, for example **Failed: ran too long**, **Failed: discord.com answered 404** or, for an action, **Copy as Markdown failed: threw an error**. The file has none of the changes          |
+| Yellow      | Skipped: **Not checked: busy** or **Not checked: time limit** for an upload check, saved without it; **Not run: …** in the background                                                                             |
+| Hollow ring | Not finished: **Waiting**, **Running**, **Retrying in 5 min: discord.com answered 429**, or **Held**                                                                                                              |
 
-A change Flare didn't apply is noted under the run, for example **Not moved: folder is shared** or **Not tagged: the uploader’s role doesn’t allow it**. A background run also lists each request it sent, for example `POST discord.com · 204`: the method, the website and its answer, never the address or what was sent.
+An action's run names the person who picked it as the owner. A change Flare didn't apply is noted under the run, for example **Not moved: folder is shared** or **Not tagged: the uploader’s role doesn’t allow it**. A background run also lists each request it sent, for example `POST discord.com · 204`: the method, the website and its answer, never the address or what was sent.
 
 A background run is skipped as **Not run: the file was deleted** when the file is deleted before or while it runs (this never counts as a failure), **Not run: too many waiting** when the queue is full (see the limits below), **Not run: the plugin was updated** for runs still waiting when an update was applied, and **Not run: skipped while held** or **Not run: held for over 7 days** for held runs.
 
@@ -189,7 +202,7 @@ A background run is skipped as **Not run: the file was deleted** when the file i
 
 ### What Activity shows to whom
 
-Activity names files and their owners, never their contents. What the plugin chose (the folder and tag names, a new name, its refusal message) and anything it logged appear only on runs for your own files; open one to see them. On someone else's run you see what kind of change it was, like **Moved and tagged**, and **What it chose and logged is shown only to** the uploader.
+Activity names files and their owners, never their contents. What the plugin chose (the folder and tag names, a new name, its refusal message, the text an action copied or showed) and anything it logged appear only on runs for your own files; open one to see them. On someone else's run you see what kind of change it was, like **Moved and tagged**, and **What it chose and logged is shown only to** the uploader.
 
 Flare keeps each plugin's finished runs for 14 days, and at most its last 500; runs still waiting or held are kept until they finish. Removing a plugin deletes its runs.
 
@@ -226,30 +239,56 @@ Each background run that works, or turning the plugin off and on, starts the cou
 </div>
 :::
 
+### Actions
+
+A failed action is never tried again: the person who picked it sees why, and can pick it again.
+
+- **Copy as Markdown didn’t work.** when it threw an error, ran too long, or returned something Flare can't use.
+- The plugin's own words after its title, for example **Copy alt text: Add a description first**, when it ended the run itself with `Fail`.
+- **Plugins are busy. Try again.** when Flare is running as many background runs and actions as it can. Background runs always leave one place free for actions, so this is rare. Nothing is recorded.
+- **Too many requests** after 30 actions in a minute from one person.
+
+After 10 actions in a row fail with an error, run too long or return something Flare can't use, Flare pauses the plugin's actions, and only them:
+
+- They leave file menus. The row says **Paused**, and the page says **Copy as Markdown is paused after failing 10 times in a row. It’s left out of file menus until you resume it.** with **Resume**. Someone who still has a menu open sees **Copy as Markdown is paused.**
+- Its upload check and background part keep running.
+
+A run the plugin ends with `Fail` doesn't count toward the 10: that's the plugin answering, not breaking. Each action that works, or turning the plugin off and on, starts the count again; turning it off and on doesn't resume a pause. Fix the plugin, for example with an [update](#update-a-plugin), then choose **Resume**.
+
+<Screenshot src="/screenshots/plugins/actions-paused.webp" alt="Admin Plugins with Alt text selected under In file menus and marked Paused; a warning says Copy alt text is paused after failing 10 times in a row. It’s left out of file menus until you resume it., with Resume; Activity lists Copy alt text failed: threw an error for harbour-dawn.png by Alex Morgan, again and again" caption="A plugin whose action failed 10 times in a row, with a made-up bug, on a disposable demonstration instance." />
+
+::: details The same page on a phone
+<div style="max-width: 390px; margin-inline: auto">
+<Screenshot src="/screenshots/plugins/actions-paused-phone.webp" alt="Alt text paused, on a phone: a dot on the menu button, a Plugins back link, the plugin with its switch and menu, the warning Copy alt text is paused after failing 10 times in a row. It’s left out of file menus until you resume it. with Resume under it, and Activity with its failed runs" caption="On a phone, Resume sits under the warning." />
+</div>
+:::
+
 ### Who hears about it
 
-When a plugin's upload check starts failing, or its background part pauses, Flare tells everyone who manages plugins:
+When a plugin's upload check starts failing, or its background part or its actions pause, Flare tells everyone who manages plugins:
 
 - **A dot** by **Admin** in the dashboard bar and by **Plugins** in its menu, saying **A plugin needs attention**, until the plugin works again or is resumed.
-- **An email**, when [account email](./email#plugin-notices) is on: **Sort screenshots is failing** or **Post to Discord paused itself**, with a link to the plugin. Flare sends one per streak, not one per failure.
+- **An email**, when [account email](./email#plugin-notices) is on: **Sort screenshots is failing**, **Post to Discord paused itself** or **Copy as Markdown’s actions paused themselves**, with a link to the plugin. Flare sends one per streak, not one per failure.
 
 <Screenshot src="/screenshots/plugins/attention.webp" alt="The dashboard bar with a warning dot on Admin, and the Admin menu open: Users, Roles, Audit log, then Plugins with a dot on its icon and the line A plugin needs attention, then Settings" caption="The dot shows everyone who can manage plugins that one needs them." />
 
 ### Limits
 
-| Limit                                            | Upload checks                                             | In the background                                                                                 |
-| ------------------------------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Processor time for one run                       | 1 second                                                  | 5 seconds                                                                                         |
-| Time for one run                                 | 10 seconds for all of one file's checks, waiting included | 60 seconds                                                                                        |
-| Time spent checking all the files of one archive | 30 seconds, not counting the time to save each file       | No limit; each file is its own run                                                                |
-| Memory                                           | 32 MB for the plugin, 48 MB for its whole sandbox         | The same                                                                                          |
-| Running at once, in each Flare process           | 3, with up to 32 waiting; more are **Not checked: busy**  | 3; the rest wait in the database                                                                  |
-| Waiting runs                                     | None                                                      | 200 for each person, 1,000 for each plugin, 10,000 in all; more are **Not run: too many waiting** |
-| Requests in one run                              | None                                                      | 20, each up to 256 KB, answered within 15 seconds                                                 |
-| Changes to the file in one run                   | Its one answer                                            | 10                                                                                                |
-| Kept data                                        | None                                                      | 1 MB for each person, 100 writes in one run                                                       |
-| What it logs                                     | 200 lines and 64 KB                                       | The same                                                                                          |
-| Its answer                                       | 64 KB                                                     | The same                                                                                          |
+| Limit                                            | Upload checks                                             | In the background                                                                                 | Actions                                                                 |
+| ------------------------------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Processor time for one run                       | 1 second                                                  | 5 seconds                                                                                         | 2 seconds                                                               |
+| Time for one run                                 | 10 seconds for all of one file's checks, waiting included | 60 seconds                                                                                        | 30 seconds                                                              |
+| Time spent checking all the files of one archive | 30 seconds, not counting the time to save each file       | No limit; each file is its own run                                                                | Not applicable                                                          |
+| Memory                                           | 32 MB for the plugin, 48 MB for its whole sandbox         | The same                                                                                          | The same                                                                |
+| Running at once, in each Flare process           | 3, with up to 32 waiting; more are **Not checked: busy**  | 3, less one kept for actions; the rest wait in the database                                       | The background's 3; when none is free, **Plugins are busy. Try again.** |
+| Waiting runs                                     | None                                                      | 200 for each person, 1,000 for each plugin, 10,000 in all; more are **Not run: too many waiting** | None                                                                    |
+| Runs for each person                             | No limit                                                  | No limit                                                                                          | 30 a minute                                                             |
+| Requests in one run                              | None                                                      | 20, each up to 256 KB, answered within 15 seconds                                                 | None                                                                    |
+| Changes to the file in one run                   | Its one answer                                            | 10                                                                                                | None                                                                    |
+| Kept data                                        | None                                                      | 1 MB for each person, 100 writes in one run                                                       | None                                                                    |
+| What it logs                                     | 200 lines and 64 KB                                       | The same                                                                                          | The same                                                                |
+| Its answer                                       | 64 KB                                                     | The same                                                                                          | Text to copy, up to 10,000 characters, or a message, up to 120          |
+| Actions in one plugin                            | Not applicable                                            | Not applicable                                                                                    | 5                                                                       |
 
 ## Update a plugin
 
@@ -263,7 +302,7 @@ A plugin from a file, or one written or edited here, has nowhere to check: to br
 
 The update's review is titled **Update …** and shows the versions, for example **1.0.0 → 1.1.0 · From raw.githubusercontent.com**:
 
-- When the new version asks for more, a warning says so first, for example **1.1.0 also wants to make files private. 1.0.0 keeps running until you update.** What's new is marked **New** under **What it can do**. When it stops running somewhere, the review says so, for example **No longer checks uploads before they’re saved**.
+- When the new version asks for more, a warning says so first, for example **1.1.0 also wants to make files private. 1.0.0 keeps running until you update.** What's new is marked **New** under **What it can do**. A new action counts too: **1.1.0 also wants to add Copy alt text to the file menu.** When it stops running somewhere, the review says so, for example **No longer checks uploads before they’re saved** or **No longer adds Copy as Markdown to the file menu**.
 - **Settings to check** lists only the settings this version needs you to look at: ones the installed version didn't have, ones it now requires that have no value, and ones whose saved value it no longer accepts, for example a number above its new maximum, or a secret for a website it no longer sends to. Those start from the default, or empty, and the review names them: **This version doesn’t accept the saved Limit.** Every other setting keeps its value. A plugin that's on can't be updated until each required setting is filled in.
 - **Changes** shows the code that changed, with 3 lines around each change. Two versions too different to compare line by line show the new source, and one that differs only in line endings says **Only line endings changed**.
 - The bar at the bottom says **Update to 1.1.0** with what happens: **Settings and activity are kept.** (or **Activity and the other settings are kept.** when a saved value starts again), the number of runs still waiting that updating cancels, and, for your own changes to a plugin from a link or from Flare, **It won’t get updates from where it came from any more.** Choose **Update**, or **Not now**.
@@ -281,7 +320,7 @@ Updating records `plugin.update`. If the plugin changed again while you had the 
 
 ## Turn a plugin off or remove it
 
-The switch on a plugin's page turns it on and off, with no other change. **⋯ → Download** saves its source as a `.ts` file. **⋯ → Remove** asks first: the plugin stops running, and its settings, kept data and Activity are deleted, waiting runs included. Files it already changed stay as they are. Drafts of new versions stay under **Waiting for review**, as new plugins. Each change is recorded as `plugin.update` or `plugin.delete`.
+The switch on a plugin's page turns it on and off, with no other change. A plugin that's off adds nothing to file menus. **⋯ → Download** saves its source as a `.ts` file. **⋯ → Remove** asks first: the plugin stops running, and its settings, kept data and Activity are deleted, waiting runs included. Files it already changed stay as they are. Drafts of new versions stay under **Waiting for review**, as new plugins. Each change is recorded as `plugin.update` or `plugin.delete`.
 
 Turning a background plugin off holds the runs that were waiting, and new files aren't queued for it while it's off. When you turn it back on, the page asks **Send N held runs?**, as after a pause.
 
@@ -289,19 +328,21 @@ An upload that was being checked when you turned a plugin off or removed it gets
 
 ## Turn every plugin off
 
-To stop all plugins without the dashboard, for example while you investigate a problem, set the environment variable `FLARE_PLUGINS=off` and restart Flare. No plugin runs, not even **Run tests**, and no new file is queued for a background plugin. Runs already waiting stay waiting and go ahead when plugins run again, and **Admin → Plugins** says **Plugins are off on this server**. You can still look at plugins, change their settings, install them off, turn them off and remove them, but not turn them on. Remove the variable and restart to go back. See [configuration](/hosting/configuration#plugins).
+To stop all plugins without the dashboard, for example while you investigate a problem, set the environment variable `FLARE_PLUGINS=off` and restart Flare. No plugin runs, not even **Run tests**, no new file is queued for a background plugin, and file menus show no actions. Runs already waiting stay waiting and go ahead when plugins run again, and **Admin → Plugins** says **Plugins are off on this server**. You can still look at plugins, change their settings, install them off, turn them off and remove them, but not turn them on. Remove the variable and restart to go back. See [configuration](/hosting/configuration#plugins).
 
 <Screenshot src="/screenshots/plugins/plugins-off.webp" alt="Admin Plugins with a warning above the list: Plugins are off on this server. FLARE_PLUGINS is set to off, so none run and none can be turned on" caption="With FLARE_PLUGINS=off, the page says so above every plugin." />
 
 ## In the audit log
 
-Filter **Category** to `plugins` for installs, setting changes, turning on and off, resuming, moves and removals: `plugin.create`, `plugin.update` and `plugin.delete`, attributed to the administrator who made them. Drafts saved and discarded are `plugin_draft.upsert` and `plugin_draft.deleteMany`, attributed to the person who saved or discarded them; an agent's save is attributed to the account it acts for, beside its `mcp.save_plugin_draft` call. A pause is `plugin.updateMany` by **System**. A folder or tag a plugin creates, a tag it adds to a file, and a file it makes private or sets to expire are recorded in their usual categories (`folder.create`, `tag.create`, `file_tag.createMany`, `file.update`) with the plugin's ID and name in the details, attributed to the file's owner, and without the folder or tag name. See [audit log](./audit#plugins).
+Filter **Category** to `plugins` for installs, setting changes, turning on and off, resuming, moves and removals: `plugin.create`, `plugin.update` and `plugin.delete`, attributed to the administrator who made them. Drafts saved and discarded are `plugin_draft.upsert` and `plugin_draft.deleteMany`, attributed to the person who saved or discarded them; an agent's save is attributed to the account it acts for, beside its `mcp.save_plugin_draft` call. A pause, of a background part or of actions, is `plugin.updateMany` by **System**. Each time someone picks an action, the request is recorded as `http.post` in the `requests` category, with its route `/api/plugins/[id]/actions/[action]` and whether it worked, never what the action handed back. A folder or tag a plugin creates, a tag it adds to a file, and a file it makes private or sets to expire are recorded in their usual categories (`folder.create`, `tag.create`, `file_tag.createMany`, `file.update`) with the plugin's ID and name in the details, attributed to the file's owner, and without the folder or tag name. See [audit log](./audit#plugins).
 
 ## Upgrading from an earlier version
 
 Upgrading adds the Plugins page and its tables, and changes nothing else: no plugin is installed until someone installs one, and uploads are saved as before. Administrator holds `plugins.manage` from the start. Add it to another role in **Admin → Roles** to delegate plugins.
 
-Plugins installed before background plugins arrived keep working as they were. **Post to Discord** appears under **Add plugin**. A plugin written for a newer Flare, for example one with actions, can't be installed and says what it needs.
+Plugins installed before background plugins arrived keep working as they were. **Post to Discord** appears under **Add plugin**. A plugin written for a newer Flare can't be installed and says what it needs.
+
+Upgrading to this version adds actions: plugins with `actions` can be installed, **Copy as Markdown** appears under **Add plugin**, and the review lists each action. Plugins already installed have none, so file menus don't change until you install one.
 
 Upgrading to this version adds drafts: **Waiting for review** on the Plugins page, **Save draft** in the editor, and the **Write plugins** permission for agents, which only appears where [administration through MCP](./agents#administration-through-mcp) is on. Nothing changes for plugins already installed.
 

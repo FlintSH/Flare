@@ -753,6 +753,11 @@ model Plugin {
   /// When its background hook paused itself after failing in a row; runs
   /// are held until an administrator resumes it.
   pausedAt           DateTime?
+  /// Actions that failed in a row since the last success.
+  actionFailures     Int           @default(0)
+  /// When its actions paused themselves after failing in a row; they leave
+  /// file menus until an administrator resumes them.
+  actionsPausedAt    DateTime?
   /// The background store's generation. A run carries the one it started
   /// with, and a write from an older one is refused.
   storeGen           Int           @default(0)

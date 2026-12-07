@@ -14,6 +14,7 @@ import {
   Eye,
   FileCheck,
   Loader2,
+  MousePointerClick,
   Play,
   Send,
   ShieldCheck,
@@ -69,7 +70,12 @@ export function PluginPowers({
         {runsFor}
       </p>
       {powers.map((block) => {
-        const Trigger = block.trigger === 'onUpload' ? Upload : FileCheck
+        const Trigger =
+          block.trigger === 'onUpload'
+            ? Upload
+            : block.trigger === 'onFileReady'
+              ? FileCheck
+              : MousePointerClick
         return (
           <div key={block.trigger} className="space-y-2.5">
             <h3 className="flex items-start gap-2.5 text-sm font-medium leading-snug">

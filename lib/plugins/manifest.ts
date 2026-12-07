@@ -12,7 +12,8 @@ import { transformSync } from 'amaro'
 import { z } from 'zod'
 
 import { PLUGIN_ICONS } from './icons'
-import { DRY_RUNS, SOURCE_BYTES } from './limits'
+import { ACTIONS, DRY_RUNS, SOURCE_BYTES } from './limits'
+import type { ActionEntry } from './menu'
 import { compareVersions, parseVersion } from './version'
 
 export const PLUGIN_PERMISSIONS = [
@@ -26,11 +27,6 @@ export type PluginPermission = (typeof PLUGIN_PERMISSIONS)[number]
 /** Hooks this version of Flare runs. */
 export const PLUGIN_HOOKS = ['onUpload', 'onFileReady'] as const
 export type PluginHook = (typeof PLUGIN_HOOKS)[number]
-
-/** Fields a later Flare adds, refused with that reason rather than as unknown. */
-const LATER: Record<string, string> = {
-  actions: 'actions need a newer version of Flare.',
-}
 
 /** Hosts a plugin can name in `network`. */
 export const NETWORK_HOSTS = 10
@@ -100,6 +96,9 @@ const settingSchema = z.discriminatedUnion('type', [
 export type SettingField = z.infer<typeof settingSchema>
 
 const SETTING_KEY = /^[a-zA-Z][a-zA-Z0-9_]{0,39}$/
+const ACTION_KEY = /^[a-z][a-zA-Z0-9-]{0,39}$/
+const ACTION_NAMES =
+  'an action’s name starts with a lowercase letter, then up to 39 letters, numbers and dashes'
 const PLUGIN_ID = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/
 
 const expirySchema = z.strictObject({
@@ -172,20 +171,42 @@ const fileTestSchema = z.strictObject({
     .nullable(),
 })
 
+const actionTestSchema = z.strictObject({
+  name: text(120).optional(),
+  /** The action's name in `actions`. */
+  action: z.string().regex(ACTION_KEY, 'action names one of actions'),
+  file: z.strictObject(sampleFile),
+  settings: z.record(z.string(), z.unknown()).optional(),
+  expect: z
+    .strictObject({
+      result: z
+        .union([
+          z.strictObject({ copy: z.string() }),
+          z.strictObject({ toast: z.string() }),
+        ])
+        .optional(),
+      outcome: z.enum(['done', 'failed']).optional(),
+    })
+    .nullable(),
+})
+
 export type UploadTestCase = z.infer<typeof uploadTestSchema>
 export type FileTestCase = z.infer<typeof fileTestSchema>
-export type PluginTestCase = UploadTestCase | FileTestCase
+export type ActionTestCase = z.infer<typeof actionTestSchema>
+export type PluginTestCase = UploadTestCase | FileTestCase | ActionTestCase
 
 /**
- * A case for `onUpload` names an `upload`, one for `onFileReady` a `file`.
- * Each is read by its own schema, so a mistake is reported in its own words
- * rather than as matching neither.
+ * A case for `onUpload` names an `upload`, one for an action its `action`,
+ * one for `onFileReady` a `file`. Each is read by its own schema, so a
+ * mistake is reported in its own words rather than as matching none.
  */
 const testSchema = z.unknown().transform((value, context): PluginTestCase => {
   const schema =
-    value && typeof value === 'object' && 'file' in value
-      ? fileTestSchema
-      : uploadTestSchema
+    value && typeof value === 'object' && 'action' in value
+      ? actionTestSchema
+      : value && typeof value === 'object' && 'file' in value
+        ? fileTestSchema
+        : uploadTestSchema
   const parsed = schema.safeParse(value)
   if (parsed.success) return parsed.data
   for (const issue of parsed.error.issues)
@@ -202,8 +223,31 @@ const testSchema = z.unknown().transform((value, context): PluginTestCase => {
 
 /** Whether a test case is for `onFileReady`. */
 export function isFileCase(test: PluginTestCase): test is FileTestCase {
-  return 'file' in test
+  return 'file' in test && !('action' in test)
 }
+
+/** Whether a test case is for an action. */
+export function isActionCase(test: PluginTestCase): test is ActionTestCase {
+  return 'action' in test
+}
+
+/** A file type or extension in an action's `for`. */
+const filePattern = z
+  .string()
+  .max(100)
+  .regex(
+    /^(?:[a-z]+\/(?:\*|[a-z0-9][a-z0-9.+-]*)|\.[a-z0-9]{1,15})$/i,
+    'for lists file types like image/* or application/pdf, or extensions like .md'
+  )
+  .transform((pattern) => pattern.toLowerCase())
+
+const actionSchema = z.strictObject({
+  title: text(40),
+  icon: z.enum(PLUGIN_ICONS).optional(),
+  for: z.array(filePattern).min(1).max(20).optional(),
+  /** Read as `true`: the function itself is never read. */
+  run: z.literal(true),
+})
 
 const manifestSchema = z
   .strictObject({
@@ -253,19 +297,37 @@ const manifestSchema = z
       .optional(),
     onUpload: z.literal(true).optional(),
     onFileReady: z.literal(true).optional(),
+    actions: z
+      .record(z.string().regex(ACTION_KEY, ACTION_NAMES), actionSchema)
+      .refine((actions) => Object.keys(actions).length <= ACTIONS.perPlugin, {
+        message: `A plugin has at most ${ACTIONS.perPlugin} actions`,
+      })
+      .optional(),
     tests: z.array(testSchema).max(DRY_RUNS.cases).optional(),
   })
-  .refine((manifest) => PLUGIN_HOOKS.some((hook) => manifest[hook]), {
-    message: 'A plugin needs onUpload or onFileReady',
-  })
+  .refine(
+    (manifest) =>
+      PLUGIN_HOOKS.some((hook) => manifest[hook]) ||
+      Object.keys(manifest.actions ?? {}).length > 0,
+    { message: 'A plugin needs onUpload, onFileReady or actions' }
+  )
   .superRefine((manifest, context) => {
     for (const [index, test] of (manifest.tests ?? []).entries()) {
-      const hook = 'file' in test ? 'onFileReady' : 'onUpload'
+      if (isActionCase(test)) {
+        if (!manifest.actions || !Object.hasOwn(manifest.actions, test.action))
+          context.addIssue({
+            code: 'custom',
+            path: ['tests', index],
+            message: `tests: no action is named ${test.action}`,
+          })
+        continue
+      }
+      const hook = isFileCase(test) ? 'onFileReady' : 'onUpload'
       if (!manifest[hook])
         context.addIssue({
           code: 'custom',
           path: ['tests', index],
-          message: `tests: a case with ${'file' in test ? 'file' : 'upload'} needs ${hook}`,
+          message: `tests: a case with ${isFileCase(test) ? 'file' : 'upload'} needs ${hook}`,
         })
     }
     const secrets = Object.entries(manifest.settings ?? {}).filter(
@@ -304,6 +366,8 @@ export interface PluginManifest {
    */
   settingOrder: string[]
   hooks: PluginHook[]
+  /** Commands in the file menu, in the order written. */
+  actions: ActionEntry[]
   tests: PluginTestCase[]
 }
 
@@ -314,6 +378,7 @@ export function storedManifest(value: unknown): PluginManifest {
   return {
     ...manifest,
     network: manifest.network ?? [],
+    actions: manifest.actions ?? [],
     settingOrder: order,
     settings: Object.fromEntries(
       order
@@ -523,8 +588,11 @@ function readObject(object: Node) {
     const name = key(property)
     places.set(name, property)
     if (name in fields) throw new Problem(`${name} is written twice`, property)
-    if (name in LATER) throw new Problem(LATER[name], property)
     const value = property.value as Node
+    if (name === 'actions') {
+      fields.actions = readActions(property)
+      continue
+    }
     if ((PLUGIN_HOOKS as readonly string[]).includes(name)) {
       if (!property.method && !isFunction(value))
         throw new Problem(`${name} must be a function`, property)
@@ -536,6 +604,54 @@ function readObject(object: Node) {
     fields[name] = literal(value, name)
   }
   return { fields, places }
+}
+
+/**
+ * `actions`: an object of actions, each written out with a `run` function
+ * and literal values for the rest. The functions are noted, never read.
+ */
+function readActions(property: Node) {
+  const value = property.value as Node
+  if (property.method || value.type !== 'ObjectExpression')
+    throw new Problem('actions must be an object of actions', property)
+  const actions: Record<string, unknown> = Object.create(null)
+  for (const entry of value.properties as Node[]) {
+    if (entry.type !== 'Property')
+      throw new Problem('Write each action out; spreading isn’t read', entry)
+    const name = key(entry)
+    if (!ACTION_KEY.test(name))
+      throw new Problem(`actions.${name}: ${ACTION_NAMES}`, entry)
+    if (Object.hasOwn(actions, name))
+      throw new Problem(`actions.${name} is written twice`, entry)
+    const body = entry.value as Node
+    if (entry.method || body.type !== 'ObjectExpression')
+      throw new Problem(
+        `actions.${name} must be an object with a run function`,
+        entry
+      )
+    const action: Record<string, unknown> = Object.create(null)
+    for (const field of body.properties as Node[]) {
+      if (field.type !== 'Property')
+        throw new Problem('Write each field out; spreading isn’t read', field)
+      const fieldName = key(field)
+      const path = `actions.${name}.${fieldName}`
+      if (Object.hasOwn(action, fieldName))
+        throw new Problem(`${path} is written twice`, field)
+      if (fieldName === 'run') {
+        if (!field.method && !isFunction(field.value as Node))
+          throw new Problem(`${path} must be a function`, field)
+        action.run = true
+        continue
+      }
+      if (field.method || isFunction(field.value as Node))
+        throw new Problem(`${path} can't be a function`, field)
+      action[fieldName] = literal(field.value as Node, path)
+    }
+    if (!action.run)
+      throw new Problem(`actions.${name} needs a run function`, entry)
+    actions[name] = action
+  }
+  return actions
 }
 
 function problemFromIssue(issue: z.core.$ZodIssue, places: Map<string, Node>) {
@@ -656,6 +772,12 @@ export function readPlugin(source: string): ReadPlugin {
       settings,
       settingOrder: Object.keys(settings),
       hooks: PLUGIN_HOOKS.filter((hook) => data[hook]),
+      actions: Object.entries(data.actions ?? {}).map(([name, action]) => ({
+        key: name,
+        title: action.title,
+        ...(action.icon && { icon: action.icon }),
+        for: [...new Set(action.for ?? [])],
+      })),
       tests: data.tests ?? [],
     },
   }

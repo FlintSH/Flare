@@ -1,9 +1,10 @@
 /**
- * Health: a part of a plugin (its upload check, its background hook) that
- * fails 10 times in a row is reported once per streak. Everyone who manages
- * plugins gets an email when email is set up, and the Admin menu shows a
- * dot by Plugins. A background hook also pauses; an upload check never does,
- * since a paused check would silently stop refusing.
+ * Health: a part of a plugin (its upload check, its background hook, its
+ * actions) that fails 10 times in a row is reported once per streak.
+ * Everyone who manages plugins gets an email when email is set up, and the
+ * Admin menu shows a dot by Plugins. A background hook and actions also
+ * pause; an upload check never does, since a paused check would silently
+ * stop refusing.
  */
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
@@ -14,7 +15,19 @@ import { EVERYONE_ROLE } from '@/lib/permissions/policy'
 
 import { FAILURE_STREAK } from './limits'
 
-export type PluginPart = 'upload' | 'background'
+export type PluginPart = 'upload' | 'background' | 'actions'
+
+const STREAKS = {
+  upload: 'uploadFailures',
+  background: 'backgroundFailures',
+  actions: 'actionFailures',
+} as const
+
+const NOTICES = {
+  upload: 'plugin_failing',
+  background: 'plugin_paused',
+  actions: 'plugin_actions_paused',
+} as const
 
 const MANAGERS = ['plugins.manage', 'administrator']
 /** Enough for any real team; a notice is never a mass mailing. */
@@ -30,12 +43,16 @@ export async function countFailure(
   /** Counted only while this version is installed. */
   sourceHash?: string
 ): Promise<boolean> {
-  const field = part === 'upload' ? 'uploadFailures' : 'backgroundFailures'
+  const field = STREAKS[part]
   const row = await prisma.plugin
     .update({
       where: { id: pluginId, ...(sourceHash && { sourceHash }) },
       data: { [field]: { increment: 1 } },
-      select: { uploadFailures: true, backgroundFailures: true },
+      select: {
+        uploadFailures: true,
+        backgroundFailures: true,
+        actionFailures: true,
+      },
     })
     .catch(() => null)
   return row?.[field] === FAILURE_STREAK
@@ -48,7 +65,7 @@ export async function countSuccess(
   sourceHash?: string
 ) {
   if (!pluginIds.length) return
-  const field = part === 'upload' ? 'uploadFailures' : 'backgroundFailures'
+  const field = STREAKS[part]
   await prisma.plugin.updateMany({
     where: {
       id: { in: pluginIds },
@@ -101,7 +118,7 @@ export async function notifyFailing(
     const people = await managers()
     for (const person of people) {
       const message = renderAccountEmail(config, {
-        kind: part === 'upload' ? 'plugin_failing' : 'plugin_paused',
+        kind: NOTICES[part],
         recipient: person.email!,
         username: person.name || undefined,
         pluginName: plugin.name,
@@ -134,12 +151,13 @@ export async function notifyFailing(
   }
 }
 
-/** Whether any plugin needs an administrator: a paused hook or a failing check. */
+/** Whether any plugin needs an administrator: a paused hook or actions, or a failing check. */
 export async function pluginsNeedAttention(): Promise<boolean> {
   const found = await prisma.plugin.findFirst({
     where: {
       OR: [
         { pausedAt: { not: null } },
+        { actionsPausedAt: { not: null } },
         { status: 'ON', uploadFailures: { gte: FAILURE_STREAK } },
       ],
     },

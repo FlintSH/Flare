@@ -101,10 +101,11 @@ Use sender-domain SPF, DKIM, and DMARC settings as provided by your mail service
 
 When a [plugin](./plugins#who-hears-about-it) starts failing, Flare emails the people who can fix it: everyone whose role holds **Manage plugins** (`plugins.manage`) or **Administrator** and who has an address, oldest accounts first, at most 25.
 
-| Subject                           | Sent when                                                              |
-| --------------------------------- | ---------------------------------------------------------------------- |
-| **Sort screenshots is failing**   | A plugin's upload check failed 10 times in a row                       |
-| **Post to Discord paused itself** | A plugin's background part failed 10 runs in a row and Flare paused it |
+| Subject                                          | Sent when                                                                         |
+| ------------------------------------------------ | --------------------------------------------------------------------------------- |
+| **Sort screenshots is failing**                  | A plugin's upload check failed 10 times in a row                                  |
+| **Post to Discord paused itself**                | A plugin's background part failed 10 runs in a row and Flare paused it            |
+| **Copy as Markdown’s actions paused themselves** | A plugin's actions failed 10 times in a row and Flare took them out of file menus |
 
 Each message names the plugin and links to it, through the public Flare URL. Flare sends one per streak: the next comes only after the plugin works again, is resumed or is turned back on, and then fails 10 times in a row. The messages use your branding and count toward the daily cap like any other; once it's reached, the rest aren't sent that day. Without email, or when sending fails, the dot by **Admin** in the dashboard bar still shows. Notices have no unsubscribe link: remove `plugins.manage` from someone to stop theirs.
 

@@ -14,6 +14,7 @@ import { getBuildInfo } from '@/lib/releases'
 import { listExamples } from './examples'
 import { PLUGIN_ICONS } from './icons'
 import {
+  ACTIONS,
   BACKGROUND,
   DRY_RUNS,
   FETCH,
@@ -34,13 +35,13 @@ function guideText(version: string) {
   ).join('\n')
   return `# Writing a Flare plugin
 
-This is Flare ${version}. A plugin is one JavaScript or TypeScript file that runs when files are uploaded or published. You write it; a person reviews it and installs it in the browser. No tool installs a plugin.
+This is Flare ${version}. A plugin is one JavaScript or TypeScript file that runs when files are uploaded or published, or when someone picks one of its actions in a file menu. You write it; a person reviews it and installs it in the browser. No tool installs a plugin.
 
 ## How to work
 
 1. Read the types and the examples below. Start from the closest example.
 2. Call \`check_plugin\` with the source. It runs nothing: it answers the problems Flare finds, each with its line and column, and what the review will say the plugin can do. Fix every problem.
-3. Call \`try_plugin\`. It runs the plugin's own \`tests\` in a simulation, and a sample upload or one of the account's files if you give one. Nothing is sent, saved or changed, and secrets are stand-ins.
+3. Call \`try_plugin\`. It runs the plugin's own \`tests\` in a simulation, and a sample upload or one of the account's files if you give one (with \`action\` to run an action on it). Nothing is sent, saved or changed, and secrets are stand-ins.
 4. Call \`save_plugin_draft\`. Flare runs the tests again and keeps the draft under **Waiting for review** on Admin › Plugins. Give the person the \`review_url\` it answers; they install it from there.
 
 To change an installed plugin, read it with \`read_plugin\`, edit its source, raise its \`version\`, and save the draft with its \`plugin_id\`. To fix one that fails, read its failed runs with \`read_plugin_runs\` (\`failed: true\`), reproduce the failure as a test, then fix it.
@@ -65,7 +66,7 @@ To change an installed plugin, read it with \`read_plugin\`, edit its source, ra
 ${permissions}
 - \`network\`: the websites a background hook may send to, by exact lowercase name, such as \`['discord.com']\`. Up to ${NETWORK_HOSTS}; no wildcards, ports or IP addresses.
 - \`settings\`: its settings form, up to 20 fields (below).
-- \`onUpload\` and/or \`onFileReady\`: at least one.
+- \`onUpload\`, \`onFileReady\` and \`actions\`: at least one.
 - \`tests\`: up to ${DRY_RUNS.cases} cases (below).
 
 ## Settings
@@ -105,11 +106,27 @@ Runs in the background seconds after each new file is published, for its owner. 
 
 A run that throws or runs out of time is tried again, ${BACKGROUND.attempts} times in all. \`throw new Fail('No channel set')\` ends it as failed without trying again. Because a run can repeat, send \`run.id\` as an idempotency key when a service accepts one.
 
+## actions
+
+Commands the plugin adds to the file menu, by name: up to ${ACTIONS.perPlugin}, each named with a lowercase letter, then letters, numbers and dashes, up to 40. Each action has:
+
+- \`title\` (required): the menu item, up to 40 characters, such as \`Copy as Markdown\`.
+- \`icon\`: one of the icons below.
+- \`for\`: the files it appears on, as MIME types (\`image/png\`, \`image/*\`) and extensions (\`.md\`). Every file when left out.
+- \`run(file, ctx)\` (required): runs when someone picks it on one of their own files, while they wait.
+
+An action appears only on a person's own files, never anyone else's. \`file\` has what \`upload\` has, plus \`url\`, its share page, and \`rawUrl\`, its bytes. Both work for the person who picked it even when the file is private; \`rawUrl\` is \`null\` for a file with a password, whose page asks for it. Actions can't change the file, keep data or send requests: \`ctx\` has only what every run gets. Return nothing, or one of:
+
+- \`{ copy: text }\`: copied for them, up to ${ACTIONS.copyLength.toLocaleString('en-US')} characters. They see "Copied".
+- \`{ toast: text }\`: shown to them, up to ${ACTIONS.toastLength} characters.
+
+\`throw new Fail('No alt text yet')\` tells them why it can't, in its own words. Anything else that throws, or a run out of time, says the action didn't work. Ten of those in a row pause the plugin's actions until a person resumes them; \`Fail\` doesn't count toward them.
+
 ## What every run gets
 
 - \`settings\`: the settings as the administrator filled them in.
 - \`log(...)\`: writes to the run's log, shown only to the person it ran for. \`console.log\` is the same.
-- \`run\`: \`{ id, trigger }\`, \`trigger\` being \`upload\` or \`fileReady\`.
+- \`run\`: \`{ id, trigger }\`, \`trigger\` being \`upload\`, \`fileReady\` or \`action\`.
 - \`instance\`: \`{ url, version }\` of this Flare.
 
 ## Tests
@@ -118,6 +135,7 @@ Tests are sample cases in the file. The review shows Flare's own run of them, so
 
 - An \`upload\` case runs \`onUpload\` on a sample with \`name\` and \`type\`, and optionally \`size\` (1,024 bytes otherwise), \`folder\`, \`visibility\` and \`hasPassword\`. \`expect\` is \`null\` for no change, \`{ changes }\` or \`{ refuse }\`.
 - A \`file\` case runs \`onFileReady\` on a sample file with the same fields. \`respond\` sets the status each website answers, such as \`{ 'discord.com': 429 }\`, 200 otherwise. \`expect\` is \`null\` for nothing sent and no change, or any of \`requests\` (each \`{ method, host }\`), \`changes\` and \`outcome\` (\`done\`, \`retry\` or \`failed\`).
+- An \`action\` case runs the action of that name on a sample \`file\` with the same fields. Its links are made up: \`https://flare.example/test/<name>\` and the same with \`/raw\`. \`expect\` is \`null\` for nothing handed back, or any of \`result\` (\`{ copy }\` or \`{ toast }\`) and \`outcome\` (\`done\` or \`failed\`).
 - \`settings\` sets values for the case over the defaults. A secret is given as its URL, or stands in as \`https://\` and the first website in \`network\`.
 - \`name\` is shown in the results.
 
@@ -125,7 +143,7 @@ All of a plugin's tests run within ${seconds(DRY_RUNS.totalMs)}.
 
 ## Limits
 
-An upload check gets ${seconds(UPLOAD_CHECKS.cpuMs)} of processor time, and all checks on one upload share ${seconds(UPLOAD_CHECKS.fileMs)}. A background run gets ${seconds(BACKGROUND.cpuMs)} of processor time and ${seconds(BACKGROUND.wallMs)} in all. Every run has ${mb(SANDBOX.memoryBytes)} of memory and ${SANDBOX.logLines} log lines.
+An upload check gets ${seconds(UPLOAD_CHECKS.cpuMs)} of processor time, and all checks on one upload share ${seconds(UPLOAD_CHECKS.fileMs)}. A background run gets ${seconds(BACKGROUND.cpuMs)} of processor time and ${seconds(BACKGROUND.wallMs)} in all, and an action ${seconds(ACTIONS.cpuMs)} and ${seconds(ACTIONS.wallMs)}. Every run has ${mb(SANDBOX.memoryBytes)} of memory and ${SANDBOX.logLines} log lines.
 
 ## Icons
 

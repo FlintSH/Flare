@@ -85,6 +85,7 @@ const REASON_LABELS = {
   mcp: 'The MCP server itself',
   maintenance: 'Never: maintenance',
   plugins: 'Never: plugins',
+  'plugin-actions': 'Never: plugin actions',
 } as const
 
 const code = (value: string) => '`' + value + '`'

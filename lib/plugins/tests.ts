@@ -6,6 +6,7 @@
  * one. Only someone who manages plugins can start one, and only when they
  * ask (Run tests); reading a plugin never runs anything.
  */
+import { actionEnding, pickedFile, refuseActionCall } from './actions'
 import { runEnding } from './background'
 import { RunCalls, type SimulatedRequest } from './calls'
 import { PluginsBusy, type RunOutcome, runInHost, takeSlot } from './host'
@@ -15,13 +16,16 @@ import {
   type FileTestCase,
   type PluginManifest,
   type PluginTestCase,
+  isActionCase,
   isFileCase,
 } from './manifest'
 import {
+  type ActionResult,
   type CaseResult,
   type CaseRun,
   type UploadChanges,
   type UploadView,
+  caseSample,
   judgeCase,
   readUploadResult,
 } from './results'
@@ -94,7 +98,7 @@ async function runCases(
       report.notRun = cases.length - index
       break
     }
-    const sample = isFileCase(test) ? test.file : test.upload
+    const sample = caseSample(test)
     const view: UploadView = {
       name: sample.name,
       type: sample.type,
@@ -111,7 +115,11 @@ async function runCases(
         settings,
         run: {
           id: `test-${index + 1}`,
-          trigger: isFileCase(test) ? 'fileReady' : 'upload',
+          trigger: isActionCase(test)
+            ? 'action'
+            : isFileCase(test)
+              ? 'fileReady'
+              : 'upload',
         },
         instance: instanceInfo(),
       },
@@ -119,9 +127,11 @@ async function runCases(
       wallMs: Math.min(DRY_RUNS.wallMs, left),
     }
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- cases share the one dry-run slot, in order
-    const run = await (isFileCase(test)
-      ? fileCase(input.manifest, test, view, secrets, request)
-      : uploadCase(input.manifest, view, request))
+    const run = await (isActionCase(test)
+      ? actionCase(test.action, view, request)
+      : isFileCase(test)
+        ? fileCase(input.manifest, test, view, secrets, request)
+        : uploadCase(input.manifest, view, request))
     const result = judgeCase(test, run)
     report.results.push(result)
     if (result.pass) report.passed++
@@ -188,11 +198,61 @@ async function uploadCase(
     : { status: 'error', message: read.message, logs: outcome.logs }
 }
 
-/** The link a sample file has: one on this instance, when anyone could open it. */
-function sampleLink(view: UploadView, path: string) {
+/**
+ * A sample file's link in a test case: made up, on `flare.example`, so a
+ * case can expect an exact link whatever the instance's address.
+ */
+export function sampleAddress(view: { name: string }, path: '' | '/raw') {
+  return `https://flare.example/test/${encodeURIComponent(view.name)}${path}`
+}
+
+/** The link a sample file has for a background hook: only when anyone could open it. */
+function sampleLink(view: UploadView, path: '' | '/raw') {
   if (view.visibility !== 'public' || view.hasPassword) return null
-  const origin = instanceInfo().url || 'https://flare.example'
-  return `${origin}/test/${encodeURIComponent(view.name)}${path}`
+  return sampleAddress(view, path)
+}
+
+/** An action's run, from what the sandbox answered. */
+async function actionRun(
+  key: string,
+  input: ReturnType<typeof pickedFile>,
+  request: CaseRequest
+): Promise<Extract<CaseRun, { status: 'action' }>> {
+  const outcome = await runInHost('dry', {
+    ...request,
+    kind: 'action',
+    name: key,
+    input,
+    onCall: refuseActionCall,
+  })
+  const ending = actionEnding(outcome, key)
+  return ending.status === 'done'
+    ? {
+        status: 'action',
+        ending: 'done',
+        result: ending.result,
+        logs: outcome.logs,
+      }
+    : {
+        status: 'action',
+        ending: 'failed',
+        result: null,
+        message: ending.message,
+        ...(ending.line !== undefined && { line: ending.line }),
+        logs: outcome.logs,
+      }
+}
+
+/** A test case for an action, on a sample file whose links its owner can open. */
+function actionCase(key: string, view: UploadView, request: CaseRequest) {
+  return actionRun(
+    key,
+    pickedFile(view, {
+      page: sampleAddress(view, ''),
+      content: sampleAddress(view, '/raw'),
+    }),
+    request
+  )
 }
 
 async function fileCase(
@@ -242,12 +302,14 @@ async function fileCase(
 
 /** What Try it shows of one run, on a sample upload or one of your own files. */
 export interface TrialRun {
-  trigger: 'upload' | 'fileReady'
+  trigger: 'upload' | 'fileReady' | 'action'
   /** How it ended; for a file-ready hook, how a live run would. */
   ending: 'done' | 'refused' | 'retry' | 'failed'
   changes: UploadChanges
   /** An upload check's refusal, with its message. */
   refused?: string
+  /** What an action handed back. */
+  result?: ActionResult | null
   error?: { message: string; line?: number }
   requests: SimulatedRequest[]
   logs: string[]
@@ -260,6 +322,12 @@ export type TrialSample =
       trigger: 'fileReady'
       view: UploadView
       links: { url: string | null; rawUrl: string | null }
+    }
+  | {
+      trigger: 'action'
+      /** The action's name in `actions`. */
+      action: string
+      picked: ReturnType<typeof pickedFile>
     }
 
 /**
@@ -285,7 +353,23 @@ export function runTrial(
       wallMs: DRY_RUNS.wallMs,
     }
     let run: Omit<TrialRun, 'durationMs'>
-    if (sample.trigger === 'upload') {
+    if (sample.trigger === 'action') {
+      const done = await actionRun(sample.action, sample.picked, request)
+      run = {
+        trigger: 'action',
+        ending: done.ending,
+        changes: {},
+        result: done.result,
+        ...(done.ending === 'failed' && {
+          error: {
+            message: done.message ?? 'It failed',
+            ...(done.line !== undefined && { line: done.line }),
+          },
+        }),
+        requests: [],
+        logs: done.logs,
+      }
+    } else if (sample.trigger === 'upload') {
       const done = await uploadCase(input.manifest, sample.view, request)
       run =
         done.status === 'ok'

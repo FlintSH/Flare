@@ -178,6 +178,9 @@ const listPluginsTool = defineTool({
         description: z.string().optional(),
         enabled: z.boolean(),
         hooks: z.array(z.string()),
+        actions: z
+          .array(z.string())
+          .describe('The titles of the actions it adds to file menus'),
         origin: z.string().describe('Where it came from, in words'),
         problem: z.string().optional(),
         update: z
@@ -209,6 +212,7 @@ const listPluginsTool = defineTool({
             description: plugin.description ?? undefined,
             enabled: plugin.enabled,
             hooks: plugin.hooks,
+            actions: plugin.actions,
             origin: originWords(plugin.origin),
             problem: plugin.problem ?? undefined,
             update: plugin.update ?? undefined,
@@ -261,6 +265,15 @@ const readPluginTool = defineTool({
       .string()
       .optional()
       .describe('Its background hook paused itself after failing in a row'),
+    actions: z
+      .array(z.string())
+      .describe('The titles of the actions it adds to file menus'),
+    actions_paused_at: z
+      .string()
+      .optional()
+      .describe(
+        'Its actions paused themselves after failing in a row, and left file menus'
+      ),
     permissions: z.array(z.string()),
     network: z.array(z.string()),
     settings: z.array(
@@ -294,6 +307,8 @@ const readPluginTool = defineTool({
         origin: originWords(plugin.origin),
         problem: plugin.problem ?? undefined,
         paused_at: plugin.pausedAt ?? undefined,
+        actions: plugin.actions,
+        actions_paused_at: plugin.actionsPausedAt ?? undefined,
         permissions: grantedOf(row).permissions,
         network: plugin.network,
         settings: plugin.settings.map(({ name, field, value }) =>
@@ -403,7 +418,7 @@ const changesSchema = z
 
 const tryPluginTool = defineTool({
   name: 'try_plugin',
-  description: `Runs a plugin as a simulation, never for real, and answers what it would do: its own \`tests\`, and first a run on a sample \`upload\` (for onUpload) or on one of this account's files (\`file_id\`, for onFileReady) when you give one. Nothing is sent, saved or changed: requests are recorded, not sent, and secret settings are stand-ins. Settings start from their defaults; pass \`settings\` to try others. At most one call at a time for each account.`,
+  description: `Runs a plugin as a simulation, never for real, and answers what it would do: its own \`tests\`, and first a run on a sample \`upload\` (for onUpload) or on one of this account's files (\`file_id\`, for onFileReady, or for the \`action\` you name) when you give one. Nothing is sent, saved or changed: requests are recorded, not sent, and secret settings are stand-ins. Settings start from their defaults; pass \`settings\` to try others. At most one call at a time for each account.`,
   input: z.object({
     source: sourceArg,
     upload: z
@@ -420,7 +435,15 @@ const tryPluginTool = defineTool({
       .max(64)
       .optional()
       .describe(
-        "One of this account's own files to run onFileReady on, with its real name, type, folder, visibility and links"
+        "One of this account's own files to run onFileReady or `action` on, with its real name, type, folder, visibility and links"
+      ),
+    action: z
+      .string()
+      .min(1)
+      .max(40)
+      .optional()
+      .describe(
+        'An action to run on `file_id` instead of onFileReady, by its name in `actions`'
       ),
     settings: z
       .record(z.string(), z.unknown())
@@ -432,10 +455,15 @@ const tryPluginTool = defineTool({
     problems: problemsSchema.optional(),
     run: z
       .object({
-        trigger: z.enum(['upload', 'fileReady']),
+        trigger: z.enum(['upload', 'fileReady', 'action']),
         ending: z.enum(['done', 'refused', 'retry', 'failed']),
         changes: changesSchema,
         refused: z.string().optional(),
+        result: z
+          .object({ copy: z.string().optional(), toast: z.string().optional() })
+          .nullable()
+          .optional()
+          .describe('What an action handed back: text to copy, or a message'),
         error: z
           .object({ message: z.string(), line: z.number().optional() })
           .optional(),
@@ -453,9 +481,11 @@ const tryPluginTool = defineTool({
       .optional(),
     tests: testsSchema.optional(),
   }),
-  async run(args, { principal, requireEffect }) {
+  async run(args, { principal, requireEffect, origin }) {
     if (args.upload && args.file_id)
       throw new ToolError('Give an `upload` or a `file_id`, not both.')
+    if (args.action && !args.file_id)
+      throw new ToolError('Give the `file_id` to run the action on.')
     const userId = principal.user.id
     if (!args.upload && !args.file_id) {
       const read = readPlugin(args.source)
@@ -480,17 +510,22 @@ const tryPluginTool = defineTool({
       }
     }
     if (args.file_id) requireEffect('file_id')
-    const tried = await trySource(userId, {
-      source: args.source,
-      trigger: args.upload ? 'upload' : 'fileReady',
-      sample: args.upload && {
-        name: args.upload.name,
-        type: args.upload.type,
-        size: args.upload.size_bytes,
+    const tried = await trySource(
+      userId,
+      {
+        source: args.source,
+        trigger: args.action ? 'action' : args.upload ? 'upload' : 'fileReady',
+        action: args.action,
+        sample: args.upload && {
+          name: args.upload.name,
+          type: args.upload.type,
+          size: args.upload.size_bytes,
+        },
+        fileId: args.file_id,
+        settings: args.settings,
       },
-      fileId: args.file_id,
-      settings: args.settings,
-    })
+      origin
+    )
     if (!tried.ok)
       return {
         structured: { ok: false, problems: problemRows(tried.problems) },
@@ -504,6 +539,7 @@ const tryPluginTool = defineTool({
           ending: run.ending,
           changes: { ...run.changes },
           refused: run.refused,
+          result: run.result && { ...run.result },
           error: run.error && compact({ ...run.error }),
           requests: run.requests.map((request) => compact({ ...request })),
           logs: run.logs,

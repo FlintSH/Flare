@@ -23,6 +23,7 @@ import {
   Globe,
   Loader2,
   Lock,
+  MoreHorizontal,
   ScanText,
   Trash2,
 } from 'lucide-react'
@@ -34,6 +35,10 @@ import {
   ExpiryModal,
   TagManager,
 } from '@/components/dashboard/library-dialogs'
+import {
+  PluginActionItems,
+  useFileMenuActions,
+} from '@/components/file/actions/plugin-actions'
 import { useFileActions } from '@/components/file/actions/use-file-actions'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
 import { FileViewer } from '@/components/file/viewer/file-viewer'
@@ -1368,6 +1373,7 @@ function SheetFooter({
           Download
         </a>
       </Button>
+      <PluginMenu file={file} />
       {actions.offered('delete') && (
         <Button
           variant="ghost"
@@ -1380,5 +1386,29 @@ function SheetFooter({
         </Button>
       )}
     </footer>
+  )
+}
+
+/** Plugin actions that appear on the file, behind ⋯; nothing when none do. */
+function PluginMenu({ file }: { file: FileType }) {
+  const actions = useFileMenuActions(file)
+  if (!actions.length) return null
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className="px-2.5"
+          aria-label="More actions"
+          title="More actions"
+        >
+          <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-56">
+        <PluginActionItems file={file} actions={actions} />
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
