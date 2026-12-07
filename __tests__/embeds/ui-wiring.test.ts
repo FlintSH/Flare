@@ -171,6 +171,7 @@ describe('profile', () => {
       brand: DEFAULT_APPEARANCE.brand,
       sharing: DEFAULT_APPEARANCE.sharing,
     },
+    plugins: null,
   }
 
   it('offers Embeds after Uploads to someone who may share files', () => {

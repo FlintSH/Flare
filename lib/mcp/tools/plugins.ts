@@ -177,6 +177,17 @@ const listPluginsTool = defineTool({
         version: z.string(),
         description: z.string().optional(),
         enabled: z.boolean(),
+        runs_for: z
+          .enum(['everyone', 'opt-in'])
+          .describe(
+            '`opt-in`: it runs only for people who turn it on under Profile › Plugins, with their own settings'
+          ),
+        people: z
+          .object({ on: z.number(), troubled: z.number() })
+          .optional()
+          .describe(
+            'For an opt-in plugin: how many people have it on, and for how many of them it is paused or failing'
+          ),
         hooks: z.array(z.string()),
         actions: z
           .array(z.string())
@@ -211,6 +222,8 @@ const listPluginsTool = defineTool({
             version: plugin.version,
             description: plugin.description ?? undefined,
             enabled: plugin.enabled,
+            runs_for: plugin.audience,
+            people: plugin.audience === 'opt-in' ? plugin.people : undefined,
             hooks: plugin.hooks,
             actions: plugin.actions,
             origin: originWords(plugin.origin),
@@ -251,7 +264,7 @@ const listPluginsTool = defineTool({
 const readPluginTool = defineTool({
   name: 'read_plugin',
   description:
-    'One installed plugin: its source as installed, whether it is on, what it may do and send to, and its settings. A secret setting says only whether one is saved; its value is never answered. To change the plugin, edit this source, raise its version, and call save_plugin_draft with its `plugin_id`.',
+    "One installed plugin: its source as installed, whether it is on, what it may do and send to, and its settings. A secret setting says only whether one is saved; its value is never answered. For an opt-in plugin, these settings are the administrator's, used only if it runs for everyone again; each person's own are never answered. To change the plugin, edit this source, raise its version, and call save_plugin_draft with its `plugin_id`.",
   input: z.object({ plugin: pluginArg }),
   output: z.object({
     id: z.string(),
@@ -259,6 +272,17 @@ const readPluginTool = defineTool({
     name: z.string(),
     version: z.string(),
     enabled: z.boolean(),
+    runs_for: z
+      .enum(['everyone', 'opt-in'])
+      .describe(
+        '`opt-in`: it runs only for people who turn it on under Profile › Plugins, with their own settings'
+      ),
+    people: z
+      .object({ on: z.number(), troubled: z.number() })
+      .optional()
+      .describe(
+        'For an opt-in plugin: how many people have it on, and for how many of them it is paused or failing'
+      ),
     origin: z.string(),
     problem: z.string().optional(),
     paused_at: z
@@ -304,6 +328,8 @@ const readPluginTool = defineTool({
         name: plugin.name,
         version: plugin.version,
         enabled: plugin.enabled,
+        runs_for: plugin.audience,
+        people: plugin.audience === 'opt-in' ? plugin.people : undefined,
         origin: originWords(plugin.origin),
         problem: plugin.problem ?? undefined,
         paused_at: plugin.pausedAt ?? undefined,

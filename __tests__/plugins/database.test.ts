@@ -3442,4 +3442,406 @@ export default definePlugin({
       })
     })
   })
+
+  describe('people who turn a plugin on', () => {
+    const WEBHOOK = 'https://discord.com/api/webhooks/1/abc'
+    const OWN = 'https://discord.com/api/webhooks/2/own'
+    const THEIRS = 'https://discord.com/api/webhooks/3/theirs'
+
+    const mine = async () => {
+      const route = await import('@/app/api/plugins/mine/route')
+      const response = await route.GET(
+        json('/api/plugins/mine', 'GET'),
+        {} as never
+      )
+      return { status: response.status, body: await response.json() }
+    }
+    const turn = async (id: string, body: unknown) => {
+      const route = await import('@/app/api/plugins/mine/[id]/route')
+      const response = await route.PATCH(
+        json(`/api/plugins/mine/${id}`, 'PATCH', body),
+        context(id)
+      )
+      return { status: response.status, body: await response.json() }
+    }
+    const patch = async (id: string, body: unknown) => {
+      const response = await plugin.PATCH(
+        json(`/api/plugins/${id}`, 'PATCH', body),
+        context(id)
+      )
+      return { status: response.status, body: await response.json() }
+    }
+    const detail = async (id: string) =>
+      (await plugin.GET(json(`/api/plugins/${id}`, 'GET'), context(id))).json()
+    const activity = async (id: string) => {
+      const response = await runs.GET(
+        new Request(`http://localhost/api/plugins/${id}/runs`),
+        context(id)
+      )
+      return (await response.json()) as {
+        runs: Array<{ summary: string; status: string }>
+      }
+    }
+    async function work() {
+      const { claimRuns, executeRun } = await import('@/lib/plugins/background')
+      const claimed = await claimRuns(3)
+      await Promise.all(claimed.map(executeRun))
+      return claimed.length
+    }
+    const as = (userId: string) => {
+      state.userId = userId
+    }
+
+    it('checks uploads only for the people who turned it on, with their own settings', async () => {
+      const installed = await install('sort-screenshots')
+      expect(
+        (await patch(installed.id, { audience: 'opt-in' })).body
+      ).toMatchObject({ audience: 'opt-in', people: { on: 0, troubled: 0 } })
+      await upload('Screenshot 1.png')
+      expect(await prisma.vaultFolder.count()).toBe(0)
+      expect(await prisma.pluginRun.count()).toBe(0)
+      expect((await mine()).body).toMatchObject({
+        off: false,
+        everyone: [],
+        offered: [
+          {
+            id: installed.id,
+            name: 'Sort screenshots',
+            on: false,
+            summary:
+              'Runs before your uploads are saved. Can rename, tag and move them.',
+          },
+        ],
+      })
+      const turned = await turn(installed.id, {
+        on: true,
+        settings: { folder: 'Mine' },
+      })
+      expect(turned.status).toBe(200)
+      expect(turned.body.offered[0]).toMatchObject({
+        on: true,
+        settings: [expect.objectContaining({ name: 'folder', value: 'Mine' })],
+      })
+      await upload('Screenshot 2.png')
+      expect(
+        await prisma.file.findFirstOrThrow({
+          where: { name: 'Screenshot 2.png' },
+          select: { folder: { select: { name: true } } },
+        })
+      ).toEqual({ folder: { name: 'Mine' } })
+      // Someone who hasn't turned it on: nothing runs on their files.
+      as('plugin-admin')
+      await upload('Screenshot 3.png')
+      expect(
+        await prisma.file.findFirstOrThrow({
+          where: { name: 'Screenshot 3.png' },
+          select: { folderId: true },
+        })
+      ).toEqual({ folderId: null })
+      expect((await mine()).body.offered[0].on).toBe(false)
+      expect(await detail(installed.id)).toMatchObject({
+        audience: 'opt-in',
+        people: { on: 1, troubled: 0 },
+        missingSettings: [],
+        runsFor: expect.stringContaining('people who turn it on'),
+      })
+      const { pluginTools } = await import('@/lib/mcp/tools/plugins')
+      const listed = (await pluginTools
+        .find((tool) => tool.name === 'list_plugins')!
+        .run({} as never, { origin: 'https://files.example.test' } as never)
+        .then((answer) => answer.structured)) as {
+        plugins: Array<{ runs_for: string; people?: unknown }>
+      }
+      expect(listed.plugins[0]).toMatchObject({
+        runs_for: 'opt-in',
+        people: { on: 1, troubled: 0 },
+      })
+      // Recorded with the names of what they set, never the values.
+      const event = await vi.waitFor(async () => {
+        const found = await prisma.auditEvent.findFirst({
+          where: { action: 'plugin_user.create' },
+        })
+        expect(found).toMatchObject({
+          category: 'plugins',
+          targetType: 'plugin_user',
+          targetName: 'Sort screenshots',
+        })
+        return found
+      })
+      expect(JSON.stringify(event)).toContain('folder')
+      expect(JSON.stringify(event)).not.toContain('Mine')
+      // Listed, numbered and run after the checks for everyone, wherever it
+      // was in the order.
+      const blocker = await install('block-file-types')
+      const listing = await (
+        await plugins.GET(json('/api/plugins', 'GET'), {} as never)
+      ).json()
+      expect(
+        listing.plugins.map((row: { id: string; order: number }) => [
+          row.id,
+          row.order,
+        ])
+      ).toEqual([
+        [blocker.id, 1],
+        [installed.id, 2],
+      ])
+      // Moving it up leaves it after them: the order is within each group.
+      expect((await patch(installed.id, { move: 'up' })).status).toBe(200)
+      expect(
+        (
+          await (
+            await plugins.GET(json('/api/plugins', 'GET'), {} as never)
+          ).json()
+        ).plugins.map((row: { id: string }) => row.id)
+      ).toEqual([blocker.id, installed.id])
+    })
+
+    it('posts with their own secret, pauses for them alone, and resumes when they ask', async () => {
+      const installed = await install('post-to-discord', { webhook: WEBHOOK })
+      await patch(installed.id, { audience: 'opt-in' })
+      // A required setting comes first, and a secret must be on its host.
+      expect(await turn(installed.id, { on: true })).toMatchObject({
+        status: 400,
+        body: { field: 'webhook' },
+      })
+      expect(
+        await turn(installed.id, {
+          on: true,
+          settings: { webhook: 'https://example.com/hook' },
+        })
+      ).toMatchObject({ status: 400, body: { field: 'webhook' } })
+      const { body } = await turn(installed.id, {
+        on: true,
+        settings: { webhook: OWN },
+      })
+      expect(body.offered[0].settings).toContainEqual(
+        expect.objectContaining({ name: 'webhook', value: true })
+      )
+      expect(JSON.stringify(body)).not.toContain('api/webhooks')
+      await upload('harbour.png')
+      expect(await work()).toBe(1)
+      expect(network.sent.map((request) => request.url.href)).toEqual([OWN])
+      // Nothing is queued for someone who hasn't turned it on.
+      as('plugin-admin')
+      await upload('other.png')
+      expect(await prisma.pluginRun.count()).toBe(1)
+      as('plugin-owner')
+      network.status = 403
+      for (let index = 0; index < 10; index++)
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each upload in turn
+        await upload(`image-${index}.png`)
+      while (await work());
+      const key = {
+        pluginId_userId: { pluginId: installed.id, userId: 'plugin-owner' },
+      }
+      expect(
+        await prisma.pluginUser.findUniqueOrThrow({ where: key })
+      ).toMatchObject({ pausedAt: expect.any(Date), backgroundFailures: 10 })
+      // Paused for them alone: the plugin's own health is untouched.
+      expect(
+        await prisma.plugin.findUniqueOrThrow({ where: { id: installed.id } })
+      ).toMatchObject({ pausedAt: null, backgroundFailures: 0 })
+      expect(await detail(installed.id)).toMatchObject({
+        people: { on: 1, troubled: 1 },
+        problem: 'Paused or failing for 1 person',
+      })
+      // While paused, their new files wait.
+      network.status = 204
+      await upload('later.png')
+      expect(await work()).toBe(0)
+      expect((await mine()).body.offered[0]).toMatchObject({
+        pausedAt: expect.any(String),
+        held: 1,
+      })
+      // Theirs to resume: an administrator neither sees nor sends them.
+      expect((await detail(installed.id)).held).toBe(0)
+      await patch(installed.id, { held: 'send' })
+      expect(await prisma.pluginRun.count({ where: { status: 'HELD' } })).toBe(
+        1
+      )
+      const resumed = await turn(installed.id, { resume: 'send' })
+      expect(resumed.body.offered[0]).toMatchObject({ pausedAt: null, held: 0 })
+      expect(await work()).toBe(1)
+      expect(network.sent.at(-1)?.url.href).toBe(OWN)
+      expect(
+        await prisma.pluginUser.findUniqueOrThrow({ where: key })
+      ).toMatchObject({ backgroundFailures: 0 })
+    })
+
+    it('skips what waits when it becomes opt-in, and a person’s runs when they turn it off', async () => {
+      const installed = await install('post-to-discord', { webhook: WEBHOOK })
+      await upload('harbour.png')
+      await patch(installed.id, { audience: 'opt-in' })
+      expect(await prisma.pluginRun.findFirstOrThrow()).toMatchObject({
+        status: 'SKIPPED',
+        errorCode: 'audience',
+      })
+      expect((await activity(installed.id)).runs[0].summary).toBe(
+        'Not run: it now runs only for people who turn it on'
+      )
+      await turn(installed.id, { on: true, settings: { webhook: OWN } })
+      await upload('second.png')
+      const second = await prisma.file.findFirstOrThrow({
+        where: { name: 'second.png' },
+      })
+      await turn(installed.id, { on: false })
+      expect(
+        await prisma.pluginRun.findFirstOrThrow({
+          where: { fileId: second.id },
+        })
+      ).toMatchObject({ status: 'SKIPPED', errorCode: 'person-off' })
+      expect(await work()).toBe(0)
+      // Their settings stay for when they turn it back on.
+      expect((await turn(installed.id, { on: true })).status).toBe(200)
+      // For everyone again: the administrator's settings apply.
+      await patch(installed.id, { audience: 'everyone' })
+      as('plugin-admin')
+      await upload('third.png')
+      expect(await work()).toBe(1)
+      expect(network.sent.at(-1)?.url.href).toBe(WEBHOOK)
+      expect(await prisma.pluginUser.count()).toBe(1)
+      expect((await mine()).body.offered).toEqual([])
+      expect((await turn(installed.id, { on: false })).status).toBe(404)
+    })
+
+    it('offers its actions only to the people who turned it on', async () => {
+      const installed = await install('copy-as-markdown')
+      await patch(installed.id, { audience: 'opt-in' })
+      await upload('harbour.png')
+      const file = await prisma.file.findFirstOrThrow()
+      const menu = async () => {
+        const route = await import('@/app/api/plugins/actions/route')
+        const response = await route.GET(
+          json('/api/plugins/actions', 'GET'),
+          {} as never
+        )
+        return (await response.json()).actions as Array<{ pluginId: string }>
+      }
+      const pick = async () => {
+        const route =
+          await import('@/app/api/plugins/[id]/actions/[action]/route')
+        const response = await route.POST(
+          json(`/api/plugins/${installed.id}/actions/markdown`, 'POST', {
+            fileId: file.id,
+          }),
+          {
+            params: Promise.resolve({ id: installed.id, action: 'markdown' }),
+          } as never
+        )
+        return { status: response.status, body: await response.json() }
+      }
+      expect(await menu()).toEqual([])
+      expect((await pick()).status).toBe(404)
+      await turn(installed.id, { on: true })
+      expect(await menu()).toEqual([
+        expect.objectContaining({ pluginId: installed.id, key: 'markdown' }),
+      ])
+      expect(await pick()).toMatchObject({
+        status: 200,
+        body: { copy: expect.stringContaining('harbour.png') },
+      })
+    })
+
+    it('carries people’s settings through an update, and turns it off for those a new website leaves without a secret', async () => {
+      const installed = await install('post-to-discord', { webhook: WEBHOOK })
+      await patch(installed.id, { audience: 'opt-in' })
+      await turn(installed.id, { on: true, settings: { webhook: OWN } })
+      as('plugin-admin')
+      await turn(installed.id, {
+        on: true,
+        settings: { webhook: THEIRS, imagesOnly: false },
+      })
+      const post = async (
+        route: {
+          POST: (request: Request, context: never) => Promise<Response>
+        },
+        path: string,
+        body: unknown,
+        id?: string
+      ) => {
+        const response = await route.POST(
+          json(path, 'POST', body),
+          (id ? context(id) : {}) as never
+        )
+        return { status: response.status, body: await response.json() }
+      }
+      async function updateTo(
+        change: (source: string) => string,
+        answers: Record<string, unknown> = {}
+      ) {
+        const row = await prisma.plugin.findUniqueOrThrow({
+          where: { id: installed.id },
+        })
+        const next = change(row.source)
+        const read = await post(inspect, '/api/plugins/inspect', {
+          source: next,
+          from: 'editor',
+          pluginId: installed.id,
+        })
+        const applied = await post(
+          update,
+          `/api/plugins/${installed.id}/update`,
+          {
+            source: next,
+            from: 'editor',
+            sourceHash: examples.hashSource(next),
+            installedHash: row.sourceHash,
+            settingsHash: read.body.review.update.settingsHash,
+            ...answers,
+          },
+          installed.id
+        )
+        return { review: read.body.review, applied }
+      }
+      const version = (to: string) => (source: string) =>
+        source.replace(/version: '[^']+'/, `version: '${to}'`)
+      // Same websites: everyone's settings, secrets included, carry over.
+      const same = await updateTo(version('2.0.0'))
+      expect(same.review.update.people).toEqual({
+        on: 2,
+        secretsCleared: 0,
+        turnedOff: 0,
+      })
+      expect(same.review.runsFor).toContain('people who turn it on')
+      expect(same.applied.status).toBe(200)
+      expect((await mine()).body.offered[0]).toMatchObject({
+        on: true,
+        settings: expect.arrayContaining([
+          expect.objectContaining({ name: 'webhook', value: true }),
+          expect.objectContaining({ name: 'imagesOnly', value: false }),
+        ]),
+      })
+      // A new website: people weren't asked, so their secrets go, and the
+      // required one being empty turns it off for them.
+      const wider = await updateTo(
+        (source) =>
+          version('3.0.0')(source).replace(
+            "network: ['discord.com']",
+            "network: ['discord.com', 'hooks.example.org']"
+          ),
+        { secrets: 'keep' }
+      )
+      expect(wider.review.update.people).toEqual({
+        on: 2,
+        secretsCleared: 2,
+        turnedOff: 2,
+      })
+      expect(wider.applied.status).toBe(200)
+      expect((await mine()).body.offered[0]).toMatchObject({
+        on: false,
+        missingSettings: ['webhook'],
+        settings: expect.arrayContaining([
+          expect.objectContaining({ name: 'webhook', value: null }),
+          expect.objectContaining({ name: 'imagesOnly', value: false }),
+        ]),
+      })
+      expect(await prisma.pluginUser.count({ where: { on: true } })).toBe(0)
+      // The administrator kept theirs, as they chose.
+      expect(
+        (await detail(installed.id)).settings.find(
+          (row: { name: string }) => row.name === 'webhook'
+        ).value
+      ).toBe(true)
+    })
+  })
 })

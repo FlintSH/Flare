@@ -3,6 +3,7 @@ import type {
   PersonalAppearance,
 } from '@/lib/customization/schema'
 import type { PersonalEmbed } from '@/lib/embeds/schema'
+import type { MyPlugins } from '@/lib/plugins/mine'
 import type { PROFILE_SECTIONS } from '@/lib/preferences/navigation'
 
 export interface User {
@@ -33,6 +34,8 @@ export interface ProfileClientProps {
   initialEmbed: PersonalEmbed
   /** The published instance appearance that embeds are written from. */
   appearance: Pick<AppearanceDocument, 'brand' | 'sharing'>
+  /** Profile › Plugins; null when no plugin is on, which hides it. */
+  plugins: MyPlugins | null
 }
 
 export interface ProfileStorageProps {

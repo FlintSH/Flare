@@ -10,6 +10,7 @@ import {
   type Grant,
   WAITING,
   fileInfo,
+  heldForPeople,
   holdRuns,
   releaseHeld,
 } from './background'
@@ -32,6 +33,7 @@ import {
 } from './manifest'
 import { actionFits } from './menu'
 import { type OriginView, type StoredOrigin, originView } from './origin'
+import { RUN_ORDER } from './people'
 import { type PowerBlock, powers, runsFor } from './policy'
 import {
   type ActionResult,
@@ -72,6 +74,13 @@ export interface PluginSummary {
   description: string | null
   icon: string | null
   enabled: boolean
+  /** `opt-in`: it runs only for people who turn it on in their profile. */
+  audience: 'everyone' | 'opt-in'
+  /**
+   * For a plugin people turn on themselves: how many have it on, and how
+   * many of them it's paused or failing for.
+   */
+  people: { on: number; troubled: number }
   /** 1 for the first upload check, in run order. */
   order: number
   hooks: string[]
@@ -120,6 +129,7 @@ const select = {
   manifest: true,
   granted: true,
   status: true,
+  audience: true,
   position: true,
   origin: true,
   settings: true,
@@ -142,11 +152,18 @@ export const grantedOf = (row: { granted: Prisma.JsonValue }) => {
 export const settingsOf = (row: { settings: Prisma.JsonValue }) =>
   (row.settings ?? {}) as Record<string, unknown>
 
-function problem(row: Row, failedToday: number): string | null {
+function problem(
+  row: Row,
+  failedToday: number,
+  people: PluginSummary['people']
+): string | null {
   // Unchecked uploads come first: a pause stops only that plugin's own part.
   if (row.uploadFailures >= FAILURE_STREAK)
     return 'Failing: uploads aren’t being checked'
   if (row.pausedAt || row.actionsPausedAt) return 'Paused'
+  // For people who turn it on, its health is each person's own.
+  if (row.audience === 'OPT_IN' && people.troubled)
+    return `Paused or failing for ${people.troubled} ${people.troubled === 1 ? 'person' : 'people'}`
   if (failedToday) return `${failedToday} failed today`
   return null
 }
@@ -166,6 +183,7 @@ function summary(
   row: Row,
   order: number,
   failedToday: number,
+  people: PluginSummary['people'],
   shipped: Shipped
 ): PluginSummary {
   const manifest = manifestOf(row)
@@ -177,10 +195,12 @@ function summary(
     description: manifest.description ?? null,
     icon: manifest.icon ?? null,
     enabled: row.status === 'ON',
+    audience: row.audience === 'OPT_IN' ? 'opt-in' : 'everyone',
+    people,
     order,
     hooks: manifest.hooks,
     actions: manifest.actions.map((action) => action.title),
-    problem: problem(row, failedToday),
+    problem: problem(row, failedToday, people),
     origin: originView(row.origin as unknown as StoredOrigin),
     update: shippedUpdate(row, shipped),
   }
@@ -200,10 +220,22 @@ async function failuresToday(ids: string[]) {
   return new Map(counts.map((count) => [count.pluginId, count._count._all]))
 }
 
+/**
+ * Each plugin's place among the upload checks, from 1, in the order they
+ * run; a plugin without one takes the place after the checks before it.
+ */
+function places(rows: Row[]) {
+  let checks = 0
+  return rows.map((row) =>
+    // react-doctor-disable-next-line react-doctor/js-set-map-lookups -- a manifest declares at most four hooks
+    manifestOf(row).hooks.includes('onUpload') ? ++checks : checks + 1
+  )
+}
+
 async function orderedRows() {
   return prisma.plugin.findMany({
     select,
-    orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+    orderBy: RUN_ORDER,
   })
 }
 
@@ -212,6 +244,7 @@ function detail(
   order: number,
   failedToday: number,
   held: number,
+  people: PluginSummary['people'],
   shipped: Shipped
 ): PluginDetail {
   const manifest = manifestOf(row)
@@ -219,8 +252,12 @@ function detail(
   const values = settingsForView(manifest.settings, saved)
   const grant = grantedOf(row)
   return {
-    ...summary(row, order, failedToday, shipped),
-    runsFor: runsFor(manifest.hooks, manifest.actions),
+    ...summary(row, order, failedToday, people, shipped),
+    runsFor: runsFor(
+      manifest.hooks,
+      manifest.actions,
+      row.audience === 'OPT_IN' ? 'opt-in' : 'everyone'
+    ),
     powers: powers(
       manifest.hooks,
       grant.permissions,
@@ -232,7 +269,11 @@ function detail(
       field,
       value: values[name] ?? null,
     })),
-    missingSettings: missingSettings(manifest.settings, saved),
+    // Each person who turns it on fills in their own.
+    missingSettings:
+      row.audience === 'OPT_IN'
+        ? []
+        : missingSettings(manifest.settings, saved),
     installedAt: row.createdAt.toISOString(),
     installedBy: row.installedBy?.name ?? null,
     sourceHash: row.sourceHash,
@@ -244,30 +285,86 @@ function detail(
   }
 }
 
+/** For plugins people turn on themselves: how many have, and for how many it's in trouble. */
+async function peopleCounts(ids: string[]) {
+  if (!ids.length) return new Map<string, PluginSummary['people']>()
+  const on = { pluginId: { in: ids }, on: true }
+  const [all, troubled] = await Promise.all([
+    prisma.pluginUser.groupBy({
+      by: ['pluginId'],
+      where: on,
+      _count: { _all: true },
+    }),
+    prisma.pluginUser.groupBy({
+      by: ['pluginId'],
+      where: {
+        ...on,
+        OR: [
+          { pausedAt: { not: null } },
+          { actionsPausedAt: { not: null } },
+          { uploadFailures: { gte: FAILURE_STREAK } },
+        ],
+      },
+      _count: { _all: true },
+    }),
+  ])
+  const counts = new Map<string, PluginSummary['people']>()
+  for (const row of all)
+    counts.set(row.pluginId, { on: row._count._all, troubled: 0 })
+  for (const row of troubled) {
+    const count = counts.get(row.pluginId)
+    if (count) count.troubled = row._count._all
+  }
+  return counts
+}
+
+const NOBODY: PluginSummary['people'] = { on: 0, troubled: 0 }
+
+/**
+ * Each plugin's held runs, for an administrator to send or skip: not those
+ * held because an opt-in plugin paused for their owner, which are theirs to
+ * resume (see heldForPeople).
+ */
 async function heldRuns(ids: string[]) {
   if (!ids.length) return new Map<string, number>()
-  const counts = await prisma.pluginRun.groupBy({
-    by: ['pluginId'],
-    where: { pluginId: { in: ids }, status: 'HELD' },
-    _count: { _all: true },
-  })
-  return new Map(counts.map((count) => [count.pluginId, count._count._all]))
+  const [counts, paused] = await Promise.all([
+    prisma.pluginRun.groupBy({
+      by: ['pluginId', 'actorId'],
+      where: { pluginId: { in: ids }, status: 'HELD' },
+      _count: { _all: true },
+    }),
+    heldForPeople(prisma, ids),
+  ])
+  const held = new Map<string, number>()
+  for (const count of counts)
+    if (!paused.has(`${count.pluginId} ${count.actorId}`))
+      held.set(
+        count.pluginId,
+        (held.get(count.pluginId) ?? 0) + count._count._all
+      )
+  return held
 }
 
 /** Every installed plugin in run order, with what the Plugins page shows of each. */
 export async function listPlugins() {
   const [rows, examples] = await Promise.all([orderedRows(), listExamples()])
   const ids = rows.map((row) => row.id)
-  const [failed, held] = await Promise.all([failuresToday(ids), heldRuns(ids)])
+  const [failed, held, people] = await Promise.all([
+    failuresToday(ids),
+    heldRuns(ids),
+    peopleCounts(ids),
+  ])
   const shipped: Shipped = new Map(
     examples.map((example) => [example.key, example])
   )
+  const place = places(rows)
   const plugins = rows.map((row, index) =>
     detail(
       row,
-      index + 1,
+      place[index],
       failed.get(row.id) ?? 0,
       held.get(row.id) ?? 0,
+      people.get(row.id) ?? NOBODY,
       shipped
     )
   )
@@ -302,16 +399,18 @@ export async function getPlugin(id: string): Promise<PluginDetail> {
   const rows = await orderedRows()
   const index = rows.findIndex((row) => row.id === id)
   if (index < 0) throw new PluginError('Plugin not found.', 404)
-  const [failed, held, examples] = await Promise.all([
+  const [failed, held, people, examples] = await Promise.all([
     failuresToday([id]),
     heldRuns([id]),
+    peopleCounts([id]),
     listExamples(),
   ])
   return detail(
     rows[index],
-    index + 1,
+    places(rows)[index],
     failed.get(id) ?? 0,
     held.get(id) ?? 0,
+    people.get(id) ?? NOBODY,
     new Map(examples.map((example) => [example.key, example]))
   )
 }
@@ -339,6 +438,11 @@ export async function updatePlugin(
   id: string,
   input: {
     enabled?: boolean
+    /**
+     * Who it runs for. Changing it starts each part's health afresh, and
+     * runs waiting when it becomes `opt-in` are skipped.
+     */
+    audience?: 'everyone' | 'opt-in'
     settings?: Record<string, unknown>
     move?: 'up' | 'down'
     /** Lets a paused background hook run again. Its held runs stay held. */
@@ -373,11 +477,20 @@ export async function updatePlugin(
     const enabled = input.enabled ?? row.status === 'ON'
     if (input.enabled && row.status !== 'ON' && !pluginsOn())
       throw new PluginError('Plugins are turned off on this server.', 409)
-    if (enabled) requireFilled(manifest, values)
+    const audience = input.audience
+      ? input.audience === 'opt-in'
+        ? 'OPT_IN'
+        : 'EVERYONE'
+      : row.audience
+    const switched = audience !== row.audience
+    // People who turn it on fill in their own settings.
+    if (enabled && audience === 'EVERYONE') requireFilled(manifest, values)
     if (input.move) {
+      // Within its group: those for everyone always run first.
       const rows = await tx.plugin.findMany({
+        where: { audience: row.audience },
         select: { id: true, position: true },
-        orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+        orderBy: RUN_ORDER,
       })
       const index = rows.findIndex((item) => item.id === id)
       const other = rows[input.move === 'up' ? index - 1 : index + 1]
@@ -413,12 +526,23 @@ export async function updatePlugin(
     if (
       input.settings ||
       input.enabled !== undefined ||
+      switched ||
       resume ||
       resumeActions
     )
       await tx.plugin.update({
         where: { id },
         data: {
+          ...(switched && {
+            audience,
+            // Its health was everyone's, or each person's: either way it
+            // starts afresh, unpaused.
+            uploadFailures: 0,
+            backgroundFailures: 0,
+            actionFailures: 0,
+            pausedAt: null,
+            actionsPausedAt: null,
+          }),
           ...(input.settings && {
             settings: values as Prisma.InputJsonObject,
           }),
@@ -433,6 +557,16 @@ export async function updatePlugin(
           }),
           ...(resume && { pausedAt: null, backgroundFailures: 0 }),
           ...(resumeActions && { actionsPausedAt: null, actionFailures: 0 }),
+        },
+      })
+    // Queued for everyone's files, they would now run only for some.
+    if (switched && audience === 'OPT_IN')
+      await tx.pluginRun.updateMany({
+        where: { pluginId: id, status: { in: ['PENDING', 'HELD'] } },
+        data: {
+          status: 'SKIPPED',
+          errorCode: 'audience',
+          finishedAt: new Date(),
         },
       })
     // Its waiting runs wait for someone to send or skip them.
@@ -653,6 +787,8 @@ const SKIP_WORDS: Record<string, string> = {
   'held-skipped': 'Not run: skipped while held',
   'held-expired': 'Not run: held for over 7 days',
   updated: 'Not run: the plugin was updated',
+  audience: 'Not run: it now runs only for people who turn it on',
+  'person-off': 'Not run: turned off for this file’s owner',
 }
 
 /** What went wrong, in Flare's words. */

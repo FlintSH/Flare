@@ -119,6 +119,12 @@ export interface UpdateReview {
   diff: SourceDiff | null
   /** Applying it stops updates from its link, or from Flare. */
   detaches: boolean
+  /**
+   * For a plugin people turn on themselves: how many have it on, how many
+   * of them lose saved secrets because it may send to new websites, and how
+   * many it's turned off for because a setting it now requires is empty.
+   */
+  people: { on: number; secretsCleared: number; turnedOff: number } | null
 }
 
 export interface PluginReview {
@@ -215,6 +221,7 @@ const installedRow = (id: string) =>
       granted: true,
       settings: true,
       status: true,
+      audience: true,
     },
   })
 type InstalledRow = NonNullable<Awaited<ReturnType<typeof installedRow>>>
@@ -290,6 +297,34 @@ async function waitingRuns(pluginId: string, sourceHash: string) {
   })
 }
 
+/** What an update does to the people who turned an opt-in plugin on. */
+async function peopleAfter(
+  pluginId: string,
+  manifest: PluginManifest,
+  newHosts: boolean
+) {
+  const people = await prisma.pluginUser.findMany({
+    where: { pluginId, on: true },
+    select: { settings: true },
+  })
+  let secretsCleared = 0
+  let turnedOff = 0
+  for (const person of people) {
+    const saved = (person.settings ?? {}) as Record<string, unknown>
+    const kept = carrySettings(manifest.settings, saved, {
+      network: manifest.network,
+    })
+    if (newHosts && savedSecrets(manifest.settings, kept).length)
+      secretsCleared++
+    const carried = carrySettings(manifest.settings, saved, {
+      network: manifest.network,
+      clearSecrets: newHosts,
+    })
+    if (missingSettings(manifest.settings, carried).length) turnedOff++
+  }
+  return { on: people.length, secretsCleared, turnedOff }
+}
+
 async function buildReview(
   source: string,
   origin: StoredOrigin,
@@ -307,7 +342,11 @@ async function buildReview(
     source,
     sourceHash,
     manifest,
-    runsFor: runsFor(manifest.hooks, manifest.actions),
+    runsFor: runsFor(
+      manifest.hooks,
+      manifest.actions,
+      row?.audience === 'OPT_IN' ? 'opt-in' : 'everyone'
+    ),
     powers: markFresh(next),
     tests: manifest.tests.map((test) =>
       describeCase(test, manifest.settings, manifest.actions)
@@ -366,6 +405,10 @@ async function buildReview(
           }
         : null,
     waiting: await waitingRuns(row.id, row.sourceHash),
+    people:
+      row.audience === 'OPT_IN'
+        ? await peopleAfter(row.id, manifest, added.length > 0)
+        : null,
     diff: diffSources(row.source, source),
     detaches:
       (origin.kind === 'editor' || origin.kind === 'agent') &&
@@ -482,6 +525,44 @@ function alreadyInstalled(error: unknown, name: string): never {
       409
     )
   throw error
+}
+
+/**
+ * Each person's own settings for a plugin they turned on, carried to a new
+ * version as the plugin's are: values it still accepts stay, and secrets
+ * only while their website is one it names. When it may send to new
+ * websites, their secrets go, since only the administrator was asked. A
+ * person missing a setting the new version requires has it turned off for
+ * them until they fill it in. New code starts a fresh streak for each.
+ */
+async function carryPeople(
+  tx: Prisma.TransactionClient,
+  pluginId: string,
+  manifest: PluginManifest,
+  newHosts: boolean
+) {
+  const people = await tx.pluginUser.findMany({
+    where: { pluginId },
+    select: { userId: true, on: true, settings: true },
+  })
+  for (const person of people) {
+    const settings = carrySettings(
+      manifest.settings,
+      (person.settings ?? {}) as Record<string, unknown>,
+      { network: manifest.network, clearSecrets: newHosts }
+    )
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one row each, inside the update's transaction
+    await tx.pluginUser.update({
+      where: { pluginId_userId: { pluginId, userId: person.userId } },
+      data: {
+        settings: settings as Prisma.InputJsonObject,
+        on: person.on && !missingSettings(manifest.settings, settings).length,
+        uploadFailures: 0,
+        backgroundFailures: 0,
+        actionFailures: 0,
+      },
+    })
+  }
 }
 
 /**
@@ -638,6 +719,7 @@ export async function applyUpdate(
           granted: true,
           settings: true,
           status: true,
+          audience: true,
         },
       })
       if (!row) throw new PluginError('Plugin not found.', 404)
@@ -673,7 +755,9 @@ export async function applyUpdate(
         }),
         input.settings
       )
-      if (row.status === 'ON') requireFilled(manifest, values)
+      // People who turn it on fill in their own: see carryPeople.
+      if (row.status === 'ON' && row.audience === 'EVERYONE')
+        requireFilled(manifest, values)
       // Runs queued for an earlier source never run the new code: waiting
       // and held ones, and any whose process stopped. A run in progress
       // checks for itself (see executeRun), and sweepQueue clears any
@@ -725,6 +809,7 @@ export async function applyUpdate(
         },
         select: { storeGen: true },
       })
+      await carryPeople(tx, pluginId, manifest, added.length > 0)
       await takeDraftOff(tx, input)
       // A new host gets nothing the earlier version kept: its data goes.
       if (added.length)

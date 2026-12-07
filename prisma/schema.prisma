@@ -62,6 +62,7 @@ model User {
   installedPlugins            Plugin[]
   pluginRuns                  PluginRun[]
   pluginStores                PluginStore[]
+  pluginUses                  PluginUser[]
   pluginDrafts                PluginDraft[]
 
   @@index([inviteId])
@@ -724,9 +725,9 @@ enum ExpiryAction {
 /// that runs, and what it was granted. Its identity is this row, never the
 /// manifest's id or name.
 model Plugin {
-  id                 String        @id @default(cuid())
+  id                 String         @id @default(cuid())
   /// The manifest's id, unique among installed plugins.
-  key                String        @unique
+  key                String         @unique
   name               String
   version            String
   /// As installed, TypeScript or JavaScript.
@@ -741,32 +742,36 @@ model Plugin {
   manifest           Json
   /// The permissions the administrator approved.
   granted            Json
-  status             PluginStatus  @default(OFF)
+  status             PluginStatus   @default(OFF)
+  /// Who it runs for: everyone, or only the people who turn it on in their
+  /// profile, each with their own settings and health (`PluginUser`).
+  audience           PluginAudience @default(EVERYONE)
   /// Upload checks run in this order, lowest first.
-  position           Int           @default(0)
+  position           Int            @default(0)
   /// Values for the manifest's settings.
-  settings           Json          @default("{}")
+  settings           Json           @default("{}")
   /// Upload checks that failed in a row since the last success.
-  uploadFailures     Int           @default(0)
+  uploadFailures     Int            @default(0)
   /// Background runs that failed in a row since the last success.
-  backgroundFailures Int           @default(0)
+  backgroundFailures Int            @default(0)
   /// When its background hook paused itself after failing in a row; runs
   /// are held until an administrator resumes it.
   pausedAt           DateTime?
   /// Actions that failed in a row since the last success.
-  actionFailures     Int           @default(0)
+  actionFailures     Int            @default(0)
   /// When its actions paused themselves after failing in a row; they leave
   /// file menus until an administrator resumes them.
   actionsPausedAt    DateTime?
   /// The background store's generation. A run carries the one it started
   /// with, and a write from an older one is refused.
-  storeGen           Int           @default(0)
+  storeGen           Int            @default(0)
   installedById      String?
-  installedBy        User?         @relation(fields: [installedById], references: [id], onDelete: SetNull)
-  createdAt          DateTime      @default(now())
-  updatedAt          DateTime      @updatedAt
+  installedBy        User?          @relation(fields: [installedById], references: [id], onDelete: SetNull)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
   runs               PluginRun[]
   stores             PluginStore[]
+  people             PluginUser[]
   drafts             PluginDraft[]
 }
 
@@ -894,6 +899,35 @@ model PluginStore {
 enum PluginStatus {
   ON
   OFF
+}
+
+enum PluginAudience {
+  EVERYONE
+  OPT_IN
+}
+
+/// One person's use of a plugin that people turn on themselves: whether it's
+/// on for them, their settings, and its health for them. Kept when they turn
+/// it off, so their settings are there when they turn it back on.
+model PluginUser {
+  pluginId           String
+  plugin             Plugin    @relation(fields: [pluginId], references: [id], onDelete: Cascade)
+  userId             String
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  on                 Boolean   @default(false)
+  /// Their values for the manifest's settings, secrets encrypted.
+  settings           Json      @default("{}")
+  /// As on `Plugin`, for their uploads, files and picks only.
+  uploadFailures     Int       @default(0)
+  backgroundFailures Int       @default(0)
+  pausedAt           DateTime?
+  actionFailures     Int       @default(0)
+  actionsPausedAt    DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@id([pluginId, userId])
+  @@index([userId])
 }
 
 enum PluginRunStatus {

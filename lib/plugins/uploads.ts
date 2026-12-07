@@ -33,6 +33,7 @@ import {
   storedManifest,
 } from './manifest'
 import { countFailure, countSuccess, notifyFailing } from './notices'
+import { RUN_ORDER, pluginsFor } from './people'
 import {
   type UploadChanges,
   type UploadView,
@@ -114,6 +115,8 @@ type CheckPlugin = {
   manifest: PluginManifest
   granted: { permissions: PluginPermission[] }
   settings: Record<string, unknown>
+  /** The uploader, for a plugin they turned on themselves; its health is theirs. */
+  person: string | null
 }
 
 /** Compiled code by source hash: the code of a version never changes. */
@@ -132,10 +135,15 @@ async function codeFor(plugin: { id: string; sourceHash: string }) {
   return row.code
 }
 
-async function uploadChecks(): Promise<CheckPlugin[]> {
+/**
+ * The checks an upload goes through: every plugin that runs for everyone,
+ * then the ones the uploader turned on for themselves, with their settings,
+ * each group in the administrators' order.
+ */
+async function uploadChecks(userId: string): Promise<CheckPlugin[]> {
   const rows = await prisma.plugin.findMany({
-    where: { status: 'ON' },
-    orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+    where: { status: 'ON', ...pluginsFor(userId) },
+    orderBy: RUN_ORDER,
     select: {
       id: true,
       name: true,
@@ -144,15 +152,22 @@ async function uploadChecks(): Promise<CheckPlugin[]> {
       manifest: true,
       granted: true,
       settings: true,
+      audience: true,
+      people: { where: { userId }, select: { settings: true } },
     },
   })
   return rows
-    .map((row) => ({
-      ...row,
-      manifest: storedManifest(row.manifest),
-      granted: row.granted as unknown as CheckPlugin['granted'],
-      settings: (row.settings ?? {}) as Record<string, unknown>,
-    }))
+    .map(({ audience, people, ...row }) => {
+      const theirs = audience === 'OPT_IN'
+      return {
+        ...row,
+        manifest: storedManifest(row.manifest),
+        granted: row.granted as unknown as CheckPlugin['granted'],
+        settings: ((theirs ? people[0]?.settings : row.settings) ??
+          {}) as Record<string, unknown>,
+        person: theirs ? userId : null,
+      }
+    })
     .filter((row) => row.manifest.hooks?.includes('onUpload'))
 }
 
@@ -168,7 +183,7 @@ export async function checkUpload(
   if (!pluginsOn()) return EMPTY
   let plugins: CheckPlugin[]
   try {
-    plugins = await uploadChecks()
+    plugins = await uploadChecks(input.userId)
   } catch (error) {
     loggers.plugins.warn(
       'Could not read upload checks; the upload goes ahead',
@@ -352,7 +367,7 @@ async function runChecks(
       })
       // A plugin turned off or removed during its check has no say, so the
       // checks after it still run.
-      const on = await pluginsStillOn([plugin.id])
+      const on = await pluginsStillOn([plugin.id], input.userId)
       if (on && !on.get(plugin.id)) continue
       verdict.refusal = message
       verdict.runIds.push(runId)
@@ -383,7 +398,10 @@ async function runChecks(
     steps.push({ runId, pluginId: plugin.id, changes: read.outcome.changes })
     view = applyToView(view, read.outcome.changes)
   }
-  const on = await pluginsStillOn(rows.map((row) => row.pluginId))
+  const on = await pluginsStillOn(
+    rows.map((row) => row.pluginId),
+    input.userId
+  )
   await recordRuns(
     on ? rows.filter((row) => on.has(row.pluginId)) : rows,
     failed,
@@ -394,18 +412,30 @@ async function runChecks(
 }
 
 /**
- * The plugins that still exist, each with whether it is still on. A plugin
- * removed or turned off while an upload was being checked has no say in it.
- * Null when that can't be read; the checks' answers then stand.
+ * The plugins that still exist, each with whether it still runs for the
+ * uploader. A plugin removed or turned off while an upload was being
+ * checked, by an administrator or by the uploader for themselves, has no say
+ * in it. Null when that can't be read; the checks' answers then stand.
  */
-async function pluginsStillOn(ids: string[]) {
+async function pluginsStillOn(ids: string[], userId: string) {
   if (!ids.length) return null
   try {
     const rows = await prisma.plugin.findMany({
       where: { id: { in: [...new Set(ids)] } },
-      select: { id: true, status: true },
+      select: {
+        id: true,
+        status: true,
+        audience: true,
+        people: { where: { userId }, select: { on: true } },
+      },
     })
-    return new Map(rows.map((row) => [row.id, row.status === 'ON']))
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        row.status === 'ON' &&
+          (row.audience === 'EVERYONE' || Boolean(row.people[0]?.on)),
+      ])
+    )
   } catch {
     return null
   }
@@ -448,18 +478,33 @@ async function recordRuns(
   try {
     await prisma.pluginRun.createMany({ data: rows })
     // A success ends a streak; each failure adds to it, and the one that
-    // makes it tells administrators.
+    // makes it tells administrators. A plugin the uploader turned on counts
+    // toward their own streak, which their profile shows.
+    const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]))
+    const person = (id: string) => byId.get(id)?.person ?? null
+    const uploader = plugins.find((plugin) => plugin.person)?.person
     const [streaks] = await Promise.all([
       Promise.all(
         [...failed].map(async (id) =>
-          (await countFailure(id, 'upload')) ? id : null
+          (await countFailure({ pluginId: id, person: person(id) }, 'upload'))
+            ? id
+            : null
         )
       ),
-      countSuccess([...succeeded], 'upload'),
+      countSuccess(
+        [...succeeded].filter((id) => !person(id)),
+        'upload'
+      ),
+      uploader &&
+        countSuccess(
+          [...succeeded].filter((id) => person(id)),
+          'upload',
+          undefined,
+          uploader
+        ),
     ])
-    const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]))
     for (const id of streaks) {
-      const plugin = id && byId.get(id)
+      const plugin = id && !person(id) && byId.get(id)
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- at most one per plugin, and rare
       if (plugin) await notifyFailing(plugin, 'upload')
     }

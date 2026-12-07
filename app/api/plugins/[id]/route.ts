@@ -23,6 +23,8 @@ export const GET = api(
 const updateSchema = z
   .strictObject({
     enabled: z.boolean().optional(),
+    /** Who it runs for: everyone, or the people who turn it on in their profile. */
+    audience: z.enum(['everyone', 'opt-in']).optional(),
     /** Values by setting name; null clears one back to its default. */
     settings: z.record(z.string(), z.unknown()).optional(),
     /** Upload checks run in order; move this one a place. */

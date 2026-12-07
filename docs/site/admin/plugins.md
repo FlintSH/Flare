@@ -5,7 +5,7 @@ description: Install plugins that check uploads before Flare saves them, act on 
 
 # Plugins
 
-A plugin is a short program that runs for every account's files, in a sandbox on your server. It can do three things, depending on how it was written:
+A plugin is a short program that runs on people's files, in a sandbox on your server: for every account, or only for the people who [turn it on](#who-a-plugin-runs-for) in their profile. It can do three things, depending on how it was written:
 
 - **Check each upload before Flare saves it.** It can sort the upload into a folder, tag it, rename it, make it private, set it to expire, or refuse it with its own message.
 - **Act on each new file after it's saved**, in the background. It can tag or move the file, make it private, set it to expire, and send the file's details to the websites it names, such as a Discord channel.
@@ -186,7 +186,7 @@ A rename changes the file's name, and its link name follows unless [Randomize fi
 
 Upload checks run in the order of the list, numbered on each row. Background plugins each run on their own once the file is saved, after every upload check, so their order doesn't matter. A plugin with only actions is listed under **In file menus**, and its actions appear in menus in the order it gives them. Each one sees the upload as the plugins before it left it, so a plugin that renames comes before one that sorts by name. When two plugins set the same thing, the later one wins; tags add up. The first refusal stops the rest.
 
-To change the order, open a plugin, choose **⋯**, then **Move up** or **Move down**.
+To change the order, open a plugin, choose **⋯**, then **Move up** or **Move down**. Plugins that run for everyone always come first, before the ones [people turn on](#who-a-plugin-runs-for), so a plugin moves only among its own group.
 
 ## Change a plugin's settings
 
@@ -195,6 +195,28 @@ Open the plugin from the list. Change a setting and choose **Save** in the **Uns
 A plugin with a required setting that's empty can't be turned on: Flare says **Fill in … before turning it on.**
 
 Saving records `plugin.update` with the names of the settings that changed, not their values.
+
+## Who a plugin runs for
+
+A plugin runs for everyone until you change **Runs for** on its page:
+
+- **Everyone**: it runs on every account's files, with the settings on its page.
+- **People who turn it on**: it runs only for the people who turn it on in [**Profile → Plugins**](/guide/plugins), on their own files, with their own settings.
+
+To change it, open the plugin, choose the option under **Runs for**, then **Change**. Flare asks first, since the change takes effect at once.
+
+<Screenshot src="/screenshots/plugins/runs-for.webp" alt="Post to Discord on the Plugins page: Runs for set to People who turn it on, with On for 2 people beside it, and its list row saying On for 2 people; under Upload checks, Block file types is 1 and Sort screenshots is 2, saying Nobody has turned it on yet; under Settings, Each person who turns it on fills in their own. These are used if it runs for everyone again.; What it can do starts with Runs for the people who turn it on, on their own uploads" caption="A plugin that runs only for the people who turn it on, after the checks for everyone, on a disposable demonstration instance." />
+
+While it runs only for the people who turn it on:
+
+- **Nothing runs for anyone until they turn it on.** Runs that were waiting for everyone's files are skipped, and Activity says **Not run: it now runs only for people who turn it on**.
+- **Its switch still decides whether it runs at all.** Off, it runs for nobody and profiles don't offer it.
+- **Each person fills in its settings, secrets included.** The settings on its page are kept, and used if it runs for everyone again; a required one can stay empty. Administrators never see people's settings, and can't change them.
+- **Its row says how many people have it on**, such as **On for 2 people**, and **Runs for** adds how many it's paused or failing for.
+- **It runs after the plugins for everyone.** The list puts it after them, and **Move up** and **Move down** move it among the plugins people turn on. Its actions come after theirs in file menus too.
+- **Its health is each person's own.** See [for people who turn it on](#for-people-who-turn-it-on).
+
+Changing **Runs for** starts its health afresh: failure counts go back to zero and a pause ends. Back to **Everyone**, it runs on every account's files with the settings on its page, and needs each required one filled in while it's on. The settings people saved are kept, in case you change it again. Each change records `plugin.update`.
 
 ## See what a plugin did
 
@@ -285,6 +307,16 @@ A run the plugin ends with `Fail` doesn't count toward the 10: that's the plugin
 </div>
 :::
 
+### For people who turn it on
+
+A plugin that runs only for the [people who turn it on](#who-a-plugin-runs-for) counts failures for each person, the same way as above, and pauses for that person only:
+
+- **Their uploads**: after 10 failed checks in a row, their profile says its last checks of their uploads failed. Their uploads are saved without its changes until it works again.
+- **Their new files**: after 10 background runs in a row fail, it pauses for them, and their new files are held. Their profile says so, with **Resume**, which sends the held runs, and **Resume and skip them**.
+- **Their actions**: after 10 failures in a row, its actions leave their file menus until they choose **Resume** in their profile.
+
+It keeps running for everyone else. Administrators get no dot and no email: the plugin's row says, for example, **Paused or failing for 1 person**. A person's held runs are theirs to send or skip, so **Send N held runs?** on the plugin's page leaves them out. A pause for a person is recorded as `plugin_user.updateMany` by **System**.
+
 ### Who hears about it
 
 When a plugin's upload check starts failing, or its background part or its actions pause, Flare tells everyone who manages plugins:
@@ -337,12 +369,13 @@ Updating changes the plugin in place:
 - Runs still waiting for the old version are skipped as **Not run: the plugin was updated**, so new code never runs a job the old code was given. A run already in progress finishes with the old code, and if it would be tried again it's skipped the same way. New files go to the new version.
 - When a background plugin may now send to a website it couldn't before, what it kept for each person is deleted, so nothing it gathered goes to the new website. If you have a secret saved, such as a webhook URL, the review asks first: **Your saved Discord webhook URL could also be sent to hooks.example.org.** Choose **Keep it** or **Enter a new one**, and type the new one there. A plugin that's on and needs the secret can't be updated without one.
 - Its failure counts start again. A paused plugin stays paused until you choose **Resume**.
+- For a plugin that runs only for the [people who turn it on](#who-a-plugin-runs-for), the bar also says how many have it on: **2 people have it on, and their settings carry over.** Their settings carry over as yours do. Since only you answer the question about saved secrets, when the new version may send to a new website, each person's saved secrets are cleared, and the bar says so: **Saved secrets are cleared for all of them, since it can send to new websites.** If a setting it requires is then empty for someone, it turns off for them until they fill it in and turn it on again: **It turns off for 1 of them until they fill in a setting it now requires.** A required setting on its own page can stay empty.
 
 Updating records `plugin.update`. If the plugin changed again while you had the review open, for example someone else updated it or changed its settings, updating stops with **This plugin changed since you opened it. Review it again.**
 
 ## Turn a plugin off or remove it
 
-The switch on a plugin's page turns it on and off, with no other change. A plugin that's off adds nothing to file menus. **⋯ → Download** saves its source as a `.ts` file. **⋯ → Remove** asks first: the plugin stops running, and its settings, kept data and Activity are deleted, waiting runs included. Files it already changed stay as they are. Drafts of new versions stay under **Waiting for review**, as new plugins. Each change is recorded as `plugin.update` or `plugin.delete`.
+The switch on a plugin's page turns it on and off, with no other change. A plugin that's off adds nothing to file menus. **⋯ → Download** saves its source as a `.ts` file. **⋯ → Remove** asks first: the plugin stops running, and its settings, the settings people saved for it, kept data and Activity are deleted, waiting runs included. Files it already changed stay as they are. Drafts of new versions stay under **Waiting for review**, as new plugins. Each change is recorded as `plugin.update` or `plugin.delete`.
 
 Turning a background plugin off holds the runs that were waiting, and new files aren't queued for it while it's off. When you turn it back on, the page asks **Send N held runs?**, as after a pause.
 
@@ -356,7 +389,7 @@ To stop all plugins without the dashboard, for example while you investigate a p
 
 ## In the audit log
 
-Filter **Category** to `plugins` for installs, setting changes, turning on and off, resuming, moves and removals: `plugin.create`, `plugin.update` and `plugin.delete`, attributed to the administrator who made them. Drafts saved and discarded are `plugin_draft.upsert` and `plugin_draft.deleteMany`, attributed to the person who saved or discarded them; an agent's save is attributed to the account it acts for, beside its `mcp.save_plugin_draft` call. A pause, of a background part or of actions, is `plugin.updateMany` by **System**. Each time someone picks an action, the request is recorded as `http.post` in the `requests` category, with its route `/api/plugins/[id]/actions/[action]` and whether it worked, never what the action handed back. An action that asks first is two of these: the question, and the yes. The question itself is kept only until it's answered or expires, and isn't audited. A folder or tag a plugin creates, a tag it adds to a file, and a file it makes private or sets to expire are recorded in their usual categories (`folder.create`, `tag.create`, `file_tag.createMany`, `file.update`) with the plugin's ID and name in the details, attributed to the file's owner, and without the folder or tag name. See [audit log](./audit#plugins).
+Filter **Category** to `plugins` for installs, setting changes, turning on and off, resuming, moves and removals: `plugin.create`, `plugin.update` and `plugin.delete`, attributed to the administrator who made them. Drafts saved and discarded are `plugin_draft.upsert` and `plugin_draft.deleteMany`, attributed to the person who saved or discarded them; an agent's save is attributed to the account it acts for, beside its `mcp.save_plugin_draft` call. A pause, of a background part or of actions, is `plugin.updateMany` by **System**. Turning a plugin on or off in **Profile → Plugins**, or saving settings there, is `plugin_user.create` or `plugin_user.update`, attributed to that person, with the names of the settings that changed and never their values; a pause for one person is `plugin_user.updateMany` by **System**. Each time someone picks an action, the request is recorded as `http.post` in the `requests` category, with its route `/api/plugins/[id]/actions/[action]` and whether it worked, never what the action handed back. An action that asks first is two of these: the question, and the yes. The question itself is kept only until it's answered or expires, and isn't audited. A folder or tag a plugin creates, a tag it adds to a file, and a file it makes private or sets to expire are recorded in their usual categories (`folder.create`, `tag.create`, `file_tag.createMany`, `file.update`) with the plugin's ID and name in the details, attributed to the file's owner, and without the folder or tag name. See [audit log](./audit#plugins).
 
 ## Upgrading from an earlier version
 
@@ -373,3 +406,5 @@ Upgrading to this version also lets actions send requests, after asking. **Post 
 Upgrading to this version adds drafts: **Waiting for review** on the Plugins page, **Save draft** in the editor, and the **Write plugins** permission for agents, which only appears where [administration through MCP](./agents#administration-through-mcp) is on. Nothing changes for plugins already installed.
 
 From this version, **Add plugin** also installs from a link or a file, and **⋯** on a plugin adds **Edit code**, and **Check for update** for plugins from a link or from Flare. Plugins installed earlier say **Comes with Flare**, and show **Update available** when a later Flare brings a newer copy. Installing from a link makes Flare's server fetch it; see [configuration](/hosting/configuration#plugins) if your server can only reach some websites.
+
+Upgrading to this version adds **Runs for**. Every plugin already installed runs for everyone, as before, and keeps its settings, health and Activity. People get **Plugins** in their profile once a plugin is on, listing what runs on their files; there is nothing for them to turn on until you set a plugin to run for the [people who turn it on](#who-a-plugin-runs-for). The official image applies one migration, `20261211000000_plugin_people`, which adds the `audience` column to `Plugin`, set to everyone for each installed plugin, and an empty `PluginUser` table; see [configuration](/hosting/configuration#plugins).

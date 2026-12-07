@@ -9,11 +9,12 @@ const api = routes('/api/plugins/actions', {
 })
 
 /**
- * The plugin actions file menus offer, for anyone signed in: each plugin
- * that is on and whose actions aren't paused, in run order. A menu shows an
- * action only on the person's own files that match its `for`.
+ * The plugin actions the person's file menus offer: each plugin that is on
+ * for everyone, or that they turned on, and whose actions aren't paused, in
+ * run order. A menu shows an action only on their own files that match its
+ * `for`.
  */
 export const GET = api(async (request) => {
-  await requireSession(request)
-  return NextResponse.json({ actions: await menuActions() })
+  const session = await requireSession(request)
+  return NextResponse.json({ actions: await menuActions(session.user.id) })
 })

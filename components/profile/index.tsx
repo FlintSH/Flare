@@ -9,6 +9,7 @@ import {
   Database,
   MessageSquareShare,
   Plug,
+  Puzzle,
   Upload,
   UserPlus,
   UserRound,
@@ -18,6 +19,7 @@ import { PersonalAppearanceSettings } from '@/components/customization/personal-
 import { PersonalEmbedSettings } from '@/components/embeds/personal-embed-settings'
 import { IntegrationsPanel } from '@/components/integrations/integrations-panel'
 import { InviteManager } from '@/components/invites/invite-manager'
+import { ProfilePlugins } from '@/components/plugins/profile-plugins'
 import {
   PreferencesPanel,
   PreferencesShell,
@@ -79,6 +81,12 @@ const sections = [
     icon: Plug,
   },
   {
+    id: 'plugins',
+    title: 'Plugins',
+    description: 'What runs on your files',
+    icon: Puzzle,
+  },
+  {
     id: 'invites',
     title: 'Invites',
     description: 'Links that let people join',
@@ -102,6 +110,7 @@ export function ProfileClient({
   initialPreference,
   initialEmbed,
   appearance,
+  plugins,
 }: ProfileClientProps) {
   const { can, user: sessionUser } = usePermissions()
   const router = useRouter()
@@ -151,9 +160,11 @@ export function ProfileClient({
         ? can('files.share')
         : section.id === 'integrations'
           ? can('tokens.manage') || can('webhooks.manage')
-          : section.id === 'invites'
-            ? can('invites.create')
-            : true
+          : section.id === 'plugins'
+            ? plugins !== null
+            : section.id === 'invites'
+              ? can('invites.create')
+              : true
   )
   const displayedSection = visibleSections.some(
     (section) => section.id === activeSection
@@ -286,6 +297,12 @@ export function ProfileClient({
           onSetupTool={() => setSection('uploads', { updateHistory: false })}
         />
       </PreferencesPanel>
+
+      {plugins && (
+        <PreferencesPanel active={displayedSection === 'plugins'}>
+          <ProfilePlugins initial={plugins} />
+        </PreferencesPanel>
+      )}
 
       <PreferencesPanel active={displayedSection === 'invites'}>
         <Card>

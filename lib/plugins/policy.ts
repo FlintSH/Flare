@@ -25,7 +25,7 @@ export const PERMISSION_WORDS: Record<PluginPermission, string> = {
   'uploads:refuse': 'Refuse uploads',
 }
 
-/** `a.com`, `a.com and b.com`, `a.com, b.com and c.com`. */
+/** `a.com`, `a.com and b.com`, `a.com, b.com and c.com`; any words, in fact. */
 export function hostList(hosts: readonly string[]) {
   return hosts.length < 2
     ? (hosts[0] ?? '')
@@ -114,14 +114,74 @@ export function powers(
 }
 
 /**
- * Who a plugin runs for. Every plugin is instance-wide in this version; one
- * with only actions runs when people pick them on their own files.
+ * Who a plugin runs for: everyone, or the people who turn it on in their
+ * profile. One with only actions runs when people pick them on their own
+ * files.
  */
 export function runsFor(
   hooks: readonly PluginHook[],
-  actions: readonly unknown[]
+  actions: readonly unknown[],
+  audience: 'everyone' | 'opt-in' = 'everyone'
 ) {
-  return hooks.length || !actions.length
+  const uploads = hooks.length || !actions.length
+  if (audience === 'opt-in')
+    return uploads
+      ? 'Runs for the people who turn it on, on their own uploads'
+      : 'Runs for the people who turn it on, on their own files'
+  return uploads
     ? 'Runs for everyone’s uploads'
     : 'Runs for everyone, on their own files'
+}
+
+/**
+ * What a plugin does to someone's own files, in two short sentences for
+ * their profile, from what it was granted: "Runs after your new files are
+ * ready. Can send their details to discord.com."
+ */
+export function personalSummary(
+  hooks: readonly PluginHook[],
+  permissions: readonly PluginPermission[],
+  network: readonly string[] = [],
+  actions: readonly Pick<ActionEntry, 'title'>[] = []
+) {
+  const has = (permission: PluginPermission) => permissions.includes(permission)
+  const changes = hooks.length > 0
+  const when = [
+    ...(hooks.includes('onUpload') ? ['before your uploads are saved'] : []),
+    ...(hooks.includes('onFileReady')
+      ? ['after your new files are ready']
+      : []),
+    ...(actions.length
+      ? [`when you pick ${actions.map((action) => action.title).join(' or ')}`]
+      : []),
+  ]
+  const can = [
+    ...(changes && has('uploads:refuse') && hooks.includes('onUpload')
+      ? ['refuse an upload']
+      : []),
+    ...(changes && has('files:organize')
+      ? [
+          hooks.includes('onUpload')
+            ? 'rename, tag and move them'
+            : 'tag and move them',
+        ]
+      : []),
+    ...(changes && has('files:organize') && has('files:delete')
+      ? ['set them to expire']
+      : []),
+    ...(changes && has('files:share') ? ['make them private'] : []),
+    ...(network.length && (hooks.includes('onFileReady') || actions.length)
+      ? [
+          // An action asks each time; a background hook doesn't.
+          `send their details to ${hostList(network)}${
+            hooks.includes('onFileReady') ? '' : ' after asking you'
+          }`,
+        ]
+      : []),
+    ...(actions.length ? ['copy text for you or show you a message'] : []),
+  ]
+  return [
+    `Runs ${hostList(when.length ? when : ['on your uploads'])}.`,
+    can.length ? `Can ${hostList(can)}.` : 'Changes nothing and sends nothing.',
+  ].join(' ')
 }

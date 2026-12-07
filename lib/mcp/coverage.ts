@@ -25,6 +25,8 @@ export const UNEXPOSED_REASONS = {
     'Plugins run code on every account’s uploads, so a person reviews, installs and changes them in the browser; agents save drafts for them.',
   'plugin-actions':
     'A plugin’s action runs when a person picks it in a file menu; try_plugin runs one as a simulation.',
+  'my-plugins':
+    'Turning a plugin on for your own files lets its code read them, so you choose that and its settings in Profile › Plugins.',
 } as const
 export type UnexposedReason = keyof typeof UNEXPOSED_REASONS
 
@@ -52,6 +54,7 @@ const preflight = not('preflight')
 const logos = not('logos')
 const plugins = not('plugins')
 const pluginActions = not('plugin-actions')
+const myPlugins = not('my-plugins')
 const chunked = noted(
   'An upload URL takes the whole file in one request; MCP has no chunked upload.',
   'create_upload_url'
@@ -378,6 +381,8 @@ export const API_COVERAGE: Record<
   },
   '/api/plugins': { GET: tools('list_plugins'), POST: plugins },
   '/api/plugins/actions': { GET: pluginActions },
+  '/api/plugins/mine': { GET: myPlugins },
+  '/api/plugins/mine/{id}': { PATCH: myPlugins },
   '/api/plugins/drafts': { POST: tools('save_plugin_draft') },
   '/api/plugins/drafts/{id}': { DELETE: plugins },
   '/api/plugins/inspect': {

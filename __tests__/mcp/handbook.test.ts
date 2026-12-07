@@ -86,6 +86,7 @@ const REASON_LABELS = {
   maintenance: 'Never: maintenance',
   plugins: 'Never: plugins',
   'plugin-actions': 'Never: plugin actions',
+  'my-plugins': 'Never: your plugins',
 } as const
 
 const code = (value: string) => '`' + value + '`'

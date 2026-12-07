@@ -33,39 +33,73 @@ const MANAGERS = ['plugins.manage', 'administrator']
 /** Enough for any real team; a notice is never a mass mailing. */
 const MAX_RECIPIENTS = 25
 
+const COUNTS = {
+  uploadFailures: true,
+  backgroundFailures: true,
+  actionFailures: true,
+} as const
+
+/**
+ * Whose health a run counts toward: the plugin's, or, for a plugin people
+ * turn on themselves, the person's it ran for (`person`).
+ */
+export interface HealthOf {
+  pluginId: string
+  person?: string | null
+}
+
 /**
  * Counts one failure in a row for a part. Answers whether this one made the
  * streak, so its caller reports it exactly once.
  */
 export async function countFailure(
-  pluginId: string,
+  of: HealthOf,
   part: PluginPart,
   /** Counted only while this version is installed. */
   sourceHash?: string
 ): Promise<boolean> {
   const field = STREAKS[part]
-  const row = await prisma.plugin
-    .update({
-      where: { id: pluginId, ...(sourceHash && { sourceHash }) },
-      data: { [field]: { increment: 1 } },
-      select: {
-        uploadFailures: true,
-        backgroundFailures: true,
-        actionFailures: true,
-      },
-    })
-    .catch(() => null)
+  const data = { [field]: { increment: 1 } }
+  const row = await (
+    of.person
+      ? prisma.pluginUser.update({
+          where: {
+            pluginId_userId: { pluginId: of.pluginId, userId: of.person },
+            ...(sourceHash && { plugin: { sourceHash } }),
+          },
+          data,
+          select: COUNTS,
+        })
+      : prisma.plugin.update({
+          where: { id: of.pluginId, ...(sourceHash && { sourceHash }) },
+          data,
+          select: COUNTS,
+        })
+  ).catch(() => null)
   return row?.[field] === FAILURE_STREAK
 }
 
-/** A success ends a part's streak. */
+/** A success ends a part's streak: the plugins' own, or one person's. */
 export async function countSuccess(
   pluginIds: string[],
   part: PluginPart,
-  sourceHash?: string
+  sourceHash?: string,
+  person?: string | null
 ) {
   if (!pluginIds.length) return
   const field = STREAKS[part]
+  if (person) {
+    await prisma.pluginUser.updateMany({
+      where: {
+        pluginId: { in: pluginIds },
+        userId: person,
+        [field]: { gt: 0 },
+        ...(sourceHash && { plugin: { sourceHash } }),
+      },
+      data: { [field]: 0 },
+    })
+    return
+  }
   await prisma.plugin.updateMany({
     where: {
       id: { in: pluginIds },

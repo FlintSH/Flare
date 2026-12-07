@@ -34,6 +34,9 @@ vi.mock('@/components/settings/instance-settings', () => ({
   InstanceSettings: () => null,
 }))
 vi.mock('@/components/profile', () => ({ ProfileClient: () => null }))
+vi.mock('@/lib/plugins/mine', () => ({
+  myPlugins: async () => ({ offered: [], everyone: [], off: false }),
+}))
 
 beforeEach(() => {
   vi.clearAllMocks()

@@ -3,7 +3,12 @@ import { describe, expect, it } from 'vitest'
 import type { PluginPermission } from '@/lib/plugins/manifest'
 import { PLUGIN_PERMISSIONS } from '@/lib/plugins/manifest'
 import { actionFits, filesWords } from '@/lib/plugins/menu'
-import { PERMISSION_WORDS, powers } from '@/lib/plugins/policy'
+import {
+  PERMISSION_WORDS,
+  personalSummary,
+  powers,
+  runsFor,
+} from '@/lib/plugins/policy'
 import {
   type CaseRun,
   combineChanges,
@@ -188,6 +193,47 @@ describe('review words', () => {
     expect(powers(['onUpload'], ['files:delete'])).toEqual(none)
     for (const permission of PLUGIN_PERMISSIONS)
       expect(PERMISSION_WORDS[permission]).toBeTruthy()
+  })
+
+  it('says who a plugin runs for', () => {
+    expect(runsFor(['onUpload'], [])).toBe('Runs for everyone’s uploads')
+    expect(runsFor([], [{}])).toBe('Runs for everyone, on their own files')
+    expect(runsFor(['onFileReady'], [], 'opt-in')).toBe(
+      'Runs for the people who turn it on, on their own uploads'
+    )
+    expect(runsFor([], [{}], 'opt-in')).toBe(
+      'Runs for the people who turn it on, on their own files'
+    )
+  })
+
+  it('tells a person what a plugin does to their files, from its grants only', () => {
+    expect(
+      personalSummary(['onUpload'], ['uploads:refuse', 'files:organize'])
+    ).toBe(
+      'Runs before your uploads are saved. Can refuse an upload and rename, tag and move them.'
+    )
+    expect(
+      personalSummary(
+        ['onFileReady'],
+        ['files:organize', 'files:delete'],
+        ['discord.com']
+      )
+    ).toBe(
+      'Runs after your new files are ready. Can tag and move them, set them to expire and send their details to discord.com.'
+    )
+    expect(
+      personalSummary([], [], ['example.org'], [{ title: 'Copy as Markdown' }])
+    ).toBe(
+      'Runs when you pick Copy as Markdown. Can send their details to example.org after asking you and copy text for you or show you a message.'
+    )
+    // Granted nothing that changes or sends: it says so.
+    expect(personalSummary(['onUpload'], [])).toBe(
+      'Runs before your uploads are saved. Changes nothing and sends nothing.'
+    )
+    // Permissions do nothing without a hook that could use them.
+    expect(personalSummary([], ['files:share'], [], [{ title: 'Peek' }])).toBe(
+      'Runs when you pick Peek. Can copy text for you or show you a message.'
+    )
   })
 })
 

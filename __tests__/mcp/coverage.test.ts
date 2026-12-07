@@ -169,6 +169,7 @@ describe('the coverage contract', () => {
       'maintenance',
       'plugins',
       'plugin-actions',
+      'my-plugins',
     ])
     for (const sentence of Object.values(UNEXPOSED_REASONS)) {
       expect(sentence).toMatch(/^[A-Z]/)

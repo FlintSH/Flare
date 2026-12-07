@@ -11,6 +11,7 @@ export const PROFILE_SECTIONS = [
   'uploads',
   'embeds',
   'integrations',
+  'plugins',
   'invites',
   'data',
 ] as const

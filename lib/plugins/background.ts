@@ -13,6 +13,7 @@
 import { type PluginRunStatus, Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 
+import { auditContext } from '@/lib/audit/context'
 import { lockPluginQueue } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { fileUrls } from '@/lib/files/urls'
@@ -27,6 +28,7 @@ import { BACKGROUND, FAILURE_STREAK } from './limits'
 import { LiveCalls } from './live-calls'
 import { type PluginPermission, storedManifest } from './manifest'
 import { countFailure, countSuccess, notifyFailing } from './notices'
+import { pluginsFor } from './people'
 import type { UploadView } from './results'
 import { secretValues, settingsForRun } from './settings'
 import { pluginsOn } from './switch'
@@ -44,8 +46,10 @@ export interface Grant {
 }
 
 /**
- * Queues a run for each plugin with `onFileReady` that is on, inside the
- * transaction that publishes the file. A paused hook's runs are held. Past
+ * Queues a run for each plugin with `onFileReady` that is on for the file's
+ * owner, inside the transaction that publishes the file: those for everyone,
+ * and those the owner turned on. A paused hook's runs are held, and so are
+ * the owner's for a plugin paused for them. Past
  * the queue's limits a run is recorded as skipped instead, so a large
  * archive can't flood the database or crowd out everyone else.
  */
@@ -54,14 +58,27 @@ export async function enqueuePluginRuns(
   file: { id: string; name: string; userId: string }
 ): Promise<void> {
   if (!pluginsOn()) return
-  const plugins = await tx.plugin.findMany({
+  const rows = await tx.plugin.findMany({
     where: {
       status: 'ON',
       manifest: { path: ['hooks'], array_contains: ['onFileReady'] },
+      ...pluginsFor(file.userId),
     },
-    select: { id: true, sourceHash: true, version: true, pausedAt: true },
+    select: {
+      id: true,
+      sourceHash: true,
+      version: true,
+      pausedAt: true,
+      audience: true,
+      people: { where: { userId: file.userId }, select: { pausedAt: true } },
+    },
     orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
   })
+  const plugins = rows.map(({ audience, people, ...row }) => ({
+    ...row,
+    pausedAt:
+      audience === 'OPT_IN' ? (people[0]?.pausedAt ?? null) : row.pausedAt,
+  }))
   if (!plugins.length) return
   // Exact for each person; the plugin and overall limits may overshoot by
   // what other people publish at the same moment.
@@ -107,6 +124,17 @@ export async function enqueuePluginRuns(
   })
 }
 
+/**
+ * SQL: whether plugin `p` may run run `r` now: one for everyone that isn't
+ * paused, or one the run's owner turned on and that isn't paused for them.
+ */
+const RUNS_FOR_ACTOR = Prisma.sql`(
+  (p.audience = 'EVERYONE' AND p."pausedAt" IS NULL)
+  OR (p.audience = 'OPT_IN' AND EXISTS (
+    SELECT 1 FROM "PluginUser" u
+    WHERE u."pluginId" = p.id AND u."userId" = r."actorId"
+      AND u."on" AND u."pausedAt" IS NULL)))`
+
 /** A run this process holds the lease on. */
 export interface ClaimedRun {
   id: string
@@ -128,23 +156,23 @@ export async function claimRuns(limit: number): Promise<ClaimedRun[]> {
   if (limit <= 0) return []
   const now = new Date()
   const expired = await prisma.$queryRaw<
-    { pluginId: string; sourceHash: string }[]
+    { pluginId: string; sourceHash: string; actorId: string | null }[]
   >`
     UPDATE "PluginRun" SET status = 'FAILED', "errorCode" = 'crashed',
       "leaseId" = NULL, "leaseUntil" = NULL, "finishedAt" = ${now}
     WHERE status = 'RUNNING' AND "leaseUntil" <= ${now}
       AND attempts >= ${BACKGROUND.attempts}
-    RETURNING "pluginId", "sourceHash"
+    RETURNING "pluginId", "sourceHash", "actorId"
   `
-  for (const { pluginId, sourceHash } of expired)
+  for (const { pluginId, sourceHash, actorId } of expired)
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- rare, and each counts toward its plugin's streak in turn
-    await recordHealth(pluginId, false, sourceHash)
+    await recordHealth(pluginId, actorId, false, sourceHash)
   const leaseId = randomUUID()
   const leaseUntil = new Date(now.getTime() + BACKGROUND.leaseMs)
   return prisma.$queryRaw<ClaimedRun[]>`
     WITH candidates AS (
       SELECT r.id FROM "PluginRun" r JOIN "Plugin" p ON p.id = r."pluginId"
-      WHERE p.status = 'ON' AND p."pausedAt" IS NULL
+      WHERE p.status = 'ON' AND ${RUNS_FOR_ACTOR}
         AND r."sourceHash" = p."sourceHash"
         AND r.attempts < ${BACKGROUND.attempts}
         AND ((r.status = 'PENDING' AND r."availableAt" <= ${now})
@@ -236,6 +264,10 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
       settings: true,
       storeGen: true,
       sourceHash: true,
+      audience: true,
+      people: claimed.actorId
+        ? { where: { userId: claimed.actorId }, select: { settings: true } }
+        : false,
     },
   })
   if (!plugin) return
@@ -259,7 +291,10 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
   }
   const manifest = storedManifest(plugin.manifest)
   const grant = plugin.granted as unknown as Grant
-  const saved = (plugin.settings ?? {}) as Record<string, unknown>
+  // A plugin the owner turned on runs with their settings.
+  const saved = ((plugin.audience === 'OPT_IN'
+    ? plugin.people?.[0]?.settings
+    : plugin.settings) ?? {}) as Record<string, unknown>
   let secrets: Record<string, string>
   try {
     secrets = secretValues(manifest.settings, saved)
@@ -269,7 +304,7 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
       errorCode: 'secret',
       finishedAt: new Date(),
     })
-    await recordHealth(plugin.id, false, claimed.sourceHash)
+    await recordHealth(plugin.id, claimed.actorId, false, claimed.sourceHash)
     return
   }
   const calls = new LiveCalls({
@@ -398,22 +433,34 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
     errorCode: done ? null : ending.code,
     finishedAt: new Date(),
   })
-  if (written.count) await recordHealth(plugin.id, done, claimed.sourceHash)
+  if (written.count)
+    await recordHealth(plugin.id, claimed.actorId, done, claimed.sourceHash)
 }
 
 /**
  * A finished run's effect on its plugin's health, while the version it ran
  * (`sourceHash`) is still installed: a run from before an update never
  * counts toward the new version. The tenth failure in a row pauses the
- * hook, holds its waiting runs and tells administrators.
+ * hook, holds its waiting runs and tells administrators. For a plugin people
+ * turn on themselves, it's the health of the run's owner (`actorId`): the
+ * hook pauses for them alone, which their profile shows.
  */
 async function recordHealth(
   pluginId: string,
+  actorId: string | null,
   done: boolean,
   sourceHash: string
 ) {
-  if (done) return countSuccess([pluginId], 'background', sourceHash)
-  if (!(await countFailure(pluginId, 'background', sourceHash))) return
+  const row = await prisma.plugin.findUnique({
+    where: { id: pluginId },
+    select: { audience: true },
+  })
+  const person = row?.audience === 'OPT_IN' ? actorId : null
+  if (row?.audience === 'OPT_IN' && !person) return
+  if (done) return countSuccess([pluginId], 'background', sourceHash, person)
+  if (!(await countFailure({ pluginId, person }, 'background', sourceHash)))
+    return
+  if (person) return pauseFor(pluginId, person, sourceHash)
   const plugin = await prisma.$transaction(async (tx) => {
     // Only while the streak still stands: a success since the tenth failure ends it.
     const paused = await tx.plugin.updateMany({
@@ -440,14 +487,40 @@ async function recordHealth(
 }
 
 /**
- * Holds a plugin's waiting runs, including any whose process stopped with
- * tries left. One that stopped on its last try is left for `claimRuns` to
- * fail: held, it could never be claimed again.
+ * Pauses a plugin's background hook for one person after their tenth failed
+ * run in a row, while that streak still stands, and holds their waiting runs.
  */
-export async function holdRuns(tx: Tx, pluginId: string) {
+async function pauseFor(pluginId: string, userId: string, sourceHash: string) {
+  await auditContext.run(
+    { actorId: null, actorName: 'System' },
+    // Awaited inside: a Prisma query starts when awaited, in that context.
+    async () =>
+      await prisma.$transaction(async (tx) => {
+        const paused = await tx.pluginUser.updateMany({
+          where: {
+            pluginId,
+            userId,
+            pausedAt: null,
+            backgroundFailures: { gte: FAILURE_STREAK },
+            plugin: { sourceHash },
+          },
+          data: { pausedAt: new Date() },
+        })
+        if (paused.count) await holdRuns(tx, pluginId, userId)
+      })
+  )
+}
+
+/**
+ * Holds a plugin's waiting runs, or one person's (`actorId`), including any
+ * whose process stopped with tries left. One that stopped on its last try is
+ * left for `claimRuns` to fail: held, it could never be claimed again.
+ */
+export async function holdRuns(tx: Tx, pluginId: string, actorId?: string) {
   await tx.pluginRun.updateMany({
     where: {
       pluginId,
+      ...(actorId && { actorId }),
       OR: [
         { status: 'PENDING' },
         {
@@ -461,15 +534,49 @@ export async function holdRuns(tx: Tx, pluginId: string) {
   })
 }
 
-/** Sends a plugin's held runs, or skips them. */
+/**
+ * The people an opt-in plugin is paused for, as `pluginId userId`: their
+ * held runs wait for them to resume it, not for an administrator.
+ */
+export async function heldForPeople(
+  db: Pick<Tx, 'pluginUser'>,
+  pluginIds: string[]
+) {
+  const rows = await db.pluginUser.findMany({
+    where: {
+      pluginId: { in: pluginIds },
+      pausedAt: { not: null },
+      plugin: { audience: 'OPT_IN' },
+    },
+    select: { pluginId: true, userId: true },
+  })
+  return new Set(rows.map((row) => `${row.pluginId} ${row.userId}`))
+}
+
+/**
+ * Sends a plugin's held runs, or one person's (`actorId`), or skips them.
+ * Without `actorId`, the runs of people an opt-in plugin is paused for stay
+ * held for them.
+ */
 export async function releaseHeld(
   tx: Tx,
   pluginId: string,
-  choice: 'send' | 'skip'
+  choice: 'send' | 'skip',
+  actorId?: string
 ) {
   const now = new Date()
+  const theirs = actorId
+    ? []
+    : [...(await heldForPeople(tx, [pluginId]))].map((key) => key.split(' ')[1])
   await tx.pluginRun.updateMany({
-    where: { pluginId, status: 'HELD' },
+    where: {
+      pluginId,
+      status: 'HELD',
+      ...(actorId && { actorId }),
+      ...(theirs.length && {
+        OR: [{ actorId: null }, { actorId: { notIn: theirs } }],
+      }),
+    },
     data:
       choice === 'send'
         ? { status: 'PENDING', availableAt: now }
@@ -480,7 +587,8 @@ export async function releaseHeld(
 /**
  * Housekeeping between claims: runs left from an earlier version of their
  * plugin are skipped, runs queued for a plugin that was turned off or
- * paused meanwhile are held, and held runs older than 7 days are dropped.
+ * paused meanwhile, for everyone or for the run's owner, are held, and held
+ * runs older than 7 days are dropped.
  */
 export async function sweepQueue() {
   const now = new Date()
@@ -497,7 +605,7 @@ export async function sweepQueue() {
   await prisma.$executeRaw`
     UPDATE "PluginRun" r SET status = 'HELD', "leaseId" = NULL, "leaseUntil" = NULL
     FROM "Plugin" p
-    WHERE p.id = r."pluginId" AND (p.status = 'OFF' OR p."pausedAt" IS NOT NULL)
+    WHERE p.id = r."pluginId" AND (p.status = 'OFF' OR NOT ${RUNS_FOR_ACTOR})
       AND (r.status = 'PENDING' OR (r.status = 'RUNNING' AND r."leaseUntil" <= ${now}
         AND r.attempts < ${BACKGROUND.attempts}))
   `

@@ -50,7 +50,7 @@ export function accessDigest(file: FileAccess) {
 }
 
 /** A plugin's saved settings, as a digest: a changed webhook needs a new yes. */
-export function settingsDigest(settings: Prisma.JsonValue) {
+export function settingsDigest(settings: unknown) {
   return sha256(JSON.stringify(settings ?? {}))
 }
 

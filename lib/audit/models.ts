@@ -218,6 +218,7 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
       'version',
       'sourceHash',
       'status',
+      'audience',
       'position',
       'pausedAt',
       'actionsPausedAt',
@@ -245,6 +246,22 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
       'via',
     ],
     name: (row) => row.name,
+  },
+  // A person turning a plugin on or off for themselves, changing their
+  // settings (which fields, never the values), and its pauses and resumes
+  // for them.
+  PluginUser: {
+    category: 'plugins',
+    target: 'plugin_user',
+    fields: ['pluginId', 'userId', 'on', 'pausedAt', 'actionsPausedAt'],
+    keys: ['pluginId', 'userId'],
+    counters: ['uploadFailures', 'backgroundFailures', 'actionFailures'],
+    select: { settings: true, plugin: { select: { name: true } } },
+    name: (row) => (row.plugin as Row | undefined)?.name,
+    details: (row, before, operation) =>
+      operation.startsWith('delete')
+        ? {}
+        : { settingsKeys: changedSettings(before?.settings, row.settings) },
   },
   // A plugin's runs are its Activity, apart from the log. What a run changed
   // is audited by the writes it made, named for the plugin.

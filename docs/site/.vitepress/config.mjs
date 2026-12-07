@@ -101,6 +101,7 @@ export default defineConfig({
         ['Upload profiles', '/guide/upload-profiles'],
         ['Screenshot tools', '/guide/screenshot-tools'],
         ['Connect an agent', '/guide/agents'],
+        ['Plugins', '/guide/plugins'],
         ['Your account', '/guide/account'],
         ['Invite people', '/guide/invites'],
         ['Two-factor authentication & passkeys', '/guide/security'],

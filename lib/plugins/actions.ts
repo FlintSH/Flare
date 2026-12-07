@@ -45,6 +45,7 @@ import { LiveCalls } from './live-calls'
 import { storedManifest } from './manifest'
 import { type ActionEntry, actionFits } from './menu'
 import { countFailure, countSuccess, notifyFailing } from './notices'
+import { RUN_ORDER } from './people'
 import type { ActionResult, UploadView } from './results'
 import { secretValues, settingsForRun } from './settings'
 import { pluginsOn } from './switch'
@@ -63,16 +64,26 @@ function grantedNetwork(granted: unknown): string[] {
 }
 
 /**
- * The actions file menus offer: those of every plugin that is on and whose
- * actions aren't paused, in run order. Each appears only on its owner's own
- * files that match its `for`.
+ * The actions `userId`'s file menus offer: those of every plugin that is on
+ * for everyone and whose actions aren't paused, then those of plugins they
+ * turned on and whose actions aren't paused for them, each in run order.
+ * Each appears only on their own files that match its `for`.
  */
-export async function menuActions(): Promise<MenuAction[]> {
+export async function menuActions(userId: string): Promise<MenuAction[]> {
   if (!pluginsOn()) return []
   const rows = await prisma.plugin.findMany({
-    where: { status: 'ON', actionsPausedAt: null },
+    where: {
+      status: 'ON',
+      OR: [
+        { audience: 'EVERYONE', actionsPausedAt: null },
+        {
+          audience: 'OPT_IN',
+          people: { some: { userId, on: true, actionsPausedAt: null } },
+        },
+      ],
+    },
     select: { id: true, name: true, manifest: true, granted: true },
-    orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+    orderBy: RUN_ORDER,
   })
   return rows.flatMap((row) => {
     const manifest = storedManifest(row.manifest)
@@ -161,13 +172,28 @@ async function actionTarget(input: ActionRequest) {
       status: true,
       sourceHash: true,
       actionsPausedAt: true,
+      audience: true,
+      people: {
+        where: { userId: input.userId },
+        select: { on: true, settings: true, actionsPausedAt: true },
+      },
     },
   })
   const manifest = plugin && storedManifest(plugin.manifest)
   const action = manifest?.actions.find((entry) => entry.key === input.action)
-  if (!plugin || !manifest || !action || plugin.status !== 'ON')
+  // A plugin people turn on themselves runs for them only once they have,
+  // with their settings and their own pause.
+  const theirs = plugin?.audience === 'OPT_IN'
+  const mine = plugin?.people[0]
+  if (
+    !plugin ||
+    !manifest ||
+    !action ||
+    plugin.status !== 'ON' ||
+    (theirs && !mine?.on)
+  )
     throw new HttpError(404, GONE)
-  if (plugin.actionsPausedAt)
+  if (theirs ? mine?.actionsPausedAt : plugin.actionsPausedAt)
     throw new HttpError(409, `${action.title} is paused.`)
   // Only on your own files: someone else's, admins' included, is not found.
   const file = await ownPickedFile(input.fileId, input.userId, input.origin)
@@ -180,6 +206,12 @@ async function actionTarget(input: ActionRequest) {
     action,
     file,
     network: grantedNetwork(plugin.granted),
+    settings: ((theirs ? mine?.settings : plugin.settings) ?? {}) as Record<
+      string,
+      unknown
+    >,
+    /** Whose health the run counts toward, for a plugin they turned on. */
+    person: theirs ? input.userId : null,
   }
 }
 
@@ -206,7 +238,7 @@ function bindingFor(target: Target, userId: string): Binding {
     action: target.action.key,
     fileId: target.file.id,
     sourceHash: target.plugin.sourceHash,
-    settings: settingsDigest(target.plugin.settings),
+    settings: settingsDigest(target.settings),
     access: target.file.access,
     visibility: target.file.view.visibility,
     hasPassword: target.file.view.hasPassword,
@@ -261,7 +293,16 @@ async function stillHolds(
   const [plugin, file] = await Promise.all([
     prisma.plugin.findUnique({
       where: { id: binding.pluginId },
-      select: { status: true, sourceHash: true, settings: true },
+      select: {
+        status: true,
+        sourceHash: true,
+        settings: true,
+        audience: true,
+        people: {
+          where: { userId: binding.userId },
+          select: { on: true, settings: true },
+        },
+      },
     }),
     prisma.file.findUnique({
       where: { id: binding.fileId },
@@ -280,11 +321,14 @@ async function stillHolds(
     accessDigest(file) !== binding.access
   )
     return `${names.file} changed. Try again.`
+  const theirs = plugin?.audience === 'OPT_IN'
   if (
     !pluginsOn() ||
     plugin?.status !== 'ON' ||
+    (theirs && !plugin.people[0]?.on) ||
     plugin.sourceHash !== binding.sourceHash ||
-    settingsDigest(plugin.settings) !== binding.settings
+    settingsDigest(theirs ? plugin.people[0]?.settings : plugin.settings) !==
+      binding.settings
   )
     return updated(names.plugin)
   return null
@@ -299,10 +343,7 @@ export type ActionAnswer =
 /** The plugin's secret settings, or null when one can't be read. */
 function readSecrets(target: Target) {
   try {
-    return secretValues(
-      target.manifest.settings,
-      (target.plugin.settings ?? {}) as Record<string, unknown>
-    )
+    return secretValues(target.manifest.settings, target.settings)
   } catch {
     return null
   }
@@ -373,10 +414,7 @@ export async function runPluginAction(
           name: action.key,
           input: file.picked,
           context: {
-            settings: settingsForRun(
-              manifest.settings,
-              (plugin.settings ?? {}) as Record<string, unknown>
-            ),
+            settings: settingsForRun(manifest.settings, target.settings),
             run: { id: runId, trigger: 'action' },
             instance: instanceInfo(),
           },
@@ -440,7 +478,7 @@ export async function runPluginAction(
       } as Prisma.InputJsonObject,
     },
   })
-  await recordActionHealth(plugin, ending)
+  await recordActionHealth(plugin, ending, target.person)
   if (ending.status === 'failed')
     throw new HttpError(
       ending.code === 'changed' ? 409 : 422,
@@ -459,16 +497,43 @@ const NOT_COUNTED = new Set(['fail', 'changed'])
 
 /**
  * A finished action's effect on its plugin's health. The tenth failure in a
- * row pauses the plugin's actions and tells administrators.
+ * row pauses the plugin's actions and tells administrators. For a plugin the
+ * person turned on themselves (`person`), it's their health: the actions
+ * pause for them alone, which their profile shows.
  */
 async function recordActionHealth(
   plugin: { id: string; name: string; sourceHash: string },
-  ending: ActionEnding
+  ending: ActionEnding,
+  person: string | null
 ) {
   if (ending.status === 'done')
-    return countSuccess([plugin.id], 'actions', plugin.sourceHash)
+    return countSuccess([plugin.id], 'actions', plugin.sourceHash, person)
   if (NOT_COUNTED.has(ending.code)) return
-  if (!(await countFailure(plugin.id, 'actions', plugin.sourceHash))) return
+  if (
+    !(await countFailure(
+      { pluginId: plugin.id, person },
+      'actions',
+      plugin.sourceHash
+    ))
+  )
+    return
+  if (person) {
+    await auditContext.run(
+      { actorId: null, actorName: 'System' },
+      async () =>
+        await prisma.pluginUser.updateMany({
+          where: {
+            pluginId: plugin.id,
+            userId: person,
+            actionsPausedAt: null,
+            actionFailures: { gte: FAILURE_STREAK },
+            plugin: { sourceHash: plugin.sourceHash },
+          },
+          data: { actionsPausedAt: new Date() },
+        })
+    )
+    return
+  }
   // Flare pauses it, not the person whose pick was the tenth failure. Only
   // while the streak still stands: a success, or someone turning the
   // plugin off and on, since the tenth failure was counted ends it.

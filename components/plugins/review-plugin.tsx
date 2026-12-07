@@ -575,6 +575,27 @@ function keptWords(update: Update) {
     update.waiting > 0 &&
       `${update.waiting} waiting ${runs} from ${update.installedVersion} ${update.waiting === 1 ? 'is' : 'are'} cancelled.`,
     update.detaches && 'It won’t get updates from where it came from any more.',
+    update.people && peopleWords(update.people),
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+/** What an update does for the people who turned it on themselves. */
+function peopleWords({
+  on,
+  secretsCleared,
+  turnedOff,
+}: NonNullable<Update['people']>) {
+  if (!on) return ''
+  const of = (count: number) =>
+    count === on ? (on === 1 ? 'them' : 'all of them') : `${count} of them`
+  return [
+    `${on.toLocaleString()} ${on === 1 ? 'person has' : 'people have'} it on, and their settings carry over.`,
+    secretsCleared > 0 &&
+      `Saved secrets are cleared for ${of(secretsCleared)}, since it can send to new websites.`,
+    turnedOff > 0 &&
+      `It turns off for ${of(turnedOff)} until they fill in a setting it now requires.`,
   ]
     .filter(Boolean)
     .join(' ')

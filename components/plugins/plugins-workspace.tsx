@@ -49,6 +49,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
 
 import { apiRequest } from '@/lib/client/request'
@@ -382,7 +384,11 @@ function PluginRow({
         >
           {plugin.problem ??
             (plugin.update && 'Update available') ??
-            (plugin.enabled ? plugin.description : 'Off') ??
+            (plugin.enabled
+              ? plugin.audience === 'opt-in'
+                ? peopleWords(plugin.people.on)
+                : plugin.description
+              : 'Off') ??
             plugin.version}
         </span>
       </span>
@@ -502,6 +508,11 @@ function PluginPanel({
             </p>
           </div>
         </div>
+        <RunsFor
+          plugin={plugin}
+          disabled={switching}
+          onChange={(audience) => change({ audience }, 'Not changed')}
+        />
         {plugin.update && (
           <Alert variant="info" className="mt-5">
             <Info aria-hidden="true" />
@@ -544,6 +555,108 @@ function PluginPanel({
         <PluginPowers runsFor={plugin.runsFor} powers={plugin.powers} />
       </section>
     </>
+  )
+}
+
+/** "On for 3 people", or that nobody has turned it on yet. */
+function peopleWords(on: number) {
+  if (!on) return 'Nobody has turned it on yet'
+  return `On for ${on.toLocaleString()} ${on === 1 ? 'person' : 'people'}`
+}
+
+const AUDIENCE_WORDS = {
+  everyone: 'Everyone',
+  'opt-in': 'People who turn it on',
+} as const
+
+/**
+ * Who it runs for: every account, or only the people who turn it on in
+ * their profile. Changing it asks first.
+ */
+function RunsFor({
+  plugin,
+  disabled,
+  onChange,
+}: {
+  plugin: PluginDetail
+  disabled: boolean
+  onChange: (audience: PluginDetail['audience']) => Promise<boolean>
+}) {
+  const [asking, setAsking] = useState<PluginDetail['audience'] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const id = `plugin-${plugin.id}-audience`
+  const { on, troubled } = plugin.people
+
+  async function confirm() {
+    if (!asking) return
+    setBusy(true)
+    const changed = await onChange(asking).finally(() => setBusy(false))
+    if (changed) setAsking(null)
+  }
+
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <Label htmlFor={id}>Runs for</Label>
+      <NativeSelect
+        id={id}
+        value={plugin.audience}
+        onChange={(event) => {
+          const audience = event.target.value as PluginDetail['audience']
+          if (audience !== plugin.audience) setAsking(audience)
+        }}
+        disabled={disabled}
+        className="h-8 w-auto"
+      >
+        {Object.entries(AUDIENCE_WORDS).map(([value, words]) => (
+          <option key={value} value={value}>
+            {words}
+          </option>
+        ))}
+      </NativeSelect>
+      {plugin.audience === 'opt-in' && (
+        <span className="text-sm text-muted-foreground">
+          {peopleWords(on)}
+          {troubled > 0 && (
+            <span className="text-warning">
+              {' '}
+              · Paused or failing for {troubled.toLocaleString()}
+            </span>
+          )}
+        </span>
+      )}
+      <AlertDialog
+        open={asking !== null}
+        onOpenChange={(open) => !open && !busy && setAsking(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {asking === 'opt-in'
+                ? 'Run it only for people who turn it on?'
+                : 'Run it for everyone?'}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {asking === 'opt-in'
+                ? 'It stops running for everyone, and runs waiting for files are skipped. People turn it on in Profile › Plugins, with their own settings.'
+                : 'It runs on every account’s files, with the settings here.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault()
+                void confirm()
+              }}
+              disabled={busy}
+            >
+              {busy && <Loader2 className="animate-spin" />}
+              Change
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
   )
 }
 
@@ -703,7 +816,9 @@ function PluginMenu({
   const router = useRouter()
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
-  const place = checks.findIndex((item) => item.id === plugin.id)
+  // Moves stay within its group: checks for everyone always run first.
+  const group = checks.filter((item) => item.audience === plugin.audience)
+  const place = group.findIndex((item) => item.id === plugin.id)
 
   async function checkForUpdate() {
     const checking = toast({ title: 'Checking for an update…' })
@@ -801,7 +916,7 @@ function PluginMenu({
               Move up
             </DropdownMenuItem>
           )}
-          {place >= 0 && place < checks.length - 1 && (
+          {place >= 0 && place < group.length - 1 && (
             <DropdownMenuItem onSelect={() => move('down')}>
               <ArrowDown />
               Move down
@@ -900,9 +1015,21 @@ function PluginSettings({
 
   return (
     <section className={pagePanelClassName} aria-labelledby="plugin-settings">
-      <h2 id="plugin-settings" className="mb-5 text-base font-semibold">
+      <h2
+        id="plugin-settings"
+        className={cn(
+          'text-base font-semibold',
+          plugin.audience === 'everyone' && 'mb-5'
+        )}
+      >
         Settings
       </h2>
+      {plugin.audience === 'opt-in' && (
+        <p className="mb-5 mt-1 text-pretty text-sm text-muted-foreground">
+          Each person who turns it on fills in their own. These are used if it
+          runs for everyone again.
+        </p>
+      )}
       <SettingsFields
         rows={plugin.settings}
         draft={draft}
