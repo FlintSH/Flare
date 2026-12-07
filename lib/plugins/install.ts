@@ -31,7 +31,12 @@ import {
   type PluginProblem,
   readPlugin,
 } from './manifest'
-import { type OriginView, type StoredOrigin, originView } from './origin'
+import {
+  type OriginView,
+  type StoredOrigin,
+  agentWords,
+  originView,
+} from './origin'
 import type { Replaces } from './paths'
 import {
   PERMISSION_WORDS,
@@ -521,13 +526,16 @@ export async function installPlugin(
   }
 }
 
-/** Where an updated plugin comes from now. */
+/**
+ * Where an updated plugin comes from now. An agent's draft names that
+ * agent; an edit here says what it was based on.
+ */
 function originAfter(
   before: StoredOrigin,
   next: StoredOrigin,
   version: string
 ): StoredOrigin {
-  if (next.kind !== 'editor' && next.kind !== 'agent') return next
+  if (next.kind !== 'editor') return next
   switch (before.kind) {
     case 'example':
       return { kind: 'edited', version, from: 'Flare' }
@@ -535,6 +543,12 @@ function originAfter(
       return { kind: 'edited', version, from: before.host }
     case 'file':
       return { kind: 'edited', version, from: 'a file' }
+    case 'agent':
+      return {
+        kind: 'edited',
+        version,
+        from: agentWords(before.by, before.via),
+      }
     default:
       return before
   }

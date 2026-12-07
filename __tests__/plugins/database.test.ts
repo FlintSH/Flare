@@ -2287,6 +2287,55 @@ export default definePlugin({
         expect(await prisma.pluginDraft.count()).toBe(0)
       })
 
+      it('names the agent whose draft updated a plugin, and what it was based on once a person edits it', async () => {
+        const installed = await install('sort-screenshots')
+        const pluginId = installed.id as string
+        const example = await prisma.plugin.findUniqueOrThrow({
+          where: { id: pluginId },
+          select: { source: true, sourceHash: true, version: true },
+        })
+        const rewritten = example.source.replace(
+          `version: '${example.version}'`,
+          "version: '9.0.0'"
+        )
+        const saved = await tool('save_plugin_draft', {
+          source: rewritten,
+          plugin_id: pluginId,
+        })
+        const read = await review({ draft: saved.draft_id })
+        const applied = await apply(pluginId, {
+          draft: saved.draft_id,
+          sourceHash: hash(rewritten),
+          installedHash: example.sourceHash,
+          settingsHash: read.body.review.update.settingsHash,
+        })
+        expect(applied.status).toBe(200)
+        expect(applied.body.origin).toEqual({
+          kind: 'agent',
+          by: 'Sam Rivera',
+          via: 'Claude Code',
+        })
+        const edited = rewritten.replace("version: '9.0.0'", "version: '9.0.1'")
+        const second = await review({
+          source: edited,
+          from: 'editor',
+          pluginId,
+        })
+        const mine = await apply(pluginId, {
+          source: edited,
+          from: 'editor',
+          sourceHash: hash(edited),
+          installedHash: hash(rewritten),
+          settingsHash: second.body.review.update.settingsHash,
+        })
+        expect(mine.status).toBe(200)
+        expect(mine.body.origin).toEqual({
+          kind: 'edited',
+          version: '9.0.0',
+          from: 'Sam Rivera’s agent (Claude Code)',
+        })
+      })
+
       it('discards a draft, and keeps drafts of a removed plugin as new plugins', async () => {
         const saved = await saveDraft({ source: TAGGER })
         expect(await discard(saved.body.draft.id)).toBe(200)

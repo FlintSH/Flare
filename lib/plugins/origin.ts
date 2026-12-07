@@ -13,7 +13,7 @@ export type StoredOrigin =
   | { kind: 'editor' }
   /** Saved by an agent as a draft: the account it acted for, and the name its connection goes by. */
   | { kind: 'agent'; by: string; via?: string }
-  /** A plugin from a link or Flare, changed in the editor: it no longer updates. */
+  /** A plugin from Flare, a link, a file or an agent, changed in the editor: it no longer updates. */
   | { kind: 'edited'; version: string; from: string }
 
 /** As a browser sees it: a link is its host. */
