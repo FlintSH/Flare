@@ -16,7 +16,7 @@ import { MY_PLUGINS_PAGE, type Replaces } from '@/lib/plugins/paths'
 
 import { useToast } from '@/hooks/use-toast'
 
-import { CodePanel, useSourceCheck } from './plugin-editor'
+import { CodePanel } from './plugin-editor'
 import {
   NO_PROBLEMS,
   STARTER,
@@ -26,6 +26,7 @@ import {
   setProblems,
 } from './source-check'
 import { useLeaveWarning } from './use-leave-warning'
+import { useSourceCheck } from './use-source-check'
 
 const SEND_FAILED = 'Could not send the plugin.'
 

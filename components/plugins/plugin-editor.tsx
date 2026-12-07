@@ -38,7 +38,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { apiRequest } from '@/lib/client/request'
 import { describeChanges } from '@/lib/plugins/changes'
 import type { SavedDraft } from '@/lib/plugins/drafts'
-import type { Inspected } from '@/lib/plugins/install'
 import type {
   PluginHook,
   PluginManifest,
@@ -82,6 +81,7 @@ import {
 } from './source-check'
 import { testOutcome } from './test-words'
 import { useLeaveWarning } from './use-leave-warning'
+import { CHECK_FAILED, inspectSource, useSourceCheck } from './use-source-check'
 
 export interface EditedPlugin {
   id: string
@@ -92,8 +92,6 @@ export interface EditedPlugin {
 
 /** A draft opened with Edit code on its review. */
 export type EditedDraft = Replaces & { source: string }
-
-const CHECK_AFTER_MS = 500
 
 const WHEN: Record<PluginHook, string> = {
   onUpload: 'Before an upload is saved',
@@ -181,55 +179,6 @@ const shortcut = () =>
   /Mac|iPhone|iPad|iPod/.test(navigator.platform)
     ? '⌘+Enter'
     : 'Ctrl+Enter'
-
-const CHECK_FAILED = 'Flare couldn’t check the plugin.'
-
-/** Reads the source as the editor's, without installing or running it. */
-function inspectSource(
-  source: string,
-  pluginId: string | null,
-  signal?: AbortSignal
-) {
-  return apiRequest<Inspected>('/api/plugins/inspect', {
-    body: { source, from: 'editor', ...(pluginId && { pluginId }) },
-    signal,
-    fallback: CHECK_FAILED,
-  })
-}
-
-/** Flare reads the source a moment after typing stops. */
-export function useSourceCheck(source: string, pluginId: string | null) {
-  const [checked, setChecked] = useState<{
-    source: string
-    result: Inspected
-  } | null>(null)
-  // The last manifest Flare could read, so Try it keeps its place while
-  // the code has problems.
-  const [readable, setReadable] = useState<PluginManifest | null>(null)
-  const [checkError, setCheckError] = useState('')
-
-  useEffect(() => {
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => {
-      inspectSource(source, pluginId, controller.signal)
-        .then((result) => {
-          setChecked({ source, result })
-          if (result.ok) setReadable(result.review.manifest)
-          setCheckError('')
-        })
-        .catch((failure: unknown) => {
-          if (!controller.signal.aborted)
-            setCheckError(errorWords(failure, CHECK_FAILED))
-        })
-    }, CHECK_AFTER_MS)
-    return () => {
-      window.clearTimeout(timer)
-      controller.abort()
-    }
-  }, [source, pluginId])
-
-  return { checked, setChecked, readable, checkError, setCheckError }
-}
 
 function EditorHeader({
   plugin,
