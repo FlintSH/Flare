@@ -47,6 +47,7 @@ import {
   missingSettings,
   readSettings,
   savedSecrets,
+  settingsHash,
 } from './settings'
 import { LinkProblem, checkLink, fetchSource } from './sources'
 import { pluginsOn } from './switch'
@@ -68,6 +69,8 @@ export type ReviewBlock = PowerBlock & {
 export interface UpdateReview {
   pluginId: string
   installedHash: string
+  /** The saved settings it was reviewed against; applying needs them unchanged. */
+  settingsHash: string
   installedVersion: string
   /** The source is exactly what's installed. */
   same: boolean
@@ -213,12 +216,14 @@ const lowerFirst = (text: string) => text[0].toLowerCase() + text.slice(1)
 /** What `next` may do that `before` couldn't, as phrases after "also wants to". */
 export function newAbilities(before: Abilities, next: Abilities): string[] {
   const asks: string[] = []
-  for (const hook of next.hooks)
-    if (!before.hooks.includes(hook)) asks.push(STARTS[hook])
+  const hooks = new Set(before.hooks)
+  const permissions = new Set(before.permissions)
+  const network = new Set(before.network)
+  for (const hook of next.hooks) if (!hooks.has(hook)) asks.push(STARTS[hook])
   for (const permission of next.permissions)
-    if (!before.permissions.includes(permission))
+    if (!permissions.has(permission))
       asks.push(lowerFirst(PERMISSION_WORDS[permission]))
-  const hosts = next.network.filter((host) => !before.network.includes(host))
+  const hosts = next.network.filter((host) => !network.has(host))
   if (hosts.length) asks.push(`send to ${hostList(hosts)}`)
   return asks
 }
@@ -231,7 +236,8 @@ function markFresh(next: Abilities, before?: Abilities): ReviewBlock[] {
   return blocks.map((block) => {
     const was = old.find((item) => item.trigger === block.trigger)
     if (!was) return { ...block, fresh: true }
-    const freshLines = block.lines.filter((line) => !was.lines.includes(line))
+    const lines = new Set(was.lines)
+    const freshLines = block.lines.filter((line) => !lines.has(line))
     return freshLines.length ? { ...block, freshLines } : block
   })
 }
@@ -267,30 +273,36 @@ async function buildReview(
   if (!row) return review
   const installed = manifestOf(row)
   const before = abilities(installed, grantedOf(row).network)
-  const added = next.network.filter((host) => !before.network.includes(host))
+  const network = new Set(before.network)
+  const hooks = new Set(next.hooks)
+  const added = next.network.filter((host) => !network.has(host))
   const saved = settingsOf(row)
-  const secrets = savedSecrets(manifest.settings, saved)
-  const carried = carrySettings(manifest.settings, saved)
+  const carried = carrySettings(manifest.settings, saved, {
+    network: manifest.network,
+  })
+  const secrets = savedSecrets(manifest.settings, carried)
   const reset = Object.keys(saved).filter(
     (name) => manifest.settings[name] && !(name in carried)
   )
-  const missing = missingSettings(manifest.settings, carried)
+  // Asked about: new, reset, or now required with no value.
+  const asked = new Set([
+    ...reset,
+    ...missingSettings(manifest.settings, carried),
+  ])
   const stored = row.origin as unknown as StoredOrigin
   review.powers = markFresh(next, before)
   review.update = {
     pluginId: row.id,
     installedHash: row.sourceHash,
+    settingsHash: settingsHash(row.settings),
     installedVersion: row.version,
     same: row.sourceHash === sourceHash,
     asks: newAbilities(before, next),
     stops: before.hooks
-      .filter((hook) => !next.hooks.includes(hook))
+      .filter((hook) => !hooks.has(hook))
       .map((hook) => STOPS[hook]),
     askSettings: Object.keys(manifest.settings).filter(
-      (name) =>
-        !(name in installed.settings) ||
-        reset.includes(name) ||
-        missing.includes(name)
+      (name) => !(name in installed.settings) || asked.has(name)
     ),
     resetSettings: reset,
     storeCleared: added.length > 0 && installed.hooks.includes('onFileReady'),
@@ -478,6 +490,7 @@ export async function applyUpdate(
   input: ({ source: string; from: 'editor' } | { latest: true }) & {
     sourceHash: string
     installedHash: string
+    settingsHash: string
     settings?: Record<string, unknown>
     /** For saved secrets, when the new version may send to new hosts. */
     secrets?: 'keep' | 'clear'
@@ -495,8 +508,9 @@ export async function applyUpdate(
   try {
     await prisma.$transaction(async (tx) => {
       await lockPluginChanges(tx)
-      // Read again under the lock: the hash the admin compared against
-      // must still be what's installed.
+      // Read again under the lock: the source and the settings the admin
+      // reviewed must still be what's installed, so a secret someone saved
+      // meanwhile is never replaced by an answer given before it.
       const row = await tx.plugin.findUnique({
         where: { id: pluginId },
         select: {
@@ -510,23 +524,34 @@ export async function applyUpdate(
         },
       })
       if (!row) throw new PluginError('Plugin not found.', 404)
-      if (row.sourceHash !== input.installedHash)
-        throw new PluginError(CHANGED, 409)
-      setAuditTarget({ type: 'plugin', id: pluginId, name: manifest.name })
-      const before = grantedOf(row).network
-      const added = manifest.network.filter((host) => !before.includes(host))
-      const saved = settingsOf(row)
-      // The review asks about a saved secret before sending one; one saved
-      // since it opened means the review is out of date.
       if (
-        added.length &&
-        savedSecrets(manifest.settings, saved).length &&
-        !input.secrets
+        row.sourceHash !== input.installedHash ||
+        settingsHash(row.settings) !== input.settingsHash
       )
         throw new PluginError(CHANGED, 409)
+      setAuditTarget({ type: 'plugin', id: pluginId, name: manifest.name })
+      const before = new Set(grantedOf(row).network)
+      const added = manifest.network.filter((host) => !before.has(host))
+      const saved = settingsOf(row)
+      // A secret is kept only while its host is one the new version names.
+      const kept = { network: manifest.network }
+      if (
+        added.length &&
+        savedSecrets(
+          manifest.settings,
+          carrySettings(manifest.settings, saved, kept)
+        ).length &&
+        !input.secrets
+      )
+        throw new PluginError(
+          'Choose whether to keep your saved secrets for the new websites.',
+          400,
+          { field: 'secrets' }
+        )
       const values = settingsFor(
         manifest,
         carrySettings(manifest.settings, saved, {
+          ...kept,
           clearSecrets: input.secrets === 'clear',
         }),
         input.settings

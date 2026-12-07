@@ -1398,6 +1398,23 @@ export default definePlugin({
       expect(
         await prisma.plugin.findUniqueOrThrow({ where: { id: installed.id } })
       ).toMatchObject({ backgroundFailures: 0 })
+      // Updated while it runs, and Discord refuses it: the failure is the
+      // old version's, so the new one's streak doesn't count it.
+      await upload('tide-pool.png')
+      network.status = 403
+      network.during = async () => {
+        await updated()
+      }
+      await work()
+      network.during = null
+      expect(
+        await prisma.pluginRun.findFirstOrThrow({
+          where: { status: 'FAILED' },
+        })
+      ).toMatchObject({ errorCode: 'http' })
+      expect(
+        await prisma.plugin.findUniqueOrThrow({ where: { id: installed.id } })
+      ).toMatchObject({ backgroundFailures: 0 })
       // Queued with an old hash by an upload that raced the update, or left
       // by a process that stopped: the sweep skips them, and only them.
       const { sourceHash } = await prisma.plugin.findUniqueOrThrow({
@@ -1685,6 +1702,7 @@ export default definePlugin({
         from: 'editor',
         sourceHash: hash(next),
         installedHash: row.sourceHash,
+        settingsHash: read.body.review.update.settingsHash,
       }
       expect(
         (await apply(installed.id, { ...body, installedHash: hash('x') }))
@@ -1747,6 +1765,7 @@ export default definePlugin({
         from: 'editor',
         sourceHash: hash(next),
         installedHash: row.sourceHash,
+        settingsHash: read.body.review.update.settingsHash,
       }
       const someone = await prisma.user.findFirstOrThrow()
       await prisma.pluginStore.create({
@@ -1759,8 +1778,29 @@ export default definePlugin({
           bytes: 15,
         },
       })
-      // The review asked; an apply that didn't answer is out of date.
-      expect((await apply(installed.id, body)).status).toBe(409)
+      const unanswered = await apply(installed.id, body)
+      expect(unanswered.status).toBe(400)
+      expect(unanswered.body.field).toBe('secrets')
+      // A secret saved since the review: the answer was given before it.
+      const newer = await plugin.PATCH(
+        json(`/api/plugins/${installed.id}`, 'PATCH', {
+          settings: { webhook: 'https://discord.com/api/webhooks/2/newer' },
+        }),
+        context(installed.id)
+      )
+      expect(newer.status).toBe(200)
+      expect(
+        (
+          await apply(installed.id, {
+            ...body,
+            secrets: 'clear',
+            settings: { webhook: 'https://hooks.example.org/new' },
+          })
+        ).status
+      ).toBe(409)
+      body.settingsHash = (
+        await review({ source: next, from: 'editor', pluginId: installed.id })
+      ).body.review.update.settingsHash
       // It's on, and the secret is required: a new one comes with the update.
       expect(
         (await apply(installed.id, { ...body, secrets: 'clear' })).status
@@ -1787,6 +1827,48 @@ export default definePlugin({
           select: { storeGen: true },
         })
       ).toEqual({ storeGen: row.storeGen + 1 })
+    })
+
+    it('asks for a saved secret again when its website is no longer one the plugin sends to', async () => {
+      const installed = await install('post-to-discord', {
+        webhook: 'https://discord.com/api/webhooks/1/abc',
+      })
+      const row = await prisma.plugin.findUniqueOrThrow({
+        where: { id: installed.id },
+      })
+      const next = row.source
+        .replace("version: '1.0.0'", "version: '2.0.0'")
+        .replace("network: ['discord.com']", "network: ['hooks.example.org']")
+      const read = await review({
+        source: next,
+        from: 'editor',
+        pluginId: installed.id,
+      })
+      expect(read.body.review.update).toMatchObject({
+        askSettings: ['webhook'],
+        resetSettings: ['webhook'],
+        // Nothing saved could reach the new website, so nothing to keep.
+        secrets: null,
+      })
+      const body = {
+        source: next,
+        from: 'editor',
+        sourceHash: hash(next),
+        installedHash: row.sourceHash,
+        settingsHash: read.body.review.update.settingsHash,
+      }
+      // It's on and the webhook is required: kept, it could never be sent.
+      const unfilled = await apply(installed.id, body)
+      expect(unfilled.status).toBe(400)
+      expect(unfilled.body.field).toBe('webhook')
+      expect(
+        (
+          await apply(installed.id, {
+            ...body,
+            settings: { webhook: 'https://hooks.example.org/new' },
+          })
+        ).status
+      ).toBe(200)
     })
 
     it('asks about settings an update would reset or now requires', async () => {
@@ -1834,6 +1916,7 @@ export default definePlugin({
         from: 'editor',
         sourceHash: hash(v2),
         installedHash: hash(v1),
+        settingsHash: read.body.review.update.settingsHash,
       }
       // It's on, so the setting it now requires comes with the update.
       const unfilled = await apply(installed.body.id, body)
@@ -1874,6 +1957,7 @@ export default definePlugin({
         latest: true,
         sourceHash: read.body.review.sourceHash,
         installedHash: hash(older),
+        settingsHash: read.body.review.update.settingsHash,
       })
       expect(applied.body).toMatchObject({
         version: '1.0.0',

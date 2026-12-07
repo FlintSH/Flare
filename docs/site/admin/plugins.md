@@ -235,7 +235,7 @@ A plugin from a file, or one written or edited here, has nowhere to check: to br
 The update's review is titled **Update …** and shows the versions, for example **1.0.0 → 1.1.0 · From raw.githubusercontent.com**:
 
 - When the new version asks for more, a warning says so first, for example **1.1.0 also wants to make files private. 1.0.0 keeps running until you update.** What's new is marked **New** under **What it can do**. When it stops running somewhere, the review says so, for example **No longer checks uploads before they’re saved**.
-- **Settings to check** lists only the settings this version needs you to look at: ones the installed version didn't have, ones it now requires that have no value, and ones whose saved value it no longer accepts, for example a number above its new maximum. Those start from the default, and the review says so: **This version doesn’t accept the saved Limit, so it starts from the default.** Every other setting keeps its value. A plugin that's on can't be updated until each required setting is filled in.
+- **Settings to check** lists only the settings this version needs you to look at: ones the installed version didn't have, ones it now requires that have no value, and ones whose saved value it no longer accepts, for example a number above its new maximum, or a secret for a website it no longer sends to. Those start from the default, or empty, and the review names them: **This version doesn’t accept the saved Limit.** Every other setting keeps its value. A plugin that's on can't be updated until each required setting is filled in.
 - **Changes** shows the code that changed, with 3 lines around each change. Two versions too different to compare line by line show the new source, and one that differs only in line endings says **Only line endings changed**.
 - The bar at the bottom says **Update to 1.1.0** with what happens: **Settings and activity are kept.** (or **Activity and the other settings are kept.** when a saved value starts again), the number of runs still waiting that updating cancels, and, for your own changes to a plugin from a link or from Flare, **It won’t get updates from where it came from any more.** Choose **Update**, or **Not now**.
 
@@ -248,7 +248,7 @@ Updating changes the plugin in place:
 - When a background plugin may now send to a website it couldn't before, what it kept for each person is deleted, so nothing it gathered goes to the new website. If you have a secret saved, such as a webhook URL, the review asks first: **Your saved Discord webhook URL could also be sent to hooks.example.org.** Choose **Keep it** or **Enter a new one**, and type the new one there. A plugin that's on and needs the secret can't be updated without one.
 - Its failure counts start again. A paused plugin stays paused until you choose **Resume**.
 
-Updating records `plugin.update`. If the plugin changed again while you had the review open, for example someone else updated it or saved a secret for it, updating stops with **This plugin changed since you opened it. Review it again.**
+Updating records `plugin.update`. If the plugin changed again while you had the review open, for example someone else updated it or changed its settings, updating stops with **This plugin changed since you opened it. Review it again.**
 
 ## Turn a plugin off or remove it
 

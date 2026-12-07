@@ -26,12 +26,14 @@ const MAX_RECIPIENTS = 25
  */
 export async function countFailure(
   pluginId: string,
-  part: PluginPart
+  part: PluginPart,
+  /** Counted only while this version is installed. */
+  sourceHash?: string
 ): Promise<boolean> {
   const field = part === 'upload' ? 'uploadFailures' : 'backgroundFailures'
   const row = await prisma.plugin
     .update({
-      where: { id: pluginId },
+      where: { id: pluginId, ...(sourceHash && { sourceHash }) },
       data: { [field]: { increment: 1 } },
       select: { uploadFailures: true, backgroundFailures: true },
     })
@@ -40,11 +42,19 @@ export async function countFailure(
 }
 
 /** A success ends a part's streak. */
-export async function countSuccess(pluginIds: string[], part: PluginPart) {
+export async function countSuccess(
+  pluginIds: string[],
+  part: PluginPart,
+  sourceHash?: string
+) {
   if (!pluginIds.length) return
   const field = part === 'upload' ? 'uploadFailures' : 'backgroundFailures'
   await prisma.plugin.updateMany({
-    where: { id: { in: pluginIds }, [field]: { gt: 0 } },
+    where: {
+      id: { in: pluginIds },
+      [field]: { gt: 0 },
+      ...(sourceHash && { sourceHash }),
+    },
     data: { [field]: 0 },
   })
 }

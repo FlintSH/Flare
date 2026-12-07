@@ -56,6 +56,8 @@ const applying = {
   sourceHash: hash,
   /** The installed version the admin compared it with. */
   installedHash: hash,
+  /** The saved settings the review saw (`update.settingsHash`). */
+  settingsHash: hash,
   settings: settings.optional(),
   secrets: z.enum(['keep', 'clear']).optional(),
 }

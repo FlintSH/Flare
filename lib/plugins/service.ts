@@ -445,7 +445,9 @@ export async function testPlugin(
       })
       if (!row) throw new PluginError('Plugin not found.', 404)
       // The settings it keeps when the update is applied.
-      saved = carrySettings(manifest.settings, settingsOf(row))
+      saved = carrySettings(manifest.settings, settingsOf(row), {
+        network: manifest.network,
+      })
     }
   } else if (input.example) {
     const example = await readExample(input.example)

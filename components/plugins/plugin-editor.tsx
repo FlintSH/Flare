@@ -66,6 +66,7 @@ import {
   draftFor,
   valuesFor,
 } from './settings-draft'
+import { useLeaveWarning } from './use-leave-warning'
 
 export interface EditedPlugin {
   id: string
@@ -231,16 +232,6 @@ function useSourceCheck(source: string, pluginId: string | null) {
   }, [source, pluginId])
 
   return { checked, setChecked, readable, checkError, setCheckError }
-}
-
-/** Unsaved code isn't lost to a closed tab without a warning. */
-function useLeaveWarning(unsaved: boolean) {
-  useEffect(() => {
-    if (!unsaved) return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [unsaved])
 }
 
 function EditorHeader({
@@ -1033,7 +1024,7 @@ function TrialResult({ trial }: { trial: Trial & { ok: true } }) {
           </pre>
         </div>
       )}
-      {tests.results.length > 0 && (
+      {tests.results.length + tests.notRun > 0 && (
         <div>
           <h3
             className={cn(
@@ -1041,9 +1032,7 @@ function TrialResult({ trial }: { trial: Trial & { ok: true } }) {
               tests.failed ? 'text-destructive' : 'text-muted-foreground'
             )}
           >
-            {tests.failed
-              ? `Tests: ${tests.failed} of ${tests.results.length} failed`
-              : `Tests: all ${tests.passed} passed`}
+            {testWords(tests)}
           </h3>
           {tests.failed > 0 && (
             <ul className="mt-2 space-y-2">
@@ -1067,3 +1056,14 @@ function TrialResult({ trial }: { trial: Trial & { ok: true } }) {
 }
 
 const lowerFirst = (text: string) => text[0].toLowerCase() + text.slice(1)
+
+/** "Tests: all 3 passed", or what failed and what the time limit left out. */
+function testWords({ results, passed, failed, notRun }: TestReport) {
+  const total = results.length + notRun
+  const outcome = failed
+    ? `${failed} of ${total} failed`
+    : notRun
+      ? `${passed} of ${total} passed`
+      : `all ${passed} passed`
+  return `Tests: ${outcome}${notRun ? `, ${notRun} not run` : ''}`
+}

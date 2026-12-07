@@ -23,7 +23,7 @@ A plugin is one TypeScript or JavaScript file. Write it in Flare's editor, try i
 </div>
 :::
 
-Nothing is saved until you install. The code lives only in this browser tab: going back from the review to the editor keeps it, and closing or reloading the tab after a change asks first. To keep a copy, install the plugin off, or copy the code somewhere.
+Nothing is saved until you install. The code lives only in this browser tab: going back from the review to the editor keeps it, and closing or reloading the tab after a change, in the editor or its review, asks first. To keep a copy, install the plugin off, or copy the code somewhere.
 
 ## The editor
 
@@ -33,7 +33,7 @@ Nothing is saved until you install. The code lives only in this browser tab: goi
 
 - **When**, for a plugin with both hooks, picks which one runs. **Before an upload is saved** runs `onUpload` on a sample you describe: its name, its type, and its size in MB. **After a file is ready** runs `onFileReady` on **Your file**, one of your 25 newest files, with its real name, type, size, folder and visibility, and its link if it has a public one.
 - **Settings** are the plugin's settings for this run, starting from their defaults. A secret setting stands in as `https://` and the first website in `network`; Try it never uses a saved secret.
-- The result says how the run ended (**Done**, **Would refuse it:** and the message, **Would be tried again later**, or **Failed** with the line), what it would change, the requests it would send with their method, address and body (a secret's path shows as `/…`), what it logged, and how its own tests went.
+- The result says how the run ended (**Done**, **Would refuse it:** and the message, **Would be tried again later**, or **Failed** with the line), what it would change, the requests it would send with their method, address and body (a secret's path shows as `/…`), what it logged, and how its own tests went, for example **Tests: all 2 passed**, or **Tests: 3 of 5 passed, 2 not run** when the tests reached their time limit.
 
 Nothing is uploaded, changed, saved or sent: every request gets `200`, and what the plugin keeps lasts only for the run. Try it runs one simulation at a time for each person, like **Run tests**; while Flare is busy with others, it says **Flare is testing other plugins. Try again in a moment.** With `FLARE_PLUGINS=off`, nothing runs.
 

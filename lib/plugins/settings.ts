@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 
 import { decryptSecret, encryptSecret } from '@/lib/security/secret-box'
@@ -195,25 +196,55 @@ export function readSettings(
 
 /**
  * Saved values a new version keeps: each one whose setting it still has,
- * of the same kind and still valid. A secret stays a secret; `clearSecrets`
- * drops them all, for an update that may send to new hosts.
+ * of the same kind and still valid. A secret stays a secret, and with
+ * `network` only while its host is still one the plugin may send to;
+ * `clearSecrets` drops them all, for an update that may send to new hosts.
  */
 export function carrySettings(
   fields: Record<string, SettingField>,
   saved: SettingValues,
-  { clearSecrets = false } = {}
+  {
+    clearSecrets = false,
+    network,
+  }: { clearSecrets?: boolean; network?: readonly string[] } = {}
 ): SettingValues {
   const output: SettingValues = {}
   for (const [name, value] of Object.entries(saved)) {
     const field = fields[name]
     if (!field) continue
     if (field.type === 'secret') {
-      if (isSavedSecret(value) && !clearSecrets) output[name] = value
+      if (
+        isSavedSecret(value) &&
+        !clearSecrets &&
+        (!network || sendsTo(value, network))
+      )
+        output[name] = value
       continue
     }
     if (fieldSchema(field).safeParse(value).success) output[name] = value
   }
   return output
+}
+
+/** Whether a saved secret's URL is on one of `network`'s hosts. */
+function sendsTo(value: SavedSecret, network: readonly string[]) {
+  try {
+    const url = new URL(decryptSecret(value.secret, SECRET_PURPOSE))
+    return network.includes(url.hostname)
+  } catch {
+    // Unreadable, such as after the key changed: it has to be entered again.
+    return false
+  }
+}
+
+/**
+ * A fingerprint of a plugin's saved settings, secrets as stored. An update
+ * applies only to the settings its review saw.
+ */
+export function settingsHash(saved: unknown) {
+  return createHash('sha256')
+    .update(JSON.stringify(saved ?? {}))
+    .digest('hex')
 }
 
 /** The secret settings that have a value saved, by name. */

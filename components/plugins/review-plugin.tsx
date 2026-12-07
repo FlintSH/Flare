@@ -44,6 +44,7 @@ import {
   draftFor,
   valuesFor,
 } from './settings-draft'
+import { useLeaveWarning } from './use-leave-warning'
 
 /** What the review was read from, sent again to install or update it. */
 export type ReviewRequest =
@@ -108,6 +109,8 @@ function Review({
   const { toast } = useToast()
   const { manifest, update } = review
   const fromEditor = 'from' in request && request.from === 'editor'
+  // The editor's code still lives only in this tab.
+  useLeaveWarning(fromEditor)
   const newer = newerVersion(review)
   const [secrets, setSecrets] = useState<SecretsChoice>('')
   const rows = askedRows(review)
@@ -177,6 +180,7 @@ function Review({
         : { source: review.source, from: 'editor' }),
       sourceHash: review.sourceHash,
       installedHash: update.installedHash,
+      settingsHash: update.settingsHash,
       settings: entered(),
       ...(secrets && { secrets }),
     })
@@ -413,7 +417,7 @@ function keptWords(update: Update) {
 
 /**
  * On install, every setting. On update, only the ones it asks about, and
- * why a saved value starts again from the default.
+ * which saved values it doesn't accept.
  */
 function ReviewSettings({
   review: { manifest, update },
@@ -436,8 +440,7 @@ function ReviewSettings({
       </h2>
       {reset.length > 0 && (
         <p className="mt-1 text-sm text-muted-foreground">
-          This version doesn’t accept the saved {hostList(reset)}, so{' '}
-          {reset.length === 1 ? 'it starts' : 'they start'} from the default.
+          This version doesn’t accept the saved {hostList(reset)}.
         </p>
       )}
       <div className="mt-5">

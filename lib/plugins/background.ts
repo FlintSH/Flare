@@ -126,16 +126,18 @@ export interface ClaimedRun {
 export async function claimRuns(limit: number): Promise<ClaimedRun[]> {
   if (limit <= 0) return []
   const now = new Date()
-  const expired = await prisma.$queryRaw<{ pluginId: string }[]>`
+  const expired = await prisma.$queryRaw<
+    { pluginId: string; sourceHash: string }[]
+  >`
     UPDATE "PluginRun" SET status = 'FAILED', "errorCode" = 'crashed',
       "leaseId" = NULL, "leaseUntil" = NULL, "finishedAt" = ${now}
     WHERE status = 'RUNNING' AND "leaseUntil" <= ${now}
       AND attempts >= ${BACKGROUND.attempts}
-    RETURNING "pluginId"
+    RETURNING "pluginId", "sourceHash"
   `
-  for (const { pluginId } of expired)
+  for (const { pluginId, sourceHash } of expired)
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- rare, and each counts toward its plugin's streak in turn
-    await recordHealth(pluginId, false)
+    await recordHealth(pluginId, false, sourceHash)
   const leaseId = randomUUID()
   const leaseUntil = new Date(now.getTime() + BACKGROUND.leaseMs)
   return prisma.$queryRaw<ClaimedRun[]>`
@@ -303,7 +305,7 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
       errorCode: 'secret',
       finishedAt: new Date(),
     })
-    await recordHealth(plugin.id, false)
+    await recordHealth(plugin.id, false, claimed.sourceHash)
     return
   }
   const calls = new RunCalls({
@@ -419,19 +421,25 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
     errorCode: done ? null : ending.code,
     finishedAt: new Date(),
   })
-  if (written.count && !updated) await recordHealth(plugin.id, done)
+  if (written.count) await recordHealth(plugin.id, done, claimed.sourceHash)
 }
 
 /**
- * A finished run's effect on its plugin's health. The tenth failure in a
- * row pauses the hook, holds its waiting runs and tells administrators.
+ * A finished run's effect on its plugin's health, while the version it ran
+ * (`sourceHash`) is still installed: a run from before an update never
+ * counts toward the new version. The tenth failure in a row pauses the
+ * hook, holds its waiting runs and tells administrators.
  */
-async function recordHealth(pluginId: string, done: boolean) {
-  if (done) return countSuccess([pluginId], 'background')
-  if (!(await countFailure(pluginId, 'background'))) return
+async function recordHealth(
+  pluginId: string,
+  done: boolean,
+  sourceHash: string
+) {
+  if (done) return countSuccess([pluginId], 'background', sourceHash)
+  if (!(await countFailure(pluginId, 'background', sourceHash))) return
   const plugin = await prisma.$transaction(async (tx) => {
     const paused = await tx.plugin.updateMany({
-      where: { id: pluginId, pausedAt: null },
+      where: { id: pluginId, pausedAt: null, sourceHash },
       data: { pausedAt: new Date() },
     })
     if (!paused.count) return null
