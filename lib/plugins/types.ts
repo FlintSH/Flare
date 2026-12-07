@@ -25,9 +25,11 @@ const ICONS =
  * works dropped into any TypeScript project, with no package installed.
  */
 export function standaloneTypes(
-  sdk: string,
+  source: string,
   { version, form }: { version: string; form: 'module' | 'ambient' }
 ) {
+  // A Windows checkout can have CRLF line endings.
+  const sdk = source.replace(/\r\n/g, '\n')
   if (!HEADER.test(sdk) || !ICONS.test(sdk))
     throw new Error('sdk.ts no longer starts the way standaloneTypes expects')
   const icons = PLUGIN_ICONS.map((icon) => `'${icon}'`).join(' | ')

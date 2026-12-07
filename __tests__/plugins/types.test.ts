@@ -101,6 +101,16 @@ describe('the flare-plugin types', () => {
     expect(types).not.toMatch(/^\s*export declare /m)
   })
 
+  it('are the same from a checkout with CRLF line endings', () => {
+    for (const form of ['module', 'ambient'] as const)
+      expect(
+        standaloneTypes(sdk.replace(/\n/g, '\r\n'), {
+          version: '1.0.0',
+          form,
+        })
+      ).toBe(standaloneTypes(sdk, { version: '1.0.0', form }))
+  })
+
   it('refuse to stand alone from an sdk.ts they don’t recognise', () => {
     expect(() =>
       standaloneTypes('export interface Plugin {}', {
