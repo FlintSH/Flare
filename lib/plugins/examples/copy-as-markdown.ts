@@ -1,5 +1,10 @@
 import { definePlugin } from 'flare-plugin'
 
+/** A name as Markdown shows it: brackets and backslashes kept as they are. */
+const label = (name: string) => name.replace(/[\\[\]]/g, '\\$&')
+/** A link Markdown can't end early: parentheses encoded. */
+const link = (url: string) => url.replace(/\(/g, '%28').replace(/\)/g, '%29')
+
 export default definePlugin({
   name: 'Copy as Markdown',
   version: '1.0.0',
@@ -14,8 +19,8 @@ export default definePlugin({
       run: (file) => ({
         // A file with a password has no direct link: copy a link to its page.
         copy: file.rawUrl
-          ? `![${file.name}](${file.rawUrl})`
-          : `[${file.name}](${file.url})`,
+          ? `![${label(file.name)}](${link(file.rawUrl)})`
+          : `[${label(file.name)}](${link(file.url)})`,
       }),
     },
   },

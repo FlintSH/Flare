@@ -23,7 +23,7 @@ import { RunCalls } from './calls'
 import { scrubSecrets } from './fetch'
 import { PluginsBusy, type RunOutcome, runInHost, takeSlot } from './host'
 import { instanceInfo } from './instance'
-import { BACKGROUND } from './limits'
+import { BACKGROUND, FAILURE_STREAK } from './limits'
 import { type PluginPermission, storedManifest } from './manifest'
 import { countFailure, countSuccess, notifyFailing } from './notices'
 import type { UploadView } from './results'
@@ -451,8 +451,14 @@ async function recordHealth(
   if (done) return countSuccess([pluginId], 'background', sourceHash)
   if (!(await countFailure(pluginId, 'background', sourceHash))) return
   const plugin = await prisma.$transaction(async (tx) => {
+    // Only while the streak still stands: a success since the tenth failure ends it.
     const paused = await tx.plugin.updateMany({
-      where: { id: pluginId, pausedAt: null, sourceHash },
+      where: {
+        id: pluginId,
+        pausedAt: null,
+        sourceHash,
+        backgroundFailures: { gte: FAILURE_STREAK },
+      },
       data: { pausedAt: new Date() },
     })
     if (!paused.count) return null

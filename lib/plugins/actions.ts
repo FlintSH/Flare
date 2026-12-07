@@ -21,7 +21,7 @@ import { mbToBytes } from '@/lib/utils/size'
 
 import { type CallAnswer, type RunOutcome, runInHost, takeSlot } from './host'
 import { instanceInfo } from './instance'
-import { ACTIONS } from './limits'
+import { ACTIONS, FAILURE_STREAK } from './limits'
 import { storedManifest } from './manifest'
 import { type ActionEntry, actionFits } from './menu'
 import { countFailure, countSuccess, notifyFailing } from './notices'
@@ -321,7 +321,9 @@ async function recordActionHealth(
     return countSuccess([plugin.id], 'actions', plugin.sourceHash)
   if (ending.code === 'fail') return
   if (!(await countFailure(plugin.id, 'actions', plugin.sourceHash))) return
-  // Flare pauses it, not the person whose pick was the tenth failure.
+  // Flare pauses it, not the person whose pick was the tenth failure. Only
+  // while the streak still stands: a success, or someone turning the
+  // plugin off and on, since the tenth failure was counted ends it.
   const paused = await auditContext.run(
     { actorId: null, actorName: 'System' },
     // Awaited here: a Prisma query starts when awaited, in that context.
@@ -331,6 +333,7 @@ async function recordActionHealth(
           id: plugin.id,
           actionsPausedAt: null,
           sourceHash: plugin.sourceHash,
+          actionFailures: { gte: FAILURE_STREAK },
         },
         data: { actionsPausedAt: new Date() },
       })

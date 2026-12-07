@@ -87,7 +87,7 @@ A secret must start with `https://`, have no user name, password or port, and be
 
 An action is a command a plugin adds to file menus. Once a plugin with one is on, everyone sees it on their own files of the kinds it's for, for example **Copy as Markdown** on images. Nobody sees it on someone else's file, administrators included. How people use them is in [your file library](/guide/library#actions-from-plugins).
 
-With **Copy as Markdown** installed, choosing it on `harbour.png` copies `![harbour.png](https://files.example.com/api/files/alex/harbour.png)`. The link works for whoever can open the file: for a private file, only its owner. A file with a password gets a link to its page instead, `[harbour.png](https://files.example.com/alex/harbour.png)`, which asks for the password. Links start with the address the person opened Flare at.
+With **Copy as Markdown** installed, choosing it on `harbour.png` copies `![harbour.png](https://files.example.com/api/files/alex/harbour.png)`. The link works for whoever can open the file: for a private file, only its owner. A file with a password gets a link to its page instead, `[harbour.png](https://files.example.com/alex/harbour.png)`, which asks for the password. Links start with the address the person opened Flare at. Brackets in a file's name are escaped and parentheses in its link encoded, so the Markdown holds whatever the file is called.
 
 An action runs while the person waits, for at most 30 seconds, and shows them what came of it: **Copied**, the plugin's own short message, or why it didn't work. It can't change the file, send anything anywhere or keep data, whatever permissions the plugin has. Each run is in the plugin's [Activity](#see-what-a-plugin-did).
 

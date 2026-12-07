@@ -143,7 +143,8 @@ export function PluginsWorkspace({
     if (
       before &&
       (before.enabled !== plugin.enabled ||
-        Boolean(before.pausedAt) !== Boolean(plugin.pausedAt))
+        Boolean(before.pausedAt) !== Boolean(plugin.pausedAt) ||
+        Boolean(before.actionsPausedAt) !== Boolean(plugin.actionsPausedAt))
     )
       router.refresh()
     setList((current) => ({

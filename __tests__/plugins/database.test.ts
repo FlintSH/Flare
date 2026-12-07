@@ -1814,6 +1814,41 @@ export default definePlugin({
       ])
     })
 
+    it('doesn’t pause actions when the streak ends after the tenth failure is counted', async () => {
+      const alt = await installSource(ALT)
+      await upload('boom.png')
+      const file = await prisma.file.findFirstOrThrow({
+        where: { name: 'boom.png' },
+      })
+      await prisma.plugin.update({
+        where: { id: alt.id },
+        data: { actionFailures: 9 },
+      })
+      const updateMany = prisma.plugin.updateMany
+      const spy = vi
+        .spyOn(prisma.plugin, 'updateMany')
+        .mockImplementationOnce((async (args: never) => {
+          // A success lands between counting the tenth failure and the pause.
+          await prisma.plugin.update({
+            where: { id: alt.id },
+            data: { actionFailures: 0 },
+          })
+          return updateMany.call(prisma.plugin, args)
+        }) as never)
+      try {
+        expect((await pick(alt.id, 'alt', file.id)).status).toBe(422)
+        expect(spy).toHaveBeenCalledTimes(1)
+      } finally {
+        spy.mockRestore()
+      }
+      expect(
+        await prisma.plugin.findUniqueOrThrow({ where: { id: alt.id } })
+      ).toMatchObject({ actionFailures: 0, actionsPausedAt: null })
+      expect((await menu()).actions).toEqual([
+        expect.objectContaining({ key: 'alt' }),
+      ])
+    })
+
     it('answers busy without recording a run, and background runs leave it a slot', async () => {
       const { claimable } = await import('@/lib/plugins/worker')
       const { ACTIONS } = await import('@/lib/plugins/limits')

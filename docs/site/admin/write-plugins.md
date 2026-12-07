@@ -236,9 +236,13 @@ actions: {
     title: 'Copy as Markdown',
     icon: 'clipboard-copy',
     for: ['image/*'],
-    run: (file) => ({
-      copy: file.rawUrl ? `![${file.name}](${file.rawUrl})` : `[${file.name}](${file.url})`,
-    }),
+    run: (file) => {
+      // Brackets in a file's name would end the Markdown early.
+      const name = file.name.replace(/[\\[\]]/g, '\\$&')
+      return {
+        copy: file.rawUrl ? `![${name}](${file.rawUrl})` : `[${name}](${file.url})`,
+      }
+    },
   },
 },
 ```

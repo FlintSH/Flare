@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
 import { EXAMPLES, readExample } from '@/lib/plugins/examples'
@@ -368,6 +370,40 @@ describe('running a plugin’s own tests', () => {
       expect(report.failed, JSON.stringify(report.results)).toBe(0)
       expect(report.passed).toBe(example.read.manifest.tests.length)
     }
+  })
+
+  it('keeps a name with brackets and parentheses from breaking Copy as Markdown', async () => {
+    const source = await readFile(
+      path.join(process.cwd(), 'lib/plugins/examples/copy-as-markdown.ts'),
+      'utf8'
+    )
+    const read = readPlugin(
+      source.replace(
+        'tests: [',
+        `tests: [
+    {
+      action: 'markdown',
+      file: { name: 'cover] (1).png', type: 'image/png' },
+      expect: { result: { copy: '![cover\\\\] (1).png](https://flare.example/test/cover%5D%20%281%29.png/raw)' } },
+    },
+    {
+      action: 'markdown',
+      file: { name: 'a\\\\[b].png', type: 'image/png', hasPassword: true },
+      expect: { result: { copy: '[a\\\\\\\\\\\\[b\\\\].png](https://flare.example/test/a%5C%5Bb%5D.png)' } },
+    },`
+      )
+    )
+    if (!read.ok) throw new Error(JSON.stringify(read.problems))
+    const report = await runPluginTests({
+      code: read.code,
+      manifest: read.manifest,
+      settings: {},
+      userId: 'tester-markdown-names',
+    })
+    expect(report.results.slice(0, 2)).toEqual([
+      expect.objectContaining({ pass: true }),
+      expect.objectContaining({ pass: true }),
+    ])
   })
 
   it('reports a failing case with what the plugin did', async () => {
