@@ -559,6 +559,18 @@ export async function updatePlugin(
           ...(resumeActions && { actionsPausedAt: null, actionFailures: 0 }),
         },
       })
+    // Each person's health starts afresh with the plugin's.
+    if (switched)
+      await tx.pluginUser.updateMany({
+        where: { pluginId: id },
+        data: {
+          uploadFailures: 0,
+          backgroundFailures: 0,
+          actionFailures: 0,
+          pausedAt: null,
+          actionsPausedAt: null,
+        },
+      })
     // Queued for everyone's files, they would now run only for some.
     if (switched && audience === 'OPT_IN')
       await tx.pluginRun.updateMany({

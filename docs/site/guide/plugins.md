@@ -34,11 +34,11 @@ When you turn a plugin on or off or save its settings, the [audit log](/admin/au
 
 A plugin that keeps failing on your files stops trying, for you only. It keeps running for everyone else.
 
-| What failed 10 times in a row | What you see                                                                                                      | What to do                                                                                                                                  |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Checks of your uploads        | **Its last 10 checks of your uploads failed. They’re still saved, without its changes, until it works again.**    | Nothing: it keeps checking, and stops saying so once a check works.                                                                         |
-| Runs on your new files        | **Paused after its last 10 runs on your files failed.** New files are held until you resume it, for up to 7 days. | Fix the cause, such as a deleted webhook, by saving a new value. Then choose **Resume** to run the held files, or **Resume and skip them**. |
-| Its actions                   | **Its actions failed 10 times in a row, so they’re left out of your file menus until you resume them.**           | Choose **Resume** to put them back.                                                                                                         |
+| What failed 10 times in a row | What you see                                                                                                      | What to do                                                                                                                                                    |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Checks of your uploads        | **Its last 10 checks of your uploads failed. They’re still saved, without its changes, until it works again.**    | Nothing: it keeps checking, and stops saying so once a check works.                                                                                           |
+| Runs on your new files        | **Paused after its last 10 runs on your files failed.** New files are held until you resume it, for up to 7 days. | Fix the cause, such as a deleted webhook, by typing a new value. Then choose **Resume**, which saves it and runs the held files, or **Resume and skip them**. |
+| Its actions                   | **Its actions failed 10 times in a row, so they’re left out of your file menus until you resume them.**           | Choose **Resume** to put them back.                                                                                                                           |
 
 The plugin's page tells administrators how many people it's paused or failing for, but not who, and doesn't email them.
 

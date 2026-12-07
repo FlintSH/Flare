@@ -3704,6 +3704,93 @@ export default definePlugin({
       expect((await turn(installed.id, { on: false })).status).toBe(404)
     })
 
+    it('never runs or holds a run for someone who turned it off while it was underway', async () => {
+      const { claimRuns, executeRun, sweepQueue } =
+        await import('@/lib/plugins/background')
+      const installed = await install('post-to-discord', { webhook: WEBHOOK })
+      await patch(installed.id, { audience: 'opt-in' })
+      await turn(installed.id, { on: true, settings: { webhook: OWN } })
+      // Claimed, then turned off before it runs: skipped, nothing sent.
+      await upload('harbour.png')
+      const [claimed] = await claimRuns(1)
+      await turn(installed.id, { on: false })
+      await executeRun(claimed)
+      expect(network.sent).toEqual([])
+      expect(
+        await prisma.pluginRun.findUniqueOrThrow({ where: { id: claimed.id } })
+      ).toMatchObject({ status: 'SKIPPED', errorCode: 'person-off' })
+      // One whose process stopped mid-run, and one that comes back to retry
+      // after they turned it off: skipped, not held for an administrator.
+      await turn(installed.id, { on: true })
+      await upload('stopped.png')
+      await upload('retried.png')
+      const [stopped, retried] = await prisma.pluginRun.findMany({
+        where: { status: 'PENDING' },
+        orderBy: { createdAt: 'asc' },
+      })
+      await prisma.pluginRun.update({
+        where: { id: stopped.id },
+        data: {
+          status: 'RUNNING',
+          attempts: 1,
+          leaseId: 'stopped',
+          leaseUntil: new Date(Date.now() - 1000),
+        },
+      })
+      await prisma.pluginRun.update({
+        where: { id: retried.id },
+        data: {
+          status: 'RUNNING',
+          attempts: 1,
+          leaseId: 'live',
+          leaseUntil: new Date(Date.now() + 60_000),
+        },
+      })
+      await turn(installed.id, { on: false })
+      await prisma.pluginRun.update({
+        where: { id: retried.id },
+        data: { status: 'PENDING', leaseId: null, leaseUntil: null },
+      })
+      await sweepQueue()
+      expect(
+        await prisma.pluginRun.findMany({
+          where: { id: { in: [stopped.id, retried.id] } },
+          select: { status: true, errorCode: true },
+        })
+      ).toEqual([
+        { status: 'SKIPPED', errorCode: 'person-off' },
+        { status: 'SKIPPED', errorCode: 'person-off' },
+      ])
+      expect((await detail(installed.id)).held).toBe(0)
+      // Changing who it runs for starts each person's health afresh too.
+      await turn(installed.id, { on: true })
+      const key = {
+        pluginId_userId: { pluginId: installed.id, userId: 'plugin-owner' },
+      }
+      await prisma.pluginUser.update({
+        where: key,
+        data: {
+          pausedAt: new Date(),
+          backgroundFailures: 10,
+          uploadFailures: 10,
+        },
+      })
+      expect((await detail(installed.id)).problem).toBe(
+        'Paused or failing for 1 person'
+      )
+      await patch(installed.id, { audience: 'everyone' })
+      await patch(installed.id, { audience: 'opt-in' })
+      expect(
+        await prisma.pluginUser.findUniqueOrThrow({ where: key })
+      ).toMatchObject({
+        on: true,
+        pausedAt: null,
+        backgroundFailures: 0,
+        uploadFailures: 0,
+      })
+      expect((await detail(installed.id)).problem).toBeNull()
+    })
+
     it('offers its actions only to the people who turned it on', async () => {
       const installed = await install('copy-as-markdown')
       await patch(installed.id, { audience: 'opt-in' })

@@ -266,7 +266,10 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
       sourceHash: true,
       audience: true,
       people: claimed.actorId
-        ? { where: { userId: claimed.actorId }, select: { settings: true } }
+        ? {
+            where: { userId: claimed.actorId },
+            select: { on: true, settings: true },
+          }
         : false,
     },
   })
@@ -289,11 +292,22 @@ export async function executeRun(claimed: ClaimedRun): Promise<void> {
     })
     return
   }
+  const mine = plugin.people?.[0]
+  // Switched to people who turn it on, or turned off by its owner, since
+  // it was claimed.
+  if (plugin.audience === 'OPT_IN' && !mine?.on) {
+    await finish({
+      status: 'SKIPPED',
+      errorCode: mine ? 'person-off' : 'audience',
+      finishedAt: new Date(),
+    })
+    return
+  }
   const manifest = storedManifest(plugin.manifest)
   const grant = plugin.granted as unknown as Grant
   // A plugin the owner turned on runs with their settings.
   const saved = ((plugin.audience === 'OPT_IN'
-    ? plugin.people?.[0]?.settings
+    ? mine?.settings
     : plugin.settings) ?? {}) as Record<string, unknown>
   let secrets: Record<string, string>
   try {
@@ -586,9 +600,10 @@ export async function releaseHeld(
 
 /**
  * Housekeeping between claims: runs left from an earlier version of their
- * plugin are skipped, runs queued for a plugin that was turned off or
- * paused meanwhile, for everyone or for the run's owner, are held, and held
- * runs older than 7 days are dropped.
+ * plugin, or for an owner who doesn't have an opt-in plugin on, are
+ * skipped, runs queued for a plugin that was turned off or paused
+ * meanwhile, for everyone or for the run's owner, are held, and held runs
+ * older than 7 days are dropped.
  */
 export async function sweepQueue() {
   const now = new Date()
@@ -599,6 +614,23 @@ export async function sweepQueue() {
       "leaseId" = NULL, "leaseUntil" = NULL, "finishedAt" = ${now}
     FROM "Plugin" p
     WHERE p.id = r."pluginId" AND r."sourceHash" <> p."sourceHash"
+      AND (r.status IN ('PENDING', 'HELD')
+        OR (r.status = 'RUNNING' AND r."leaseUntil" <= ${now}))
+  `
+  // Waiting for someone who doesn't have it on, such as a run that was
+  // retrying when they turned it off: it would never run for them.
+  await prisma.$executeRaw`
+    UPDATE "PluginRun" r SET status = 'SKIPPED',
+      "errorCode" = CASE WHEN EXISTS (
+        SELECT 1 FROM "PluginUser" u
+        WHERE u."pluginId" = p.id AND u."userId" = r."actorId")
+        THEN 'person-off' ELSE 'audience' END,
+      "leaseId" = NULL, "leaseUntil" = NULL, "finishedAt" = ${now}
+    FROM "Plugin" p
+    WHERE p.id = r."pluginId" AND p.audience = 'OPT_IN'
+      AND NOT EXISTS (
+        SELECT 1 FROM "PluginUser" u
+        WHERE u."pluginId" = p.id AND u."userId" = r."actorId" AND u."on")
       AND (r.status IN ('PENDING', 'HELD')
         OR (r.status = 'RUNNING' AND r."leaseUntil" <= ${now}))
   `

@@ -216,7 +216,7 @@ While it runs only for the people who turn it on:
 - **It runs after the plugins for everyone.** The list puts it after them, and **Move up** and **Move down** move it among the plugins people turn on. Its actions come after theirs in file menus too.
 - **Its health is each person's own.** See [for people who turn it on](#for-people-who-turn-it-on).
 
-Changing **Runs for** starts its health afresh: failure counts go back to zero and a pause ends. Back to **Everyone**, it runs on every account's files with the settings on its page, and needs each required one filled in while it's on. The settings people saved are kept, in case you change it again. Each change records `plugin.update`.
+Changing **Runs for** starts its health afresh, the plugin's and each person's: failure counts go back to zero and a pause ends. Back to **Everyone**, it runs on every account's files with the settings on its page, and needs each required one filled in while it's on. The settings people saved are kept, in case you change it again. Each change records `plugin.update`.
 
 ## See what a plugin did
 

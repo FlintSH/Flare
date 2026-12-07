@@ -71,6 +71,19 @@ export function refresh(force = false) {
 }
 
 /** The plugin actions that appear on this file. */
+/**
+ * After a plugin changed, such as one turned on in Profile › Plugins: the
+ * next menu asks for the list again instead of waiting out the minute.
+ */
+export function invalidate() {
+  const stale = () => {
+    store = { ...store, loadedAt: 0 }
+  }
+  stale()
+  // A list already on its way may predate the change.
+  void loading?.then(stale)
+}
+
 export function useFileMenuActions(file: FileType): MenuAction[] {
   const actions = useSyncExternalStore(
     subscribe,

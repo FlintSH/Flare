@@ -28,6 +28,7 @@ import {
   Trash2,
 } from 'lucide-react'
 
+import { invalidate } from '@/components/file/actions/plugin-action-store'
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
 import { SaveBar } from '@/components/shared/save-bar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -434,6 +435,8 @@ function PluginPanel({
           fallback: 'Could not change this plugin.',
         })
       )
+      // Turned on or off, or who it runs for: file menus ask again.
+      invalidate()
       setSwitching(false)
       return true
     } catch (error) {
@@ -511,7 +514,18 @@ function PluginPanel({
         <RunsFor
           plugin={plugin}
           disabled={switching}
-          onChange={(audience) => change({ audience }, 'Not changed')}
+          onChange={async (audience) => {
+            const changed = await change({ audience }, 'Not changed')
+            // Its place in the run order moves with its group.
+            if (changed)
+              await onReload().catch(() =>
+                toast({
+                  title: 'Changed',
+                  description: 'Reload the page to see the new order.',
+                })
+              )
+            return changed
+          }}
         />
         {plugin.update && (
           <Alert variant="info" className="mt-5">

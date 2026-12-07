@@ -4,6 +4,7 @@ import { type ReactNode, useState } from 'react'
 
 import { AlertTriangle, Loader2 } from 'lucide-react'
 
+import { invalidate } from '@/components/file/actions/plugin-action-store'
 import { SaveBar } from '@/components/shared/save-bar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -30,6 +31,21 @@ const message = (error: unknown, fallback: string) =>
  */
 export function ProfilePlugins({ initial }: { initial: MyPlugins }) {
   const [view, setView] = useState(initial)
+  // Each row takes only its own plugin from an answer, so an earlier answer
+  // for another row that arrives late can't undo that row's change.
+  function apply(next: MyPlugins, id: string) {
+    const fresh = next.offered.find((entry) => entry.id === id)
+    setView((current) =>
+      fresh
+        ? {
+            ...current,
+            offered: current.offered.map((entry) =>
+              entry.id === id ? fresh : entry
+            ),
+          }
+        : next
+    )
+  }
   return (
     <div className="space-y-6">
       {view.offered.length > 0 && (
@@ -42,7 +58,7 @@ export function ProfilePlugins({ initial }: { initial: MyPlugins }) {
               <OfferedPluginRow
                 key={plugin.id}
                 plugin={plugin}
-                onChange={setView}
+                onChange={(next) => apply(next, plugin.id)}
               />
             ))}
           </CardContent>
@@ -103,9 +119,12 @@ function OfferedPluginRow({
       body,
       fallback: 'Could not change this plugin.',
     }).finally(() => setBusy(false))
+    invalidate()
     onChange(view)
+    // Saved or turned off: edits not sent are dropped. Otherwise they stay.
     const fresh = view.offered.find((entry) => entry.id === plugin.id)
-    if (fresh) setDraft(draftFor(fresh.settings))
+    if (fresh && (body.settings || body.on === false))
+      setDraft(draftFor(fresh.settings))
   }
 
   async function turn(on: boolean) {
@@ -147,7 +166,12 @@ function OfferedPluginRow({
 
   async function resume(body: Record<string, unknown>) {
     try {
-      await send(body)
+      // A new webhook typed in to fix it is saved with the resume, so the
+      // held runs use it.
+      await send({
+        ...body,
+        ...(dirty && { settings: valuesFor(plugin.settings, draft) }),
+      })
     } catch (failure) {
       toast({
         variant: 'destructive',
