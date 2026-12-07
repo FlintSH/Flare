@@ -90,7 +90,7 @@ describe('a background hook’s manifest', () => {
     )
     expect(
       problem(plugin("  network: ['discord.com'],\n  onUpload() {},"))
-    ).toBe('network: only onFileReady can fetch')
+    ).toBe('network: only onFileReady and actions can fetch')
     expect(
       problem(
         plugin("  network: ['https://discord.com'],\n  onFileReady() {},")
@@ -278,6 +278,48 @@ describe('fetch', () => {
     expect(() =>
       checkRequest({ target: { url: 'https://discord.com/' } }, context(full))
     ).toThrow(`A run can send at most ${BACKGROUND.requests} requests`)
+  })
+
+  it('counts requests in flight together against the limit, and leaves out one stopped before it was sent', async () => {
+    const sent = (count: number) =>
+      Array.from({ length: count }, (): RequestRecord => ({
+        method: 'GET',
+        host: 'discord.com',
+        status: 200,
+      }))
+    // A private address fails at once, after the limit is checked.
+    const call = { target: { url: 'https://127.0.0.1/' } }
+    const slow = () => new Promise<void>((resolve) => setTimeout(resolve, 20))
+    const requests = sent(4)
+    const results = await Promise.allSettled(
+      Array.from({ length: 4 }, () =>
+        pluginFetch(call, { ...context(requests), limit: 5, beforeSend: slow })
+      )
+    )
+    expect(requests).toHaveLength(5)
+    expect(
+      results.filter(
+        (result) =>
+          result.status === 'rejected' && result.reason instanceof CallRefused
+      )
+    ).toHaveLength(3)
+    // Without a check before sending, calls in the same tick count too.
+    const background = sent(BACKGROUND.requests - 1)
+    await Promise.allSettled(
+      Array.from({ length: 4 }, () => pluginFetch(call, context(background)))
+    )
+    expect(background).toHaveLength(BACKGROUND.requests)
+    // A request the check stops wasn't sent, so it isn't listed.
+    const stopped = sent(1)
+    await expect(
+      pluginFetch(call, {
+        ...context(stopped),
+        beforeSend: async () => {
+          throw new CallRefused('harbour.png changed. Try again.')
+        },
+      })
+    ).rejects.toThrow('harbour.png changed. Try again.')
+    expect(stopped).toHaveLength(1)
   })
 
   it('never sends to a private address, whatever the webhook setting says', async () => {

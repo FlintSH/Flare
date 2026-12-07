@@ -182,6 +182,7 @@ suite('plugins against disposable PostgreSQL', () => {
     network.links = {}
     vi.stubEnv('FLARE_PLUGINS', '')
     await prisma.pluginRun.deleteMany()
+    await prisma.pluginConfirmation.deleteMany()
     await prisma.pluginDraft.deleteMany()
     await prisma.plugin.deleteMany()
     await prisma.auditEvent.deleteMany()
@@ -1518,11 +1519,19 @@ export default definePlugin({
         actions: Array<{ pluginId: string; key: string; title: string }>
       }
     }
-    async function pick(pluginId: string, action: string, fileId: string) {
+    async function pick(
+      pluginId: string,
+      action: string,
+      fileId: string,
+      confirmation?: string
+    ) {
       const route =
         await import('@/app/api/plugins/[id]/actions/[action]/route')
       const response = await route.POST(
-        json(`/api/plugins/${pluginId}/actions/${action}`, 'POST', { fileId }),
+        json(`/api/plugins/${pluginId}/actions/${action}`, 'POST', {
+          fileId,
+          ...(confirmation && { confirmation }),
+        }),
         { params: Promise.resolve({ id: pluginId, action }) } as never
       )
       return { status: response.status, body: await response.json() }
@@ -1581,6 +1590,7 @@ export default definePlugin({
           for: ['image/*'],
           pluginId: installed.id,
           plugin: 'Copy as Markdown',
+          asks: false,
         },
       ])
       await upload('harbour.png')
@@ -1709,8 +1719,9 @@ export default definePlugin({
         expect.any(String),
         null,
       ])
+      // A plugin without hosts can't send anything, from an action either.
       expect(JSON.stringify(errors[3].authorText)).toContain(
-        'Actions can’t use fetch'
+        'example.org isn’t in this plugin’s network list'
       )
       expect(JSON.stringify(errors[4].authorText)).toContain(
         'Actions keep nothing between runs'
@@ -1938,6 +1949,282 @@ export default definePlugin({
         await limiter.delete(key)
       }
     })
+
+    describe('that send requests', () => {
+      const WEBHOOK = 'https://discord.com/api/webhooks/1/abc'
+      type Question = {
+        token: string
+        title: string
+        text: string
+        button: string
+      }
+
+      async function discordOn(name = 'harbour.png') {
+        const installed = await install('post-to-discord', {
+          webhook: WEBHOOK,
+        })
+        await upload(name)
+        const file = await prisma.file.findFirstOrThrow({ where: { name } })
+        return { id: installed.id, file }
+      }
+      const asked = (answer: { body: unknown }) =>
+        (answer.body as { confirm: Question }).confirm
+
+      it('asks first, in words made from what it may do, and sends once they say yes', async () => {
+        const { id, file } = await discordOn()
+        expect(
+          (await menu()).actions.find((entry) => entry.key === 'post')
+        ).toMatchObject({
+          title: 'Post to Discord',
+          icon: 'message-square',
+          for: ['image/*'],
+          asks: true,
+        })
+        const question = await pick(id, 'post', file.id)
+        expect(question).toEqual({
+          status: 200,
+          body: {
+            confirm: {
+              token: expect.any(String),
+              title: 'Post harbour.png to Discord?',
+              text: 'It can send this file’s details and link to discord.com. Anyone with the link can open and download it.',
+              button: 'Post',
+            },
+          },
+        })
+        const { token } = asked(question)
+        expect(network.sent).toEqual([])
+        expect(
+          await prisma.pluginRun.count({ where: { trigger: 'action' } })
+        ).toBe(0)
+        // The server keeps only the token's digest.
+        const kept = await prisma.pluginConfirmation.findFirstOrThrow()
+        expect(JSON.stringify(kept)).not.toContain(token)
+
+        expect(await pick(id, 'post', file.id, token)).toEqual({
+          status: 200,
+          body: { toast: 'Posted to Discord' },
+        })
+        expect(network.sent.map((request) => request.url.href)).toEqual([
+          WEBHOOK,
+        ])
+        expect(JSON.parse(String(network.sent[0].body))).toEqual({
+          content: expect.stringContaining(file.urlPath),
+          allowed_mentions: { parse: [] },
+        })
+        // A yes is spent once: the same token asks again.
+        const again = await pick(id, 'post', file.id, token)
+        expect(asked(again).title).toBe('Post harbour.png to Discord?')
+        expect(network.sent).toHaveLength(1)
+        const listed = await activity(id)
+        expect(listed.runs[0]).toMatchObject({
+          summary: 'Post to Discord: sent to discord.com and showed a message',
+        })
+      })
+
+      it('asks while every slot is busy, and keeps the yes when it can’t run yet', async () => {
+        const { id, file } = await discordOn()
+        const { takeSlot } = await import('@/lib/plugins/host')
+        const { BACKGROUND } = await import('@/lib/plugins/limits')
+        const held = await Promise.all(
+          Array.from({ length: BACKGROUND.slots }, () => takeSlot('background'))
+        )
+        let token: string
+        try {
+          // Asking needs no slot.
+          token = asked(await pick(id, 'post', file.id)).token
+          expect(await pick(id, 'post', file.id, token)).toEqual({
+            status: 429,
+            body: { error: 'Plugins are busy. Try again.' },
+          })
+        } finally {
+          for (const release of held) release()
+        }
+        // The busy answer spent nothing.
+        expect(network.sent).toEqual([])
+        expect(await prisma.pluginConfirmation.count()).toBe(1)
+        expect(await pick(id, 'post', file.id, token)).toEqual({
+          status: 200,
+          body: { toast: 'Posted to Discord' },
+        })
+        expect(network.sent).toHaveLength(1)
+      })
+
+      it('says what a link to a private file means, and asks again when the file’s access changes', async () => {
+        const { id, file } = await discordOn()
+        await prisma.file.update({
+          where: { id: file.id },
+          data: { visibility: 'PRIVATE' },
+        })
+        const first = asked(await pick(id, 'post', file.id))
+        expect(first.text).toBe(
+          'It can send this file’s details and link to discord.com. Sending the link doesn’t change who can open the file.'
+        )
+        await prisma.file.update({
+          where: { id: file.id },
+          data: { visibility: 'PUBLIC' },
+        })
+        const second = await pick(id, 'post', file.id, first.token)
+        expect(asked(second)).toMatchObject({
+          title: 'harbour.png is now public. Post it to Discord?',
+          text: 'It can send this file’s details and link to discord.com. Anyone with the link can open and download it.',
+        })
+        await prisma.file.update({
+          where: { id: file.id },
+          data: { password: 'stored-password-hash' },
+        })
+        const third = await pick(id, 'post', file.id, asked(second).token)
+        expect(asked(third).title).toBe(
+          'harbour.png now has a password. Post it to Discord?'
+        )
+        expect(JSON.stringify(third)).not.toContain('stored-password-hash')
+        // An expiry counts as a change to who can open it, too.
+        await prisma.file.update({
+          where: { id: file.id },
+          data: {
+            uploadOptions: {
+              expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+              expiryAction: 'DELETE',
+            },
+          },
+        })
+        const fourth = await pick(id, 'post', file.id, asked(third).token)
+        expect(asked(fourth).title).toBe(
+          'harbour.png changed. Post it to Discord?'
+        )
+        expect(network.sent).toEqual([])
+      })
+
+      it('refuses a yes once the plugin changed, and asks afresh when one is late or for another file', async () => {
+        const { id, file } = await discordOn()
+        await upload('second.png')
+        const second = await prisma.file.findFirstOrThrow({
+          where: { name: 'second.png' },
+        })
+        const question = asked(await pick(id, 'post', file.id))
+        await patch(id, {
+          settings: { webhook: 'https://discord.com/api/webhooks/2/def' },
+        })
+        expect(await pick(id, 'post', file.id, question.token)).toEqual({
+          status: 409,
+          body: { error: 'Post to Discord was updated. Try again.' },
+        })
+        const late = asked(await pick(id, 'post', file.id))
+        await prisma.pluginConfirmation.updateMany({
+          data: { expiresAt: new Date(Date.now() - 1000) },
+        })
+        expect(asked(await pick(id, 'post', file.id, late.token)).title).toBe(
+          'Post harbour.png to Discord?'
+        )
+        const other = asked(await pick(id, 'post', file.id))
+        expect(
+          asked(await pick(id, 'post', second.id, other.token)).title
+        ).toBe('Post second.png to Discord?')
+        expect(network.sent).toEqual([])
+        expect(
+          await prisma.pluginRun.count({ where: { trigger: 'action' } })
+        ).toBe(0)
+      })
+
+      it('sends nothing more once what they said yes to changes during the run, and doesn’t count it', async () => {
+        const pinger =
+          await installSource(`import { definePlugin } from 'flare-plugin'
+
+export default definePlugin({
+  name: 'Pinger',
+  version: '1.0.0',
+  network: ['discord.com'],
+  actions: {
+    ping: {
+      title: 'Send to Discord',
+      async run(file, { fetch }) {
+        await fetch('https://discord.com/one', { method: 'POST' })
+        // Catching the refusal doesn't make the run a success.
+        try {
+          await fetch('https://discord.com/two', { method: 'POST' })
+        } catch {}
+        return { toast: 'Pinged' }
+      },
+    },
+  },
+})
+`)
+        await upload('harbour.png')
+        const file = await prisma.file.findFirstOrThrow()
+        const question = asked(await pick(pinger.id, 'ping', file.id))
+        expect(question.title).toBe('Send harbour.png to Discord?')
+        network.during = async () => {
+          network.during = null
+          await prisma.file.update({
+            where: { id: file.id },
+            data: { visibility: 'PRIVATE' },
+          })
+        }
+        expect(await pick(pinger.id, 'ping', file.id, question.token)).toEqual({
+          status: 409,
+          body: { error: 'harbour.png changed. Try again.' },
+        })
+        expect(network.sent.map((request) => request.url.pathname)).toEqual([
+          '/one',
+        ])
+        expect(
+          await prisma.pluginRun.findFirstOrThrow({
+            where: { trigger: 'action' },
+          })
+        ).toMatchObject({ status: 'FAILED', errorCode: 'changed' })
+        expect(
+          await prisma.plugin.findUniqueOrThrow({ where: { id: pinger.id } })
+        ).toMatchObject({ actionFailures: 0 })
+        expect((await activity(pinger.id)).runs[0].summary).toBe(
+          'Send to Discord stopped: the file or plugin changed after it was confirmed'
+        )
+
+        // A change to the plugin's settings stops it the same way.
+        const next = asked(await pick(pinger.id, 'ping', file.id))
+        network.during = async () => {
+          network.during = null
+          await prisma.plugin.update({
+            where: { id: pinger.id },
+            data: { settings: { changed: true } },
+          })
+        }
+        expect(await pick(pinger.id, 'ping', file.id, next.token)).toEqual({
+          status: 409,
+          body: { error: 'Pinger was updated. Try again.' },
+        })
+        expect(network.sent).toHaveLength(2)
+      })
+
+      it('says an update adds an action that sends requests', async () => {
+        const shipped = await examples.readExample('post-to-discord')
+        if (!shipped.read.ok) throw new Error('post-to-discord')
+        const before = shipped.source
+          .replace("version: '1.1.0'", "version: '1.0.0'")
+          .replace(/\n  actions: \{[\s\S]*?\n  \},\n/, '\n')
+          .replace(
+            /\n    \{\n      name: 'Posts an image you pick[\s\S]*$/,
+            '\n  ],\n})\n'
+          )
+        const installed = await installSource(before)
+        const route = await import('@/app/api/plugins/inspect/route')
+        const read = (await (
+          await route.POST(
+            json('/api/plugins/inspect', 'POST', {
+              source: shipped.source,
+              from: 'editor',
+              pluginId: installed.id,
+            }),
+            {} as never
+          )
+        ).json()) as { review: { update: { asks: string[] } } }
+        expect(read.review.update.asks).toContain(
+          'add Post to Discord to the file menu'
+        )
+        expect(JSON.stringify(read.review)).toContain(
+          'Can send any of this to discord.com, after asking them'
+        )
+      })
+    })
   })
 
   describe('writing, installing and updating', () => {
@@ -2128,14 +2415,14 @@ export default definePlugin({
           },
         ],
       })
-      const next = row.source.replace("version: '1.0.0'", "version: '1.1.0'")
+      const next = row.source.replace("version: '1.1.0'", "version: '1.2.0'")
       const read = await review({
         source: next,
         from: 'editor',
         pluginId: installed.id,
       })
       expect(read.body.review.update).toMatchObject({
-        installedVersion: '1.0.0',
+        installedVersion: '1.1.0',
         same: false,
         asks: [],
         waiting: 2,
@@ -2157,8 +2444,8 @@ export default definePlugin({
       const applied = await apply(installed.id, body)
       expect(applied.status).toBe(200)
       expect(applied.body).toMatchObject({
-        version: '1.1.0',
-        origin: { kind: 'edited', version: '1.0.0', from: 'Flare' },
+        version: '1.2.0',
+        origin: { kind: 'edited', version: '1.1.0', from: 'Flare' },
         update: null,
       })
       expect(applied.body.settings).toContainEqual(
@@ -2548,6 +2835,32 @@ export default definePlugin({
           })
         ).status
       ).toBe(404)
+    })
+
+    it('tries an action that sends requests without sending them, or asking', async () => {
+      const { source } = await examples.readExample('post-to-discord')
+      await upload('harbour.png')
+      const mine = await prisma.file.findFirstOrThrow()
+      const tried = await post(trial, '/api/plugins/try', {
+        source,
+        trigger: 'action',
+        action: 'post',
+        fileId: mine.id,
+      })
+      expect(tried.body).toMatchObject({
+        ok: true,
+        run: {
+          trigger: 'action',
+          ending: 'done',
+          result: { toast: 'Posted to Discord' },
+          // The webhook is a secret, so its path stays hidden.
+          requests: [{ method: 'POST', host: 'discord.com', path: '/…' }],
+        },
+        tests: { failed: 0 },
+      })
+      expect(network.sent).toEqual([])
+      expect(await prisma.pluginConfirmation.count()).toBe(0)
+      expect(await prisma.pluginRun.count()).toBe(0)
     })
 
     it('runs the tests of a source under review', async () => {

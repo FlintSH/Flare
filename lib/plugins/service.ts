@@ -622,7 +622,7 @@ export interface RunView {
   /** Where the plugin threw, a fact Flare records. */
   errorAt: { line: number; column: number | null } | null
   /**
-   * A background run's requests: method, host and the status that came
+   * A background run's or an action's requests: method, host and the status that came
    * back. Never a path, query or body.
    */
   requests: Array<{ method: string; host: string; status: number | null }>
@@ -705,11 +705,20 @@ const HANDED_WORDS = {
 function actionSummary(
   run: { status: string; errorCode: string | null; trigger: string },
   changes: StoredChanges,
-  title: string
+  title: string,
+  requests: RequestRecord[]
 ) {
+  // Flare stopped it before a request left: not the plugin's failure.
+  if (run.errorCode === 'changed')
+    return `${title} stopped: the file or plugin changed after it was confirmed`
   if (run.status === 'FAILED')
-    return `${title} failed: ${failureWords(run.errorCode, run.trigger, [])}`
-  return `${title}: ${HANDED_WORDS[changes.handed ?? 'none']}`
+    return `${title} failed: ${failureWords(run.errorCode, run.trigger, requests)}`
+  const hosts = [...new Set(requests.map((request) => request.host))]
+  if (!hosts.length)
+    return `${title}: ${HANDED_WORDS[changes.handed ?? 'none']}`
+  return changes.handed
+    ? `${title}: sent to ${hosts.join(', ')} and ${HANDED_WORDS[changes.handed]}`
+    : `${title}: sent to ${hosts.join(', ')}`
 }
 
 /** A line for any run: what came of it, the same for everyone. */
@@ -872,7 +881,7 @@ export async function pluginRuns(
           ? { id: run.actor.id, name: run.actor.name ?? 'Someone' }
           : null,
         summary: action
-          ? actionSummary(run, changes, action)
+          ? actionSummary(run, changes, action, requests)
           : runSummary(run, changes, requests),
         notes: (changes.dropped ?? []).map((drop) =>
           noteWords(drop, mine ? text.values?.folder : undefined)

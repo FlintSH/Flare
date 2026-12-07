@@ -9,7 +9,7 @@ A plugin is a short program that runs for every account's files, in a sandbox on
 
 - **Check each upload before Flare saves it.** It can sort the upload into a folder, tag it, rename it, make it private, set it to expire, or refuse it with its own message.
 - **Act on each new file after it's saved**, in the background. It can tag or move the file, make it private, set it to expire, and send the file's details to the websites it names, such as a Discord channel.
-- **Add actions to file menus.** Each person can pick one on their own files, such as **Copy as Markdown** on an image, and gets text to paste or a short message. See [actions in file menus](#actions-in-file-menus).
+- **Add actions to file menus.** Each person can pick one on their own files, such as **Copy as Markdown** on an image, and gets text to paste or a short message. An action can also send the file to a website the plugin names, such as **Post to Discord**, after asking them. See [actions in file menus](#actions-in-file-menus).
 
 What a plugin may do is fixed when it's installed, and the review shows it first.
 
@@ -19,7 +19,7 @@ Flare comes with four plugins. You can also install one from a link or a file, [
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | **Sort screenshots** | Moves files whose names start with `Screenshot`, `Screen Shot` or `CleanShot` into a folder, and tags them `screenshot` | **Folder**, `Screenshots` unless you change it                                              |
 | **Block file types** | Refuses uploads whose extension is on its list                                                                          | **Extensions to refuse**, `exe msi bat cmd com scr`; **Message**, what people see           |
-| **Post to Discord**  | Posts the link to each new public image in a Discord channel                                                            | **Discord webhook URL**, required and kept secret; **Only images**, on unless you change it |
+| **Post to Discord**  | Posts the link to each new public image in a Discord channel, and lets people post one of their own images after asking | **Discord webhook URL**, required and kept secret; **Only images**, on unless you change it |
 | **Copy as Markdown** | Adds **Copy as Markdown** to the menu of each image, which copies a Markdown image of it, ready for a README            | None                                                                                        |
 
 Plugins live in **Admin → Plugins** (`/dashboard/plugins`). The page and everything on it need the `plugins.manage` permission, which only Administrator has until you [give it to a role](./roles#permission-reference). Give it only to people you would trust with the server: a plugin acts on everyone's files.
@@ -36,7 +36,7 @@ Plugins live in **Admin → Plugins** (`/dashboard/plugins`). The page and every
 4. Optionally choose **Run tests**. The plugin's own tests run as a simulation, with the settings you entered: nothing is uploaded, changed, saved or sent. Each test shows the upload it tries and what it expects, then a check mark or what the plugin did instead.
 5. Choose **Install and turn on**, or **Install off** to set it up first. Flare opens the plugin's page and confirms, for example **Sort screenshots installed**. For a plugin that only acts on new files, it adds **It runs for new files from now on.** Files already in Flare aren't sent to it.
 
-<Screenshot src="/screenshots/plugins/add-plugin.webp" alt="The Add plugin dialog: a Link field with Review plugin, then Choose a file and Write one with the line Or drop a .js or .ts file here. Up to 1 MB., then Comes with Flare listing Sort screenshots, Block file types and Post to Discord, each with Review" caption="Add plugin, on a disposable demonstration instance." />
+<Screenshot src="/screenshots/plugins/add-plugin.webp" alt="The Add plugin dialog: a Link field with Review plugin, then Choose a file and Write one with the line Or drop a .js or .ts file here. Up to 1 MB., then Comes with Flare listing Sort screenshots and Block file types with Review, Post to Discord marked Installed, and Copy as Markdown with Review" caption="Add plugin, on a disposable demonstration instance." />
 
 <Screenshot src="/screenshots/plugins/review.webp" alt="The review screen for Sort screenshots: What it can do says it runs for everyone's uploads before each upload is saved, sees the name, type, size, folder and visibility of every upload, and can rename, tag and move it but not into shared folders; Settings has Folder set to Screenshots; Tests says All 3 passed with Moves a screenshot, Uses the folder you set and Leaves other files alone; a bar at the bottom offers Install off and Install and turn on" caption="The review before installing, after Run tests, on a disposable demonstration instance." />
 
@@ -75,7 +75,9 @@ A plugin Flare can't read isn't offered for install. Add plugin says **This plug
 
 From then on, each new file that anyone with the link can open is posted to the channel as its link, which Discord shows with Flare's [embed](/guide/embeds). Private files and files with a password aren't posted, since there is no link to share. Mentions in a file name never ping anyone. Activity shows **Sent to discord.com** for each post. Flare needs its public address (`NEXTAUTH_URL`) to build links; without it, nothing is posted.
 
-<Screenshot src="/screenshots/plugins/discord-review.webp" alt="The review screen for Post to Discord: What it can do says it runs for everyone's uploads, after each new file is ready, in the background; it sees the name, type, size, folder and visibility of each new file and its link if anyone with the link can open it, can send these details to discord.com, and keeps its own data for each person; Settings has the Discord webhook URL masked, with Discord's directions under it, and Only images switched on; Tests says All 7 passed; a bar at the bottom offers Install off and Install and turn on" caption="Reviewing Post to Discord after Run tests, on a disposable demonstration instance." />
+It also adds **Post to Discord** to the menu of each image, for its owner. That posts the image's share page whatever its visibility, after Flare asks **Post harbour-dawn.png to Discord?** A private file's page still opens only for its owner, and a page with a password asks for it, so posting doesn't change who can open the file. See [actions that send requests](#actions-that-send-requests).
+
+<Screenshot src="/screenshots/plugins/discord-review.webp" alt="The review screen for Post to Discord 1.1.0: What it can do says it runs for everyone's uploads; after each new file is ready, in the background, it sees the name, type, size, folder and visibility of each new file and its link if anyone with the link can open it, can send these details to discord.com, and keeps its own data for each person; when someone picks Post to Discord on one of their own images, it sees that file's details, gets its links, even if it's private, but only the page of a file with a password, can send any of this to discord.com, after asking them, and can copy text for them or show them a message; Settings has the Discord webhook URL masked, with Discord's directions under it, and Only images switched on; Tests says All 9 passed, starting with Posts a public image, Skips a private image and Skips an image with a password; a bar at the bottom offers Install off and Install and turn on" caption="Reviewing Post to Discord after Run tests, on a disposable demonstration instance." />
 
 ### Secret settings
 
@@ -89,9 +91,28 @@ An action is a command a plugin adds to file menus. Once a plugin with one is on
 
 With **Copy as Markdown** installed, choosing it on `harbour.png` copies `![harbour.png](https://files.example.com/api/files/alex/harbour.png)`. The link works for whoever can open the file: for a private file, only its owner. A file with a password gets a link to its page instead, `[harbour.png](https://files.example.com/alex/harbour.png)`, which asks for the password. Links start with the address the person opened Flare at. Brackets in a file's name are escaped and parentheses in its link encoded, so the Markdown holds whatever the file is called.
 
-An action runs while the person waits, for at most 30 seconds, and shows them what came of it: **Copied**, the plugin's own short message, or why it didn't work. It can't change the file, send anything anywhere or keep data, whatever permissions the plugin has. Each run is in the plugin's [Activity](#see-what-a-plugin-did).
+An action runs while the person waits, for at most 30 seconds, and shows them what came of it: **Copied**, the plugin's own short message, or why it didn't work. It can't change the file or keep data, whatever permissions the plugin has, and it sends requests only after asking, as below. Each run is in the plugin's [Activity](#see-what-a-plugin-did).
 
 <Screenshot src="/screenshots/plugins/copy-as-markdown-review.webp" alt="The review for Copy as Markdown, which comes with Flare: What it can do says Runs for everyone, on their own files, then When someone picks Copy as Markdown on one of their own images, which sees that file’s name, type, size, folder and visibility, gets its links, even if it’s private, but only the page of a file with a password, and can copy text for them or show them a message; Tests says All 3 passed with Copies an image, Copies a private image, which opens only for you, and Copies a link to the page of an image with a password, each with the Markdown it copies; a bar at the bottom offers Install off and Install and turn on" caption="Reviewing Copy as Markdown after Run tests, on a disposable demonstration instance." />
+
+### Actions that send requests
+
+An action of a plugin that names websites in its network list can send requests to them, up to 5 a run, such as **Post to Discord** posting an image's link. The person who picked it decides, so Flare asks them first, every time, in words it makes from the action's title and the plugin's network list:
+
+- **Post harbour-dawn.png to Discord?**
+- **It can send this file’s details and link to discord.com.** followed by **Anyone with the link can open and download it.** for a public file without a password, or **Sending the link doesn’t change who can open the file.** for any other.
+
+Nothing runs, and nothing is recorded, until they choose **Post**. **Cancel** sends nothing. What they see is in [your file library](/guide/library#actions-that-send-your-file).
+
+<Screenshot src="/screenshots/plugins/action-question.webp" alt="The Files page dimmed behind a dialog: Post harbour-dawn.png to Discord? It can send this file’s details and link to discord.com. Anyone with the link can open and download it. with Cancel and Post" caption="Flare asks before Post to Discord sends anything, on a disposable demonstration instance." />
+
+Their yes is for what the question was made from: the person, the action, the file and who can open it (its visibility, password and expiry), and the plugin's version and settings. It works once, within 2 minutes; after that, picking **Post** asks again.
+
+- **The file's access changed before they answered:** Flare asks again and says what changed, for example **harbour-dawn.png is now private. Post it to Discord?**, **… now has a password.** or **… no longer has a password.**
+- **The plugin was updated, or its settings changed:** Flare answers **Post to Discord was updated. Try again.**, and the next pick asks afresh.
+- **Something changed while it ran:** just before each request leaves, Flare checks all of it again, and that the plugin is still on. If anything changed, that request and the rest aren't sent. The person sees **harbour-dawn.png changed. Try again.** or **Post to Discord was updated. Try again.**, and Activity says **Post to Discord stopped: the file or plugin changed after it was confirmed**. This never counts toward a pause.
+
+Requests follow the [background rules](#what-a-plugin-can-do): HTTPS to the exact names listed, never a private or local address, and only the status code comes back. Unlike a background run, an action is never tried again: a website that refuses it, for example with 404, fails the action with **Post to Discord didn’t work.**, and Activity says **Post to Discord failed: discord.com answered 404**.
 
 ## Drafts waiting for review
 
@@ -148,7 +169,7 @@ A background plugin can also:
 - **Send requests to the websites it names**, and no others. The review says, for example, **Can send these details to discord.com**. Requests go over HTTPS to the exact names listed, never to a private or local address, and nothing they answer reaches the plugin except the status code.
 - **Keep its own data for each person**, up to 1 MB each, such as a count or the last thing it sent. It sees only the data it kept for the file's owner.
 
-Upload checks and actions can't send requests or keep data. Actions can't change the file either: the permissions apply to hooks only, and an action's only power is what it hands back, **Can copy text for them or show them a message**.
+Upload checks can't send requests or keep data. Actions can't keep data or change the file: the permissions apply to hooks only. An action can send requests to the plugin's websites only after the person who picked it says yes, and the review says so: **Can send any of this to discord.com, after asking them**. See [actions that send requests](#actions-that-send-requests). Its other power is what it hands back, **Can copy text for them or show them a message**.
 
 The uploader's role still applies, as it is when the plugin runs. When it doesn't allow something a plugin asked for, the file is saved, or stays, without that change and the plugin's Activity says why:
 
@@ -179,16 +200,16 @@ Saving records `plugin.update` with the names of the settings that changed, not 
 
 **Activity**, on each plugin's page, lists its recent runs, newest first: what came of each, the file's name and owner, when, and how long it took. Choose **Failed** to see failures only, and **Show older** for more.
 
-| Mark        | Means                                                                                                                                                                                                             |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Green       | It changed the file, for example **Moved and tagged**, sent it on, for example **Sent to discord.com**, or an action handed something back, for example **Copy as Markdown: copied text** or **showed a message** |
-| Grey        | **No change**, or an action with **nothing to show**                                                                                                                                                              |
-| Blue        | **Refused**                                                                                                                                                                                                       |
-| Red         | **Failed**, with the reason, for example **Failed: ran too long**, **Failed: discord.com answered 404** or, for an action, **Copy as Markdown failed: threw an error**. The file has none of the changes          |
-| Yellow      | Skipped: **Not checked: busy** or **Not checked: time limit** for an upload check, saved without it; **Not run: …** in the background                                                                             |
-| Hollow ring | Not finished: **Waiting**, **Running**, **Retrying in 5 min: discord.com answered 429**, or **Held**                                                                                                              |
+| Mark        | Means                                                                                                                                                                                                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Green       | It changed the file, for example **Moved and tagged**, sent it on, for example **Sent to discord.com**, or an action handed something back or sent, for example **Copy as Markdown: copied text** or **Post to Discord: sent to discord.com and showed a message**                         |
+| Grey        | **No change**, or an action with **nothing to show**                                                                                                                                                                                                                                       |
+| Blue        | **Refused**                                                                                                                                                                                                                                                                                |
+| Red         | **Failed**, with the reason, for example **Failed: ran too long**, **Failed: discord.com answered 404** or, for an action, **Copy as Markdown failed: threw an error** or **Post to Discord stopped: the file or plugin changed after it was confirmed**. The file has none of the changes |
+| Yellow      | Skipped: **Not checked: busy** or **Not checked: time limit** for an upload check, saved without it; **Not run: …** in the background                                                                                                                                                      |
+| Hollow ring | Not finished: **Waiting**, **Running**, **Retrying in 5 min: discord.com answered 429**, or **Held**                                                                                                                                                                                       |
 
-An action's run names the person who picked it as the owner. A change Flare didn't apply is noted under the run, for example **Not moved: folder is shared** or **Not tagged: the uploader’s role doesn’t allow it**. A background run also lists each request it sent, for example `POST discord.com · 204`: the method, the website and its answer, never the address or what was sent.
+An action's run names the person who picked it as the owner. A change Flare didn't apply is noted under the run, for example **Not moved: folder is shared** or **Not tagged: the uploader’s role doesn’t allow it**. A background run, or an action that sends, also lists each request it sent, for example `POST discord.com · 204`: the method, the website and its answer, never the address or what was sent.
 
 A background run is skipped as **Not run: the file was deleted** when the file is deleted before or while it runs (this never counts as a failure), **Not run: too many waiting** when the queue is full (see the limits below), **Not run: the plugin was updated** for runs still waiting when an update was applied, and **Not run: skipped while held** or **Not run: held for over 7 days** for held runs.
 
@@ -243,17 +264,18 @@ Each background run that works, or turning the plugin off and on, starts the cou
 
 A failed action is never tried again: the person who picked it sees why, and can pick it again.
 
-- **Copy as Markdown didn’t work.** when it threw an error, ran too long, or returned something Flare can't use.
+- **Copy as Markdown didn’t work.** when it threw an error, ran too long, returned something Flare can't use, or a website it sent to refused, for example **Post to Discord didn’t work.** when discord.com answered 404.
+- **harbour-dawn.png changed. Try again.** or **Post to Discord was updated. Try again.** when something the person said yes to changed; see [actions that send requests](#actions-that-send-requests).
 - The plugin's own words after its title, for example **Copy alt text: Add a description first**, when it ended the run itself with `Fail`.
 - **Plugins are busy. Try again.** when Flare is running as many background runs and actions as it can. Background runs always leave one place free for actions, so this is rare. Nothing is recorded.
 - **Too many requests** after 30 actions in a minute from one person.
 
-After 10 actions in a row fail with an error, run too long or return something Flare can't use, Flare pauses the plugin's actions, and only them:
+After 10 actions in a row fail with an error, a refused request, running too long or returning something Flare can't use, Flare pauses the plugin's actions, and only them:
 
 - They leave file menus. The row says **Paused**, and the page says **Copy as Markdown is paused after failing 10 times in a row. It’s left out of file menus until you resume it.** with **Resume**. Someone who still has a menu open sees **Copy as Markdown is paused.**
 - Its upload check and background part keep running.
 
-A run the plugin ends with `Fail` doesn't count toward the 10: that's the plugin answering, not breaking. Each action that works, or turning the plugin off and on, starts the count again; turning it off and on doesn't resume a pause. Fix the plugin, for example with an [update](#update-a-plugin), then choose **Resume**.
+A run the plugin ends with `Fail` doesn't count toward the 10: that's the plugin answering, not breaking. Nor does a run Flare stopped because something changed after the yes. Each action that works, or turning the plugin off and on, starts the count again; turning it off and on doesn't resume a pause. Fix the plugin, for example with an [update](#update-a-plugin), then choose **Resume**.
 
 <Screenshot src="/screenshots/plugins/actions-paused.webp" alt="Admin Plugins with Alt text selected under In file menus and marked Paused; a warning says Copy alt text is paused after failing 10 times in a row. It’s left out of file menus until you resume it., with Resume; Activity lists Copy alt text failed: threw an error for harbour-dawn.png by Alex Morgan, again and again" caption="A plugin whose action failed 10 times in a row, with a made-up bug, on a disposable demonstration instance." />
 
@@ -283,7 +305,7 @@ When a plugin's upload check starts failing, or its background part or its actio
 | Running at once, in each Flare process           | 3, with up to 32 waiting; more are **Not checked: busy**  | 3, less one kept for actions; the rest wait in the database                                       | The background's 3; when none is free, **Plugins are busy. Try again.** |
 | Waiting runs                                     | None                                                      | 200 for each person, 1,000 for each plugin, 10,000 in all; more are **Not run: too many waiting** | None                                                                    |
 | Runs for each person                             | No limit                                                  | No limit                                                                                          | 30 a minute                                                             |
-| Requests in one run                              | None                                                      | 20, each up to 256 KB, answered within 15 seconds                                                 | None                                                                    |
+| Requests in one run                              | None                                                      | 20, each up to 256 KB, answered within 15 seconds                                                 | 5, after asking, each as in the background                              |
 | Changes to the file in one run                   | Its one answer                                            | 10                                                                                                | None                                                                    |
 | Kept data                                        | None                                                      | 1 MB for each person, 100 writes in one run                                                       | None                                                                    |
 | What it logs                                     | 200 lines and 64 KB                                       | The same                                                                                          | The same                                                                |
@@ -334,7 +356,7 @@ To stop all plugins without the dashboard, for example while you investigate a p
 
 ## In the audit log
 
-Filter **Category** to `plugins` for installs, setting changes, turning on and off, resuming, moves and removals: `plugin.create`, `plugin.update` and `plugin.delete`, attributed to the administrator who made them. Drafts saved and discarded are `plugin_draft.upsert` and `plugin_draft.deleteMany`, attributed to the person who saved or discarded them; an agent's save is attributed to the account it acts for, beside its `mcp.save_plugin_draft` call. A pause, of a background part or of actions, is `plugin.updateMany` by **System**. Each time someone picks an action, the request is recorded as `http.post` in the `requests` category, with its route `/api/plugins/[id]/actions/[action]` and whether it worked, never what the action handed back. A folder or tag a plugin creates, a tag it adds to a file, and a file it makes private or sets to expire are recorded in their usual categories (`folder.create`, `tag.create`, `file_tag.createMany`, `file.update`) with the plugin's ID and name in the details, attributed to the file's owner, and without the folder or tag name. See [audit log](./audit#plugins).
+Filter **Category** to `plugins` for installs, setting changes, turning on and off, resuming, moves and removals: `plugin.create`, `plugin.update` and `plugin.delete`, attributed to the administrator who made them. Drafts saved and discarded are `plugin_draft.upsert` and `plugin_draft.deleteMany`, attributed to the person who saved or discarded them; an agent's save is attributed to the account it acts for, beside its `mcp.save_plugin_draft` call. A pause, of a background part or of actions, is `plugin.updateMany` by **System**. Each time someone picks an action, the request is recorded as `http.post` in the `requests` category, with its route `/api/plugins/[id]/actions/[action]` and whether it worked, never what the action handed back. An action that asks first is two of these: the question, and the yes. The question itself is kept only until it's answered or expires, and isn't audited. A folder or tag a plugin creates, a tag it adds to a file, and a file it makes private or sets to expire are recorded in their usual categories (`folder.create`, `tag.create`, `file_tag.createMany`, `file.update`) with the plugin's ID and name in the details, attributed to the file's owner, and without the folder or tag name. See [audit log](./audit#plugins).
 
 ## Upgrading from an earlier version
 
@@ -343,6 +365,10 @@ Upgrading adds the Plugins page and its tables, and changes nothing else: no plu
 Plugins installed before background plugins arrived keep working as they were. **Post to Discord** appears under **Add plugin**. A plugin written for a newer Flare can't be installed and says what it needs.
 
 Upgrading to this version adds actions: plugins with `actions` can be installed, **Copy as Markdown** appears under **Add plugin**, and the review lists each action. Plugins already installed have none, so file menus don't change until you install one.
+
+Upgrading to this version also lets actions send requests, after asking. **Post to Discord** 1.1.0 comes with it. Where 1.0.0 is installed, its row says **Update available**, and the update's review says **1.1.0 also wants to add Post to Discord to the file menu. 1.0.0 keeps running until you update.** Nothing changes until you choose **Update**; its webhook and Activity are kept. Plugins whose actions use `fetch`, which earlier versions refused, can now be installed. The upgrade adds a table for questions waiting for an answer, which Flare clears as it goes; see [configuration](/hosting/configuration#plugins).
+
+<Screenshot src="/screenshots/plugins/discord-update-review.webp" alt="Update Post to Discord, 1.0.0 → 1.1.0 · Comes with Flare: a warning says 1.1.0 also wants to add Post to Discord to the file menu. 1.0.0 keeps running until you update.; What it can do lists what it does after each new file is ready, then When someone picks Post to Discord on one of their own images, marked New, with Can send any of this to discord.com, after asking them" caption="The update to Post to Discord 1.1.0, on a disposable demonstration instance." />
 
 Upgrading to this version adds drafts: **Waiting for review** on the Plugins page, **Save draft** in the editor, and the **Write plugins** permission for agents, which only appears where [administration through MCP](./agents#administration-through-mcp) is on. Nothing changes for plugins already installed.
 

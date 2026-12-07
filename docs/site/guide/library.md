@@ -188,7 +188,30 @@ If your browser refuses to copy, the message says **Copy as Markdown is ready** 
 </div>
 :::
 
-An action gets your file's name, type, size, folder and visibility, and its links, which for a private file only you can open. It doesn't change the file or send it anywhere. Links in the copied text start with the address you opened Flare at. An action that keeps failing is paused by Flare and leaves the menus until your administrator fixes it.
+#### Actions that send your file
+
+Some actions send the file's details and link to a website, for example **Post to Discord**, which posts it to a channel your administrator set up. Flare asks before each one runs, naming the file and the website:
+
+- **Post harbour-dawn.png to Discord?** **It can send this file’s details and link to discord.com.**
+- For a public file without a password it adds **Anyone with the link can open and download it.** For a private file, or one with a password, it adds **Sending the link doesn’t change who can open the file.** A private file's link still opens only for you, and a password-protected one still asks for its password.
+
+Choose **Post** to send it, or **Cancel** to send nothing. Then Flare says what came of it, as for any action, for example **Posted to Discord**.
+
+<Screenshot src="/screenshots/plugins/action-question.webp" alt="The Files page dimmed behind a dialog: Post harbour-dawn.png to Discord? It can send this file’s details and link to discord.com. Anyone with the link can open and download it. with Cancel and Post" caption="Flare asks before an action sends your file anywhere." />
+
+Your answer counts for that file as it is when you're asked, for 2 minutes:
+
+- If you make the file public or private, add or remove its password, or change when it expires before you answer, Flare asks again and says so, for example **harbour-dawn.png is now private. Post it to Discord?**
+- If the plugin was updated meanwhile, you see **Post to Discord was updated. Try again.** Pick it again to see the new question.
+- If either changes while it runs, Flare stops it before anything more is sent: **harbour-dawn.png changed. Try again.**
+
+::: details The question on a phone
+<div style="max-width: 390px; margin-inline: auto">
+<Screenshot src="/screenshots/plugins/action-question-private-phone.webp" alt="A dialog over the sheet of floor-plan.png on a phone: Post floor-plan.png to Discord? It can send this file’s details and link to discord.com. Sending the link doesn’t change who can open the file. with Post and Cancel" caption="For a private file, the question says the link doesn't change who can open it." />
+</div>
+:::
+
+An action gets your file's name, type, size, folder and visibility, and its links, which for a private file only you can open. It doesn't change the file, and sends it nowhere without asking you first. Links in the copied text start with the address you opened Flare at. An action that keeps failing is paused by Flare and leaves the menus until your administrator fixes it.
 
 ## Work with several files
 

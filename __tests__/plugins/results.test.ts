@@ -236,14 +236,22 @@ describe('what an action returns', () => {
 describe('judging an action case', () => {
   const file = { name: 'cat.png', type: 'image/png' }
   const done = (
-    result: { copy: string } | { toast: string } | null
-  ): CaseRun => ({ status: 'action', ending: 'done', result, logs: [] })
+    result: { copy: string } | { toast: string } | null,
+    requests: Array<{ method: string; host: string; status: number }> = []
+  ): CaseRun => ({
+    status: 'action',
+    ending: 'done',
+    result,
+    requests,
+    logs: [],
+  })
   const failed: CaseRun = {
     status: 'action',
     ending: 'failed',
     result: null,
     message: 'No alt text',
     line: 4,
+    requests: [],
     logs: [],
   }
 
@@ -297,6 +305,35 @@ describe('judging an action case', () => {
       expect: { outcome: 'done' as const },
     }
     expect(judgeCase(finishes, done({ toast: 'Hi' })).pass).toBe(true)
+  })
+
+  it('compares the requests it sent, then what it handed back', () => {
+    const post = { method: 'POST', host: 'discord.com', status: 204 }
+    const test = {
+      action: 'post',
+      file,
+      expect: {
+        requests: [{ method: 'POST' as const, host: 'discord.com' }],
+        result: { toast: 'Posted to Discord' },
+      },
+    }
+    expect(
+      judgeCase(test, done({ toast: 'Posted to Discord' }, [post]))
+    ).toMatchObject({
+      pass: true,
+      got: 'POST to discord.com (204), then showed “Posted to Discord”',
+    })
+    expect(judgeCase(test, done({ toast: 'Posted to Discord' }))).toMatchObject(
+      { pass: false, detail: 'Expected: POST to discord.com' }
+    )
+    // Expecting nothing means nothing sent too.
+    expect(
+      judgeCase({ action: 'post', file, expect: null }, done(null, [post]))
+    ).toMatchObject({
+      pass: false,
+      got: 'POST to discord.com (204), then done',
+      detail: 'Expected nothing',
+    })
   })
 
   it('never passes a case run by the wrong kind of hook', () => {
@@ -389,5 +426,20 @@ describe('where an action appears', () => {
     expect(blocks[2].title).toBe(
       'When someone picks Post on one of their own files'
     )
+  })
+
+  it('says an action can send to the plugin’s hosts, after asking', () => {
+    const [block] = powers(
+      [],
+      [],
+      ['discord.com', 'hooks.example.org'],
+      [{ key: 'post', title: 'Post to Discord', for: ['image/*'] }]
+    )
+    expect(block.lines).toEqual([
+      'Sees that file’s name, type, size, folder and visibility',
+      'Gets its links, even if it’s private, but only the page of a file with a password',
+      'Can send any of this to discord.com and hooks.example.org, after asking them',
+      'Can copy text for them or show them a message',
+    ])
   })
 })

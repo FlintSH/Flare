@@ -35,10 +35,8 @@ import {
   ExpiryModal,
   TagManager,
 } from '@/components/dashboard/library-dialogs'
-import {
-  PluginActionItems,
-  useFileMenuActions,
-} from '@/components/file/actions/plugin-actions'
+import { useFileMenuActions } from '@/components/file/actions/plugin-action-store'
+import { PluginActionItems } from '@/components/file/actions/plugin-actions'
 import { useFileActions } from '@/components/file/actions/use-file-actions'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
 import { FileViewer } from '@/components/file/viewer/file-viewer'

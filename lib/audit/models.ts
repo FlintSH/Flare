@@ -252,6 +252,9 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
   // What a background hook keeps for each person: the plugin's own data,
   // which, like its log, stays out of the log.
   PluginStore: null,
+  // A question asked before an action that sends requests, kept two
+  // minutes; the run it allows is in the plugin's Activity.
+  PluginConfirmation: null,
   // Not audited. Credentials and sign-in challenges stay out of the log, and
   // rate limits are counters. Sign-ins, sessions, storage cleanup and file
   // expiry jobs record their own events. Nothing writes event handlers any

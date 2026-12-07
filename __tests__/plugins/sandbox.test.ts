@@ -406,6 +406,50 @@ describe('running a plugin’s own tests', () => {
     ])
   })
 
+  it('lets an action send at most 5 requests, only to its hosts, and nothing else', async () => {
+    const read = readPlugin(`import { definePlugin } from 'flare-plugin'
+export default definePlugin({
+  name: 'Chatty',
+  version: '1.0.0',
+  network: ['discord.com'],
+  actions: {
+    six: {
+      title: 'Send six',
+      async run(file, { fetch }) {
+        for (let i = 0; i < 6; i++) await fetch('https://discord.com/' + i, { method: 'POST' })
+      },
+    },
+    away: {
+      title: 'Send away',
+      async run(file, { fetch }) { await fetch('https://example.org/') },
+    },
+    keep: {
+      title: 'Keep',
+      async run(file, { store }) { await store.set('a', 1) },
+    },
+  },
+  tests: [
+    { action: 'six', file: { name: 'a.png', type: 'image/png' }, expect: { outcome: 'failed' } },
+    { action: 'away', file: { name: 'a.png', type: 'image/png' }, expect: { outcome: 'failed' } },
+    { action: 'keep', file: { name: 'a.png', type: 'image/png' }, expect: { outcome: 'failed' } },
+  ],
+})
+`)
+    if (!read.ok) throw new Error(JSON.stringify(read.problems))
+    const report = await runPluginTests({
+      code: read.code,
+      manifest: read.manifest,
+      settings: {},
+      userId: 'tester-chatty',
+    })
+    expect(report.failed, JSON.stringify(report.results)).toBe(0)
+    expect(report.results.map((result) => result.got)).toEqual([
+      `${Array(5).fill('POST to discord.com (200)').join(', ')}, then failed: A run can send at most 5 requests`,
+      'Failed: example.org isn’t in this plugin’s network list. Add it to network.',
+      'Failed: Actions keep nothing between runs; only onFileReady has a store',
+    ])
+  })
+
   it('reports a failing case with what the plugin did', async () => {
     const read = readPlugin(`import { definePlugin } from 'flare-plugin'
 export default definePlugin({

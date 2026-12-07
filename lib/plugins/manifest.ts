@@ -146,25 +146,30 @@ const uploadTestSchema = z.strictObject({
     .nullable(),
 })
 
+/** The status each host answers in a case; 200 for any other. */
+const respondSchema = z
+  .record(hostSchema, z.number().int().min(100).max(599))
+  .optional()
+
+/** The requests a case expects, in order. */
+const requestsSchema = z
+  .array(
+    z.strictObject({
+      method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).default('GET'),
+      host: hostSchema,
+    })
+  )
+  .max(20)
+  .optional()
+
 const fileTestSchema = z.strictObject({
   name: text(120).optional(),
   file: z.strictObject(sampleFile),
   settings: z.record(z.string(), z.unknown()).optional(),
-  /** The status each host answers in this case; 200 for any other. */
-  respond: z.record(hostSchema, z.number().int().min(100).max(599)).optional(),
+  respond: respondSchema,
   expect: z
     .strictObject({
-      requests: z
-        .array(
-          z.strictObject({
-            method: z
-              .enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
-              .default('GET'),
-            host: hostSchema,
-          })
-        )
-        .max(20)
-        .optional(),
+      requests: requestsSchema,
       changes: changesSchema.omit({ name: true }).optional(),
       outcome: z.enum(['done', 'retry', 'failed']).optional(),
     })
@@ -177,8 +182,10 @@ const actionTestSchema = z.strictObject({
   action: z.string().regex(ACTION_KEY, 'action names one of actions'),
   file: z.strictObject(sampleFile),
   settings: z.record(z.string(), z.unknown()).optional(),
+  respond: respondSchema,
   expect: z
     .strictObject({
+      requests: requestsSchema,
       result: z
         .union([
           z.strictObject({ copy: z.string() }),
@@ -339,11 +346,15 @@ const manifestSchema = z
         path: ['settings', secrets[0][0]],
         message: `settings.${secrets[0][0]}: a secret is a URL fetch sends to, so name its host in network`,
       })
-    if (manifest.network?.length && !manifest.onFileReady)
+    if (
+      manifest.network?.length &&
+      !manifest.onFileReady &&
+      !Object.keys(manifest.actions ?? {}).length
+    )
       context.addIssue({
         code: 'custom',
         path: ['network'],
-        message: 'network: only onFileReady can fetch',
+        message: 'network: only onFileReady and actions can fetch',
       })
   })
 

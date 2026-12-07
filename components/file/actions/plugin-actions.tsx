@@ -1,84 +1,41 @@
 'use client'
 
-import { useEffect, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 
 import { FileType } from '@/types/components/file'
 import { Loader2 } from 'lucide-react'
 
 import { PluginMenuIcon } from '@/components/plugins/plugin-icon'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { ToastAction } from '@/components/ui/toast'
 
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import type { MenuAction } from '@/lib/plugins/actions'
-import { actionFits } from '@/lib/plugins/menu'
+import type { ActionQuestion } from '@/lib/plugins/confirmations'
 
 import { toast } from '@/hooks/use-toast'
 
-/**
- * Plugin actions in file menus. The list is loaded once and refreshed when
- * the page comes back after a minute, so a plugin turned on or off shows up
- * without a reload. Each action appears only on files that match its `for`;
- * the library lists only the person's own files, and the server checks that
- * again.
- */
-type Store = {
-  actions: MenuAction[]
-  loadedAt: number
-  /** `pluginId:key:fileId` of each action still running. */
-  running: ReadonlySet<string>
-}
+import {
+  closeQuestion,
+  readStore,
+  refresh,
+  runKey,
+  showQuestion,
+  subscribe,
+  update,
+} from './plugin-action-store'
 
-const STALE_MS = 60_000
-let store: Store = { actions: [], loadedAt: 0, running: new Set() }
-let loading: Promise<void> | null = null
-const listeners = new Set<() => void>()
-
-function update(next: Partial<Store>) {
-  store = { ...store, ...next }
-  for (const listener of listeners) listener()
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-function refresh() {
-  if (loading || Date.now() - store.loadedAt < STALE_MS) return
-  loading = apiRequest<{ actions: MenuAction[] }>('/api/plugins/actions')
-    .then(({ actions }) => update({ actions, loadedAt: Date.now() }))
-    // Without the list, menus show Flare's own items only; it's asked again later.
-    .catch(() => update({ loadedAt: Date.now() - STALE_MS / 2 }))
-    .finally(() => {
-      loading = null
-    })
-}
-
-/** The plugin actions that appear on this file. */
-export function useFileMenuActions(file: FileType): MenuAction[] {
-  const actions = useSyncExternalStore(
-    subscribe,
-    () => store.actions,
-    () => store.actions
-  )
-  useEffect(() => {
-    refresh()
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') refresh()
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => document.removeEventListener('visibilitychange', onVisible)
-  }, [])
-  return actions.filter((action) =>
-    actionFits(action.for, { type: file.mimeType, name: file.name })
-  )
-}
-
-const runKey = (action: MenuAction, file: FileType) =>
-  `${action.pluginId}:${action.key}:${file.id}`
-
-type Answer = { copy?: string; toast?: string }
+type Answer = { copy?: string; toast?: string; confirm?: ActionQuestion }
 
 /**
  * Starts writing to the clipboard now, at the tap, with text that arrives
@@ -114,19 +71,48 @@ async function copyLater(text: string) {
   }
 }
 
-/** Runs an action on a file and says what came of it. */
-async function runAction(action: MenuAction, file: FileType) {
+/**
+ * The button that opened the menu an item is in. The menu is still closing
+ * when the question opens, so focus goes back to this rather than to the
+ * item that's gone.
+ */
+function menuTrigger(item: EventTarget | null): HTMLElement | null {
+  const menu = item instanceof Element ? item.closest('[role="menu"]') : null
+  const id = menu?.getAttribute('aria-labelledby')
+  return id ? document.getElementById(id) : null
+}
+
+/**
+ * Runs an action on a file and says what came of it. An action that sends
+ * requests is asked about first; `confirmation` is the token of the yes.
+ */
+async function runAction(
+  action: MenuAction,
+  file: FileType,
+  confirmation?: string,
+  returnTo: HTMLElement | null = null
+) {
   const key = runKey(action, file)
-  if (store.running.has(key)) return
-  update({ running: new Set(store.running).add(key) })
+  if (readStore().running.has(key)) return
+  update({ running: new Set(readStore().running).add(key) })
   const answer = apiRequest<Answer>(
     `/api/plugins/${encodeURIComponent(action.pluginId)}/actions/${encodeURIComponent(action.key)}`,
-    { body: { fileId: file.id }, fallback: `${action.title} didn’t work.` }
+    {
+      body: { fileId: file.id, ...(confirmation && { confirmation }) },
+      fallback: `${action.title} didn’t work.`,
+    }
   )
-  const copied = copyWhenAnswered(answer)
+  // An action that asks first answers the question, not text to copy.
+  const copied =
+    action.asks && !confirmation
+      ? Promise.resolve(false)
+      : copyWhenAnswered(answer)
   try {
     const value = await answer
-    if (value.copy !== undefined) {
+    // Asked first, or again because the file changed since the yes.
+    if (value.confirm)
+      showQuestion({ action, file, ask: value.confirm, returnTo })
+    else if (value.copy !== undefined) {
       const text = value.copy
       if ((await copied) || (await copyLater(text))) toast({ title: 'Copied' })
       else
@@ -148,8 +134,14 @@ async function runAction(action: MenuAction, file: FileType) {
           : `${action.title} didn’t work.`,
       variant: 'destructive',
     })
+    // Updated, paused or removed since the menu was loaded.
+    if (
+      error instanceof RefusedRequest &&
+      (error.status === 409 || error.status === 404)
+    )
+      refresh(true)
   }
-  const running = new Set(store.running)
+  const running = new Set(readStore().running)
   running.delete(key)
   update({ running })
 }
@@ -164,24 +156,80 @@ export function PluginActionItems({
 }) {
   const running = useSyncExternalStore(
     subscribe,
-    () => store.running,
-    () => store.running
+    () => readStore().running,
+    () => readStore().running
   )
-  return actions.map((action) => {
-    const busy = running.has(runKey(action, file))
-    return (
-      <DropdownMenuItem
-        key={`${action.pluginId}:${action.key}`}
-        disabled={busy}
-        onSelect={() => void runAction(action, file)}
+  return (
+    <>
+      {actions.map((action) => {
+        const busy = running.has(runKey(action, file))
+        return (
+          <DropdownMenuItem
+            key={`${action.pluginId}:${action.key}`}
+            disabled={busy}
+            onSelect={(event) =>
+              void runAction(action, file, undefined, menuTrigger(event.target))
+            }
+          >
+            {busy ? (
+              <Loader2 className="animate-spin" aria-hidden="true" />
+            ) : (
+              <PluginMenuIcon name={action.icon} />
+            )}
+            {action.title}
+          </DropdownMenuItem>
+        )
+      })}
+    </>
+  )
+}
+
+/**
+ * The question an action that sends requests asks before it runs, such as
+ * “Post harbour-dawn.png to Discord?”. Mounted once, where file menus are.
+ */
+export function PluginActionQuestion() {
+  const { question, asking } = useSyncExternalStore(
+    subscribe,
+    readStore,
+    readStore
+  )
+  return (
+    <AlertDialog
+      open={asking}
+      onOpenChange={(open) => {
+        if (!open) closeQuestion()
+      }}
+    >
+      <AlertDialogContent
+        onCloseAutoFocus={(event) => {
+          const target = question?.returnTo
+          if (!target?.isConnected) return
+          event.preventDefault()
+          target.focus()
+        }}
       >
-        {busy ? (
-          <Loader2 className="animate-spin" aria-hidden="true" />
-        ) : (
-          <PluginMenuIcon name={action.icon} />
-        )}
-        {action.title}
-      </DropdownMenuItem>
-    )
-  })
+        <AlertDialogHeader>
+          <AlertDialogTitle>{question?.ask.title}</AlertDialogTitle>
+          <AlertDialogDescription>{question?.ask.text}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={() => {
+              if (question)
+                void runAction(
+                  question.action,
+                  question.file,
+                  question.ask.token,
+                  question.returnTo
+                )
+            }}
+          >
+            {question?.ask.button}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
 }

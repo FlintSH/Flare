@@ -335,10 +335,22 @@ function expectedForFile(expect: FileTestCase['expect']) {
   return sentence[0].toUpperCase() + sentence.slice(1)
 }
 
+/** `POST to discord.com, then shows “Posted”`: what an action sent, then how it ended. */
+function afterRequests(sent: string[], end: string) {
+  if (!sent.length) return end
+  return `${sent.join(', ')}, then ${end === 'Nothing' ? 'done' : end[0].toLowerCase() + end.slice(1)}`
+}
+
 function expectedForAction(expect: ActionTestCase['expect']) {
   if (expect === null) return 'Nothing'
-  if (expect.outcome === 'failed') return 'Failed'
-  return expect.result ? actionResultWords(expect.result, 'will') : 'Done'
+  return afterRequests(
+    (expect.requests ?? []).map(requestWords),
+    expect.outcome === 'failed'
+      ? 'Failed'
+      : expect.result
+        ? actionResultWords(expect.result, 'will')
+        : 'Done'
+  )
 }
 
 function expectedForUpload(expect: UploadTestCase['expect']) {
@@ -409,12 +421,13 @@ export type CaseRun =
       logs: string[]
     }
   | {
-      /** An action's case: how it ended, and what it handed back. */
+      /** An action's case: how it ended, what it sent and handed back. */
       status: 'action'
       ending: 'done' | 'failed'
       result: ActionResult | null
       message?: string
       line?: number
+      requests: RequestRecord[]
       logs: string[]
     }
 
@@ -459,12 +472,20 @@ function sameRequests(
 }
 
 function gotWords(run: CaseRun) {
-  if (
-    run.status === 'error' ||
-    (run.status === 'action' && run.ending === 'failed')
-  )
+  if (run.status === 'action') {
+    const end =
+      run.ending === 'failed'
+        ? `Failed: ${run.message ?? 'it failed'}${run.line ? ` (line ${run.line})` : ''}`
+        : actionResultWords(run.result, 'did')
+    return afterRequests(
+      run.requests.map(
+        (request) => `${requestWords(request)} (${request.status})`
+      ),
+      end
+    )
+  }
+  if (run.status === 'error')
     return `Failed: ${run.message ?? 'it failed'}${run.line ? ` (line ${run.line})` : ''}`
-  if (run.status === 'action') return actionResultWords(run.result, 'did')
   if (run.status === 'background') {
     const parts = [
       ...run.requests.map(
@@ -527,9 +548,15 @@ function judgeActionCase(
   run: Extract<CaseRun, { status: 'action' }>
 ): string | undefined {
   if (expect === null)
-    return run.ending === 'done' && !run.result ? undefined : 'Expected nothing'
+    return run.ending === 'done' && !run.result && !run.requests.length
+      ? undefined
+      : 'Expected nothing'
   const outcome = expect.outcome ?? 'done'
   if (run.ending !== outcome) return `Expected it to end ${outcome}`
+  if (expect.requests && !sameRequests(expect.requests, run.requests))
+    return expect.requests.length
+      ? `Expected: ${expect.requests.map(requestWords).join(', ')}`
+      : 'Expected no requests'
   if (expect.result && !sameResult(expect.result, run.result))
     return `Expected: ${actionResultWords(expect.result, 'will')}`
   return undefined

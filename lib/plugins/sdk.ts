@@ -89,6 +89,18 @@ export type ActionResult =
 /** What an action gets besides its file. */
 export interface ActionContext<S> extends PluginContext<S> {
   run: { id: string; trigger: 'action' }
+  /**
+   * Sends a request to a host in `network`, over HTTPS, as a background
+   * hook does. Flare asks the person first, every time, so an action with
+   * hosts only runs once they say yes; a request isn't sent if the file's
+   * access or the plugin's settings changed since. A status outside 200 to
+   * 299 throws a `FetchError`, which fails the action unless the plugin
+   * catches it. At most 5 a run.
+   */
+  fetch(
+    url: string | Secret,
+    init?: FetchInit
+  ): Promise<{ status: number; ok: boolean }>
 }
 
 /** A command a plugin adds to the file menu. */
@@ -103,8 +115,9 @@ export interface PluginAction<S> {
   for?: readonly string[]
   /**
    * Runs when someone picks it on one of their own files. It can't change
-   * the file, keeps nothing between runs and, in this version, has no
-   * network. Throw `Fail` to tell them why it can't.
+   * the file and keeps nothing between runs; it can send requests to the
+   * plugin's `network` hosts once the person says yes. Throw `Fail` to tell
+   * them why it can't.
    */
   run(
     file: PickedFile,

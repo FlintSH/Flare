@@ -38,19 +38,25 @@ export function actionTitle(action: Pick<ActionEntry, 'title' | 'for'>) {
 }
 
 /**
- * What an action gets and can do. Actions are read-only and, in this
- * version, can't send anything, whatever the plugin's permissions and hosts.
+ * What an action gets and can do. Actions change no files, whatever the
+ * plugin's permissions; with hosts, one can send what it got to them, and
+ * Flare asks the person each time.
  */
-const ACTION_LINES = [
-  'Sees that file’s name, type, size, folder and visibility',
-  'Gets its links, even if it’s private, but only the page of a file with a password',
-  'Can copy text for them or show them a message',
-]
+function actionLines(network: readonly string[]) {
+  return [
+    'Sees that file’s name, type, size, folder and visibility',
+    'Gets its links, even if it’s private, but only the page of a file with a password',
+    ...(network.length
+      ? [`Can send any of this to ${hostList(network)}, after asking them`]
+      : []),
+    'Can copy text for them or show them a message',
+  ]
+}
 
 /**
  * One block per trigger the plugin has, each with what it gets and can do
  * there: its hooks, then each of its actions. `network` is what it may send
- * to, which only background hooks use.
+ * to, which background hooks and actions use; upload checks can't send.
  */
 export function powers(
   hooks: readonly PluginHook[],
@@ -102,7 +108,7 @@ export function powers(
     blocks.push({
       trigger: `action:${action.key}`,
       title: actionTitle(action),
-      lines: [...ACTION_LINES],
+      lines: actionLines(network),
     })
   return blocks
 }

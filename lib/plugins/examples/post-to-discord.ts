@@ -2,8 +2,9 @@ import { definePlugin } from 'flare-plugin'
 
 export default definePlugin({
   name: 'Post to Discord',
-  version: '1.0.0',
-  description: 'Posts a link to each new public image in a Discord channel.',
+  version: '1.1.0',
+  description:
+    'Posts new public images, or one you pick, to a Discord channel.',
   icon: 'message-square',
   network: ['discord.com'],
   settings: {
@@ -25,6 +26,23 @@ export default definePlugin({
       // A file name can't ping anyone.
       json: { content: file.url, allowed_mentions: { parse: [] } },
     })
+  },
+
+  actions: {
+    // Flare asks first: "Post harbour-dawn.jpg to Discord?"
+    post: {
+      title: 'Post to Discord',
+      for: ['image/*'],
+      async run(file, { settings, fetch }) {
+        // Its share page, which asks for the password or, for a private
+        // file, opens only for people who can already open it.
+        await fetch(settings.webhook, {
+          method: 'POST',
+          json: { content: file.url, allowed_mentions: { parse: [] } },
+        })
+        return { toast: 'Posted to Discord' }
+      },
+    },
   },
 
   tests: [
@@ -70,6 +88,27 @@ export default definePlugin({
     },
     {
       name: 'Fails when Discord refuses it',
+      file: { name: 'harbour-dawn.jpg', type: 'image/jpeg' },
+      respond: { 'discord.com': 403 },
+      expect: { outcome: 'failed' },
+    },
+    {
+      name: 'Posts an image you pick, even a private one',
+      action: 'post',
+      file: {
+        name: 'harbour-dawn.jpg',
+        type: 'image/jpeg',
+        visibility: 'private',
+      },
+      respond: { 'discord.com': 204 },
+      expect: {
+        requests: [{ method: 'POST', host: 'discord.com' }],
+        result: { toast: 'Posted to Discord' },
+      },
+    },
+    {
+      name: 'Says when Discord refuses a picked image',
+      action: 'post',
       file: { name: 'harbour-dawn.jpg', type: 'image/jpeg' },
       respond: { 'discord.com': 403 },
       expect: { outcome: 'failed' },

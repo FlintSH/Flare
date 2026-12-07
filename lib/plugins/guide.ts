@@ -49,7 +49,7 @@ To change an installed plugin, read it with \`read_plugin\`, edit its source, ra
 ## Rules for the file
 
 - It exports the plugin written in place: \`export default definePlugin({ ... })\`.
-- It imports only from \`flare-plugin\`: \`definePlugin\`, and \`Fail\` and \`FetchError\` for background hooks. Nothing else can be imported or required. The code has no network, file, timer or process access of its own.
+- It imports only from \`flare-plugin\`: \`definePlugin\`, \`Fail\`, and \`FetchError\` for code that sends requests. Nothing else can be imported or required. The code has no network, file, timer or process access of its own.
 - Everything but the functions is written as literal values: strings, numbers, \`true\`, \`false\`, \`null\`, arrays and objects, each field written out. Flare reads them without running the code. No variables, spreads or computed keys in them.
 - TypeScript may only add types: no \`enum\`, \`namespace\` or parameter properties.
 - The whole file is at most ${mb(SOURCE_BYTES)}.
@@ -64,7 +64,7 @@ To change an installed plugin, read it with \`read_plugin\`, edit its source, ra
 - \`requires\`: the oldest Flare it works with, \`{ flare: '3.2' }\`.
 - \`permissions\`: what it may change. Ask only for what it uses; the review lists each one.
 ${permissions}
-- \`network\`: the websites a background hook may send to, by exact lowercase name, such as \`['discord.com']\`. Up to ${NETWORK_HOSTS}; no wildcards, ports or IP addresses.
+- \`network\`: the websites a background hook or an action may send to, by exact lowercase name, such as \`['discord.com']\`. Up to ${NETWORK_HOSTS}; no wildcards, ports or IP addresses.
 - \`settings\`: its settings form, up to 20 fields (below).
 - \`onUpload\`, \`onFileReady\` and \`actions\`: at least one.
 - \`tests\`: up to ${DRY_RUNS.cases} cases (below).
@@ -115,7 +115,7 @@ Commands the plugin adds to the file menu, by name: up to ${ACTIONS.perPlugin}, 
 - \`for\`: the files it appears on, as MIME types (\`image/png\`, \`image/*\`) and extensions (\`.md\`). Every file when left out.
 - \`run(file, ctx)\` (required): runs when someone picks it on one of their own files, while they wait.
 
-An action appears only on a person's own files, never anyone else's. \`file\` has what \`upload\` has, plus \`url\`, its share page, and \`rawUrl\`, its bytes. Both work for the person who picked it even when the file is private; \`rawUrl\` is \`null\` for a file with a password, whose page asks for it. Actions can't change the file, keep data or send requests: \`ctx\` has only what every run gets. Return nothing, or one of:
+An action appears only on a person's own files, never anyone else's. \`file\` has what \`upload\` has, plus \`url\`, its share page, and \`rawUrl\`, its bytes. Both work for the person who picked it even when the file is private; \`rawUrl\` is \`null\` for a file with a password, whose page asks for it. Actions can't change the file or keep data. With websites in \`network\`, \`ctx.fetch\` sends to them as it does for \`onFileReady\`, at most ${ACTIONS.requests} requests a run, and a \`FetchError\` fails the action unless the plugin catches it; without, \`ctx\` has only what every run gets. Flare asks the person before every run of an action whose plugin has \`network\`, in its own words made from the title: "Post harbour-dawn.png to Discord?" for \`Post to Discord\`, so start the title with a verb. A request isn't sent if the file's visibility, password or expiry, or the plugin's settings, changed since they said yes. Return nothing, or one of:
 
 - \`{ copy: text }\`: copied for them, up to ${ACTIONS.copyLength.toLocaleString('en-US')} characters. They see "Copied".
 - \`{ toast: text }\`: shown to them, up to ${ACTIONS.toastLength} characters.
@@ -135,7 +135,7 @@ Tests are sample cases in the file. The review shows Flare's own run of them, so
 
 - An \`upload\` case runs \`onUpload\` on a sample with \`name\` and \`type\`, and optionally \`size\` (1,024 bytes otherwise), \`folder\`, \`visibility\` and \`hasPassword\`. \`expect\` is \`null\` for no change, \`{ changes }\` or \`{ refuse }\`.
 - A \`file\` case runs \`onFileReady\` on a sample file with the same fields. \`respond\` sets the status each website answers, such as \`{ 'discord.com': 429 }\`, 200 otherwise. \`expect\` is \`null\` for nothing sent and no change, or any of \`requests\` (each \`{ method, host }\`), \`changes\` and \`outcome\` (\`done\`, \`retry\` or \`failed\`).
-- An \`action\` case runs the action of that name on a sample \`file\` with the same fields. Its links are made up: \`https://flare.example/test/<name>\` and the same with \`/raw\`. \`expect\` is \`null\` for nothing handed back, or any of \`result\` (\`{ copy }\` or \`{ toast }\`) and \`outcome\` (\`done\` or \`failed\`).
+- An \`action\` case runs the action of that name on a sample \`file\` with the same fields, without asking. Its links are made up: \`https://flare.example/test/<name>\` and the same with \`/raw\`. \`respond\` works as for a \`file\` case. \`expect\` is \`null\` for nothing sent or handed back, or any of \`requests\`, \`result\` (\`{ copy }\` or \`{ toast }\`) and \`outcome\` (\`done\` or \`failed\`).
 - \`settings\` sets values for the case over the defaults. A secret is given as its URL, or stands in as \`https://\` and the first website in \`network\`.
 - \`name\` is shown in the results.
 

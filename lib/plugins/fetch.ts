@@ -77,6 +77,13 @@ export interface FetchContext {
   secrets: Readonly<Record<string, string>>
   /** Requests this run has sent, which this adds to. */
   requests: RequestRecord[]
+  /** At most this many a run; a background run's limit otherwise. */
+  limit?: number
+  /**
+   * Called just before each request leaves, after it's checked. Throwing
+   * `CallRefused` keeps it from being sent.
+   */
+  beforeSend?: () => Promise<void>
 }
 
 export interface FetchArgs {
@@ -168,10 +175,9 @@ export function checkRequest(
   args: FetchArgs,
   context: FetchContext
 ): CheckedRequest {
-  if (context.requests.length >= BACKGROUND.requests)
-    throw new CallRefused(
-      `A run can send at most ${BACKGROUND.requests} requests`
-    )
+  const limit = context.limit ?? BACKGROUND.requests
+  if (context.requests.length >= limit)
+    throw new CallRefused(`A run can send at most ${limit} requests`)
   const url = destination(args, context)
   const method =
     args.method === undefined ? 'GET' : String(args.method).toUpperCase()
@@ -206,8 +212,17 @@ export async function pluginFetch(
   context: FetchContext
 ): Promise<{ status: number; host: string; retryAfterMs?: number }> {
   const { url, method, headers, body } = checkRequest(args, context)
+  // Counted before anything is awaited, so calls in flight together can't
+  // all pass the limit. One that `beforeSend` stops was never sent.
   const record: RequestRecord = { method, host: url.hostname, status: null }
   context.requests.push(record)
+  if (context.beforeSend)
+    try {
+      await context.beforeSend()
+    } catch (error) {
+      context.requests.splice(context.requests.indexOf(record), 1)
+      throw error
+    }
   let target: Awaited<ReturnType<typeof resolveWebhookTarget>>
   try {
     target = await resolveWebhookTarget(url.href, { allowPrivate: false })

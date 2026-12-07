@@ -816,6 +816,32 @@ model PluginRun {
   @@index([pluginId, status])
 }
 
+/// A question Flare asked before an action that sends requests, kept until
+/// the person answers it or 2 minutes pass. The browser holds only a random
+/// token; `id` is its SHA-256. It has no relations: a row lives two minutes,
+/// and an answer for a plugin or file that's gone finds neither.
+model PluginConfirmation {
+  id          String   @id
+  userId      String
+  pluginId    String
+  /// The action's name in the plugin's `actions`.
+  action      String
+  fileId      String
+  /// The plugin version the person was asked about.
+  sourceHash  String
+  /// SHA-256 of the plugin's settings when Flare asked.
+  settings    String
+  /// SHA-256 of the file's visibility, password and expiry when Flare asked.
+  access      String
+  /// `public` or `private`, to say what changed if Flare asks again.
+  visibility  String
+  hasPassword Boolean
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
 /// A new plugin, or a new version of an installed one, waiting for an
 /// administrator to review it. Saving one never installs or runs it with any
 /// power: Flare runs its tests in the dry-run host and keeps the results

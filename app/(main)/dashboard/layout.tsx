@@ -1,4 +1,5 @@
 import { DashboardWrapper } from '@/components/dashboard/dashboard-wrapper'
+import { PluginActionQuestion } from '@/components/file/actions/plugin-actions'
 import { ResumeAgentSignIn } from '@/components/integrations/resume-agent-sign-in'
 
 import { getPageSession } from '@/lib/auth/page-session'
@@ -31,6 +32,8 @@ export default async function DashboardLayout({
   return (
     <>
       <ResumeAgentSignIn />
+      {/* What a plugin action that sends requests asks before it runs. */}
+      <PluginActionQuestion />
       <DashboardWrapper
         showFooter={config.settings.general.credits.showFooter}
         maxUploadSize={maxSizeBytes}

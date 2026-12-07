@@ -37,7 +37,7 @@ Nothing is saved until you install it or choose **Save draft**. Until then, the 
 - **Settings** are the plugin's settings for this run, starting from their defaults. A secret setting stands in as `https://` and the first website in `network`; Try it never uses a saved secret.
 - The result says how the run ended (**Done**, **Would refuse it:** and the message, **Would be tried again later**, or **Failed** with the line), what an action would hand back (**Would copy** and the text, **Would show “…”**, or **Hands back nothing**), what it would change, the requests it would send with their method, address and body (a secret's path shows as `/…`), what it logged, and how its own tests went, for example **Tests: all 2 passed**, or **Tests: 3 of 5 passed, 2 not run** when the tests reached their time limit.
 
-Nothing is uploaded, changed, saved or sent: every request gets `200`, and what the plugin keeps lasts only for the run. Try it runs one simulation at a time for each person, like **Run tests**; while Flare is busy with others, it says **Flare is testing other plugins. Try again in a moment.** With `FLARE_PLUGINS=off`, nothing runs.
+Nothing is uploaded, changed, saved or sent: every request gets `200`, an action that would ask first doesn't, and what the plugin keeps lasts only for the run. Try it runs one simulation at a time for each person, like **Run tests**; while Flare is busy with others, it says **Flare is testing other plugins. Try again in a moment.** With `FLARE_PLUGINS=off`, nothing runs.
 
 <Screenshot src="/screenshots/plugins/editor-action.webp" alt="Editing Copy as Markdown: the code on the left with its markdown action; on the right, Try it says When someone picks Copy as Markdown, with Your file set to floor-plan.png, and the result Done, Would copy and the Markdown image link for floor-plan.png, then Tests: all 3 passed" caption="Trying an action on one of your own images. Only files it's for are offered." />
 
@@ -136,7 +136,7 @@ export default definePlugin({
 A plugin file follows these rules:
 
 - It exports the plugin written in place: `export default definePlugin({ ... })`.
-- It imports only from `flare-plugin`: `definePlugin`, `Fail` for background hooks and actions, and `FetchError` for background hooks. Nothing else can be imported or required, and the code has no network, file or process access of its own.
+- It imports only from `flare-plugin`: `definePlugin`, and `Fail` and `FetchError` for background hooks and actions. Nothing else can be imported or required, and the code has no network, file or process access of its own.
 - Everything but the functions is written as literal values: strings, numbers, `true`, `false`, `null`, arrays and objects, with each field written out. Flare reads them without running the code, which is how the review knows what a plugin does before it runs.
 - TypeScript may only add types. Use a union of strings instead of an `enum`, and a plain object instead of a `namespace`.
 - The whole file is at most 1 MB.
@@ -145,23 +145,23 @@ A plugin file follows these rules:
 
 ### Fields
 
-| Field         | Required | What it is                                                                                                                                                |
-| ------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`        | Yes      | Shown everywhere the plugin is. Up to 60 characters                                                                                                       |
-| `version`     | Yes      | Like `1.0.0`. Raise it when you share a new version: the update review shows the change, for example **1.0.0 → 1.1.0**                                    |
-| `id`          | No       | Lowercase letters, numbers and dashes, up to 48. Defaults to one made from the name. Flare installs one plugin with each `id`                             |
-| `description` | No       | One line, up to 300 characters                                                                                                                            |
-| `author`      | No       | Up to 80 characters                                                                                                                                       |
-| `homepage`    | No       | An `https://` link                                                                                                                                        |
-| `icon`        | No       | One of the [icons](#icons). A puzzle piece otherwise                                                                                                      |
-| `requires`    | No       | The oldest Flare it works with: `{ flare: '3.2' }`                                                                                                        |
-| `permissions` | No       | What it may change, from `files:organize`, `files:share`, `files:delete` and `uploads:refuse`; see [what a plugin can do](./plugins#what-a-plugin-can-do) |
-| `network`     | No       | The websites a background hook may send to, by exact name, such as `['discord.com']`. Up to 10, lowercase, with no wildcards, ports or IP addresses       |
-| `settings`    | No       | The plugin's settings form, up to 20 fields; see [settings](#settings)                                                                                    |
-| `onUpload`    | At least | The upload check; see [onUpload](#onupload)                                                                                                               |
-| `onFileReady` | one of   | The background hook; see [onFileReady](#onfileready)                                                                                                      |
-| `actions`     | these    | Commands for file menus, up to 5; see [actions](#actions)                                                                                                 |
-| `tests`       | No       | Up to 50 sample cases; see [tests](#tests)                                                                                                                |
+| Field         | Required | What it is                                                                                                                                                  |
+| ------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | Yes      | Shown everywhere the plugin is. Up to 60 characters                                                                                                         |
+| `version`     | Yes      | Like `1.0.0`. Raise it when you share a new version: the update review shows the change, for example **1.0.0 → 1.1.0**                                      |
+| `id`          | No       | Lowercase letters, numbers and dashes, up to 48. Defaults to one made from the name. Flare installs one plugin with each `id`                               |
+| `description` | No       | One line, up to 300 characters                                                                                                                              |
+| `author`      | No       | Up to 80 characters                                                                                                                                         |
+| `homepage`    | No       | An `https://` link                                                                                                                                          |
+| `icon`        | No       | One of the [icons](#icons). A puzzle piece otherwise                                                                                                        |
+| `requires`    | No       | The oldest Flare it works with: `{ flare: '3.2' }`                                                                                                          |
+| `permissions` | No       | What it may change, from `files:organize`, `files:share`, `files:delete` and `uploads:refuse`; see [what a plugin can do](./plugins#what-a-plugin-can-do)   |
+| `network`     | No       | The websites `onFileReady` and actions may send to, by exact name, such as `['discord.com']`. Up to 10, lowercase, with no wildcards, ports or IP addresses |
+| `settings`    | No       | The plugin's settings form, up to 20 fields; see [settings](#settings)                                                                                      |
+| `onUpload`    | At least | The upload check; see [onUpload](#onupload)                                                                                                                 |
+| `onFileReady` | one of   | The background hook; see [onFileReady](#onfileready)                                                                                                        |
+| `actions`     | these    | Commands for file menus, up to 5; see [actions](#actions)                                                                                                   |
+| `tests`       | No       | Up to 50 sample cases; see [tests](#tests)                                                                                                                  |
 
 ### Settings
 
@@ -258,7 +258,27 @@ Each action has a name, here `markdown`: a lowercase letter, then letters, numbe
 
 It appears on each person's own files that match `for`, never on anyone else's, and runs while they wait. `file` has what `onUpload` gets, plus `url`, its share page, and `rawUrl`, its contents. Both work for the person who picked it even when the file is private, since they own it. `rawUrl` is `null` for a file with a password, whose link would have to carry it: link to `url`, which asks for the password. Both start with the address the person opened Flare at.
 
-An action can't change the file, send requests or keep data: `ctx` has only [what every run gets](#what-every-run-gets). It returns nothing, or one of:
+An action can't change the file or keep data. Without `network`, `ctx` has only [what every run gets](#what-every-run-gets). With it, `ctx` also has `fetch`, as in [onFileReady](#onfileready), for at most 5 requests a run:
+
+```ts
+actions: {
+  post: {
+    title: 'Post to Discord',
+    for: ['image/*'],
+    async run(file, { settings, fetch }) {
+      await fetch(settings.webhook, {
+        method: 'POST',
+        json: { content: file.url, allowed_mentions: { parse: [] } },
+      })
+      return { toast: 'Posted to Discord' }
+    },
+  },
+},
+```
+
+Flare asks the person before every run of an action whose plugin has `network`, in its own words: **Post harbour-dawn.png to Discord?** **It can send this file’s details and link to discord.com.** It puts the file's name after the title's first word and uses that word as the button, so start the title with a verb: `Post to Discord`, `Send to Slack`, `Share on Mastodon`. A request isn't sent if the file's visibility, password or expiry, or the plugin's version or settings, changed since they said yes. A status outside 200 to 299 throws a `FetchError`, which fails the action unless the plugin catches it: actions are never tried again. See [actions that send requests](./plugins#actions-that-send-requests).
+
+An action returns nothing, or one of:
 
 | Return            | Does                                                                   |
 | ----------------- | ---------------------------------------------------------------------- |
@@ -299,7 +319,7 @@ tests: [
 
 - An `upload` case runs `onUpload`. Its sample has `name` and `type`, and optionally `size` (1,024 bytes otherwise), `folder`, `visibility` and `hasPassword`. `expect` is `null` for no change, `{ changes }`, or `{ refuse }`.
 - A `file` case runs `onFileReady` on a sample file with the same fields. `respond` sets the status each website answers, such as `{ 'discord.com': 429 }`, 200 otherwise. `expect` is `null` for nothing sent and no change, or any of `requests` (each `{ method, host }`), `changes` and `outcome` (`done`, `retry` or `failed`).
-- An `action` case runs the action of that name on a sample `file` with the same fields. Its links are made up, so a case can expect them exactly: `https://flare.example/test/` and the file's name for `url`, and the same with `/raw` for `rawUrl`. `expect` is `null` for nothing handed back, or any of `result` (`{ copy }` or `{ toast }`, compared exactly) and `outcome` (`done` or `failed`).
+- An `action` case runs the action of that name on a sample `file` with the same fields. Its links are made up, so a case can expect them exactly: `https://flare.example/test/` and the file's name for `url`, and the same with `/raw` for `rawUrl`. `respond` works as for a `file` case, and nothing is asked or sent. `expect` is `null` for nothing handed back and nothing sent, or any of `result` (`{ copy }` or `{ toast }`, compared exactly), `requests` and `outcome` (`done` or `failed`).
 
   ```ts
   {

@@ -28,7 +28,9 @@ describe('reading a plugin without running it', () => {
             : ['onUpload']
       )
       expect(example.read.manifest.actions.length).toBe(
-        example.key === 'copy-as-markdown' ? 1 : 0
+        example.key === 'copy-as-markdown' || example.key === 'post-to-discord'
+          ? 1
+          : 0
       )
       expect(example.read.manifest.tests.length).toBeGreaterThan(0)
     }

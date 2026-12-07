@@ -6,13 +6,14 @@
  * one. Only someone who manages plugins can start one, and only when they
  * ask (Run tests); reading a plugin never runs anything.
  */
-import { actionEnding, pickedFile, refuseActionCall } from './actions'
+import { actionCalls, actionEnding, pickedFile } from './actions'
 import { runEnding } from './background'
 import { RunCalls, type SimulatedRequest } from './calls'
 import { PluginsBusy, type RunOutcome, runInHost, takeSlot } from './host'
 import { instanceInfo } from './instance'
-import { DRY_RUNS } from './limits'
+import { ACTIONS, DRY_RUNS } from './limits'
 import {
+  type ActionTestCase,
   type FileTestCase,
   type PluginManifest,
   type PluginTestCase,
@@ -128,7 +129,7 @@ async function runCases(
     }
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- cases share the one dry-run slot, in order
     const run = await (isActionCase(test)
-      ? actionCase(test.action, view, request)
+      ? actionCase(input.manifest, test, view, secrets, request)
       : isFileCase(test)
         ? fileCase(input.manifest, test, view, secrets, request)
         : uploadCase(input.manifest, view, request))
@@ -212,25 +213,56 @@ function sampleLink(view: UploadView, path: '' | '/raw') {
   return sampleAddress(view, path)
 }
 
+/**
+ * Simulated host calls for an action's dry run: `fetch` to the plugin's
+ * hosts, answered with `respond`, within an action's request limit.
+ */
+function actionDryCalls(
+  manifest: PluginManifest,
+  view: UploadView,
+  secrets: Record<string, string>,
+  dry: { respond: Readonly<Record<string, number>>; detail?: boolean },
+  userId = 'test'
+) {
+  return new RunCalls({
+    plugin: {
+      id: manifest.id,
+      name: manifest.name,
+      permissions: [],
+      network: manifest.network,
+    },
+    storeGen: 0,
+    actor: { id: userId, name: null },
+    fileId: 'test',
+    view,
+    secrets,
+    send: { limit: ACTIONS.requests },
+    dry,
+  })
+}
+
 /** An action's run, from what the sandbox answered. */
 async function actionRun(
   key: string,
   input: ReturnType<typeof pickedFile>,
-  request: CaseRequest
+  request: CaseRequest,
+  calls: RunCalls
 ): Promise<Extract<CaseRun, { status: 'action' }>> {
   const outcome = await runInHost('dry', {
     ...request,
     kind: 'action',
     name: key,
     input,
-    onCall: refuseActionCall,
+    onCall: actionCalls(calls),
   })
+  await calls.settle()
   const ending = actionEnding(outcome, key)
   return ending.status === 'done'
     ? {
         status: 'action',
         ending: 'done',
         result: ending.result,
+        requests: calls.requests,
         logs: outcome.logs,
       }
     : {
@@ -239,19 +271,27 @@ async function actionRun(
         result: null,
         message: ending.message,
         ...(ending.line !== undefined && { line: ending.line }),
+        requests: calls.requests,
         logs: outcome.logs,
       }
 }
 
 /** A test case for an action, on a sample file whose links its owner can open. */
-function actionCase(key: string, view: UploadView, request: CaseRequest) {
+function actionCase(
+  manifest: PluginManifest,
+  test: ActionTestCase,
+  view: UploadView,
+  secrets: Record<string, string>,
+  request: CaseRequest
+) {
   return actionRun(
-    key,
+    test.action,
     pickedFile(view, {
       page: sampleAddress(view, ''),
       content: sampleAddress(view, '/raw'),
     }),
-    request
+    request,
+    actionDryCalls(manifest, view, secrets, { respond: test.respond ?? {} })
   )
 }
 
@@ -354,7 +394,14 @@ export function runTrial(
     }
     let run: Omit<TrialRun, 'durationMs'>
     if (sample.trigger === 'action') {
-      const done = await actionRun(sample.action, sample.picked, request)
+      const calls = actionDryCalls(
+        input.manifest,
+        sample.picked,
+        secrets,
+        { respond: {}, detail: true },
+        input.userId
+      )
+      const done = await actionRun(sample.action, sample.picked, request, calls)
       run = {
         trigger: 'action',
         ending: done.ending,
@@ -366,7 +413,7 @@ export function runTrial(
             ...(done.line !== undefined && { line: done.line }),
           },
         }),
-        requests: [],
+        requests: calls.simulated,
         logs: done.logs,
       }
     } else if (sample.trigger === 'upload') {

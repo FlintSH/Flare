@@ -24,6 +24,7 @@ import { getUserAccess } from '@/lib/permissions/server'
 
 import {
   CallRefused,
+  type FetchContext,
   FetchFailed,
   type RequestRecord,
   checkRequest,
@@ -60,6 +61,8 @@ export interface RunCallContext {
   view: UploadView
   /** The plugin's secret settings, by name. */
   secrets: Readonly<Record<string, string>>
+  /** For an action: its request limit, and the check before each one leaves. */
+  send?: Pick<FetchContext, 'limit' | 'beforeSend'>
   /**
    * A dry run: the status each host answers (200 for any other). Nothing is
    * sent, kept or changed, and the owner's role isn't consulted.
@@ -187,10 +190,11 @@ export class RunCalls {
   }
 
   private async fetch(args: unknown): Promise<CallAnswer> {
-    const context = {
+    const context: FetchContext = {
       network: this.context.plugin.network,
       secrets: this.context.secrets,
       requests: this.requests,
+      ...this.context.send,
     }
     const response = this.context.dry
       ? this.simulate(

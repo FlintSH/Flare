@@ -111,6 +111,10 @@ export const ACTIONS = {
   toastLength: 120,
   /** Actions one person can run in a minute. */
   perMinute: 30,
+  /** Requests one action run can send, to its plugin's `network` hosts. */
+  requests: 5,
+  /** How long a yes to an action that sends requests holds. */
+  confirmMs: 120_000,
 } as const
 
 /** What a background hook keeps for each person (`ctx.store`). */
