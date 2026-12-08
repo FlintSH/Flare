@@ -780,9 +780,19 @@ describe('update_instance_settings', () => {
       },
       credits: { show_footer: true },
       ocr: { enabled: true },
+      visual_search: { enabled: true, strictness: 'strict' },
       theme: { classic_theme: 'dark', classic_colors: { primary: '#000000' } },
     })
     expect(() => assertAllowlisted(patch)).not.toThrow()
+    expect(patch.general?.visualSearch).toEqual({
+      enabled: true,
+      strictness: 'strict',
+    })
+    // Strictness alone leaves the switch as it is.
+    expect(
+      settingsPatchFor({ visual_search: { strictness: 'loose' } }).general
+        ?.visualSearch
+    ).toEqual({ strictness: 'loose' })
     expect(
       ALLOWED_PATHS.some((path) => /mcp|oidc|setup|advanced|favicon/.test(path))
     ).toBe(false)

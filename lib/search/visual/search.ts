@@ -5,7 +5,7 @@ import { loggers } from '@/lib/logger'
 import { embedText } from './embedder'
 import { modelPresent } from './model'
 import { forgetDeleted, scoreAccount } from './store'
-import { MATCH_FLOOR, type Scored, selectMatches } from './vectors'
+import { LOWEST_FLOOR, type Scored, selectMatches } from './vectors'
 
 const logger = loggers.visualSearch
 
@@ -55,7 +55,7 @@ function queryVector(text: string): Promise<Float32Array> {
  */
 async function liveOnly(userId: string, scored: Scored[]) {
   const candidates = scored
-    .filter(({ score }) => score >= MATCH_FLOOR)
+    .filter(({ score }) => score >= LOWEST_FLOOR)
     .sort((a, b) => b.score - a.score)
     .slice(0, CANDIDATES)
   if (!candidates.length) return candidates
@@ -123,7 +123,8 @@ export async function visualMatches(
     ])
     if (!vector) return []
     return selectMatches(
-      await liveOnly(userId, await scoreAccount(userId, vector))
+      await liveOnly(userId, await scoreAccount(userId, vector)),
+      config.settings.general.visualSearch.strictness
     )
   } catch (error) {
     logger.debug('Visual search unavailable for a query', {

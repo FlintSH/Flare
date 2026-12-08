@@ -11,6 +11,7 @@ import { getEmailSettingsView } from '@/lib/email/config'
 import { type EmailConfig, redactEmailConfig } from '@/lib/email/schema'
 import { EMBED_MODES } from '@/lib/embeds/schema'
 import { everyoneCanInvite } from '@/lib/invites/service'
+import { MATCH_STRICTNESS } from '@/lib/search/visual/strictness'
 
 import { compact } from '../results'
 
@@ -253,6 +254,9 @@ export const settingsSectionsSchema = z.object({
   visual_search: z
     .object({
       enabled: z.boolean().describe('Find images and videos by what they show'),
+      strictness: z
+        .enum(MATCH_STRICTNESS)
+        .describe('How close a file must look to the words to match'),
     })
     .optional(),
   theme: themeSchema.optional(),
@@ -490,7 +494,10 @@ export async function readSections(
     answer.credits = { show_footer: credits.showFooter }
   if (wanted.has('ocr')) answer.ocr = { enabled: ocr.enabled }
   if (wanted.has('visual_search'))
-    answer.visual_search = { enabled: visualSearch.enabled }
+    answer.visual_search = {
+      enabled: visualSearch.enabled,
+      strictness: visualSearch.strictness,
+    }
   if (wanted.has('theme'))
     answer.theme = {
       classic_theme: settings.appearance.theme,

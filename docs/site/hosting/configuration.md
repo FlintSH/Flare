@@ -214,6 +214,7 @@ These defaults describe a new instance before your setup choices. Existing insta
 | Let everyone create invites     | Off; stored as the Everyone role's `invites.create` grant             | [Invite links](/admin/users#choose-who-can-invite)                |
 | Background OCR                  | Enabled                                                               | [General settings](/admin/#general)                               |
 | Visual search                   | Off                                                                   | [Visual search](/admin/#visual-search)                            |
+| Visual search match strictness  | Balanced                                                              | [Match strictness](/admin/#match-strictness)                      |
 | MCP server for AI agents        | Off                                                                   | [Agent access](/admin/agents)                                     |
 | Credits footer                  | Shown                                                                 | [Appearance](/admin/appearance)                                   |
 | Storage provider                | Local                                                                 | [Storage](/hosting/storage)                                       |
@@ -236,38 +237,39 @@ There are no supported `FLARE_STORAGE_*`, `FLARE_OIDC_*`, `FLARE_REGISTRATION_*`
 
 The following paths are relative to `settings` in Flare's saved configuration. They help operators compare a backup or a configuration export with the interface; use Settings to change them so validation and related updates run. They are **not environment variable names**.
 
-| Saved path                                         | Initial value      | Meaning                                                                                                                       |
-| -------------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `general.registrations.enabled`                    | `true`             | Allow local account registration                                                                                              |
-| `general.registrations.disabledMessage`            | Empty string       | Message shown when registration is closed                                                                                     |
-| `general.registrations.inviteLimits.activeInvites` | `5`                | Active invites a person without `users.create` can have, 1–100                                                                |
-| `general.registrations.inviteLimits.usesPerInvite` | `1`                | Most accounts one invite from a person without `users.create` can create, 1–100                                               |
-| `general.registrations.inviteLimits.lifetimeDays`  | `30`               | Longest expiry, in days, a person without `users.create` can choose, 1–365                                                    |
-| `general.storage.provider`                         | `local`            | `local` or `s3`; one active provider for the instance                                                                         |
-| `general.storage.s3.bucket`                        | Empty string       | Existing bucket name                                                                                                          |
-| `general.storage.s3.region`                        | Empty string       | Provider region                                                                                                               |
-| `general.storage.s3.accessKeyId`                   | Empty string       | Configured S3 credential identifier                                                                                           |
-| `general.storage.s3.secretAccessKey`               | Empty string       | Configured S3 credential secret; protect database backups                                                                     |
-| `general.storage.s3.endpoint`                      | Empty string       | Optional custom S3 API endpoint; saved settings normalize a missing scheme to HTTPS and remove trailing slashes               |
-| `general.storage.s3.forcePathStyle`                | `false`            | Use path-style addressing with a custom endpoint                                                                              |
-| `general.storage.exportLifetimeHours`              | `72`               | Hours a finished [data export](./storage#data-exports) stays downloadable, whole hours from 1 to 720                          |
-| `general.storage.quotas.enabled`                   | `false`            | Apply the shared allowance to accounts without `quotas.bypass` or Administrator                                               |
-| `general.storage.quotas.default.value`             | `10`               | Allowance amount per account without quota bypass                                                                             |
-| `general.storage.quotas.default.unit`              | `GB`               | Dashboard choices are MB or GB, using binary units; any unit other than `GB` is read as MB                                    |
-| `general.storage.maxUploadSize.value`              | `100`              | Maximum size of one file an upload or archive creates, for every account                                                      |
-| `general.storage.maxUploadSize.unit`               | `MB`               | Dashboard choices are MB or GB, using binary units; any unit other than `GB` is read as MB                                    |
-| `general.credits.showFooter`                       | `true`             | Show the instance's Flare credit footer                                                                                       |
-| `general.ocr.enabled`                              | `true`             | Queue background image text extraction                                                                                        |
-| `general.visualSearch.enabled`                     | `false`            | Download the [visual search](/admin/#visual-search) model, index new images and videos, and match searches by what files show |
-| `general.mcp.enabled`                              | `false`            | Serve the [MCP server](#mcp-server) for AI agents at `/api/mcp`, and the endpoints they sign in through                       |
-| `general.oidc.enabled`                             | `false`            | Enable the configured OIDC provider                                                                                           |
-| `general.oidc.issuer`                              | Empty string       | Provider issuer; discovery path is appended by Flare                                                                          |
-| `general.oidc.clientId`                            | Empty string       | OIDC application identifier                                                                                                   |
-| `general.oidc.clientSecret`                        | Empty string       | OIDC application secret; protect database backups                                                                             |
-| `general.oidc.buttonText`                          | `Sign in with SSO` | Sign-in button label                                                                                                          |
-| `general.oidc.autoProvision`                       | `true`             | Create eligible OIDC accounts inheriting Everyone                                                                             |
-| `general.oidc.requireEmailVerified`                | `true`             | Require provider verification for a new identity                                                                              |
-| `general.oidc.enforceSso`                          | `false`            | OIDC auto-login and suppression of local email recovery; explicit local password login remains available                      |
+| Saved path                                         | Initial value      | Meaning                                                                                                                             |
+| -------------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `general.registrations.enabled`                    | `true`             | Allow local account registration                                                                                                    |
+| `general.registrations.disabledMessage`            | Empty string       | Message shown when registration is closed                                                                                           |
+| `general.registrations.inviteLimits.activeInvites` | `5`                | Active invites a person without `users.create` can have, 1–100                                                                      |
+| `general.registrations.inviteLimits.usesPerInvite` | `1`                | Most accounts one invite from a person without `users.create` can create, 1–100                                                     |
+| `general.registrations.inviteLimits.lifetimeDays`  | `30`               | Longest expiry, in days, a person without `users.create` can choose, 1–365                                                          |
+| `general.storage.provider`                         | `local`            | `local` or `s3`; one active provider for the instance                                                                               |
+| `general.storage.s3.bucket`                        | Empty string       | Existing bucket name                                                                                                                |
+| `general.storage.s3.region`                        | Empty string       | Provider region                                                                                                                     |
+| `general.storage.s3.accessKeyId`                   | Empty string       | Configured S3 credential identifier                                                                                                 |
+| `general.storage.s3.secretAccessKey`               | Empty string       | Configured S3 credential secret; protect database backups                                                                           |
+| `general.storage.s3.endpoint`                      | Empty string       | Optional custom S3 API endpoint; saved settings normalize a missing scheme to HTTPS and remove trailing slashes                     |
+| `general.storage.s3.forcePathStyle`                | `false`            | Use path-style addressing with a custom endpoint                                                                                    |
+| `general.storage.exportLifetimeHours`              | `72`               | Hours a finished [data export](./storage#data-exports) stays downloadable, whole hours from 1 to 720                                |
+| `general.storage.quotas.enabled`                   | `false`            | Apply the shared allowance to accounts without `quotas.bypass` or Administrator                                                     |
+| `general.storage.quotas.default.value`             | `10`               | Allowance amount per account without quota bypass                                                                                   |
+| `general.storage.quotas.default.unit`              | `GB`               | Dashboard choices are MB or GB, using binary units; any unit other than `GB` is read as MB                                          |
+| `general.storage.maxUploadSize.value`              | `100`              | Maximum size of one file an upload or archive creates, for every account                                                            |
+| `general.storage.maxUploadSize.unit`               | `MB`               | Dashboard choices are MB or GB, using binary units; any unit other than `GB` is read as MB                                          |
+| `general.credits.showFooter`                       | `true`             | Show the instance's Flare credit footer                                                                                             |
+| `general.ocr.enabled`                              | `true`             | Queue background image text extraction                                                                                              |
+| `general.visualSearch.enabled`                     | `false`            | Download the [visual search](/admin/#visual-search) model, index new images and videos, and match searches by what files show       |
+| `general.visualSearch.strictness`                  | `balanced`         | How close a file must look to the words to match: `loose`, `balanced` or `strict`. See [match strictness](/admin/#match-strictness) |
+| `general.mcp.enabled`                              | `false`            | Serve the [MCP server](#mcp-server) for AI agents at `/api/mcp`, and the endpoints they sign in through                             |
+| `general.oidc.enabled`                             | `false`            | Enable the configured OIDC provider                                                                                                 |
+| `general.oidc.issuer`                              | Empty string       | Provider issuer; discovery path is appended by Flare                                                                                |
+| `general.oidc.clientId`                            | Empty string       | OIDC application identifier                                                                                                         |
+| `general.oidc.clientSecret`                        | Empty string       | OIDC application secret; protect database backups                                                                                   |
+| `general.oidc.buttonText`                          | `Sign in with SSO` | Sign-in button label                                                                                                                |
+| `general.oidc.autoProvision`                       | `true`             | Create eligible OIDC accounts inheriting Everyone                                                                                   |
+| `general.oidc.requireEmailVerified`                | `true`             | Require provider verification for a new identity                                                                                    |
+| `general.oidc.enforceSso`                          | `false`            | OIDC auto-login and suppression of local email recovery; explicit local password login remains available                            |
 
 Setup also maintains `general.setup.completed` (initially `false`) and `general.setup.completedAt` (initially `null`). These are lifecycle state, not controls for recreating the first administrator. The top-level `version` is internal configuration-migration metadata, not the installed Flare release number. Do not reset setup fields or change version markers as an upgrade procedure.
 

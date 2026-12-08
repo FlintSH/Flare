@@ -18,6 +18,7 @@ import { emailConfigSchema } from '@/lib/email/schema'
 import { HttpError } from '@/lib/http/errors'
 import { stripAdminScopes } from '@/lib/integrations/admin-scopes'
 import { loggers } from '@/lib/logger'
+import { MATCH_STRICTNESS } from '@/lib/search/visual/strictness'
 import { storageSettingsSchema } from '@/lib/storage/settings'
 import {
   EXPORT_LIFETIME_DEFAULT_HOURS,
@@ -103,7 +104,11 @@ export const configSchema = z.object({
       // Flare. Off until an administrator turns it on, which downloads the
       // model; settings saved before it existed read as off.
       visualSearch: z
-        .object({ enabled: z.boolean().default(false) })
+        .object({
+          enabled: z.boolean().default(false),
+          // How close a file must look to the words to match.
+          strictness: z.enum(MATCH_STRICTNESS).default('balanced'),
+        })
         .prefault({}),
       // The MCP server agents connect to. Off until an administrator turns it
       // on; while off, its routes answer as if they did not exist.

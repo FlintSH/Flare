@@ -181,7 +181,12 @@ Check the **Search** card in **Settings → General**:
 - **Older files aren't counted as indexed.** Files uploaded before visual search was on are indexed only after **Index existing files**. Watch the count rise; new uploads are indexed within about 15 seconds.
 - **Files are listed as could not be indexed.** Each one has its reason. Visual search takes stills from videos with ffmpeg, as [video thumbnails](#video-thumbnails-are-missing) do, so without ffmpeg videos fail with `No frames could be taken from the video`. Storage errors show as `The file could not be read from storage` and are tried 5 times over about 2.5 hours. Fix the cause, then choose **Index existing files**: every failed file is tried again. See [Index existing files](../admin/#index-existing-files).
 - **Searches still match only names.** Short queries (under three characters) and ones that look like file names or codes, such as `IMG_4102`, are not matched visually. Describe what the picture shows in English words.
+- **The files are indexed, but a description finds nothing.** [**Match strictness**](../admin/#match-strictness) may be **Strict**, which leaves out weaker matches. Choose **Balanced** or **Loose**.
 - **A search waits a second or two.** That is the model starting after 5 idle minutes. If it takes more than 8 seconds, the search answers with name and text matches only and the model keeps starting for the next one.
+
+## Visual search shows unrelated files
+
+Visual search matches by resemblance, so some files that only look a little like the words come up. Set [**Match strictness**](../admin/#match-strictness) in **Settings → General → Search** to **Strict** to show only clear matches. Files that match by name or by the text in them are shown whatever the setting, so check whether the words appear in the file's name or in its image text.
 
 The model process logs nothing on success. If it exits, the next search or indexing run starts it again. An indexing failure logs `Search indexing failed for a file` with the file ID, which try it was, and the underlying error.
 
