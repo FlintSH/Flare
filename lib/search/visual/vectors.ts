@@ -1,5 +1,4 @@
 import centers from './centers.json'
-import type { MatchStrictness } from './strictness'
 
 /**
  * Vectors are stored as signed bytes: a unit vector's numbers times 127,
@@ -112,19 +111,13 @@ export function bestSimilarity(
 }
 
 /**
- * The lowest centered similarity that matches, by strictness. Measured on
- * 600 labelled COCO photos and 150 screenshots with 107 queries: `loose`
- * finds about as many right files as the old raw floor did with 38% fewer
- * wrong ones; `balanced` shows 60% fewer wrong files for about a sixth fewer
- * right ones; `strict` is right three times in four.
+ * The lowest centered similarity that matches. Measured on 600 labelled COCO
+ * photos and 150 screenshots with 107 queries, it shows 71% fewer wrong files
+ * than the old raw floor, and no screenshots, while finding about 70% of the
+ * right files it found. Lower floors bring back weak matches faster than
+ * right ones; higher ones drop right files faster than wrong ones.
  */
-export const MATCH_FLOORS: Record<MatchStrictness, number> = {
-  loose: 0.2,
-  balanced: 0.23,
-  strict: 0.26,
-}
-/** The lowest floor: scores below it never match at any strictness. */
-export const LOWEST_FLOOR = Math.min(...Object.values(MATCH_FLOORS))
+export const MATCH_FLOOR = 0.25
 /**
  * Matches more than this far below the best one are left out: a clearly
  * better match means the weaker ones are mostly chance.
@@ -138,15 +131,10 @@ export interface Scored {
   score: number
 }
 
-/** The matches worth showing at `strictness`, best first. */
-export function selectMatches(
-  scored: Scored[],
-  strictness: MatchStrictness = 'balanced',
-  limit = MATCH_LIMIT
-): Scored[] {
-  const floor = MATCH_FLOORS[strictness]
+/** The matches worth showing, best first. */
+export function selectMatches(scored: Scored[], limit = MATCH_LIMIT): Scored[] {
   const kept = scored
-    .filter(({ score }) => score >= floor)
+    .filter(({ score }) => score >= MATCH_FLOOR)
     .sort((a, b) => b.score - a.score)
   if (!kept.length) return []
   const cut = kept[0].score - MATCH_BAND

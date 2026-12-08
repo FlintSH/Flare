@@ -103,10 +103,6 @@ import {
   SETTINGS_SECTIONS,
   SETTINGS_SECTION_ALIASES,
 } from '@/lib/preferences/navigation'
-import {
-  MATCH_STRICTNESS,
-  type MatchStrictness,
-} from '@/lib/search/visual/strictness'
 import { EXPORT_LIFETIME_CHOICES } from '@/lib/users/export-shared'
 import { cn } from '@/lib/utils'
 
@@ -798,12 +794,6 @@ function AppearancePanel({
   )
 }
 
-const STRICTNESS_LABELS: Record<MatchStrictness, string> = {
-  loose: 'Loose',
-  balanced: 'Balanced',
-  strict: 'Strict',
-}
-
 function SearchCard({ form }: { form: SettingsForm }) {
   const {
     can,
@@ -864,10 +854,7 @@ function SearchCard({ form }: { form: SettingsForm }) {
               checked={workingConfig.settings.general.visualSearch.enabled}
               onCheckedChange={(checked) =>
                 handleSettingChange('general', {
-                  visualSearch: {
-                    ...workingConfig.settings.general.visualSearch,
-                    enabled: checked,
-                  },
+                  visualSearch: { enabled: checked },
                 })
               }
               className={getFieldClasses('general', [
@@ -877,53 +864,6 @@ function SearchCard({ form }: { form: SettingsForm }) {
             />
           </div>
         </div>
-        {workingConfig.settings.general.visualSearch.enabled && (
-          <div className="flex items-center justify-between gap-4">
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <Label id="visual-search-strictness">Match strictness</Label>
-              <p
-                id="visual-search-strictness-description"
-                className="text-pretty text-sm text-muted-foreground"
-              >
-                Stricter shows fewer, closer matches.
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              {isFieldChanged('general', ['visualSearch', 'strictness']) && (
-                <ChangeIndicator />
-              )}
-              <Select
-                value={workingConfig.settings.general.visualSearch.strictness}
-                onValueChange={(value) =>
-                  handleSettingChange('general', {
-                    visualSearch: {
-                      ...workingConfig.settings.general.visualSearch,
-                      strictness: value as MatchStrictness,
-                    },
-                  })
-                }
-              >
-                <SelectTrigger
-                  aria-labelledby="visual-search-strictness"
-                  aria-describedby="visual-search-strictness-description"
-                  className={cn(
-                    'w-32',
-                    getFieldClasses('general', ['visualSearch', 'strictness'])
-                  )}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {MATCH_STRICTNESS.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {STRICTNESS_LABELS[value]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        )}
         <SearchIndexing
           canManage={can('settings.general')}
           saved={{

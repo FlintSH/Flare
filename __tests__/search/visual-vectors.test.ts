@@ -7,7 +7,7 @@ import { describesSomething } from '@/lib/search/visual/search'
 import {
   IMAGE_CENTER,
   MATCH_BAND,
-  MATCH_FLOORS,
+  MATCH_FLOOR,
   TEXT_CENTER,
   bestSimilarity,
   frameLengths,
@@ -69,36 +69,23 @@ describe('visual search vectors', () => {
     )
   })
 
-  it('keeps matches above the strictness floor and near the best, best first', () => {
-    const floor = MATCH_FLOORS.balanced
-    const best = floor + MATCH_BAND
+  it('keeps matches above the floor and near the best, best first', () => {
+    const best = MATCH_FLOOR + MATCH_BAND
     const selected = selectMatches([
-      { fileId: 'weak', score: floor - 0.01 },
+      { fileId: 'weak', score: MATCH_FLOOR - 0.01 },
       { fileId: 'close', score: best - MATCH_BAND / 2 },
       { fileId: 'best', score: best },
       { fileId: 'far', score: best - MATCH_BAND - 0.001 },
     ])
     expect(selected.map(({ fileId }) => fileId)).toEqual(['best', 'close'])
-    expect(selectMatches([{ fileId: 'weak', score: floor - 0.01 }])).toEqual([])
+    expect(
+      selectMatches([{ fileId: 'weak', score: MATCH_FLOOR - 0.01 }])
+    ).toEqual([])
     const many = Array.from({ length: 10 }, (_, index) => ({
       fileId: String(index),
       score: 0.3,
     }))
-    expect(selectMatches(many, 'balanced', 3)).toHaveLength(3)
-  })
-
-  it('lets stricter settings show fewer matches', () => {
-    const scores = [0.21, 0.24, 0.27].map((score, index) => ({
-      fileId: String(index),
-      score,
-    }))
-    const shown = (strictness: 'loose' | 'balanced' | 'strict') =>
-      selectMatches(scores, strictness).length
-    expect([shown('loose'), shown('balanced'), shown('strict')]).toEqual([
-      3, 2, 1,
-    ])
-    expect(MATCH_FLOORS.loose).toBeLessThan(MATCH_FLOORS.balanced)
-    expect(MATCH_FLOORS.balanced).toBeLessThan(MATCH_FLOORS.strict)
+    expect(selectMatches(many, 3)).toHaveLength(3)
   })
 })
 

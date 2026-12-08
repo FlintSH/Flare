@@ -77,19 +77,7 @@ What it costs:
 
 Visual search understands English descriptions of things, scenes, colours and styles. It is weaker at people's identities, counting, and reading text (that is what OCR is for). It matches by resemblance, so a search can bring up a picture that only looks like what you described; each search shows at most the close matches, and nothing for words that match nothing well. Queries that look like file names or codes, such as `IMG_4102` or `report.pdf`, are matched by name only.
 
-##### Match strictness
-
-**Match strictness**, under the **Visual search** switch while it is on, sets how close a file must look to the words before a search shows it. It applies to every account's searches from the next search on, and needs no new indexing.
-
-| Choice       | What searches show                                                                                                                |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| **Loose**    | The most matches, including weaker ones. About as many right files as the first builds with visual search, with fewer wrong ones. |
-| **Balanced** | The default. Fewer, closer matches.                                                                                               |
-| **Strict**   | Only clear matches. Some files that do show what you described are left out.                                                      |
-
-Flare scores a file by how much more it looks like the words than like any picture in general, so busy photos and screenshots no longer come up for searches they have nothing to do with. On a test library of 600 labelled photos and 150 screenshots, searched 107 ways, **Balanced** showed 184 wrong files where the first builds with visual search showed 470, and no screenshots where they showed 30, while finding about 82% of the right files they found. **Strict** was right about three times in four; **Loose** found about as many right files as those builds. Matches from file names and image text are never affected by this setting.
-
-If searches show files that have nothing to do with the words, choose **Strict**. If a search misses files you know show the thing, choose **Loose**, or describe the picture differently: `red car` rather than `vehicle`.
+Flare scores a file by how much more it looks like the words than like any picture in general, so busy photos and screenshots don't come up for searches they have nothing to do with, and a file must clear one fixed bar to match. On a test library of 600 labelled photos and 150 screenshots, searched 107 ways, searches showed 136 wrong files where the first builds with visual search showed 470, and no screenshots where they showed 30, while finding about 70% of the right files they found. If a search misses a file you know shows the thing, describe the picture more plainly: `red car` rather than `vehicle`.
 
 Turning visual search off stops new indexing and searches by what files show at once, and files waiting only for it leave the queue within about 15 seconds; choose **Index existing files** after turning it back on. The vectors already made stay in the database, so turning it on again needs no new indexing. Deleting a file deletes its vectors.
 
