@@ -1,7 +1,12 @@
 import { prisma } from '@/lib/database/prisma'
 
 import { VISUAL_MODEL } from './model'
-import { type Scored, bestSimilarity, queryWeights } from './vectors'
+import {
+  type Scored,
+  bestSimilarity,
+  frameLengths,
+  prepareQuery,
+} from './vectors'
 
 /**
  * One account's vectors, kept in memory so a search reads them once. Each
@@ -15,6 +20,8 @@ type AccountVectors = {
   /** Where each file's vectors start in `vectors`, in vectors. */
   starts: Uint32Array
   vectors: Int8Array
+  /** Each frame's `frameLengths`, in the order of `vectors`. */
+  lengths: Float32Array
   newest: Date
   /** Rows written within `OVERLAP_MS` of `newest`, by file, as read. */
   recent: Map<string, number>
@@ -61,31 +68,41 @@ function build(rows: Row[], base?: AccountVectors): AccountVectors {
   const width = VISUAL_MODEL.dimensions
   // Rows read again replace the copy already held.
   const replaced = new Set(rows.map(({ fileId }) => fileId))
-  const kept: { id: string; frames: number; vectors: Int8Array }[] = []
+  const kept: {
+    id: string
+    frames: number
+    vectors: Int8Array
+    lengths: Float32Array
+  }[] = []
   if (base)
     base.ids.forEach((id, index) => {
       if (replaced.has(id)) return
-      const start = base.starts[index] * width
+      const first = base.starts[index]
       const frames = base.frames[index]
       kept.push({
         id,
         frames,
-        vectors: base.vectors.subarray(start, start + frames * width),
+        vectors: base.vectors.subarray(first * width, (first + frames) * width),
+        lengths: base.lengths.subarray(first, first + frames),
       })
     })
   for (const row of rows)
-    if (row.frames > 0 && row.vectors.length === row.frames * width)
+    if (row.frames > 0 && row.vectors.length === row.frames * width) {
+      const vectors = new Int8Array(
+        row.vectors.buffer,
+        row.vectors.byteOffset,
+        row.vectors.length
+      )
       kept.push({
         id: row.fileId,
         frames: row.frames,
-        vectors: new Int8Array(
-          row.vectors.buffer,
-          row.vectors.byteOffset,
-          row.vectors.length
-        ),
+        vectors,
+        lengths: frameLengths(vectors, width),
       })
+    }
   const total = kept.reduce((sum, entry) => sum + entry.frames, 0)
   const vectors = new Int8Array(total * width)
+  const lengths = new Float32Array(total)
   const starts = new Uint32Array(kept.length)
   const frames = new Uint8Array(kept.length)
   let at = 0
@@ -93,6 +110,7 @@ function build(rows: Row[], base?: AccountVectors): AccountVectors {
     starts[index] = at
     frames[index] = entry.frames
     vectors.set(entry.vectors, at * width)
+    lengths.set(entry.lengths, at)
     at += entry.frames
   })
   const newest = rows.reduce(
@@ -110,10 +128,11 @@ function build(rows: Row[], base?: AccountVectors): AccountVectors {
     frames,
     starts,
     vectors,
+    lengths,
     newest,
     recent,
     loadedAt: base?.loadedAt ?? Date.now(),
-    bytes: vectors.length + kept.length * 64,
+    bytes: vectors.length + lengths.byteLength + kept.length * 64,
   }
 }
 
@@ -203,16 +222,17 @@ export async function scoreAccount(
   query: Float32Array
 ): Promise<Scored[]> {
   const entry = await accountVectors(userId)
-  const weights = queryWeights(query)
+  const prepared = prepareQuery(query)
   const width = VISUAL_MODEL.dimensions
   return entry.ids.map((fileId, index) => {
-    const start = entry.starts[index] * width
+    const first = entry.starts[index]
     const frames = entry.frames[index]
     return {
       fileId,
       score: bestSimilarity(
-        weights,
-        entry.vectors.subarray(start, start + frames * width),
+        prepared,
+        entry.vectors.subarray(first * width, (first + frames) * width),
+        entry.lengths.subarray(first, first + frames),
         frames
       ),
     }

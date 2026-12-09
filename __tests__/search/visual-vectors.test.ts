@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest'
 
 import { fileListFilters } from '@/lib/files/list-filters'
+import centers from '@/lib/search/visual/centers.json'
+import { VISUAL_MODEL } from '@/lib/search/visual/model'
 import { describesSomething } from '@/lib/search/visual/search'
 import {
+  IMAGE_CENTER,
   MATCH_BAND,
   MATCH_FLOOR,
+  TEXT_CENTER,
   bestSimilarity,
+  frameLengths,
+  prepareQuery,
   quantize,
-  queryWeights,
   selectMatches,
 } from '@/lib/search/visual/vectors'
 
@@ -29,34 +34,53 @@ function random(width: number, seed: number) {
 const dot = (a: Float32Array, b: Float32Array) =>
   a.reduce((sum, value, index) => sum + value * b[index], 0)
 
+function centered(vector: Float32Array, center: Float32Array) {
+  return unit(Array.from(vector, (value, index) => value - center[index]))
+}
+
 describe('visual search vectors', () => {
-  it('stores a vector as one signed byte a number, close to the cosine', () => {
+  it('has centers for the model it runs', () => {
+    expect(centers.model).toBe(VISUAL_MODEL.id)
+    expect(TEXT_CENTER).toHaveLength(VISUAL_MODEL.dimensions)
+    expect(IMAGE_CENTER).toHaveLength(VISUAL_MODEL.dimensions)
+  })
+
+  it('scores the cosine between query and frame, each from its center', () => {
     const width = 512
     const query = random(width, 1)
-    const frames = [random(width, 2), random(width, 3), query]
+    const frames = [random(width, 2), random(width, 3), random(width, 4)]
     const stored = quantize(frames)
     expect(stored).toHaveLength(frames.length * width)
     const bytes = new Int8Array(stored.buffer, stored.byteOffset, stored.length)
-    const weights = queryWeights(query)
-    // The closest frame wins: here, the query itself.
-    expect(bestSimilarity(weights, bytes, frames.length)).toBeCloseTo(1, 2)
-    // One frame alone scores its own cosine.
-    expect(bestSimilarity(weights, bytes.subarray(0, width), 1)).toBeCloseTo(
-      dot(query, frames[0]),
+    const lengths = frameLengths(bytes, width)
+    expect(lengths).toHaveLength(frames.length)
+    const prepared = prepareQuery(query)
+    const expected = frames.map((frame) =>
+      dot(centered(query, TEXT_CENTER), centered(frame, IMAGE_CENTER))
+    )
+    // One frame alone scores its own centered cosine.
+    expect(
+      bestSimilarity(prepared, bytes.subarray(0, width), lengths, 1)
+    ).toBeCloseTo(expected[0], 2)
+    // A video scores as its closest frame.
+    expect(bestSimilarity(prepared, bytes, lengths, frames.length)).toBeCloseTo(
+      Math.max(...expected),
       2
     )
   })
 
-  it('keeps matches above the floor and near the best one, best first', () => {
-    const best = 0.3
+  it('keeps matches above the floor and near the best, best first', () => {
+    const best = MATCH_FLOOR + MATCH_BAND
     const selected = selectMatches([
       { fileId: 'weak', score: MATCH_FLOOR - 0.01 },
       { fileId: 'close', score: best - MATCH_BAND / 2 },
       { fileId: 'best', score: best },
-      { fileId: 'far', score: best - MATCH_BAND - 0.01 },
+      { fileId: 'far', score: best - MATCH_BAND - 0.001 },
     ])
     expect(selected.map(({ fileId }) => fileId)).toEqual(['best', 'close'])
-    expect(selectMatches([{ fileId: 'weak', score: 0.2 }])).toEqual([])
+    expect(
+      selectMatches([{ fileId: 'weak', score: MATCH_FLOOR - 0.01 }])
+    ).toEqual([])
     const many = Array.from({ length: 10 }, (_, index) => ({
       fileId: String(index),
       score: 0.3,

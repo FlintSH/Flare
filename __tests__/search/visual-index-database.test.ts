@@ -8,6 +8,8 @@ import {
   vi,
 } from 'vitest'
 
+import { IMAGE_CENTER, TEXT_CENTER } from '@/lib/search/visual/vectors'
+
 // A database of its own: these tests claim every waiting file.
 const databaseUrl = process.env.FLARE_VISUAL_SEARCH_DATABASE_URL
 const suite = databaseUrl ? describe : describe.skip
@@ -48,6 +50,18 @@ const vector = (hot: number) => {
   const values = new Float32Array(WIDTH)
   values[hot] = 1
   return values
+}
+
+/** The score search gives a frame: the cosine, each from its center. */
+function like(query: Float32Array, frame: Float32Array) {
+  const from = (values: Float32Array, center: Float32Array) => {
+    const moved = values.map((value, index) => value - center[index])
+    const length = Math.hypot(...moved)
+    return moved.map((value) => value / length)
+  }
+  const a = from(query, TEXT_CENTER)
+  const b = from(frame, IMAGE_CENTER)
+  return a.reduce((sum, value, index) => sum + value * b[index], 0)
 }
 
 suite('visual search indexing against disposable PostgreSQL', () => {
@@ -380,18 +394,27 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       Object.fromEntries(
         (await store.scoreAccount(owner, query)).map(({ fileId, score }) => [
           fileId,
-          Math.round(score * 100) / 100,
+          score,
         ])
       )
     // The video's second frame is the query; images only have the first.
-    expect(await scores()).toEqual({ clip: 1, 'photo-new': 0, 'photo-old': 0 })
+    const found = await scores()
+    expect(Object.keys(found).sort()).toEqual([
+      'clip',
+      'photo-new',
+      'photo-old',
+    ])
+    expect(found.clip).toBeCloseTo(like(query, vector(1)), 2)
+    expect(found['photo-new']).toBeCloseTo(like(query, vector(0)), 2)
+    expect(found['photo-old']).toBeCloseTo(like(query, vector(0)), 2)
+    expect(found.clip).toBeGreaterThan(found['photo-new'] + 0.5)
 
     // A file indexed later is read without reading the rest again.
     await file('later', 'image/jpeg', 0)
     mocks.embed.mockImplementation(async () => [vector(1)])
     await indexer.queueUpload({ id: 'later', mimeType: 'image/jpeg' })
     await indexer.indexPendingFiles()
-    expect((await scores()).later).toBe(1)
+    expect((await scores()).later).toBeCloseTo(found.clip, 2)
 
     // Deleting a file deletes its vectors with it.
     await prisma.file.delete({ where: { id: 'clip' } })
@@ -1578,7 +1601,10 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       },
     })
     const scores = await store.scoreAccount(owner, vector(5))
-    expect(scores.find(({ fileId }) => fileId === 'late')?.score).toBeCloseTo(1)
+    expect(scores.find(({ fileId }) => fileId === 'late')?.score).toBeCloseTo(
+      like(vector(5), vector(5)),
+      2
+    )
   })
 
   it('leaves a file another run has claimed, and renews its own claims', async () => {

@@ -77,6 +77,8 @@ What it costs:
 
 Visual search understands English descriptions of things, scenes, colours and styles. It is weaker at people's identities, counting, and reading text (that is what OCR is for). It matches by resemblance, so a search can bring up a picture that only looks like what you described; each search shows at most the close matches, and nothing for words that match nothing well. Queries that look like file names or codes, such as `IMG_4102` or `report.pdf`, are matched by name only.
 
+Flare scores a file by how much more it looks like the words than like any picture in general, so busy photos and screenshots don't come up for searches they have nothing to do with, and a file must clear one fixed bar to match. On a test library of 600 labelled photos and 150 screenshots, searched 107 ways, searches showed 136 wrong files where the first builds with visual search showed 470, and no screenshots where they showed 30, while finding about 70% of the right files they found. If a search misses a file you know shows the thing, describe the picture more plainly: `red car` rather than `vehicle`.
+
 Turning visual search off stops new indexing and searches by what files show at once, and files waiting only for it leave the queue within about 15 seconds; choose **Index existing files** after turning it back on. The vectors already made stay in the database, so turning it on again needs no new indexing. Deleting a file deletes its vectors.
 
 #### Index existing files
