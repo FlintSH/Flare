@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
@@ -339,15 +339,28 @@ function ArchiveRowsPane({
   onChoose: (row: ArchiveRow) => void
   emptyMessage: string
 }) {
+  // The list virtualizes against this element. A child's first layout pass
+  // runs before React attaches the parent's ref, so it is held in state too:
+  // the list renders again once the element exists, instead of showing none.
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(
+    null
+  )
+  const attachScroll = useCallback(
+    (element: HTMLDivElement | null) => {
+      scrollRef.current = element
+      setScrollElement(element)
+    },
+    [scrollRef]
+  )
   return (
     <div
-      ref={scrollRef}
+      ref={attachScroll}
       className="max-h-72 min-w-0 overflow-y-auto rounded-xl border md:max-h-[26rem]"
     >
       {rows.length ? (
         <ArchiveRowList
           rows={rows}
-          scrollRef={scrollRef}
+          scrollElement={scrollElement}
           selectedPath={selectedPath}
           search={search}
           onChoose={onChoose}
@@ -781,13 +794,13 @@ const ROW_KEYS: Record<string, (current: number, last: number) => number> = {
 
 function ArchiveRowList({
   rows,
-  scrollRef,
+  scrollElement,
   selectedPath,
   search,
   onChoose,
 }: {
   rows: ArchiveRow[]
-  scrollRef: React.RefObject<HTMLDivElement | null>
+  scrollElement: HTMLDivElement | null
   selectedPath: string | undefined
   search: string
   onChoose: (row: ArchiveRow) => void
@@ -795,7 +808,7 @@ function ArchiveRowList({
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual returns a mutable instance the compiler can't memoize; only this list opts out
   const virtualizer = useVirtualizer({
     count: rows.length,
-    getScrollElement: () => scrollRef.current,
+    getScrollElement: () => scrollElement,
     estimateSize: () => ROW_HEIGHT,
     overscan: 8,
   })
@@ -804,7 +817,7 @@ function ArchiveRowList({
   function focusRow(index: number, frames = 3) {
     virtualizer.scrollToIndex(index, { align: 'auto' })
     requestAnimationFrame(() => {
-      const row = scrollRef.current?.querySelector<HTMLButtonElement>(
+      const row = scrollElement?.querySelector<HTMLButtonElement>(
         `[data-row="${index}"]`
       )
       if (row) row.focus({ preventScroll: true })
