@@ -95,6 +95,7 @@ export const API_COVERAGE: Record<
     OPTIONS: preflight,
   },
   '/api/files/chunks/{uploadId}': {
+    GET: chunked,
     DELETE: chunked,
     OPTIONS: preflight,
   },
@@ -129,6 +130,12 @@ export const API_COVERAGE: Record<
 
   // Folders and tags
   '/api/folders': { GET: tools('list_folders'), POST: tools('save_folder') },
+  '/api/folders/ensure': {
+    POST: noted(
+      'save_folder creates one folder at a time; agents can create nested folders in sequence.',
+      'save_folder'
+    ),
+  },
   '/api/folders/{id}': {
     PATCH: tools('save_folder', 'set_folder_sharing'),
     DELETE: tools('delete_folder'),

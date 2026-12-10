@@ -84,6 +84,7 @@ export const configSchema = z.object({
         maxUploadSize: z.object({
           value: z.number(),
           unit: z.string(),
+          unlimited: z.boolean().optional(),
         }),
         /** How long a finished data export stays downloadable. */
         exportLifetimeHours: z

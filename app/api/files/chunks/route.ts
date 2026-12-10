@@ -4,24 +4,23 @@ import { requireAccount } from '@/lib/http/access'
 import { preflight } from '@/lib/http/cors'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
-import { rateLimit, uploadLimiter } from '@/lib/security/rate-limit'
 import {
   completeChunkUpload,
   getUploadStorage,
   initializeChunkUpload,
   requireUploadMetadata,
-  saveUploadMetadata,
+  touchUploadSession,
 } from '@/lib/uploads/chunks'
 import { uploadRoutes } from '@/lib/uploads/http'
 import { UploadError } from '@/lib/uploads/options'
+import { authorizeUploadRequest } from '@/lib/uploads/rate-limit'
 
 const api = routes('/api/files/chunks', uploadRoutes)
 
 export const POST = api(async (request) => {
-  const limited = await rateLimit(request, uploadLimiter)
-  if (limited) return limited
-  const user = await requireAccount(request)
-  return { data: await initializeChunkUpload(request, user) }
+  const authorized = await authorizeUploadRequest(request)
+  if (authorized instanceof Response) return authorized
+  return { data: await initializeChunkUpload(request, authorized) }
 })
 
 /** The completion names its upload; `completeChunkUpload` reads the rest. */
@@ -49,8 +48,7 @@ export const GET = api(async (request) => {
     metadata.s3UploadId,
     part
   )
-  metadata.lastActivity = Date.now()
-  await saveUploadMetadata(id, metadata)
+  await touchUploadSession(user, id)
   return { data: { url, presignedUrl: url } }
 })
 

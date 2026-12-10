@@ -66,7 +66,10 @@ export async function parseSingleFileUpload({
   return await new Promise<ParseUploadResult>((resolve, reject) => {
     const bb = busboy({
       headers: { 'content-type': contentType },
-      limits: { files: 1, fileSize: effectiveLimit },
+      limits: {
+        files: 1,
+        ...(Number.isFinite(effectiveLimit) && { fileSize: effectiveLimit }),
+      },
       // Browsers and curl send the filename as raw UTF-8; busboy assumes
       // Latin-1 unless told otherwise. `filename*` still declares its own.
       defParamCharset: 'utf8',

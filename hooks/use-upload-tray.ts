@@ -2,9 +2,17 @@
 
 import { useSyncExternalStore } from 'react'
 
-import { uploadTray } from '@/lib/uploads/tray'
+import { type TrayState, uploadTray } from '@/lib/uploads/tray'
 
-const EMPTY = { files: [], batch: 0, pausedBy: null } as const
+const EMPTY: TrayState = {
+  files: [],
+  batch: 0,
+  activityId: 0,
+  pausedBy: null,
+  pause: { kind: 'none' },
+  speed: null,
+  batchRootFolder: null,
+}
 
 /** This tab's upload tray and what is in it. */
 export function useUploadTray() {

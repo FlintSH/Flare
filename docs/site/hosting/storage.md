@@ -16,7 +16,7 @@ Local storage writes beneath the application's `uploads` directory: **`/app/uplo
 
 Use local storage when one server has enough disk and you want the fewest moving parts. File previews and downloads stream through the Flare app, so server disk speed and network bandwidth influence transfers. The app supports range reads for media seeking.
 
-The temporary directory is separate: `/app/tmp` contains in-progress upload state and local multipart parts. On local storage, finishing a chunked upload appends its parts to the file one at a time, in part order, and then deletes them, whether or not the join succeeded. Leave it writable with enough free space. Stopping the app during a large upload can require the user to restart that upload. A large upload someone cancels on **Upload** has its parts deleted at once, and one left unfinished for an hour is cleaned up by the app's hourly sweep; earlier builds left local parts behind until someone deleted them. Personal [data exports](/guide/account#export-your-data) don't use it: they read each file from storage straight into the ZIP, one at a time, and write the ZIP to storage as described under [Data exports](#data-exports).
+The temporary directory is separate: `/app/tmp` contains in-progress upload state and local multipart parts. On local storage, part uploads stream directly to temporary files on disk without buffering the whole part in RAM (up to **1 GiB** per part), and finishing a chunked upload renames a single-part upload in place or joins multi-part uploads through a temporary file before atomically renaming the finished file and deleting its parts. Leave `/app/tmp` writable with enough free space. Stopping the app during a large upload can require the user to restart that upload. A large upload someone cancels on **Upload** has its parts deleted at once, and one left unfinished for **24 hours** of inactivity is cleaned up by the app's hourly sweep; earlier builds expired sessions after one hour and left local parts behind until someone deleted them. Personal [data exports](/guide/account#export-your-data) don't use it: they read each file from storage straight into the ZIP, one at a time, and write the ZIP to storage as described under [Data exports](#data-exports).
 
 ## S3-compatible storage
 
@@ -37,7 +37,25 @@ Setup and **Settings → Storage** check S3 settings the same way: the bucket, r
 
 Flare stores files only where the saved settings say. If the saved S3 settings can't be used, for example ones an earlier version saved incomplete, uploads, downloads, and previews fail instead of using local storage, and each app process logs `Storage is unavailable until its settings are fixed` with the missing value once, until the settings change. Complete or correct them under **Settings → Storage**. Earlier versions quietly fell back to local storage. Files they wrote that way are on the app's local `uploads` volume; copy them to the bucket as described under [changing backend or bucket](#changing-backend-or-bucket).
 
-The credential needs the object operations Flare uses: read, write, delete, object metadata, and multipart upload/complete/abort. Flare aborts a multipart upload when someone cancels it, and the hourly sweep aborts ones left unfinished for an hour, so their parts stop costing storage. Earlier builds never aborted them; a bucket lifecycle rule that aborts incomplete multipart uploads after a day or so is still a sensible safety net, for uploads from those builds and for an app stopped mid-upload. Bucket listing and copying are used by storage-level folder operations. Provider-specific permission names differ; scope access to this bucket and test upload, download, delete, avatar, and larger multipart workflows before inviting users. Flare's dashboard folders organize database records and do not create a public directory listing in the bucket.
+The credential needs the object operations Flare uses: read, write, delete, object metadata, and multipart upload/list-parts/complete/abort. Flare aborts a multipart upload when someone cancels it, and the hourly sweep aborts ones left unfinished for **24 hours** of inactivity, so their parts stop costing storage. Earlier builds never aborted them; a bucket lifecycle rule that aborts incomplete multipart uploads after a day or two is still a sensible safety net, for uploads from those builds and for an app stopped mid-upload. Bucket listing and copying are used by storage-level folder operations. Provider-specific permission names differ; scope access to this bucket and test upload, download, delete, avatar, and larger multipart workflows before inviting users. Flare's dashboard folders organize database records and do not create a public directory listing in the bucket.
+
+### Direct browser uploads to S3 (CORS)
+
+When S3 storage is active, Flare's web uploader streams chunk parts directly from the browser to your bucket using short-lived presigned part URLs (up to **1 GiB** per part), keeping application memory and bandwidth out of the data path. To allow direct browser PUTs, add a CORS rule on your S3 bucket for your Flare origin (`NEXTAUTH_URL`) that allows `PUT` (and `OPTIONS` preflight) and exposes the `ETag` response header:
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://files.example.com"],
+    "AllowedMethods": ["PUT", "GET", "HEAD"],
+    "AllowedHeaders": ["Content-Type"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+If the bucket does not configure CORS or does not expose `ETag`, the browser automatically falls back to uploading parts through Flare's authenticated part route (`PUT /api/files/chunks/{uploadId}/part/{partNumber}`, up to **64 MiB** per part) for the rest of the tab session.
 
 Thumbnail and other streamed reads keep the S3 response unread until their consumer starts reading, so response setup does not discard the image bytes. If an older build returns an empty `200` for a thumbnail, or the image optimizer returns `400` for it, update Flare and restart its replicas. Stored objects and credentials need no changes for this fix; follow [thumbnail troubleshooting](./troubleshooting#image-thumbnails-fail) if a preview remains broken.
 
@@ -59,7 +77,7 @@ AWS S3's default bucket-owner-enforced mode disables ACLs. Plan for this compati
 
 ## Maximum upload size
 
-The default maximum is **100 MB per file**. The setting supports MB or GB and uses powers of 1024. It applies to every role, including Administrator and roles with quota bypass. Your reverse proxy and host may impose additional request limits; [align them](/hosting/reverse-proxy#align-all-upload-limits).
+The default maximum is **100 MB per file**. The setting supports **MB**, **GB**, or **TB** (using powers of 1024), or turn on **No limit** to remove the per-file cap altogether. It applies to every role, including Administrator and roles with quota bypass. Your reverse proxy and host may impose additional request limits; [align them](/hosting/reverse-proxy#align-all-upload-limits).
 
 This limit is checked during upload and finalization. It does not shrink or remove files uploaded before you lower it.
 

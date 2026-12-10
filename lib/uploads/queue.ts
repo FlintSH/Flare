@@ -147,7 +147,7 @@ export function createUploadQueue(send = uploadFile) {
       }
     },
     /** Queues the files within the server's maximum size; returns the rest. */
-    add(files: readonly File[], maxSize: number) {
+    add(files: readonly File[], maxSize: number | null) {
       const { fitting, tooLarge } = partitionBySize(files, maxSize)
       if (fitting.length)
         update({

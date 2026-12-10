@@ -3,17 +3,16 @@ import { requireAccount } from '@/lib/http/access'
 import { preflight } from '@/lib/http/cors'
 import { apiResponse, paginatedResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
-import { rateLimit, uploadLimiter } from '@/lib/security/rate-limit'
 import { directUpload } from '@/lib/uploads/direct'
 import { uploadRoutes } from '@/lib/uploads/http'
+import { authorizeUploadRequest } from '@/lib/uploads/rate-limit'
 
 const api = routes('/api/files', uploadRoutes)
 
 export const POST = api(async (request) => {
-  const limited = await rateLimit(request, uploadLimiter)
-  if (limited) return limited
-  const user = await requireAccount(request)
-  return apiResponse(await directUpload(request, user))
+  const authorized = await authorizeUploadRequest(request)
+  if (authorized instanceof Response) return authorized
+  return apiResponse(await directUpload(request, authorized))
 })
 
 export const GET = api(

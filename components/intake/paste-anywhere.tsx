@@ -173,7 +173,7 @@ export function PasteAnywhere({
   maxSize,
   saved,
 }: {
-  maxSize: number
+  maxSize: number | null
   saved: SavedUploadSettings | null
 }) {
   const { user, can } = usePermissions()
@@ -283,7 +283,7 @@ export function PasteAnywhere({
     const tooLarge = uploadTray().add(files, maxSize, {
       options: quickUploadOptions(folderId),
     })
-    if (tooLarge.length)
+    if (tooLarge.length && maxSize !== null)
       toast({
         title: `${plural(tooLarge.length, 'file')} over ${formatBytes(maxSize)}`,
         description: 'Those weren’t uploaded.',

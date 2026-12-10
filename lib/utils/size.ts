@@ -41,5 +41,13 @@ export function formatFileSize(mb: number, decimals = 2): string {
     return `${(bytes / (1024 * 1024)).toFixed(decimals)} MB`
   }
 
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(decimals)} GB`
+  if (bytes < 1024 ** 4) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(decimals)} GB`
+  }
+
+  if (bytes < 1024 ** 5) {
+    return `${(bytes / 1024 ** 4).toFixed(decimals)} TB`
+  }
+
+  return `${(bytes / 1024 ** 5).toFixed(decimals)} PB`
 }

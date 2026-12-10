@@ -126,7 +126,13 @@ const getInstanceSettingsTool = defineTool({
 
 const size = z.strictObject({
   value: z.number().int().min(1).max(1_048_576),
-  unit: z.enum(['MB', 'GB']),
+  unit: z.enum(['MB', 'GB', 'TB']),
+})
+
+const uploadSize = z.strictObject({
+  value: z.number().int().min(1).max(1_048_576).optional(),
+  unit: z.enum(['MB', 'GB', 'TB']).optional(),
+  unlimited: z.boolean().optional(),
 })
 
 const keyText = z.string().trim().min(1).max(1024)
@@ -190,7 +196,14 @@ export const settingsInput = z.strictObject({
       default_quota: size
         .optional()
         .describe('Storage each account may use while quotas are on'),
-      max_upload_size: size.optional(),
+      max_upload_size: uploadSize
+        .refine(
+          (value) =>
+            value.unlimited !== undefined ||
+            (value.value !== undefined && value.unit !== undefined),
+          'Provide value and unit, or set unlimited.'
+        )
+        .optional(),
       export_lifetime_hours: z
         .number()
         .int()
@@ -281,6 +294,7 @@ export const ALLOWED_PATHS = [
   'general.storage.quotas.default.unit',
   'general.storage.maxUploadSize.value',
   'general.storage.maxUploadSize.unit',
+  'general.storage.maxUploadSize.unlimited',
   'general.storage.exportLifetimeHours',
   'general.credits.showFooter',
   'general.ocr.enabled',

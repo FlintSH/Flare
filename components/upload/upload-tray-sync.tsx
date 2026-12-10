@@ -10,6 +10,10 @@ import { ToastAction } from '@/components/ui/toast'
 
 import { libraryChanged } from '@/lib/library/changes'
 import { allows } from '@/lib/permissions/actions'
+import {
+  setUploadActivityControls,
+  uploadDockState,
+} from '@/lib/uploads/activity'
 import { uploadTray } from '@/lib/uploads/tray'
 
 import { usePermissions } from '@/hooks/use-permissions'
@@ -22,7 +26,8 @@ const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`)
 
 /**
  * Keeps every page in step with the tab's upload list, which goes on while
- * someone browses: the library refreshes as files arrive, someone away from
+ * someone browses: the library refreshes as files arrive, browser offline and
+ * online transitions pause and resume transfers cleanly, someone away from
  * Upload hears how a batch went, and closing the tab mid-upload asks first.
  */
 export function UploadTraySync() {
@@ -43,8 +48,21 @@ export function UploadTraySync() {
     const leaving = (event: BeforeUnloadEvent) => {
       if (uploadTray().busy()) event.preventDefault()
     }
+    const wentOffline = () => uploadTray().setOffline(true)
+    const cameOnline = () => uploadTray().setOffline(false)
+    setUploadActivityControls({
+      pause: () => uploadTray().pauseAll(),
+      resume: () => uploadTray().resumeAll(),
+    })
     window.addEventListener('beforeunload', leaving)
-    return () => window.removeEventListener('beforeunload', leaving)
+    window.addEventListener('offline', wentOffline)
+    window.addEventListener('online', cameOnline)
+    return () => {
+      setUploadActivityControls(null)
+      window.removeEventListener('beforeunload', leaving)
+      window.removeEventListener('offline', wentOffline)
+      window.removeEventListener('online', cameOnline)
+    }
   }, [])
 
   useEffect(
@@ -55,6 +73,9 @@ export function UploadTraySync() {
           router.refresh()
         }
         if (!away) return
+        // When the corner upload dock is mounted on this dashboard page, it
+        // displays the finished files, links, folder shortcut, and retry controls.
+        if (uploadDockState.isMounted()) return
         if (failure)
           toast({
             variant: 'destructive',
@@ -63,7 +84,7 @@ export function UploadTraySync() {
               sentence(failure.reason),
               // The links of the rest are on Upload.
               uploaded.length
-                ? `${uploaded.length} other ${uploaded.length === 1 ? 'file' : 'files'} uploaded.`
+                ? `${uploaded.length.toLocaleString()} other ${uploaded.length === 1 ? 'file' : 'files'} uploaded.`
                 : null,
             ]
               .filter(Boolean)

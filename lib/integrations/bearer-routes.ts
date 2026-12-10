@@ -208,7 +208,7 @@ const BEARER_ROUTES: readonly BearerRoute[] = [
     scope: 'files:upload',
   },
   {
-    methods: ['DELETE'],
+    methods: ['GET', 'DELETE'],
     path: /^\/api\/files\/chunks\/[a-zA-Z0-9_-]+$/,
     permissions: ['files.upload'],
     scope: 'files:upload',
@@ -248,6 +248,11 @@ const BEARER_ROUTES: readonly BearerRoute[] = [
   },
   { methods: ['GET'], path: '/api/folders', permissions: ['files.read'] },
   { methods: ['POST'], path: '/api/folders', permissions: ['folders.manage'] },
+  {
+    methods: ['POST'],
+    path: '/api/folders/ensure',
+    permissions: ['folders.manage'],
+  },
   {
     methods: ['PATCH', 'DELETE'],
     path: /^\/api\/folders\/[^/]+$/,

@@ -2,11 +2,20 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { useQueryClient } from '@tanstack/react-query'
 import { UploadIcon } from 'lucide-react'
 
 import { DEFAULT_PROFILE_NAME } from '@/lib/client/upload-settings'
+import { LIBRARY_LISTS } from '@/lib/library/changes'
 import { allows } from '@/lib/permissions/actions'
+import { setFolderScanActivity } from '@/lib/uploads/activity'
 import { quickUploadOptions, uploadSettingsParts } from '@/lib/uploads/choices'
+import {
+  type DropSnapshot,
+  captureDropSnapshot,
+  readDropSnapshot,
+} from '@/lib/uploads/drop-entries'
+import { ingestUploadItems } from '@/lib/uploads/ingest'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import { uploadTray } from '@/lib/uploads/tray'
 import { cn, formatBytes } from '@/lib/utils'
@@ -20,22 +29,66 @@ import { useToast } from '@/hooks/use-toast'
 import { dropFolder } from './drop-folder'
 
 interface GlobalDropZoneProps {
-  maxSize: number
+  maxSize: number | null
   /** What a plain upload gets, said before the drop. */
   saved: SavedUploadSettings | null
+}
+
+async function scanGlobalDropSnapshot(
+  snapshot: DropSnapshot,
+  controller: AbortController,
+  scanAbort: React.MutableRefObject<AbortController | null>
+) {
+  const cancel = () => controller.abort()
+  let shown = false
+  const revealTimer = setTimeout(() => {
+    if (!controller.signal.aborted) {
+      shown = true
+      setFolderScanActivity({ found: 0, cancel })
+    }
+  }, 150)
+
+  try {
+    return await readDropSnapshot(snapshot, {
+      signal: controller.signal,
+      onProgress: (found) => {
+        if (shown && !controller.signal.aborted) {
+          setFolderScanActivity({ found, cancel })
+        }
+      },
+    })
+  } finally {
+    clearTimeout(revealTimer)
+    if (scanAbort.current === controller) {
+      scanAbort.current = null
+      setFolderScanActivity(null)
+    }
+  }
 }
 
 export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
   const { toast } = useToast()
   const { user } = usePermissions()
+  const queryClient = useQueryClient()
   const [isDragging, setIsDragging] = useState(false)
   // Whether the overlay has shown at all on this page.
   const [opened, setOpened] = useState(false)
   // Enter and leave fire for every child element; the zone hides when the
   // count is back to zero.
   const dragCount = useRef(0)
+  const scanAbort = useRef<AbortController | null>(null)
   const [folderId, setFolderId] = useState<string | null>(null)
   const { read: readDefaults, reading } = useFreshDefaults()
+
+  useEffect(() => {
+    return () => {
+      if (scanAbort.current) {
+        scanAbort.current.abort()
+        scanAbort.current = null
+        setFolderScanActivity(null)
+      }
+    }
+  }, [])
 
   const handleDragEnter = useCallback(
     (e: DragEvent) => {
@@ -87,23 +140,69 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
         return
       }
 
-      const droppedFiles = Array.from(e.dataTransfer?.files || [])
-      if (droppedFiles.length === 0) return
+      const snapshot = captureDropSnapshot(e.dataTransfer)
+      if (!snapshot.entries.length && !snapshot.files.length) return
 
-      // Into the tab's one upload list, which Upload shows; files dropped
-      // while others are going wait their turn.
-      const tooLarge = uploadTray().add(droppedFiles, maxSize, {
-        options: quickUploadOptions(dropFolder(window.location, user)),
+      scanAbort.current?.abort()
+      const controller = new AbortController()
+      scanAbort.current = controller
+
+      const openFolderId = dropFolder(window.location, user)
+      const { items, unreadable, hadFolders } = await scanGlobalDropSnapshot(
+        snapshot,
+        controller,
+        scanAbort
+      )
+      if (controller.signal.aborted) return
+
+      if (items.length === 0) {
+        if (hadFolders) {
+          toast({
+            title: 'That folder is empty',
+            description: 'No files were found inside it.',
+          })
+        }
+        return
+      }
+
+      const baseFolderId = openFolderId ?? saved?.effective.folderId ?? null
+      const result = await ingestUploadItems({
+        items,
+        tray: uploadTray(),
+        maxSize,
+        settings: { options: quickUploadOptions(openFolderId) },
+        canCreateFolders: allows(user, 'fileIntoFolder'),
+        baseFolderId,
       })
-      if (tooLarge.length > 0) {
+
+      if (result.createdFolders) {
+        void queryClient.invalidateQueries({
+          queryKey: [LIBRARY_LISTS.folders],
+        })
+      }
+      if (result.folderError) {
         toast({
-          title: `${tooLarge.length} ${tooLarge.length === 1 ? 'file' : 'files'} over ${formatBytes(maxSize)}`,
+          title: 'Uploaded without subfolders',
+          description: result.folderError,
+          variant: 'destructive',
+        })
+      }
+      if (result.refused > 0 && maxSize !== null) {
+        toast({
+          title: `${result.refused.toLocaleString()} ${result.refused === 1 ? 'file' : 'files'} over ${formatBytes(maxSize)}`,
           description: 'Those weren’t uploaded.',
           variant: 'destructive',
         })
       }
+      if (unreadable > 0) {
+        toast({
+          title: `${unreadable.toLocaleString()} ${unreadable === 1 ? 'item' : 'items'} couldn’t be read`,
+          description: 'Those were skipped from the dropped folder.',
+          variant: 'destructive',
+        })
+      }
     },
-    [maxSize, toast, user]
+    [maxSize, queryClient, saved, toast, user]
   )
 
   useEffect(() => {
@@ -136,7 +235,7 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
           aria-hidden="true"
         />
         <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-          Drop files to upload
+          Drop files or folders to upload
         </h2>
         <p className="mt-3 text-muted-foreground">
           {/* From the first drag on, so no page reads the folder list for an

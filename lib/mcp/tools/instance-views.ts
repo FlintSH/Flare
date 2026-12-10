@@ -48,6 +48,9 @@ export const READ_ONLY_SECTIONS = [
 ] as const satisfies readonly Section[]
 
 const sizeSchema = z.object({ value: z.number(), unit: z.string() })
+const uploadSizeSchema = sizeSchema.extend({
+  unlimited: z.boolean().optional(),
+})
 
 const registrationsSchema = z.object({
   enabled: z.boolean().describe('Anyone may create an account'),
@@ -83,7 +86,7 @@ const storageSchema = z.object({
   }),
   quotas_enabled: z.boolean(),
   default_quota: sizeSchema.describe('Storage each account may use'),
-  max_upload_size: sizeSchema,
+  max_upload_size: uploadSizeSchema,
   export_lifetime_hours: z
     .number()
     .describe('Hours a finished data export stays downloadable'),

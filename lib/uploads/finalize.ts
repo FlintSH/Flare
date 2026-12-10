@@ -5,7 +5,7 @@ import { basename, extname } from 'node:path'
 import { setAuditTarget } from '@/lib/audit'
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { readConfig } from '@/lib/config'
-import { lockRoleChanges, lockUserRow } from '@/lib/database/locks'
+import { lockRoleChangesShared, lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import {
   fileExpiry,
@@ -78,10 +78,11 @@ type UploadInput = {
    */
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>
   /**
-   * Store the type the bytes are when the sender named none. Tools such as
-   * curl send `application/octet-stream` for most formats, which would
-   * otherwise be refused as a mismatch. The bytes decide; a claimed type is
-   * still checked against them.
+   * Store the type the bytes are when the sender named none
+   * (`application/octet-stream` or empty). Enabled by default so browsers and
+   * CLI tools can upload formats without a registered OS MIME type (`.mkv`,
+   * `.7z`, `.heic`, `.psd`, `.wasm`, etc.) while explicit cross-family claims
+   * are still rejected.
    */
   adoptDetectedType?: boolean
 }
@@ -118,23 +119,26 @@ export async function prepareUpload(
     )
     for await (const chunk of head) chunks.push(Buffer.from(chunk))
   }
-  const type = await validateFileType(Buffer.concat(chunks), mimeType)
-  const adopted =
+  const normalizedClaim =
+    mimeType.split(';', 1)[0]?.trim().toLowerCase() || UNNAMED_TYPE
+  const type = await validateFileType(Buffer.concat(chunks), normalizedClaim)
+  const adoptUnnamed =
     !type.valid &&
-    input.adoptDetectedType &&
-    mimeType === UNNAMED_TYPE &&
+    input.adoptDetectedType !== false &&
+    normalizedClaim === UNNAMED_TYPE &&
     type.detectedType
-  if (!type.valid && !adopted)
+  if (!type.valid && !adoptUnnamed)
     throw new UploadError(
       `${TYPE_MISMATCH}: detected ${type.detectedType}, claimed ${mimeType}`
     )
+  const resolvedMimeType = adoptUnnamed || type.preferredType || mimeType
   const passwordHash =
     input.passwordHash !== undefined
       ? input.passwordHash
       : await hashFilePassword(options.password)
   return {
     ...input,
-    ...(adopted && { mimeType: adopted }),
+    ...(resolvedMimeType !== mimeType && { mimeType: resolvedMimeType }),
     passwordHash,
     [validatedUpload]: true,
   }
@@ -152,7 +156,9 @@ export async function publishPreparedUpload(input: PreparedUpload) {
   const expiry = fileExpiry(options.expiresAt, options.expiryAction)
   const persist = async (tx: Prisma.TransactionClient) => {
     // Same order as settings/account policy updates: policy lock, then user lock.
-    await lockRoleChanges(tx)
+    // Shared policy lock lets concurrent uploads proceed together while still
+    // serializing against settings and role writes.
+    await lockRoleChangesShared(tx)
     const config = await readConfig(tx)
     await lockUserRow(tx, user.id)
     const fresh = await tx.user.findUnique({ where: { id: user.id } })
