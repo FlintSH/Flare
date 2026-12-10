@@ -7,6 +7,7 @@ import { type TrayState, uploadTray } from '@/lib/uploads/tray'
 const EMPTY: TrayState = {
   files: [],
   batch: 0,
+  activityId: 0,
   pausedBy: null,
   pause: { kind: 'none' },
   speed: null,

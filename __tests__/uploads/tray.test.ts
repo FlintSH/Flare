@@ -589,4 +589,43 @@ describe('upload tray', () => {
     expect(tray.getState().pause.kind).toBe('user')
     expect(tray.getState().files.every((f) => f.status === 'paused')).toBe(true)
   })
+
+  it('advances activityId only when work starts or restarts, not on remove/forget/clear', async () => {
+    const client = fakeClient()
+    const tray = createUploadTray(client.send, { concurrency: 2 })
+    expect(tray.getState().activityId).toBe(0)
+
+    tray.add([file('one.txt'), file('two.txt')], 100, publicly())
+    const afterAdd = tray.getState().activityId
+    expect(afterAdd).toBeGreaterThan(0)
+
+    const first = await client.next()
+    const second = await client.next()
+    first.succeed()
+    second.fail(new UploadFailure('Server busy.', 503))
+
+    await vi.waitFor(() => {
+      const statuses = tray.getState().files.map((f) => f.status)
+      expect(statuses).toEqual(['done', 'failed'])
+    })
+
+    // Forgetting a deleted file or removing a row does not bump activityId.
+    tray.forgetFile('id-one.txt')
+    expect(tray.getState().activityId).toBe(afterAdd)
+
+    // Retrying a failed file bumps activityId so a dismissed dock reopens.
+    const failedKey = tray.getState().files[0]!.key
+    tray.retry(failedKey)
+    const afterRetry = tray.getState().activityId
+    expect(afterRetry).toBeGreaterThan(afterAdd)
+
+    const retried = await client.next()
+    retried.succeed()
+    await vi.waitFor(() =>
+      expect(tray.getState().files[0]!.status).toBe('done')
+    )
+
+    tray.clear()
+    expect(tray.getState().activityId).toBe(afterRetry)
+  })
 })

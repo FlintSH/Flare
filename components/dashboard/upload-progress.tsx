@@ -21,6 +21,7 @@ import {
   getUploadActivityControls,
   isTrayActivity,
   uploadActivity,
+  uploadDockState,
 } from '@/lib/uploads/activity'
 import { formatTransfer } from '@/lib/uploads/speed'
 
@@ -116,17 +117,22 @@ export function UploadProgress() {
     folderScanActivity.get,
     folderScanActivity.get
   )
+  const dockMounted = useSyncExternalStore(
+    uploadDockState.subscribe,
+    uploadDockState.isMounted,
+    uploadDockState.isMounted
+  )
   const [closed, setClosed] = useState<number | null>(null)
   const pathname = usePathname()
 
-  if (scan && pathname !== '/dashboard/upload') {
+  if (scan && !dockMounted && pathname !== '/dashboard/upload') {
     return <FolderScanToast found={scan.found} cancel={scan.cancel} />
   }
 
   if (!file) return null
   const fromTray = isTrayActivity(file.id)
-  // The Upload page shows its own files' progress in its list.
-  if (pathname === '/dashboard/upload' && fromTray) return null
+  // The Upload page and the dashboard corner UploadDock render tray uploads directly.
+  if (fromTray && (dockMounted || pathname === '/dashboard/upload')) return null
   const open = (uploading || Boolean(paused)) && closed !== file.id
   const multi = Boolean(batch && batch.total > 1)
 

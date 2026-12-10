@@ -89,6 +89,26 @@ export function setFolderScanActivity(next: FolderScanActivity) {
   for (const watch of scanWatchers) watch()
 }
 
+let dockMounted = false
+const dockWatchers = new Set<() => void>()
+
+export const uploadDockState = {
+  isMounted: () => dockMounted,
+  subscribe(watch: () => void) {
+    dockWatchers.add(watch)
+    return () => {
+      dockWatchers.delete(watch)
+    }
+  },
+}
+
+/** Called by UploadDock while mounted outside `/dashboard/upload` so toast fallbacks avoid duplicates. */
+export function setUploadDockMounted(mounted: boolean) {
+  if (dockMounted === mounted) return
+  dockMounted = mounted
+  for (const watch of dockWatchers) watch()
+}
+
 /**
  * Where the Upload page's file numbers start, apart from the drop zone's, so
  * the progress card never mistakes one uploader's file for the other's.

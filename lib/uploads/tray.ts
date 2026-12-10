@@ -102,6 +102,11 @@ export type TrayState = {
   /** The newest batch, which Copy and Ctrl/⌘+C mean. */
   readonly batch: number
   /**
+   * Monotonic counter bumped whenever work is added, released, retried, or
+   * resumed, so UI surfaces can tell fresh work apart from deletions/clears.
+   */
+  readonly activityId: number
+  /**
    * The failed file that stopped the line, which waits until it is retried
    * or removed; null while the line moves or when paused by user/offline.
    */
@@ -172,6 +177,7 @@ export function createUploadTray(
   let files: TrayFile[] = []
   const indexByKey = new Map<number, number>()
   let batch = 0
+  let activityId = 0
   let pause: PauseState = NO_PAUSE
   let batchSpeed: number | null = null
   let batchRootFolder: { readonly id: string; readonly name: string } | null =
@@ -179,6 +185,7 @@ export function createUploadTray(
   let state: TrayState = {
     files,
     batch,
+    activityId,
     pausedBy: null,
     pause,
     speed: null,
@@ -335,6 +342,7 @@ export function createUploadTray(
     state = {
       files: [...files],
       batch,
+      activityId,
       pausedBy: pause.kind === 'error' ? pause.key : null,
       pause,
       speed: active.size > 0 ? batchSpeed : null,
@@ -720,6 +728,7 @@ export function createUploadTray(
       indexByKey.set(row.key, files.length)
       files.push(row)
     }
+    activityId += 1
     emit()
     pump()
     return tooLarge.map((item) => item.file)
@@ -864,6 +873,7 @@ export function createUploadTray(
           outcome,
         }
       }
+      activityId += 1
       emit()
       pump()
     },
@@ -892,6 +902,7 @@ export function createUploadTray(
       const item = files[idx]!
       if (item.status !== 'paused') return
       if (pause.kind === 'user') pause = NO_PAUSE
+      activityId += 1
       mutateFile(key, { status: 'waiting', reason: undefined }, true)
       pump()
     },
@@ -935,8 +946,12 @@ export function createUploadTray(
           changed = true
         }
       }
-      if (changed || errorKey !== null) emit()
-      else emit()
+      if (changed || errorKey !== null) {
+        activityId += 1
+        emit()
+      } else {
+        emit()
+      }
       pump()
     },
 
@@ -1029,6 +1044,7 @@ export function createUploadTray(
         reason: undefined,
         final: undefined,
       }
+      activityId += 1
       emit()
       pump()
     },
@@ -1055,6 +1071,7 @@ export function createUploadTray(
         }
       }
       if (!changed) return
+      activityId += 1
       emit()
       pump()
     },

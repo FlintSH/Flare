@@ -9,6 +9,7 @@ import { PasteAnywhere } from '@/components/intake/paste-anywhere'
 import { DynamicBackground } from '@/components/layout/dynamic-background'
 import { Footer } from '@/components/layout/footer'
 import { PermissionGate } from '@/components/roles/permission-gate'
+import { UploadDock } from '@/components/upload/upload-dock'
 import { UploadTraySync } from '@/components/upload/upload-tray-sync'
 
 import type { InstanceFeatures } from '@/lib/navigation/places'
@@ -37,6 +38,7 @@ export function DashboardWrapper({
         <PermissionGate permission="files.upload">
           <GlobalDropZone maxSize={maxUploadSize} saved={saved} />
           <UploadTraySync />
+          <UploadDock />
         </PermissionGate>
         <PasteAnywhere maxSize={maxUploadSize} saved={saved} />
         <Suspense>

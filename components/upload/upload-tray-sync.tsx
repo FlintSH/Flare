@@ -10,7 +10,10 @@ import { ToastAction } from '@/components/ui/toast'
 
 import { libraryChanged } from '@/lib/library/changes'
 import { allows } from '@/lib/permissions/actions'
-import { setUploadActivityControls } from '@/lib/uploads/activity'
+import {
+  setUploadActivityControls,
+  uploadDockState,
+} from '@/lib/uploads/activity'
 import { uploadTray } from '@/lib/uploads/tray'
 
 import { usePermissions } from '@/hooks/use-permissions'
@@ -70,6 +73,9 @@ export function UploadTraySync() {
           router.refresh()
         }
         if (!away) return
+        // When the corner upload dock is mounted on this dashboard page, it
+        // displays the finished files, links, folder shortcut, and retry controls.
+        if (uploadDockState.isMounted()) return
         if (failure)
           toast({
             variant: 'destructive',
