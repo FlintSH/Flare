@@ -208,7 +208,7 @@ export function folderSegmentsOf(
 
 /** Deduplicated folder paths present in `items`, sorted shallowest first. */
 export function uniqueFolderPaths(
-  items: readonly DroppedUploadItem[]
+  items: readonly { readonly relativePath?: string | null }[]
 ): string[][] {
   const byKey = new Map<string, string[]>()
   for (const item of items) {

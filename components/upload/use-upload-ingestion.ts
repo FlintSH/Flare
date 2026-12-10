@@ -11,7 +11,11 @@ import {
   itemsFromFileList,
   readDropSnapshot,
 } from '@/lib/uploads/drop-entries'
-import { type IngestSettings, ingestUploadItems } from '@/lib/uploads/ingest'
+import {
+  type IngestSettings,
+  ingestUploadItems,
+  releaseHeldUploadItems,
+} from '@/lib/uploads/ingest'
 import type { UploadTray } from '@/lib/uploads/tray'
 
 import { useToast } from '@/hooks/use-toast'
@@ -154,6 +158,30 @@ export function useUploadIngestion({
     scanAbort.current?.abort()
   }, [])
 
+  const releaseHeld = useCallback(() => {
+    const current = latestRef.current
+    void releaseHeldUploadItems({
+      tray,
+      settings: current.settings,
+      canCreateFolders: current.canCreateFolders,
+      baseFolderId: current.baseFolderId,
+    }).then((result) => {
+      if (!mounted.current) return
+      if (result.createdFolders) {
+        void queryClient.invalidateQueries({
+          queryKey: [LIBRARY_LISTS.folders],
+        })
+      }
+      if (result.folderError) {
+        toast({
+          variant: 'destructive',
+          title: 'Uploaded without subfolders',
+          description: result.folderError,
+        })
+      }
+    })
+  }, [tray, mounted, queryClient, toast])
+
   return {
     refused,
     setRefused,
@@ -163,5 +191,6 @@ export function useUploadIngestion({
     addPickedFolder,
     handleDropSnapshot,
     cancelScan,
+    releaseHeld,
   }
 }

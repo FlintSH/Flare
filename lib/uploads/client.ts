@@ -1,11 +1,14 @@
 import { OVER_SIZE_LIMIT, TYPE_MISMATCH } from './refusals'
 import { type UploadResponse, parseUploadResponse } from './response'
 import {
+  type ServerEffectiveOptions,
+  effectiveOptionsMatch,
   fingerprintFile,
   forgetResumeSession,
   lookupResumeSession,
   rememberResumeSession,
   resumeOptionsDigest,
+  verifyResumedPart,
 } from './resume-store'
 import type { UploadProfileOptions } from './schema'
 
@@ -16,6 +19,15 @@ export const MIN_PART_BYTES = 5 * 1024 * 1024
 export const MAX_UPLOAD_PARTS = 10_000
 const DEFAULT_PROXY_MAX_PART_BYTES = 64 * 1024 * 1024
 const DEFAULT_PART_CONCURRENCY = 6
+const MULTIPART_LIMIT_ERROR =
+  'This file is too large for the current upload part limit.'
+
+class S3FallbackNeedsSmallerPartsError extends Error {
+  constructor() {
+    super('S3 fallback requires smaller proxy-compatible parts')
+    this.name = 'S3FallbackNeedsSmallerPartsError'
+  }
+}
 
 const NETWORK_ERROR = 'Network error occurred'
 /** Flare answers 413 with its own message, so a bare 413 comes from a proxy. */
@@ -169,8 +181,9 @@ function isTransientError(error: unknown): boolean {
 
 /**
  * Chooses a part size that maximizes throughput while staying strictly under
- * the 10,000-part multipart ceiling (supporting files from > 10 MiB up to 5 TiB)
- * and respecting any discovered proxy ceiling.
+ * the 10,000-part multipart ceiling (supporting files from > 10 MiB up to 5 TiB+)
+ * and respecting any discovered transport ceiling. Throws a 413 UploadFailure
+ * upfront if the file cannot fit within 10,000 parts under `maxPartBytes`.
  */
 export function choosePartSize(
   fileSize: number,
@@ -185,8 +198,14 @@ export function choosePartSize(
   else if (fileSize <= 600 * 1024 * MiB) target = 64 * MiB
   else target = Math.ceil(fileSize / 9500 / MiB) * MiB
 
-  const minForParts = Math.ceil(fileSize / MAX_UPLOAD_PARTS / MiB) * MiB
   const ceiling = Math.max(MIN_PART_BYTES, maxPartBytes)
+  const minForParts = Math.ceil(fileSize / MAX_UPLOAD_PARTS / MiB) * MiB
+  if (
+    minForParts > ceiling ||
+    Math.ceil(fileSize / ceiling) > MAX_UPLOAD_PARTS
+  ) {
+    throw new UploadFailure(MULTIPART_LIMIT_ERROR, 413)
+  }
   return Math.min(ceiling, Math.max(MIN_PART_BYTES, minForParts, target))
 }
 
@@ -538,12 +557,17 @@ async function startChunkedUpload(
   }
 }
 
+type InspectedSession =
+  | { kind: 'completed'; file: UploadResponse }
+  | { kind: 'resumable'; session: ChunkResumeState }
+
 async function inspectChunkSession(
+  file: File,
   uploadId: string,
-  expectedSize: number,
   expectedPartSize: number,
+  options: UploadOptions,
   signal?: AbortSignal
-): Promise<ChunkResumeState | null> {
+): Promise<InspectedSession | null> {
   try {
     const reply = await send(
       'GET',
@@ -555,31 +579,61 @@ async function inspectChunkSession(
     )
     if (!succeeded(reply)) return null
     const data = field(reply.body, 'data')
-    if (field(data, 'totalSize') !== expectedSize) return null
+    const serverSize = field(data, 'size') ?? field(data, 'totalSize')
+    if (serverSize !== file.size) return null
+
+    const serverEffective = field(data, 'effectiveOptions') as
+      ServerEffectiveOptions | undefined
+    if (!effectiveOptionsMatch(options, serverEffective)) return null
+
+    if (field(data, 'completed') === true) {
+      const completedFile = field(data, 'file')
+      if (completedFile) {
+        return { kind: 'completed', file: parseUploadResponse(completedFile) }
+      }
+      return null
+    }
+
     const serverPartSize = field(data, 'partSize')
     const partSize =
       typeof serverPartSize === 'number' && serverPartSize > 0
         ? serverPartSize
         : expectedPartSize
     if (partSize !== expectedPartSize) return null
+    if (Math.ceil(file.size / partSize) > MAX_UPLOAD_PARTS) return null
+
     const rawParts = field(data, 'parts')
     const parts = new Map<number, UploadedPartRecord>()
     if (Array.isArray(rawParts)) {
       for (const entry of rawParts) {
+        if (signal?.aborted) throw abortReason(signal)
         const partNumber = field(entry, 'PartNumber')
         const etag = field(entry, 'ETag')
         const size = field(entry, 'size')
+        const sha256 = field(entry, 'sha256')
         if (
-          typeof partNumber === 'number' &&
-          Number.isInteger(partNumber) &&
-          partNumber >= 1 &&
-          typeof etag === 'string' &&
-          etag.length > 0 &&
-          typeof size === 'number' &&
-          size > 0
+          typeof partNumber !== 'number' ||
+          !Number.isInteger(partNumber) ||
+          partNumber < 1 ||
+          typeof etag !== 'string' ||
+          etag.length === 0 ||
+          typeof size !== 'number' ||
+          size <= 0
         ) {
-          parts.set(partNumber, { ETag: etag, size })
+          continue
         }
+        const start = (partNumber - 1) * partSize
+        const end = Math.min(start + partSize, file.size)
+        if (start >= file.size || end - start !== size) return null
+        const matches = await verifyResumedPart(file.slice(start, end), {
+          ETag: etag,
+          size,
+          sha256: typeof sha256 === 'string' ? sha256 : undefined,
+        })
+        // Any mismatched or unverifiable part aborts reuse so two different
+        // files can never be spliced together across a reload.
+        if (!matches) return null
+        parts.set(partNumber, { ETag: etag, size })
       }
     }
     const rawProvider = field(data, 'storageProvider')
@@ -589,22 +643,25 @@ async function inspectChunkSession(
     const expiresAt =
       typeof rawExpires === 'string' ? Date.parse(rawExpires) : undefined
     return {
-      uploadId,
-      partSize,
-      storageProvider,
-      maxPartSize:
-        typeof field(data, 'maxPartSize') === 'number'
-          ? (field(data, 'maxPartSize') as number)
-          : undefined,
-      directMaxPartSize:
-        typeof field(data, 'directMaxPartSize') === 'number'
-          ? (field(data, 'directMaxPartSize') as number)
-          : undefined,
-      expiresAt:
-        expiresAt && Number.isFinite(expiresAt)
-          ? expiresAt
-          : Date.now() + 24 * 60 * 60 * 1000,
-      parts,
+      kind: 'resumable',
+      session: {
+        uploadId,
+        partSize,
+        storageProvider,
+        maxPartSize:
+          typeof field(data, 'maxPartSize') === 'number'
+            ? (field(data, 'maxPartSize') as number)
+            : undefined,
+        directMaxPartSize:
+          typeof field(data, 'directMaxPartSize') === 'number'
+            ? (field(data, 'directMaxPartSize') as number)
+            : undefined,
+        expiresAt:
+          expiresAt && Number.isFinite(expiresAt)
+            ? expiresAt
+            : Date.now() + 24 * 60 * 60 * 1000,
+        parts,
+      },
     }
   } catch (error) {
     if (isUploadCancelled(error) || isUploadPaused(error)) throw error
@@ -683,6 +740,13 @@ async function uploadSinglePart(
     onProgress(0)
   }
 
+  // If falling back from direct S3 to Flare's proxy route, verify this session's
+  // part size fits within the proxy route cap before sending doomed >64 MiB parts.
+  const proxyCap = session.maxPartSize ?? DEFAULT_PROXY_MAX_PART_BYTES
+  if (session.storageProvider === 's3' && session.partSize > proxyCap) {
+    throw new S3FallbackNeedsSmallerPartsError()
+  }
+
   const reply = await send(
     'PUT',
     `/api/files/chunks/${encodedUploadId}/part/${partNumber}`,
@@ -728,14 +792,20 @@ async function uploadInParts(
     const saved = lookupResumeSession(accountId, fingerprint, optDigest)
     if (saved) {
       const inspected = await inspectChunkSession(
+        file,
         saved.uploadId,
-        file.size,
         saved.partSize,
+        options,
         signal
       )
-      if (inspected) {
-        session = inspected
-        resumed = inspected.parts.size > 0
+      if (inspected?.kind === 'completed') {
+        forgetResumeSession(accountId, saved.uploadId)
+        onProgress?.(file.size)
+        return inspected.file
+      }
+      if (inspected?.kind === 'resumable') {
+        session = inspected.session
+        resumed = inspected.session.parts.size > 0
       } else {
         forgetResumeSession(accountId, saved.uploadId)
       }
@@ -789,19 +859,34 @@ async function uploadInParts(
         // Keep session & completed parts intact for instant resume.
         throw error
       }
-      // If a reverse proxy rejected a >5 MiB part with bare 413 before any parts
-      // were saved, step down to 5 MiB parts automatically and restart once.
+      // If direct-to-S3 fallback switched transports and the session's part size
+      // exceeds the Flare S3 proxy cap (64 MiB), restart with proxy-sized parts.
+      if (restart === 0 && error instanceof S3FallbackNeedsSmallerPartsError) {
+        abandonUploadSession(session.uploadId, accountId)
+        const proxyCap = session.maxPartSize ?? DEFAULT_PROXY_MAX_PART_BYTES
+        const nextPartSize = choosePartSize(file.size, proxyCap)
+        onProgress?.(0)
+        session = await startFreshSession(nextPartSize)
+        resumed = false
+        transfer.onSession?.(session, false)
+        continue
+      }
+      // If a reverse proxy rejected a >5 MiB part with bare 413, abandon the
+      // session (even if a smaller tail part succeeded concurrently) and step
+      // down to 5 MiB parts once when the file fits within 10,000 parts.
       if (
         restart === 0 &&
         error instanceof UploadFailure &&
         error.status === 413 &&
         error.message === REQUEST_TOO_LARGE &&
-        session.partSize > MIN_PART_BYTES &&
-        session.parts.size === 0
+        session.partSize > MIN_PART_BYTES
       ) {
         abandonUploadSession(session.uploadId, accountId)
         proxyPartCeiling = MIN_PART_BYTES
-        session = await startFreshSession(MIN_PART_BYTES)
+        const nextPartSize = choosePartSize(file.size, MIN_PART_BYTES)
+        onProgress?.(0)
+        session = await startFreshSession(nextPartSize)
+        resumed = false
         transfer.onSession?.(session, false)
         continue
       }
@@ -814,6 +899,7 @@ async function uploadInParts(
         (error.status === 404 || error.status === 409)
       ) {
         forgetResumeSession(accountId, session.uploadId)
+        onProgress?.(0)
         session = await startFreshSession()
         resumed = false
         transfer.onSession?.(session, false)

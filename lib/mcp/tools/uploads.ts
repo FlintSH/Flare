@@ -382,8 +382,9 @@ const createUploadUrlTool = defineTool({
     expires_at: z.string().describe('When the URL stops taking an upload'),
     max_file_bytes: z
       .number()
+      .optional()
       .describe(
-        'The largest file this upload takes: the instance limit, or what the storage quota has left'
+        'The largest file this upload takes: the instance limit, or what the storage quota has left; absent when neither limit applies'
       ),
     curl: z
       .string()
@@ -441,15 +442,16 @@ const createUploadUrlTool = defineTool({
       })
     )
     const type = args.mime_type ? `;type=${args.mime_type.toLowerCase()}` : ''
+    const maxBytes = Math.min(capacity.fileBytes, capacity.quotaBytes)
     return {
-      structured: {
+      structured: compact({
         upload_url: url,
         expires_at,
-        max_file_bytes: Math.floor(
-          Math.min(capacity.fileBytes, capacity.quotaBytes)
-        ),
+        max_file_bytes: Number.isFinite(maxBytes)
+          ? Math.floor(maxBytes)
+          : undefined,
         curl: `curl -sS -F "file=@/path/to/file${type}" "${url}"`,
-      },
+      }),
     }
   },
 })

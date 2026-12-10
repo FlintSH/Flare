@@ -192,6 +192,7 @@ export function createUploadTray(
   >()
   const pauseIntents = new Set<number>()
   const autoPausedKeys = new Set<number>()
+  const offlinePausedKeys = new Set<number>()
   const cancelIntents = new Set<number>()
   const watchers = new Set<() => void>()
   const settledWatchers = new Set<(settled: TraySettled) => void>()
@@ -553,10 +554,13 @@ export function createUploadTray(
           !wasPaused && (cancelIntents.delete(key) || isUploadCancelled(error))
         if (wasCancelled) {
           autoPausedKeys.delete(key)
+          offlinePausedKeys.delete(key)
           entry.resume = null
           dropKeys(new Set([key]))
         } else if (wasPaused) {
           const wasErrorSibling = autoPausedKeys.delete(key)
+          const offlineReconnected =
+            pause.kind === 'none' && offlinePausedKeys.delete(key)
           const preservedBytes = entry.resume
             ? [...entry.resume.parts.values()].reduce(
                 (sum, p) => sum + p.size,
@@ -566,7 +570,8 @@ export function createUploadTray(
           mutateFile(
             key,
             {
-              status: wasErrorSibling ? 'waiting' : 'paused',
+              status:
+                wasErrorSibling || offlineReconnected ? 'waiting' : 'paused',
               uploaded: preservedBytes,
               progress: percent(file.size, preservedBytes),
               speed: null,
@@ -574,8 +579,10 @@ export function createUploadTray(
             },
             true
           )
+          if (offlineReconnected) pump()
         } else {
           autoPausedKeys.delete(key)
+          offlinePausedKeys.delete(key)
           const reason =
             error instanceof Error ? error.message : 'Upload failed'
           const preservedBytes = entry.resume
@@ -740,6 +747,7 @@ export function createUploadTray(
         }
         dropKeys(new Set(files.map(({ key }) => key)), true)
         clearAccountResumeSessions(previousOwner)
+        offlinePausedKeys.clear()
         pause = NO_PAUSE
         batchRootFolder = null
         emit()
@@ -813,7 +821,14 @@ export function createUploadTray(
     /** Gives held files settings, or a new reason to wait. */
     release(
       settings:
-        { options: UploadOptions; outcome?: TrayOutcome } | { held: string }
+        { options: UploadOptions; outcome?: TrayOutcome } | { held: string },
+      overrides?: {
+        folderByKey?: ReadonlyMap<
+          number,
+          { readonly id: string; readonly name: string }
+        >
+        rootFolder?: { readonly id: string; readonly name: string } | null
+      }
     ) {
       const held = files.filter(({ status }) => status === 'held')
       if (!held.length) return
@@ -826,15 +841,27 @@ export function createUploadTray(
         emit()
         return
       }
+      if (overrides?.rootFolder) {
+        batchRootFolder = overrides.rootFolder
+      }
       for (const { key } of held) {
+        const folder = overrides?.folderByKey?.get(key)
         const entry = entries.get(key)
-        if (entry) entry.options = settings.options
+        if (entry) {
+          entry.options = folder
+            ? { ...settings.options, folderId: folder.id }
+            : settings.options
+        }
         const idx = indexByKey.get(key)!
+        const outcome =
+          folder && settings.outcome
+            ? { ...settings.outcome, folder }
+            : settings.outcome
         files[idx] = {
           ...files[idx]!,
           status: 'waiting',
           reason: undefined,
-          outcome: settings.outcome,
+          outcome,
         }
       }
       emit()
@@ -843,6 +870,7 @@ export function createUploadTray(
 
     /** Pauses one active or waiting file while keeping its uploaded parts alive. */
     pause(key: number) {
+      offlinePausedKeys.delete(key)
       const idx = indexByKey.get(key)
       if (idx === undefined) return
       const item = files[idx]!
@@ -858,6 +886,7 @@ export function createUploadTray(
 
     /** Resumes one paused file from its saved parts. */
     resume(key: number) {
+      offlinePausedKeys.delete(key)
       const idx = indexByKey.get(key)
       if (idx === undefined) return
       const item = files[idx]!
@@ -869,6 +898,7 @@ export function createUploadTray(
 
     /** Pauses the entire queue without discarding uploaded parts. */
     pauseAll() {
+      offlinePausedKeys.clear()
       const hasWork = files.some(
         ({ status }) => status === 'sending' || status === 'waiting'
       )
@@ -880,6 +910,7 @@ export function createUploadTray(
 
     /** Resumes the queue and every paused file (and retries an error-paused head). */
     resumeAll() {
+      offlinePausedKeys.clear()
       const errorKey = pause.kind === 'error' ? pause.key : null
       pause = NO_PAUSE
       aggregateMeter = createSpeedMeter()
@@ -909,22 +940,40 @@ export function createUploadTray(
       pump()
     },
 
-    /** Handles browser offline/online transitions automatically. */
+    /**
+     * Handles browser offline/online transitions automatically without
+     * overwriting an explicit user pause or waking files the user manually
+     * paused before connectivity dropped.
+     */
     setOffline(offline: boolean) {
       if (offline) {
-        if (!this.busy() || pause.kind === 'offline') return
+        if (!this.busy() || pause.kind !== 'none') return
+        offlinePausedKeys.clear()
+        for (const activeKey of active.keys()) {
+          offlinePausedKeys.add(activeKey)
+        }
         pause = { kind: 'offline' }
         pauseAllActive()
         emit()
         return
       }
-      if (pause.kind === 'offline') {
-        this.resumeAll()
+      if (pause.kind !== 'offline') return
+      pause = NO_PAUSE
+      aggregateMeter = createSpeedMeter()
+      batchSpeed = null
+      for (let i = 0; i < files.length; i++) {
+        const item = files[i]!
+        if (item.status === 'paused' && offlinePausedKeys.delete(item.key)) {
+          files[i] = { ...item, status: 'waiting', reason: undefined }
+        }
       }
+      emit()
+      pump()
     },
 
     /** Stops a file that is waiting, paused, held, or sending, and frees its server parts. */
     cancel(key: number) {
+      offlinePausedKeys.delete(key)
       const runningItem = active.get(key)
       if (runningItem) {
         cancelIntents.add(key)
@@ -941,6 +990,7 @@ export function createUploadTray(
 
     /** Cancels all pending, paused, held, and active files while keeping finished links. */
     cancelPending() {
+      offlinePausedKeys.clear()
       for (const [activeKey, item] of active.entries()) {
         cancelIntents.add(activeKey)
         item.controller.abort(uploadCancelled())

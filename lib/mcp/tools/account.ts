@@ -87,7 +87,10 @@ const getAccount = defineTool({
       .optional(),
     uploads: z
       .object({
-        max_file_bytes: z.number(),
+        max_file_bytes: z
+          .number()
+          .optional()
+          .describe('Per-file upload limit in bytes; absent when unlimited'),
         remaining_bytes: z
           .number()
           .optional()
@@ -192,7 +195,9 @@ const getAccount = defineTool({
           : undefined,
         uploads: allows('upload_limits')
           ? compact({
-              max_file_bytes: capacity.fileBytes,
+              max_file_bytes: Number.isFinite(capacity.fileBytes)
+                ? capacity.fileBytes
+                : undefined,
               remaining_bytes: Number.isFinite(capacity.quotaBytes)
                 ? Math.max(0, Math.round(capacity.quotaBytes))
                 : undefined,

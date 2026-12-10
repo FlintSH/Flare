@@ -872,7 +872,7 @@
         "operationId": "uploadChunkPart",
         "summary": "Upload raw part bytes through Flare",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Works with local and S3 storage. Streams up to 512 MiB per part on local storage or up to 64 MiB when proxying S3 parts through Flare (direct presigned S3 PUTs allow up to 512 MiB), and no more than declared total size. Parts for the same uploadId may upload concurrently. Save lowercase data.etag as uppercase ETag in the completion body. Refreshes session activity. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
+        "description": "Requires the files:upload scope. Works with local and S3 storage. Streams up to 1 GiB per part on local storage or up to 64 MiB when proxying S3 parts through Flare (direct presigned S3 PUTs allow up to 1 GiB), and no more than declared total size. Parts for the same uploadId may upload concurrently. Save lowercase data.etag as uppercase ETag in the completion body. Refreshes session activity. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
         "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
@@ -2124,12 +2124,45 @@
                       "maximum": 10000
                     },
                     "ETag": { "type": "string" },
-                    "size": { "type": "integer", "minimum": 0 }
+                    "size": { "type": "integer", "minimum": 0 },
+                    "sha256": {
+                      "type": "string",
+                      "description": "Lowercase hex SHA-256 of the uploaded part bytes when recorded by Flare."
+                    }
                   },
                   "required": ["PartNumber", "ETag"]
                 }
               },
-              "file": { "$ref": "#/components/schemas/UploadLinks" }
+              "file": { "$ref": "#/components/schemas/UploadLinks" },
+              "effectiveOptions": {
+                "type": "object",
+                "description": "Non-secret resolved upload options snapshotted when the session started.",
+                "properties": {
+                  "visibility": {
+                    "type": "string",
+                    "enum": ["PUBLIC", "PRIVATE"]
+                  },
+                  "expiration": {
+                    "type": "string",
+                    "enum": ["DISABLED", "HOUR", "DAY", "WEEK", "MONTH"]
+                  },
+                  "expiresAt": {
+                    "type": ["string", "null"],
+                    "format": "date-time"
+                  },
+                  "expiryAction": {
+                    "type": "string",
+                    "enum": ["DELETE", "SET_PRIVATE"]
+                  },
+                  "profileId": { "type": ["string", "null"] },
+                  "folderId": { "type": ["string", "null"] },
+                  "tagIds": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  },
+                  "hasPassword": { "type": "boolean" }
+                }
+              }
             },
             "required": [
               "uploadId",

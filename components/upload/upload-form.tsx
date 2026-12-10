@@ -646,6 +646,7 @@ export function UploadForm({
           announcement={announcement}
           canShareOption={options.can.share}
           actions={actions}
+          onReleaseHeld={ingestion.releaseHeld}
           onRequestDelete={setDeleting}
         />
       )}
@@ -725,6 +726,7 @@ function BatchSection({
   announcement,
   canShareOption,
   actions,
+  onReleaseHeld,
   onRequestDelete,
 }: {
   summary: BatchSummary
@@ -737,6 +739,7 @@ function BatchSection({
   announcement: string
   canShareOption: boolean
   actions: ReturnType<typeof useTrayActions>
+  onReleaseHeld: () => void
   onRequestDelete: (file: TrayFile) => void
 }) {
   const hydrated = useHydrated()
@@ -789,6 +792,7 @@ function BatchSection({
           copyKey={copyKey}
           canShare={canShare}
           canMakePrivate={canShareOption}
+          onReleaseHeld={onReleaseHeld}
           onCopy={() => void actions.copy(summary.done)}
           onShare={() => void actions.share(summary.done)}
           onMakePrivate={() => void actions.makePrivate(summary.publicDone)}
@@ -1048,6 +1052,7 @@ function BatchActions({
   copyKey,
   canShare,
   canMakePrivate,
+  onReleaseHeld,
   onCopy,
   onShare,
   onMakePrivate,
@@ -1061,6 +1066,7 @@ function BatchActions({
   copyKey: string
   canShare: boolean
   canMakePrivate: boolean
+  onReleaseHeld: () => void
   onCopy: () => void
   onShare: () => void
   onMakePrivate: () => void
@@ -1127,7 +1133,7 @@ function BatchActions({
         <Button
           className="px-3"
           disabled={'held' in settings}
-          onClick={() => tray.release(settings)}
+          onClick={onReleaseHeld}
         >
           <Upload className="h-4 w-4" aria-hidden="true" />
           Upload {filesLabel(held.length)}

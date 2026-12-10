@@ -190,8 +190,12 @@ describe('the size rule', () => {
     expect(choosePartSize(4 * GiB)).toBe(16 * MiB)
     expect(choosePartSize(50 * GiB)).toBe(32 * MiB)
     expect(choosePartSize(250 * GiB)).toBe(64 * MiB)
-    const twoTbPart = choosePartSize(2 * TiB, 512 * MiB)
+    const twoTbPart = choosePartSize(2 * TiB, 1024 * MiB)
     expect(Math.ceil((2 * TiB) / twoTbPart)).toBeLessThanOrEqual(10_000)
+    const fiveTbPart = choosePartSize(5 * TiB, 1024 * MiB)
+    expect(Math.ceil((5 * TiB) / fiveTbPart)).toBeLessThanOrEqual(10_000)
+    // Rejects upfront when the file cannot fit in 10,000 parts under the active cap.
+    expect(() => choosePartSize(5 * TiB, 64 * MiB)).toThrow(UploadFailure)
   })
 })
 
@@ -702,5 +706,135 @@ describe('refusals that a retry cannot fix', () => {
     expect(refusedForGood(new UploadFailure('Conflict', 409))).toBe(false)
     expect(refusedForGood(new UploadFailure('Down', 503))).toBe(false)
     expect(refusedForGood(new Error('Network error'))).toBe(false)
+  })
+
+  it('recovers from proxy bare 413 even after a smaller tail part succeeded concurrently', async () => {
+    // 105 MiB uses 8 MiB parts (13 x 8 MiB + 1 x 1 MiB tail).
+    // Simulate the small tail succeeding before an 8 MiB part returns bare proxy 413.
+    const big = new File([new Uint8Array(1)], 'large.bin', {
+      type: 'application/octet-stream',
+    })
+    Object.defineProperty(big, 'size', { value: 105 * MiB })
+    big.slice = ((start = 0, end = 105 * MiB) =>
+      ({ size: Math.max(0, end - start) }) as Blob) as File['slice']
+
+    let initCount = 0
+    FakeRequest.server = (request) => {
+      if (request.method === 'POST' && request.url === '/api/files/chunks') {
+        initCount += 1
+        request.respond(200, {
+          data: {
+            uploadId: `up-${initCount}`,
+            fileKey: `k-${initCount}`,
+            storageProvider: 'local',
+            maxPartSize: 1024 * MiB,
+            expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+          },
+        })
+        return
+      }
+      if (request.method === 'PUT' && request.url.includes('/part/')) {
+        const chunkSize = (request.body as { size?: number })?.size ?? 0
+        if (initCount === 1 && chunkSize > 5 * MiB) {
+          request.respond(413, '<html>413 Request Entity Too Large</html>')
+        } else {
+          request.respond(200, { data: { etag: `"e-${request.url}"` } })
+        }
+        return
+      }
+      if (request.method === 'POST' && request.url.endsWith('/complete')) {
+        request.respond(200, uploaded)
+        return
+      }
+      request.respond(200, { data: { cancelled: true } })
+    }
+
+    // Run with concurrency 14 so the 1 MiB tail (part 14) succeeds while 8 MiB parts get 413.
+    const result = await uploadFile(
+      big,
+      { visibility: 'PUBLIC' },
+      undefined,
+      undefined,
+      {
+        partConcurrency: 14,
+      }
+    )
+    expect(result).toEqual(uploaded)
+    expect(initCount).toBe(2)
+  })
+
+  it('restarts with proxy-sized parts when direct S3 upload falls back for >64 MiB parts', async () => {
+    // 610 GiB uses 66 MiB parts on direct S3 (1 GiB cap), which exceeds Flare's 64 MiB S3 proxy cap.
+    const GiB = 1024 * MiB
+    const hugeSize = 610 * GiB
+    const huge = new File([new Uint8Array(1)], 'huge.iso', {
+      type: 'application/octet-stream',
+    })
+    Object.defineProperty(huge, 'size', { value: hugeSize })
+    huge.slice = ((start = 0, end = hugeSize) =>
+      ({ size: Math.max(0, end - start) }) as Blob) as File['slice']
+
+    const initBodies: Array<{ partSize?: number }> = []
+    let seenProxyPartSizes: number[] = []
+    let abortedIds: string[] = []
+
+    FakeRequest.server = (request) => {
+      if (request.method === 'POST' && request.url === '/api/files/chunks') {
+        const parsed = JSON.parse(String(request.body)) as { partSize?: number }
+        initBodies.push(parsed)
+        request.respond(200, {
+          data: {
+            uploadId: `s3-${initBodies.length}`,
+            fileKey: `k-${initBodies.length}`,
+            storageProvider: 's3',
+            maxPartSize: 64 * MiB,
+            directMaxPartSize: 1024 * MiB,
+            expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+          },
+        })
+        return
+      }
+      if (request.method === 'GET' && request.url.includes('/part/')) {
+        request.respond(200, {
+          data: { url: 'https://s3.example.test/presigned' },
+        })
+        return
+      }
+      if (request.url === 'https://s3.example.test/presigned') {
+        // Simulate CORS failure on direct S3 PUT.
+        request.fail()
+        return
+      }
+      if (request.method === 'PUT' && request.url.includes('/part/')) {
+        const chunkSize = (request.body as { size?: number })?.size ?? 0
+        seenProxyPartSizes.push(chunkSize)
+        // Abort after verifying the restarted session uses <= 64 MiB parts so we don't iterate 9,760 parts in a unit test.
+        request.respond(403, { error: 'Stop test after verifying restart' })
+        return
+      }
+      request.respond(200, { data: { cancelled: true } })
+    }
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (url) => {
+        abortedIds.push(String(url))
+        return new Response(JSON.stringify({ data: { cancelled: true } }), {
+          status: 200,
+        })
+      })
+
+    await expect(
+      uploadFile(huge, { visibility: 'PUBLIC' }, undefined, undefined, {
+        partConcurrency: 1,
+      })
+    ).rejects.toThrow('Stop test after verifying restart')
+
+    fetchSpy.mockRestore()
+    expect(initBodies).toHaveLength(2)
+    expect(initBodies[1]!.partSize).toBe(64 * MiB)
+    expect(abortedIds[0]).toContain('/api/files/chunks/s3-1')
+    expect(seenProxyPartSizes.every((s) => s <= 64 * MiB)).toBe(true)
+    expect(seenProxyPartSizes.length).toBeGreaterThan(0)
   })
 })

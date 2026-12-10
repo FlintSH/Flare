@@ -110,3 +110,69 @@ export async function ingestUploadItems({
     createdFolders: folderMap.size > 0,
   }
 }
+
+/**
+ * Releases held items into the upload queue, ensuring any dropped folder trees
+ * carried on held items are created/reused before uploads start.
+ */
+export async function releaseHeldUploadItems({
+  tray,
+  settings,
+  canCreateFolders,
+  baseFolderId,
+}: {
+  tray: UploadTray
+  settings: IngestSettings
+  canCreateFolders: boolean
+  baseFolderId: string | null
+}): Promise<{
+  readonly folderError: string | null
+  readonly createdFolders: boolean
+}> {
+  if ('held' in settings) {
+    tray.release(settings)
+    return { folderError: null, createdFolders: false }
+  }
+
+  const held = tray.getState().files.filter((file) => file.status === 'held')
+  if (!held.length) return { folderError: null, createdFolders: false }
+
+  const paths = canCreateFolders ? uniqueFolderPaths(held) : []
+  if (!paths.length) {
+    tray.release(settings)
+    return { folderError: null, createdFolders: false }
+  }
+
+  let folderMap: Map<string, { id: string; name: string }>
+  try {
+    folderMap = await ensureDroppedFolders(baseFolderId, paths)
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'Could not create the dropped folders. Uploading files flat instead.'
+    tray.release(settings)
+    return { folderError: message, createdFolders: false }
+  }
+
+  const topSegments = new Set<string>()
+  for (const path of paths) {
+    if (path[0]) topSegments.add(path[0])
+  }
+  const singleTop = topSegments.size === 1 ? [...topSegments][0]! : null
+  const rootFolder = singleTop ? (folderMap.get(singleTop) ?? null) : null
+
+  const folderByKey = new Map<
+    number,
+    { readonly id: string; readonly name: string }
+  >()
+  for (const item of held) {
+    const segments = folderSegmentsOf(item.relativePath)
+    if (!segments.length) continue
+    const folder = folderMap.get(segments.join('/'))
+    if (folder) folderByKey.set(item.key, folder)
+  }
+
+  tray.release(settings, { folderByKey, rootFolder })
+  return { folderError: null, createdFolders: folderMap.size > 0 }
+}

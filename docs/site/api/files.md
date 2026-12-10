@@ -535,7 +535,7 @@ The [audit log](/admin/audit) records a request-level `http.get` outcome with th
 
 Chunked uploads let a client transfer parts in parallel, pause and resume across interruptions, and finalize one file. Both local and S3 storage support Flare's authenticated part-upload route. S3 additionally provides direct presigned part URLs so browser clients with bucket CORS can upload straight to object storage.
 
-All steps require **`files:upload`**. Use the same account throughout and keep the returned `uploadId` and each part's ETag. Flare's dashboard adapts part sizes automatically from **5 MiB up to 512 MiB** so files up to 5 TiB stay within the 10,000-part limit. Through Flare's authenticated part route, local storage streams parts directly to disk up to **512 MiB** per part, while S3-proxied parts are capped at **64 MiB** (direct presigned S3 PUTs allow up to **512 MiB** per part). No part may exceed the declared total file size.
+All steps require **`files:upload`**. Use the same account throughout and keep the returned `uploadId` and each part's ETag. Flare's dashboard adapts part sizes automatically from **5 MiB up to 1 GiB** so files up to 5 TiB stay within the 10,000-part limit. Through Flare's authenticated part route, local storage streams parts directly to disk up to **1 GiB** per part, while S3-proxied parts are capped at **64 MiB** (direct presigned S3 PUTs allow up to **1 GiB** per part). No part may exceed the declared total file size.
 
 ### 1. Start the upload
 
@@ -559,13 +559,13 @@ Required fields are `filename` (1–255 characters), `mimeType` (1–255 charact
     "uploadId": "0123456789abcdef0123456789abcdef",
     "fileKey": "uploads/abc123/unique-object/archive.zip",
     "storageProvider": "local",
-    "maxPartSize": 536870912,
+    "maxPartSize": 1073741824,
     "expiresAt": "2026-12-11T03:00:00.000Z"
   }
 }
 ```
 
-On S3 storage, `storageProvider` is `"s3"`, `maxPartSize` is `67108864` (64 MiB for Flare-proxied parts), and `directMaxPartSize` is `536870912` (512 MiB for direct presigned part PUTs). Treat `fileKey` as an opaque internal key. It is not a share link or proof that a file has been published.
+On S3 storage, `storageProvider` is `"s3"`, `maxPartSize` is `67108864` (64 MiB for Flare-proxied parts), and `directMaxPartSize` is `1073741824` (1 GiB for direct presigned part PUTs). Treat `fileKey` as an opaque internal key. It is not a share link or proof that a file has been published.
 
 ### 2. Upload parts through Flare
 
@@ -603,15 +603,27 @@ curl --fail-with-body \
     "size": 10485760,
     "partSize": 5242880,
     "storageProvider": "local",
-    "maxPartSize": 536870912,
+    "maxPartSize": 1073741824,
     "expiresAt": "2026-12-11T03:00:00.000Z",
     "completed": false,
-    "parts": [{ "PartNumber": 1, "ETag": "\"provider-etag\"", "size": 5242880 }]
+    "parts": [
+      { "PartNumber": 1, "ETag": "\"provider-etag\"", "size": 5242880 }
+    ],
+    "effectiveOptions": {
+      "visibility": "PRIVATE",
+      "expiration": "DISABLED",
+      "expiresAt": null,
+      "expiryAction": "DELETE",
+      "profileId": null,
+      "folderId": null,
+      "tagIds": [],
+      "hasPassword": false
+    }
   }
 }
 ```
 
-Returns the session's current uploaded parts (queried from storage where supported, with server-tracked part metadata as fallback) so a paused or restarted client can skip parts already received. If the session was already finalized, `completed` is `true` and `file` carries the upload-link object. Returns `404` when the session does not exist, has expired, belongs to another account, or was aborted on S3, and `409` if storage configuration changed.
+Returns the session's current uploaded parts (queried from storage where supported, with server-tracked part metadata and SHA-256 digests where recorded) plus `effectiveOptions` so a paused or restarted client can verify both file bytes and sharing settings before skipping parts already received. If the session was already finalized, `completed` is `true` and `file` carries the upload-link object. Returns `404` when the session does not exist, has expired, belongs to another account, or was aborted on S3, and `409` if storage configuration changed.
 
 ### Optional: send parts directly to S3
 

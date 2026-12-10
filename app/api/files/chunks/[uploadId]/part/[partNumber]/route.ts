@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { Readable } from 'node:stream'
 
 import { prisma } from '@/lib/database/prisma'
@@ -65,12 +66,13 @@ export const PUT = api(async (request, { params }: Context) => {
     ? LOCAL_MAX_PART_BYTES
     : S3_PROXY_MAX_PART_BYTES
   const maxBytes = Math.min(metadata.totalSize, routeCap)
-  const limitLabel = routeCap === LOCAL_MAX_PART_BYTES ? '512 MB' : '64 MB'
+  const limitLabel = routeCap === LOCAL_MAX_PART_BYTES ? '1 GB' : '64 MB'
 
   // Upload bytes completely outside the database session lock so parallel parts
   // run at full disk/network speed without holding a PostgreSQL connection.
   let etag: string
   let size: number
+  let sha256: string | undefined
   if (storage.uploadPartStream) {
     const nodeStream = Readable.fromWeb(
       request.body as unknown as Parameters<typeof Readable.fromWeb>[0]
@@ -86,6 +88,8 @@ export const PUT = api(async (request, { params }: Context) => {
       )
       etag = streamed.ETag
       size = streamed.size
+      const stripped = etag.replace(/^"|"$/g, '')
+      if (/^[a-f0-9]{64}$/i.test(stripped)) sha256 = stripped.toLowerCase()
     } catch (error) {
       if (error instanceof Error && error.name === 'PartSizeLimitError')
         throw new UploadError(
@@ -115,16 +119,18 @@ export const PUT = api(async (request, { params }: Context) => {
     } finally {
       reader.releaseLock()
     }
+    const buffer = Buffer.concat(chunks)
+    sha256 = createHash('sha256').update(buffer).digest('hex')
     const result = await storage.uploadPart(
       metadata.fileKey,
       metadata.s3UploadId,
       part,
-      Buffer.concat(chunks)
+      buffer
     )
     etag = result.ETag
   }
 
-  await recordUploadedPart(user, uploadId, part, etag, size, metadata)
+  await recordUploadedPart(user, uploadId, part, etag, size, metadata, sha256)
   return { data: { etag } }
 })
 

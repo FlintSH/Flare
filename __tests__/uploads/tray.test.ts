@@ -550,4 +550,43 @@ describe('upload tray', () => {
     tray.add([file('later.txt')], 100, publicly())
     expect(tray.getState().files.map((f) => f.batch)).toEqual([1, 2])
   })
+
+  it('preserves manual per-file and queue pauses across offline/online reconnects', async () => {
+    const client = fakeClient()
+    const tray = createUploadTray(client.send, { concurrency: 2 })
+    tray.add([file('manual.bin'), file('auto.bin')], 100, publicly())
+
+    const first = await client.next()
+    const second = await client.next()
+    expect(first.file.name).toBe('manual.bin')
+    expect(second.file.name).toBe('auto.bin')
+
+    // User explicitly pauses manual.bin while auto.bin keeps running.
+    const manualKey = tray.getState().files[0]!.key
+    tray.pause(manualKey)
+    await vi.waitFor(() =>
+      expect(tray.getState().files[0]!.status).toBe('paused')
+    )
+
+    // Connection drops, then returns: only auto.bin resumes; manual.bin stays paused.
+    tray.setOffline(true)
+    await vi.waitFor(() => expect(tray.getState().pause.kind).toBe('offline'))
+    tray.setOffline(false)
+
+    const resumed = await client.next()
+    expect(resumed.file.name).toBe('auto.bin')
+    expect(tray.getState().files[0]!.status).toBe('paused')
+
+    // If the user explicitly paused the whole queue, offline/online does not unpause it.
+    tray.pauseAll()
+    await vi.waitFor(() =>
+      expect(tray.getState().files.every((f) => f.status === 'paused')).toBe(
+        true
+      )
+    )
+    tray.setOffline(true)
+    tray.setOffline(false)
+    expect(tray.getState().pause.kind).toBe('user')
+    expect(tray.getState().files.every((f) => f.status === 'paused')).toBe(true)
+  })
 })

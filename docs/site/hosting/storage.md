@@ -16,7 +16,7 @@ Local storage writes beneath the application's `uploads` directory: **`/app/uplo
 
 Use local storage when one server has enough disk and you want the fewest moving parts. File previews and downloads stream through the Flare app, so server disk speed and network bandwidth influence transfers. The app supports range reads for media seeking.
 
-The temporary directory is separate: `/app/tmp` contains in-progress upload state and local multipart parts. On local storage, part uploads stream directly to temporary files on disk without buffering the whole part in RAM (up to **512 MiB** per part), and finishing a chunked upload renames a single-part upload in place or joins multi-part uploads through a temporary file before atomically renaming the finished file and deleting its parts. Leave `/app/tmp` writable with enough free space. Stopping the app during a large upload can require the user to restart that upload. A large upload someone cancels on **Upload** has its parts deleted at once, and one left unfinished for **24 hours** of inactivity is cleaned up by the app's hourly sweep; earlier builds expired sessions after one hour and left local parts behind until someone deleted them. Personal [data exports](/guide/account#export-your-data) don't use it: they read each file from storage straight into the ZIP, one at a time, and write the ZIP to storage as described under [Data exports](#data-exports).
+The temporary directory is separate: `/app/tmp` contains in-progress upload state and local multipart parts. On local storage, part uploads stream directly to temporary files on disk without buffering the whole part in RAM (up to **1 GiB** per part), and finishing a chunked upload renames a single-part upload in place or joins multi-part uploads through a temporary file before atomically renaming the finished file and deleting its parts. Leave `/app/tmp` writable with enough free space. Stopping the app during a large upload can require the user to restart that upload. A large upload someone cancels on **Upload** has its parts deleted at once, and one left unfinished for **24 hours** of inactivity is cleaned up by the app's hourly sweep; earlier builds expired sessions after one hour and left local parts behind until someone deleted them. Personal [data exports](/guide/account#export-your-data) don't use it: they read each file from storage straight into the ZIP, one at a time, and write the ZIP to storage as described under [Data exports](#data-exports).
 
 ## S3-compatible storage
 
@@ -41,7 +41,7 @@ The credential needs the object operations Flare uses: read, write, delete, obje
 
 ### Direct browser uploads to S3 (CORS)
 
-When S3 storage is active, Flare's web uploader streams chunk parts directly from the browser to your bucket using short-lived presigned part URLs (up to **512 MiB** per part), keeping application memory and bandwidth out of the data path. To allow direct browser PUTs, add a CORS rule on your S3 bucket for your Flare origin (`NEXTAUTH_URL`) that allows `PUT` (and `OPTIONS` preflight) and exposes the `ETag` response header:
+When S3 storage is active, Flare's web uploader streams chunk parts directly from the browser to your bucket using short-lived presigned part URLs (up to **1 GiB** per part), keeping application memory and bandwidth out of the data path. To allow direct browser PUTs, add a CORS rule on your S3 bucket for your Flare origin (`NEXTAUTH_URL`) that allows `PUT` (and `OPTIONS` preflight) and exposes the `ETag` response header:
 
 ```json
 [

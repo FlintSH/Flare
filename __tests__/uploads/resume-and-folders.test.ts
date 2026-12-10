@@ -1,14 +1,18 @@
 import { POST as ensureFoldersRoute } from '@/app/api/folders/ensure/route'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ingestUploadItems } from '@/lib/uploads/ingest'
+import { ingestUploadItems, releaseHeldUploadItems } from '@/lib/uploads/ingest'
 import {
   clearAccountResumeSessions,
+  effectiveOptionsMatch,
   fingerprintFile,
   forgetResumeSession,
   lookupResumeSession,
+  md5Hex,
   rememberResumeSession,
   resumeOptionsDigest,
+  sha256Hex,
+  verifyResumedPart,
 } from '@/lib/uploads/resume-store'
 import { createUploadTray } from '@/lib/uploads/tray'
 
@@ -71,6 +75,9 @@ describe('resume store', () => {
     expect(
       resumeOptionsDigest({ visibility: 'PUBLIC', password: 'secret password' })
     ).toBeNull()
+    // Implicit visibility (e.g. global drop relying on mutable server Default) never persists.
+    expect(resumeOptionsDigest({})).toBeNull()
+    expect(resumeOptionsDigest({ folderId: 'f1' })).toBeNull()
     const digest = resumeOptionsDigest({
       visibility: 'PRIVATE',
       folderId: 'f1',
@@ -103,6 +110,72 @@ describe('resume store', () => {
     })
     clearAccountResumeSessions('user-1')
     expect(lookupResumeSession('user-1', fpA, digest!)).toBeNull()
+  })
+
+  it('verifies resumed parts cryptographically and rejects mismatched effective options', async () => {
+    const payload = new Uint8Array([10, 20, 30, 40, 50, 60, 70, 80])
+    const modified = new Uint8Array([10, 20, 30, 99, 50, 60, 70, 80])
+    const sha = (await sha256Hex(payload))!
+    const md5 = md5Hex(payload)
+
+    expect(
+      await verifyResumedPart(new Blob([payload]), {
+        ETag: `"${sha}"`,
+        size: payload.length,
+      })
+    ).toBe(true)
+    expect(
+      await verifyResumedPart(new Blob([modified]), {
+        ETag: `"${sha}"`,
+        size: payload.length,
+      })
+    ).toBe(false)
+    expect(
+      await verifyResumedPart(new Blob([payload]), {
+        ETag: `"${md5}"`,
+        size: payload.length,
+      })
+    ).toBe(true)
+    expect(
+      await verifyResumedPart(new Blob([modified]), {
+        ETag: `"${md5}"`,
+        size: payload.length,
+      })
+    ).toBe(false)
+    // Opaque SSE-KMS ETag without server-recorded sha256 fails closed.
+    expect(
+      await verifyResumedPart(new Blob([payload]), {
+        ETag: '"opaque-kms-etag-1"',
+        size: payload.length,
+      })
+    ).toBe(false)
+    // With server-recorded sha256, opaque ETag passes only for matching bytes.
+    expect(
+      await verifyResumedPart(new Blob([payload]), {
+        ETag: '"opaque-kms-etag-1"',
+        size: payload.length,
+        sha256: sha,
+      })
+    ).toBe(true)
+
+    expect(
+      effectiveOptionsMatch(
+        { visibility: 'PRIVATE', folderId: 'f1' },
+        { visibility: 'PUBLIC', folderId: 'f1', hasPassword: false }
+      )
+    ).toBe(false)
+    expect(
+      effectiveOptionsMatch(
+        { visibility: 'PRIVATE', folderId: 'f1' },
+        { visibility: 'PRIVATE', folderId: 'f1', hasPassword: false }
+      )
+    ).toBe(true)
+    expect(
+      effectiveOptionsMatch(
+        { visibility: 'PUBLIC' },
+        { visibility: 'PUBLIC', hasPassword: true }
+      )
+    ).toBe(false)
   })
 })
 
@@ -275,5 +348,81 @@ describe('ingestUploadItems folder tree preservation', () => {
     await vi.waitFor(() =>
       expect(tray.getState().files[0]!.status).toBe('done')
     )
+  })
+
+  it('resolves nested folders when releasing held folder uploads', async () => {
+    routeMocks.apiRequest.mockResolvedValue({
+      folders: {
+        Archive: {
+          id: 'f-arch',
+          name: 'Archive',
+          parentId: null,
+          shareToken: null,
+          fileCount: 0,
+        },
+        'Archive/Nested': {
+          id: 'f-nested',
+          name: 'Nested',
+          parentId: 'f-arch',
+          shareToken: null,
+          fileCount: 0,
+        },
+      },
+    })
+
+    const sent: Array<{ name: string; folderId?: string | null }> = []
+    const tray = createUploadTray(async (file, options) => {
+      sent.push({ name: file.name, folderId: options.folderId })
+      return {
+        id: `id-${file.name}`,
+        url: `https://flare.test/u/${file.name}`,
+        pageUrl: `https://flare.test/u/${file.name}`,
+        name: file.name,
+        size: file.size,
+        type: 'text/plain',
+      }
+    })
+
+    await ingestUploadItems({
+      items: [
+        {
+          file: new File(['hello'], 'doc.txt'),
+          relativePath: 'Archive/Nested/doc.txt',
+        },
+      ],
+      tray,
+      maxSize: null,
+      settings: { held: 'Checking the folder…' },
+      canCreateFolders: true,
+      baseFolderId: null,
+    })
+
+    expect(routeMocks.apiRequest).not.toHaveBeenCalled()
+    expect(tray.getState().files[0]!.status).toBe('held')
+
+    const released = await releaseHeldUploadItems({
+      tray,
+      settings: {
+        options: { visibility: 'PRIVATE', folderId: null },
+        outcome: {
+          visibility: 'PRIVATE',
+          expires: null,
+          password: false,
+          folder: null,
+        },
+      },
+      canCreateFolders: true,
+      baseFolderId: null,
+    })
+
+    expect(released).toEqual({ folderError: null, createdFolders: true })
+    await vi.waitFor(() =>
+      expect(tray.getState().files[0]!.status).toBe('done')
+    )
+    expect(sent).toEqual([{ name: 'doc.txt', folderId: 'f-nested' }])
+    expect(tray.getState().batchRootFolder).toEqual({
+      id: 'f-arch',
+      name: 'Archive',
+    })
   })
 })
