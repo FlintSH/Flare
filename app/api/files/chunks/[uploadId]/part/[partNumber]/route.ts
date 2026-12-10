@@ -1,11 +1,16 @@
+import { Readable } from 'node:stream'
+
+import { prisma } from '@/lib/database/prisma'
 import { requireAccount } from '@/lib/http/access'
 import { preflight } from '@/lib/http/cors'
 import { routes } from '@/lib/http/route'
 import {
+  LOCAL_MAX_PART_BYTES,
+  S3_PROXY_MAX_PART_BYTES,
   getUploadStorage,
+  recordUploadedPart,
   requireUploadMetadata,
-  saveUploadMetadata,
-  withUploadLock,
+  touchUploadSession,
 } from '@/lib/uploads/chunks'
 import { uploadRoutes } from '@/lib/uploads/http'
 import { UploadError } from '@/lib/uploads/options'
@@ -34,8 +39,7 @@ export const GET = api(async (request, { params }: Context) => {
     metadata.s3UploadId,
     part
   )
-  metadata.lastActivity = Date.now()
-  await saveUploadMetadata(uploadId, metadata)
+  await touchUploadSession(user, uploadId)
   return { data: { url } }
 })
 
@@ -46,44 +50,82 @@ export const PUT = api(async (request, { params }: Context) => {
   const part = validPart(partNumber)
   const metadata = await requireUploadMetadata(user, uploadId)
   if (!request.body) throw new UploadError('No upload part provided.')
-  const reader = request.body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  try {
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > Math.min(metadata.totalSize, 64 * 1024 * 1024)) {
-        await reader.cancel()
-        throw new UploadError('Upload parts must be at most 64 MB.', 413)
-      }
-      chunks.push(value)
-    }
-  } finally {
-    reader.releaseLock()
-  }
+
   const storage = await getUploadStorage(metadata)
-  const result = await withUploadLock(uploadId, async (transaction) => {
-    await requireUploadMetadata(user, uploadId, transaction)
-    if (
-      await transaction.file.findFirst({
-        where: { path: metadata.fileKey },
-        select: { id: true },
-      })
+  // Fast pre-check before reading bytes so completed uploads fail immediately.
+  if (
+    await prisma.file.findFirst({
+      where: { path: metadata.fileKey },
+      select: { id: true },
+    })
+  )
+    throw new UploadError('This upload is already complete.', 409)
+
+  const routeCap = storage.uploadPartStream
+    ? LOCAL_MAX_PART_BYTES
+    : S3_PROXY_MAX_PART_BYTES
+  const maxBytes = Math.min(metadata.totalSize, routeCap)
+  const limitLabel = routeCap === LOCAL_MAX_PART_BYTES ? '512 MB' : '64 MB'
+
+  // Upload bytes completely outside the database session lock so parallel parts
+  // run at full disk/network speed without holding a PostgreSQL connection.
+  let etag: string
+  let size: number
+  if (storage.uploadPartStream) {
+    const nodeStream = Readable.fromWeb(
+      request.body as unknown as Parameters<typeof Readable.fromWeb>[0]
     )
-      throw new UploadError('This upload is already complete.', 409)
+    try {
+      const streamed = await storage.uploadPartStream(
+        metadata.fileKey,
+        metadata.s3UploadId,
+        part,
+        nodeStream,
+        maxBytes,
+        request.signal
+      )
+      etag = streamed.ETag
+      size = streamed.size
+    } catch (error) {
+      if (error instanceof Error && error.name === 'PartSizeLimitError')
+        throw new UploadError(
+          `Upload parts must be at most ${limitLabel}.`,
+          413
+        )
+      throw error
+    }
+  } else {
+    const reader = request.body.getReader()
+    const chunks: Uint8Array[] = []
+    size = 0
+    try {
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > maxBytes) {
+          await reader.cancel()
+          throw new UploadError(
+            `Upload parts must be at most ${limitLabel}.`,
+            413
+          )
+        }
+        chunks.push(value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
     const result = await storage.uploadPart(
       metadata.fileKey,
       metadata.s3UploadId,
       part,
       Buffer.concat(chunks)
     )
-    metadata.lastActivity = Date.now()
-    await saveUploadMetadata(uploadId, metadata)
-    return result
-  })
-  return { data: { etag: result.ETag } }
+    etag = result.ETag
+  }
+
+  await recordUploadedPart(user, uploadId, part, etag, size, metadata)
+  return { data: { etag } }
 })
 
 export const OPTIONS = preflight('token')

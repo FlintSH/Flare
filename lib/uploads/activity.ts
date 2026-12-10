@@ -4,7 +4,7 @@
  * carries, doesn't bring the uploader with it.
  */
 export type UploadActivity = {
-  /** The file being sent, or the last one sent. */
+  /** The file being sent, or a batch summary when multiple files are transferring. */
   readonly file: {
     readonly id: number
     readonly name: string
@@ -16,6 +16,15 @@ export type UploadActivity = {
     readonly speed: number | null
   } | null
   readonly uploading: boolean
+  /** True when the tray is paused by the user or offline while files wait. */
+  readonly paused?: boolean
+  /** Batch counts when uploading multiple files together. */
+  readonly batch?: {
+    readonly done: number
+    readonly total: number
+    readonly active: number
+    readonly failed: number
+  }
 }
 
 let activity: UploadActivity = { file: null, uploading: false }
@@ -35,6 +44,22 @@ export const uploadActivity = {
 export function setUploadActivity(next: UploadActivity) {
   activity = next
   for (const watch of watchers) watch()
+}
+
+/** Controls registered by the active tray so the global progress toast stays light. */
+export type UploadActivityControls = {
+  readonly pause: () => void
+  readonly resume: () => void
+}
+
+let controls: UploadActivityControls | null = null
+
+export function setUploadActivityControls(next: UploadActivityControls | null) {
+  controls = next
+}
+
+export function getUploadActivityControls(): UploadActivityControls | null {
+  return controls
 }
 
 /**

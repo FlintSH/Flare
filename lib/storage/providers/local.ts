@@ -1,5 +1,17 @@
 import { createReadStream, createWriteStream } from 'fs'
-import { chmod, mkdir, open, rm, stat, unlink, writeFile } from 'fs/promises'
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  open,
+  readdir,
+  rename,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from 'fs/promises'
+import { randomUUID } from 'node:crypto'
 import { Transform } from 'node:stream'
 import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -52,9 +64,91 @@ export class LocalStorageProvider implements StorageProvider {
     await mkdir(partsDir, { recursive: true })
 
     const partPath = join(partsDir, `part-${partNumber}`)
-    await writeFile(partPath, data)
+    const tempPath = join(partsDir, `part-${partNumber}.${randomUUID()}.tmp`)
+    try {
+      await writeFile(tempPath, data)
+      await rename(tempPath, partPath)
+    } catch (error) {
+      await unlink(tempPath).catch(() => {})
+      throw error
+    }
 
     return { ETag: `"${uploadId}-${partNumber}-${data.length}"` }
+  }
+
+  async uploadPartStream(
+    _path: string,
+    uploadId: string,
+    partNumber: number,
+    stream: Readable,
+    maxBytes: number,
+    signal?: AbortSignal
+  ): Promise<{ ETag: string; size: number }> {
+    const partsDir = this.getMultipartPartsDir(uploadId)
+    await mkdir(partsDir, { recursive: true })
+
+    const partPath = join(partsDir, `part-${partNumber}`)
+    const tempPath = join(partsDir, `part-${partNumber}.${randomUUID()}.tmp`)
+    let size = 0
+    const limiter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        size += chunk.length
+        if (size > maxBytes) {
+          const err = new Error('PART_SIZE_LIMIT')
+          err.name = 'PartSizeLimitError'
+          callback(err)
+          return
+        }
+        callback(null, chunk)
+      },
+    })
+
+    try {
+      await pipeline(stream, limiter, createWriteStream(tempPath), { signal })
+      await rename(tempPath, partPath)
+    } catch (error) {
+      await unlink(tempPath).catch(() => {})
+      throw error
+    }
+
+    return {
+      ETag: `"${uploadId}-${partNumber}-${size}"`,
+      size,
+    }
+  }
+
+  async listUploadedParts(
+    _path: string,
+    uploadId: string
+  ): Promise<{ PartNumber: number; ETag: string; size: number }[]> {
+    const partsDir = this.getMultipartPartsDir(uploadId)
+    let entries: string[]
+    try {
+      entries = await readdir(partsDir)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+
+    const parts: { PartNumber: number; ETag: string; size: number }[] = []
+    for (const name of entries) {
+      const match = /^part-(\d+)$/.exec(name)
+      if (!match) continue
+      const partNumber = Number(match[1])
+      if (!Number.isInteger(partNumber) || partNumber < 1) continue
+      try {
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- statting verified local part files in order
+        const info = await stat(join(partsDir, name))
+        parts.push({
+          PartNumber: partNumber,
+          ETag: `"${uploadId}-${partNumber}-${info.size}"`,
+          size: info.size,
+        })
+      } catch {
+        /* A part removed concurrently is simply omitted. */
+      }
+    }
+    return parts.sort((a, b) => a.PartNumber - b.PartNumber)
   }
 
   async abortMultipartUpload(_path: string, uploadId: string): Promise<void> {
@@ -85,7 +179,28 @@ export class LocalStorageProvider implements StorageProvider {
     const partsDir = this.getMultipartPartsDir(uploadId)
     const orderedParts = [...parts].sort((a, b) => a.PartNumber - b.PartNumber)
 
-    const writeStream = createWriteStream(fullPath)
+    // Fast O(1) path for a single-part upload: move the part directly into place.
+    if (orderedParts.length === 1) {
+      const partPath = join(partsDir, `part-${orderedParts[0].PartNumber}`)
+      try {
+        await rename(partPath, fullPath)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+        const tempTarget = `${fullPath}.${randomUUID()}.tmp`
+        try {
+          await copyFile(partPath, tempTarget)
+          await rename(tempTarget, fullPath)
+        } catch (copyError) {
+          await unlink(tempTarget).catch(() => {})
+          throw copyError
+        }
+      }
+      await rm(partsDir, { recursive: true, force: true })
+      return
+    }
+
+    const tempTarget = `${fullPath}.${randomUUID()}.tmp`
+    const writeStream = createWriteStream(tempTarget)
 
     try {
       await new Promise<void>((resolveAll, rejectAll) => {
@@ -112,12 +227,14 @@ export class LocalStorageProvider implements StorageProvider {
           resolveAll()
         })().catch(rejectAll)
       })
+      await rename(tempTarget, fullPath)
     } catch (error) {
       writeStream.destroy()
+      await unlink(tempTarget).catch(() => {})
       throw error
-    } finally {
-      await rm(partsDir, { recursive: true, force: true })
     }
+
+    await rm(partsDir, { recursive: true, force: true })
   }
 
   async uploadStream(

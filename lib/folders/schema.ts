@@ -47,8 +47,22 @@ export const fileFoldersInputSchema = z.strictObject({
   folderId: folderIdSchema.nullable(),
 })
 
+export const ENSURE_FOLDERS_MAX_PATHS = 500
+export const ENSURE_FOLDERS_MAX_DEPTH = 32
+
+export const ensureFoldersInputSchema = z.strictObject({
+  parentId: folderIdSchema.nullable().default(null),
+  paths: z
+    .array(
+      z.array(z.string().min(1).max(255)).min(1).max(ENSURE_FOLDERS_MAX_DEPTH)
+    )
+    .min(1)
+    .max(ENSURE_FOLDERS_MAX_PATHS),
+})
+
 export type FolderInput = z.infer<typeof folderInputSchema>
 export type FolderUpdate = z.infer<typeof folderUpdateSchema>
+export type EnsureFoldersInput = z.infer<typeof ensureFoldersInputSchema>
 
 export interface FolderView {
   id: string

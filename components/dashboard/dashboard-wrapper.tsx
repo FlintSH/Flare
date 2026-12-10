@@ -17,7 +17,7 @@ import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 interface DashboardWrapperProps {
   children: React.ReactNode
   showFooter: boolean
-  maxUploadSize: number
+  maxUploadSize: number | null
   /** What a plain upload gets, which drop and paste say before they start. */
   saved: SavedUploadSettings | null
   features: InstanceFeatures

@@ -68,9 +68,40 @@ describe('mimeTypesMatch', () => {
     expect(mimeTypesMatch('audio/ogg', 'audio/x-vorbis')).toBe(true)
   })
 
+  it('normalizes parameters and casing and matches expanded container families', () => {
+    expect(mimeTypesMatch('image/png', 'IMAGE/PNG; charset=binary')).toBe(true)
+    expect(
+      mimeTypesMatch('application/zip', 'application/vnd.comicbook+zip')
+    ).toBe(true)
+    expect(mimeTypesMatch('application/xml', 'application/gpx+xml')).toBe(true)
+    expect(mimeTypesMatch('application/x-cfb', 'application/msword')).toBe(true)
+    expect(mimeTypesMatch('application/ogg', 'audio/opus')).toBe(true)
+    expect(mimeTypesMatch('video/webm', 'audio/webm')).toBe(true)
+    expect(
+      mimeTypesMatch('application/gzip', 'application/x-compressed-tar')
+    ).toBe(true)
+    expect(mimeTypesMatch('font/woff2', 'application/font-woff2')).toBe(true)
+    expect(
+      mimeTypesMatch('application/x-sqlite3', 'application/vnd.sqlite3')
+    ).toBe(true)
+    expect(
+      mimeTypesMatch('image/vnd.adobe.photoshop', 'application/photoshop')
+    ).toBe(true)
+  })
+
+  it('accepts mis-extensioned raster images and prefers the real byte-detected image type', async () => {
+    const result = await validateFileType(PNG, 'image/jpeg')
+    expect(result).toEqual({
+      valid: true,
+      detectedType: 'image/png',
+      preferredType: 'image/png',
+    })
+  })
+
   it('rejects genuinely different types', () => {
     expect(mimeTypesMatch('application/x-msdownload', 'image/png')).toBe(false)
     expect(mimeTypesMatch('application/zip', 'image/png')).toBe(false)
+    expect(mimeTypesMatch('application/pdf', 'text/plain')).toBe(false)
   })
 })
 

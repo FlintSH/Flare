@@ -1,0 +1,279 @@
+import { POST as ensureFoldersRoute } from '@/app/api/folders/ensure/route'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ingestUploadItems } from '@/lib/uploads/ingest'
+import {
+  clearAccountResumeSessions,
+  fingerprintFile,
+  forgetResumeSession,
+  lookupResumeSession,
+  rememberResumeSession,
+  resumeOptionsDigest,
+} from '@/lib/uploads/resume-store'
+import { createUploadTray } from '@/lib/uploads/tray'
+
+const routeMocks = vi.hoisted(() => ({
+  requireAccount: vi.fn(),
+  ensureFolderPaths: vi.fn(),
+  apiRequest: vi.fn(),
+}))
+
+vi.mock('@/lib/http/access', () => ({
+  requireAccount: routeMocks.requireAccount,
+}))
+vi.mock('@/lib/folders/service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/folders/service')>()),
+  ensureFolderPaths: routeMocks.ensureFolderPaths,
+}))
+vi.mock('@/lib/client/request', () => ({
+  apiRequest: routeMocks.apiRequest,
+}))
+
+describe('resume store', () => {
+  const store = new Map<string, string>()
+
+  beforeEach(() => {
+    store.clear()
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v)
+        },
+        removeItem: (k: string) => {
+          store.delete(k)
+        },
+      },
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('fingerprints files consistently and never persists password-protected uploads', async () => {
+    const a = new File([new Uint8Array([1, 2, 3, 4])], 'movie.mkv', {
+      lastModified: 1700000000000,
+    })
+    const b = new File([new Uint8Array([1, 2, 3, 4])], 'movie.mkv', {
+      lastModified: 1700000000000,
+    })
+    const c = new File([new Uint8Array([9, 8, 7, 6])], 'movie.mkv', {
+      lastModified: 1700000000000,
+    })
+
+    const fpA = await fingerprintFile(a)
+    const fpB = await fingerprintFile(b)
+    const fpC = await fingerprintFile(c)
+    expect(fpA).toBe(fpB)
+    expect(fpA).not.toBe(fpC)
+
+    expect(
+      resumeOptionsDigest({ visibility: 'PUBLIC', password: 'secret password' })
+    ).toBeNull()
+    const digest = resumeOptionsDigest({
+      visibility: 'PRIVATE',
+      folderId: 'f1',
+    })
+    expect(digest).toBeTruthy()
+
+    rememberResumeSession('user-1', {
+      fingerprint: fpA,
+      optionsDigest: digest!,
+      uploadId: 'up-123',
+      partSize: 8 * 1024 * 1024,
+      expiresAt: Date.now() + 60_000,
+    })
+
+    expect(lookupResumeSession('user-1', fpA, digest!)).toMatchObject({
+      uploadId: 'up-123',
+      partSize: 8 * 1024 * 1024,
+    })
+    expect(lookupResumeSession('user-2', fpA, digest!)).toBeNull()
+
+    forgetResumeSession('user-1', 'up-123')
+    expect(lookupResumeSession('user-1', fpA, digest!)).toBeNull()
+
+    rememberResumeSession('user-1', {
+      fingerprint: fpA,
+      optionsDigest: digest!,
+      uploadId: 'up-456',
+      partSize: 8 * 1024 * 1024,
+      expiresAt: Date.now() + 60_000,
+    })
+    clearAccountResumeSessions('user-1')
+    expect(lookupResumeSession('user-1', fpA, digest!)).toBeNull()
+  })
+})
+
+describe('POST /api/folders/ensure route', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    routeMocks.requireAccount.mockResolvedValue({
+      id: 'owner-1',
+      permissions: ['folders.manage'],
+    })
+  })
+
+  it('validates paths and delegates to ensureFolderPaths', async () => {
+    routeMocks.ensureFolderPaths.mockResolvedValue({
+      folders: {
+        Trip: {
+          id: 'f-trip',
+          name: 'Trip',
+          parentId: null,
+          shareToken: null,
+          fileCount: 0,
+        },
+        'Trip/Day 1': {
+          id: 'f-day1',
+          name: 'Day 1',
+          parentId: 'f-trip',
+          shareToken: null,
+          fileCount: 0,
+        },
+      },
+    })
+
+    const res = await ensureFoldersRoute(
+      new Request('https://flare.test/api/folders/ensure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          parentId: null,
+          paths: [['Trip'], ['Trip', 'Day 1']],
+        }),
+      })
+    )
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.folders['Trip/Day 1'].id).toBe('f-day1')
+    expect(routeMocks.ensureFolderPaths).toHaveBeenCalledWith('owner-1', {
+      parentId: null,
+      paths: [['Trip'], ['Trip', 'Day 1']],
+    })
+  })
+
+  it('rejects empty or invalid path batches with 400', async () => {
+    const res = await ensureFoldersRoute(
+      new Request('https://flare.test/api/folders/ensure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ parentId: null, paths: [] }),
+      })
+    )
+    expect(res.status).toBe(400)
+    expect(routeMocks.ensureFolderPaths).not.toHaveBeenCalled()
+  })
+})
+
+describe('ingestUploadItems folder tree preservation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('creates nested folders atomically and maps each file to its exact subfolder', async () => {
+    routeMocks.apiRequest.mockResolvedValue({
+      folders: {
+        Photos: {
+          id: 'f-root',
+          name: 'Photos',
+          parentId: null,
+          shareToken: null,
+          fileCount: 0,
+        },
+        'Photos/2026': {
+          id: 'f-2026',
+          name: '2026',
+          parentId: 'f-root',
+          shareToken: null,
+          fileCount: 0,
+        },
+      },
+    })
+
+    const sentOptions: Array<{ name: string; folderId?: string | null }> = []
+    const tray = createUploadTray(async (file, options) => {
+      sentOptions.push({ name: file.name, folderId: options.folderId })
+      return {
+        id: `id-${file.name}`,
+        url: `https://flare.test/u/${file.name}`,
+        pageUrl: `https://flare.test/u/${file.name}`,
+        name: file.name,
+        size: file.size,
+        type: file.type || 'application/octet-stream',
+      }
+    })
+
+    const result = await ingestUploadItems({
+      items: [
+        {
+          file: new File(['a'], 'cover.png'),
+          relativePath: 'Photos/cover.png',
+        },
+        {
+          file: new File(['b'], 'shot.png'),
+          relativePath: 'Photos/2026/shot.png',
+        },
+      ],
+      tray,
+      maxSize: null,
+      settings: {
+        options: { visibility: 'PUBLIC' },
+        outcome: {
+          visibility: 'PUBLIC',
+          expires: null,
+          password: false,
+          folder: null,
+        },
+      },
+      canCreateFolders: true,
+      baseFolderId: null,
+    })
+
+    expect(result).toEqual({
+      refused: 0,
+      folderError: null,
+      createdFolders: true,
+    })
+    await vi.waitFor(() =>
+      expect(tray.getState().files.every((f) => f.status === 'done')).toBe(true)
+    )
+    expect(tray.getState().batchRootFolder).toEqual({
+      id: 'f-root',
+      name: 'Photos',
+    })
+    expect(sentOptions).toEqual(
+      expect.arrayContaining([
+        { name: 'cover.png', folderId: 'f-root' },
+        { name: 'shot.png', folderId: 'f-2026' },
+      ])
+    )
+  })
+
+  it('falls back gracefully to flat upload when folder creation fails', async () => {
+    routeMocks.apiRequest.mockRejectedValue(new Error('Folder server down'))
+    const tray = createUploadTray(async (file) => ({
+      id: `id-${file.name}`,
+      url: `https://flare.test/u/${file.name}`,
+      pageUrl: `https://flare.test/u/${file.name}`,
+      name: file.name,
+      size: file.size,
+      type: 'text/plain',
+    }))
+
+    const result = await ingestUploadItems({
+      items: [{ file: new File(['a'], 'a.txt'), relativePath: 'Box/a.txt' }],
+      tray,
+      maxSize: null,
+      settings: { options: { folderId: null } },
+      canCreateFolders: true,
+      baseFolderId: null,
+    })
+
+    expect(result.folderError).toBe('Folder server down')
+    expect(result.createdFolders).toBe(false)
+    await vi.waitFor(() =>
+      expect(tray.getState().files[0]!.status).toBe('done')
+    )
+  })
+})

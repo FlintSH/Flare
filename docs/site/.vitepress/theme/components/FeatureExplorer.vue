@@ -15,7 +15,7 @@ const features = [
   [
     'Share',
     'File uploads',
-    'Drop, choose or paste files, start from your Default or a profile, change access, expiration, folder and tags in one row, and copy every link when they arrive. Large files go in chunks.',
+    'Drop, choose or paste files and whole folders, start from your Default or a profile, pause and resume parallel transfers, and copy every link when they arrive. Large files upload in adaptive chunks and folders recreate their subfolders automatically.',
     '/guide/uploading',
   ],
   [

@@ -4,10 +4,12 @@ import { randomBytes } from 'node:crypto'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import type {
+  EnsureFoldersInput,
   FolderInput,
   FolderUpdate,
   FolderView,
 } from '@/lib/folders/schema'
+import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/schema'
 import { HttpError } from '@/lib/http/errors'
 import { nameKey } from '@/lib/library/names'
 import { removeFolderFromSavedSettings } from '@/lib/uploads/saved-references'
@@ -101,6 +103,108 @@ export async function createFolder(userId: string, input: FolderInput) {
     await validateOwnedFolderId(userId, input.parentId, tx)
     return folderView(await insertFolder(tx, userId, input, folderViewSelect))
   })
+}
+
+/**
+ * Turns one dropped OS directory segment into a valid VaultFolder name:
+ * strips control chars and slashes, avoids reserved `.`/`..`, and caps at
+ * {@link FOLDER_NAME_MAX_LENGTH} characters.
+ */
+export function sanitizeFolderSegment(raw: string): string {
+  const cleaned = raw
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .replace(/[\\/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned || cleaned === '.' || cleaned === '..') return 'Folder'
+  return cleaned.slice(0, FOLDER_NAME_MAX_LENGTH).trim() || 'Folder'
+}
+
+/**
+ * Ensures a batch of relative folder paths exists beneath `input.parentId` in
+ * a single atomic transaction, reusing any folders that already exist and
+ * creating only the missing ones. Keys in the returned map match each input
+ * path joined by `/`.
+ */
+export async function ensureFolderPaths(
+  userId: string,
+  input: EnsureFoldersInput
+): Promise<{ folders: Record<string, FolderView> }> {
+  return prisma.$transaction(
+    async (tx) => {
+      await lockUserRow(tx, userId)
+      const rootParentId = await validateOwnedFolderId(
+        userId,
+        input.parentId,
+        tx
+      )
+
+      const existing = await tx.vaultFolder.findMany({
+        where: { userId },
+        select: {
+          id: true,
+          name: true,
+          normalizedName: true,
+          parentId: true,
+          shareToken: true,
+        },
+      })
+      const lookup = new Map<
+        string,
+        {
+          id: string
+          name: string
+          parentId: string | null
+          shareToken: string | null
+        }
+      >()
+      const keyOf = (parentId: string | null, normalized: string) =>
+        `${parentId ?? ''}\0${normalized}`
+      for (const folder of existing) {
+        lookup.set(keyOf(folder.parentId, folder.normalizedName), {
+          id: folder.id,
+          name: folder.name,
+          parentId: folder.parentId,
+          shareToken: folder.shareToken,
+        })
+      }
+
+      const resolved: Record<string, FolderView> = {}
+      for (const segments of input.paths) {
+        let parentId: string | null = rootParentId
+        const prefix: string[] = []
+        for (const rawSegment of segments) {
+          prefix.push(rawSegment)
+          const name = sanitizeFolderSegment(rawSegment)
+          const normalized = nameKey(name)
+          const key = keyOf(parentId, normalized)
+          let found = lookup.get(key)
+          if (!found) {
+            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- child folders depend on the created parent ID inside one transaction
+            const created = await insertFolder(
+              tx,
+              userId,
+              { name, parentId },
+              { id: true, name: true, parentId: true, shareToken: true }
+            )
+            found = created
+            lookup.set(key, found)
+          }
+          parentId = found.id
+          resolved[prefix.join('/')] = {
+            id: found.id,
+            name: found.name,
+            parentId: found.parentId,
+            shareToken: found.shareToken,
+            fileCount: 0,
+          }
+        }
+      }
+
+      return { folders: resolved }
+    },
+    { timeout: 30_000, maxWait: 10_000 }
+  )
 }
 
 /**

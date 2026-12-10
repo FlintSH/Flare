@@ -61,6 +61,27 @@ export interface StorageProvider {
     partNumber: number,
     data: Buffer
   ): Promise<{ ETag: string }>
+  /**
+   * Optional zero-buffer streaming part upload (implemented by local storage)
+   * so large parts never accumulate in application RAM. Throws when the stream
+   * exceeds `maxBytes`.
+   */
+  uploadPartStream?(
+    path: string,
+    uploadId: string,
+    partNumber: number,
+    stream: Readable,
+    maxBytes: number,
+    signal?: AbortSignal
+  ): Promise<{ ETag: string; size: number }>
+  /**
+   * Optional listing of already uploaded parts for a multipart upload, used to
+   * resume interrupted transfers after a pause or reload.
+   */
+  listUploadedParts?(
+    path: string,
+    uploadId: string
+  ): Promise<{ PartNumber: number; ETag: string; size: number }[]>
   completeMultipartUpload(
     path: string,
     uploadId: string,

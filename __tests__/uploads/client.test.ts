@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  type ChunkResumeState,
   UploadFailure,
+  choosePartSize,
+  isUploadPaused,
   partitionBySize,
   refusedForGood,
+  resetUploadTransportHints,
   uploadFile,
   uploadPaste,
+  uploadPaused,
 } from '@/lib/uploads/client'
 import { TYPE_MISMATCH } from '@/lib/uploads/refusals'
 
@@ -35,6 +40,8 @@ class FakeRequest {
   method = ''
   url = ''
   headers: Record<string, string> = {}
+  responseHeaders: Record<string, string> = {}
+  withCredentials = true
   body: unknown
   status = 0
   statusText = ''
@@ -57,6 +64,17 @@ class FakeRequest {
   setRequestHeader(name: string, value: string) {
     this.headers[name] = value
   }
+  getResponseHeader(name: string): string | null {
+    const target = name.toLowerCase()
+    for (const [key, value] of Object.entries(this.responseHeaders)) {
+      if (key.toLowerCase() === target) return value
+    }
+    return null
+  }
+  abort() {
+    FakeRequest.inFlight = Math.max(0, FakeRequest.inFlight - 1)
+    for (const listener of this.listeners.get('abort') ?? []) listener()
+  }
   send(body: unknown) {
     this.body = body
     FakeRequest.sent.push(this)
@@ -72,15 +90,21 @@ class FakeRequest {
     for (const listener of this.progressListeners)
       listener({ lengthComputable: true, loaded })
   }
-  respond(status: number, body: unknown, statusText = '') {
-    FakeRequest.inFlight--
+  respond(
+    status: number,
+    body: unknown,
+    statusText = '',
+    responseHeaders: Record<string, string> = {}
+  ) {
+    FakeRequest.inFlight = Math.max(0, FakeRequest.inFlight - 1)
     this.status = status
     this.statusText = statusText
+    this.responseHeaders = responseHeaders
     this.responseText = typeof body === 'string' ? body : JSON.stringify(body)
     for (const listener of this.listeners.get('load') ?? []) listener()
   }
   fail() {
-    FakeRequest.inFlight--
+    FakeRequest.inFlight = Math.max(0, FakeRequest.inFlight - 1)
     for (const listener of this.listeners.get('error') ?? []) listener()
   }
 }
@@ -124,6 +148,7 @@ const sized = (bytes: number) =>
 const small = () => new File(['hello'], 'note.txt', { type: 'text/plain' })
 
 beforeEach(() => {
+  resetUploadTransportHints()
   FakeRequest.sent = []
   FakeRequest.inFlight = 0
   FakeRequest.mostInFlight = 0
@@ -143,6 +168,30 @@ describe('the size rule', () => {
       fitting: [fits],
       tooLarge: [over],
     })
+  })
+
+  it('admits all files when the limit is null or Infinity', () => {
+    const huge = sized(1024)
+    expect(partitionBySize([huge], null)).toEqual({
+      fitting: [huge],
+      tooLarge: [],
+    })
+    expect(partitionBySize([huge], Infinity)).toEqual({
+      fitting: [huge],
+      tooLarge: [],
+    })
+  })
+
+  it('scales part sizes adaptively across file sizes without exceeding 10,000 parts', () => {
+    const GiB = 1024 * MiB
+    const TiB = 1024 * GiB
+    expect(choosePartSize(20 * MiB)).toBe(5 * MiB)
+    expect(choosePartSize(500 * MiB)).toBe(8 * MiB)
+    expect(choosePartSize(4 * GiB)).toBe(16 * MiB)
+    expect(choosePartSize(50 * GiB)).toBe(32 * MiB)
+    expect(choosePartSize(250 * GiB)).toBe(64 * MiB)
+    const twoTbPart = choosePartSize(2 * TiB, 512 * MiB)
+    expect(Math.ceil((2 * TiB) / twoTbPart)).toBeLessThanOrEqual(10_000)
   })
 })
 
@@ -285,13 +334,12 @@ describe('chunked uploads', () => {
     expect(JSON.parse(start.body as string)).toMatchObject({ folderId: null })
   })
 
-  it('send 5 MiB parts, three at a time, and complete with the parts in order', async () => {
+  it('send 5 MiB parts in parallel with a sliding window, and complete with parts in order', async () => {
     const waiting: FakeRequest[] = []
     chunkServer({
-      // Answer each group once all of it has arrived, last part first.
       part: (request) => {
         waiting.push(request)
-        if (waiting.length < FakeRequest.inFlight) return
+        if (waiting.length < 4) return
         for (const pending of waiting.splice(0).reverse()) {
           const number = Number(pending.url.split('/').pop())
           pending.progress(1)
@@ -320,7 +368,7 @@ describe('chunked uploads', () => {
       5 * MiB,
       1,
     ])
-    expect(FakeRequest.mostInFlight).toBe(3)
+    expect(FakeRequest.mostInFlight).toBe(4)
     const complete = FakeRequest.sent.at(-1)!
     expect(complete.url).toBe('/api/files/chunks/abc123/complete')
     expect(JSON.parse(complete.body as string)).toEqual({
@@ -330,6 +378,178 @@ describe('chunked uploads', () => {
       })),
     })
     expect(progress.at(-1)).toBe(file.size)
+  })
+
+  it('preserves completed parts when paused and resumes without re-uploading them', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(new Response('{}'))
+    vi.stubGlobal('fetch', fetchSpy)
+    const controller = new AbortController()
+    let savedSession: ChunkResumeState | null = null
+    const file = sized(15 * MiB + 1)
+
+    chunkServer({
+      part: (request, number) => {
+        if (number === 1) {
+          request.respond(200, { data: { etag: '"etag-1"' } })
+          controller.abort(uploadPaused())
+        }
+      },
+    })
+
+    let caught: unknown
+    try {
+      await uploadFile(file, {}, undefined, controller.signal, {
+        partConcurrency: 1,
+        onSession: (session) => {
+          savedSession = session
+        },
+      })
+    } catch (error) {
+      caught = error
+    }
+    expect(isUploadPaused(caught)).toBe(true)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(savedSession!.parts.size).toBe(1)
+
+    FakeRequest.sent = []
+    chunkServer()
+
+    await expect(
+      uploadFile(file, {}, undefined, undefined, {
+        resume: savedSession,
+        partConcurrency: 2,
+      })
+    ).resolves.toEqual(uploaded)
+
+    expect(
+      FakeRequest.sent.filter((r) => r.url === '/api/files/chunks')
+    ).toHaveLength(0)
+    expect(
+      FakeRequest.sent.filter((r) => r.method === 'PUT').map((r) => r.url)
+    ).toEqual([
+      '/api/files/chunks/abc123/part/2',
+      '/api/files/chunks/abc123/part/3',
+      '/api/files/chunks/abc123/part/4',
+    ])
+  })
+
+  it('retries transient part errors automatically without restarting the whole file', async () => {
+    let part2Attempts = 0
+    chunkServer({
+      part: (request, number) => {
+        if (number === 2 && part2Attempts < 2) {
+          part2Attempts++
+          request.respond(503, '', 'Service Unavailable')
+          return
+        }
+        request.respond(200, { data: { etag: `"etag-${number}"` } })
+      },
+    })
+
+    await expect(
+      uploadFile(sized(10 * MiB + 1), {}, undefined, undefined, {
+        maxRetries: 3,
+        retryBaseMs: 1,
+      })
+    ).resolves.toEqual(uploaded)
+
+    expect(part2Attempts).toBe(2)
+    expect(
+      FakeRequest.sent.filter((r) => r.url.endsWith('/part/1'))
+    ).toHaveLength(1)
+    expect(
+      FakeRequest.sent.filter((r) => r.url.endsWith('/part/2'))
+    ).toHaveLength(3)
+  })
+
+  it('uploads directly to S3 via presigned URLs and transparently falls back when CORS blocks it', async () => {
+    FakeRequest.server = (request) => {
+      if (request.method === 'POST' && request.url === '/api/files/chunks') {
+        request.respond(200, {
+          data: {
+            uploadId: 's3up',
+            fileKey: 'k',
+            storageProvider: 's3',
+            maxPartSize: 64 * MiB,
+            directMaxPartSize: 512 * MiB,
+          },
+        })
+        return
+      }
+      if (request.method === 'GET' && /\/part\/(\d+)$/.test(request.url)) {
+        const part = request.url.split('/').pop()
+        request.respond(200, {
+          data: { url: `https://s3.example.test/bucket/part-${part}` },
+        })
+        return
+      }
+      if (
+        request.method === 'PUT' &&
+        request.url.startsWith('https://s3.example.test/')
+      ) {
+        expect(request.withCredentials).toBe(false)
+        const part = request.url.split('-').pop()
+        request.respond(200, '', 'OK', { ETag: `"s3-etag-${part}"` })
+        return
+      }
+      request.respond(200, uploaded)
+    }
+
+    await expect(uploadFile(sized(10 * MiB + 1), {})).resolves.toEqual(uploaded)
+    expect(
+      FakeRequest.sent.filter(
+        (r) =>
+          r.method === 'PUT' && r.url.startsWith('https://s3.example.test/')
+      )
+    ).toHaveLength(3)
+
+    resetUploadTransportHints()
+    FakeRequest.sent = []
+    FakeRequest.server = (request) => {
+      if (request.method === 'POST' && request.url === '/api/files/chunks') {
+        request.respond(200, {
+          data: { uploadId: 's3cors', fileKey: 'k', storageProvider: 's3' },
+        })
+        return
+      }
+      if (request.method === 'GET' && /\/part\/(\d+)$/.test(request.url)) {
+        request.respond(200, {
+          data: { url: 'https://s3-nocors.example.test/part' },
+        })
+        return
+      }
+      if (
+        request.method === 'PUT' &&
+        request.url.startsWith('https://s3-nocors.example.test/')
+      ) {
+        request.fail()
+        return
+      }
+      if (
+        request.method === 'PUT' &&
+        request.url.startsWith('/api/files/chunks/s3cors/part/')
+      ) {
+        const part = request.url.split('/').pop()
+        request.respond(200, { data: { etag: `"proxy-etag-${part}"` } })
+        return
+      }
+      request.respond(200, uploaded)
+    }
+
+    await expect(
+      uploadFile(sized(10 * MiB + 1), {}, undefined, undefined, {
+        partConcurrency: 1,
+      })
+    ).resolves.toEqual(uploaded)
+
+    expect(FakeRequest.sent.filter((r) => r.method === 'GET')).toHaveLength(1)
+    expect(
+      FakeRequest.sent.filter(
+        (r) =>
+          r.method === 'PUT' &&
+          r.url.startsWith('/api/files/chunks/s3cors/part/')
+      )
+    ).toHaveLength(3)
   })
 
   it('show the server’s reason when a part is refused', async () => {

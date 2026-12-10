@@ -2,7 +2,6 @@
 
 import {
   type ReactNode,
-  useCallback,
   useEffect,
   useEffectEvent,
   useMemo,
@@ -15,16 +14,24 @@ import { useRouter, useSearchParams } from 'next/navigation'
 
 import {
   AlertCircle,
+  Ban,
   ChevronRight,
   Copy,
   EyeOff,
   Folder,
+  FolderPlus,
+  LayoutGrid,
+  List,
   ListX,
+  Loader2,
   MoreHorizontal,
+  Pause,
+  Play,
   Plus,
   RotateCw,
   Share2,
   Upload,
+  WifiOff,
 } from 'lucide-react'
 
 import {
@@ -42,8 +49,10 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Progress } from '@/components/ui/progress'
 
 import { copyText } from '@/lib/client/clipboard'
 import { handOff, onHandoff, takeHandoff } from '@/lib/client/handoff'
@@ -53,10 +62,14 @@ import { folderDestination, libraryHref } from '@/lib/library/contract'
 import { loneLink } from '@/lib/paste/insights'
 import { expiryLabel, pinnedUploadOptions } from '@/lib/uploads/choices'
 import { namePastedFile, pasteBelongsElsewhere } from '@/lib/uploads/clipboard'
+import {
+  type DropSnapshot,
+  captureDropSnapshot,
+} from '@/lib/uploads/drop-entries'
+import type { IngestSettings } from '@/lib/uploads/ingest'
 import { type LinkFormat, formatLink } from '@/lib/uploads/link-formats'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
-import { formatSpeed } from '@/lib/uploads/speed'
-import type { TrayFile, TrayOutcome, UploadTray } from '@/lib/uploads/tray'
+import type { PauseState, TrayFile, UploadTray } from '@/lib/uploads/tray'
 import { cn, formatBytes } from '@/lib/utils'
 
 import { useHydrated } from '@/hooks/use-hydrated'
@@ -64,28 +77,31 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 import { useUploadTray } from '@/hooks/use-upload-tray'
 
+import {
+  type BatchSummary,
+  type StatusFilter,
+  VIRTUAL_LIST_THRESHOLD,
+  type ViewMode,
+  batchStatus,
+  batchSummary,
+  copyLabelFor,
+  deriveBatchViewState,
+  filesLabel,
+  filterTrayFiles,
+  linksLabel,
+} from './batch-summary'
 import { LinkFormatMenu, useLinkFormat } from './link-format'
 import { UploadOptionsBar } from './options-bar'
-import { TrayTile } from './tray-tile'
+import { type TrayItemProps, TrayTile } from './tray-tile'
 import { UploadTips, type UploadTipsShown } from './upload-tips'
+import { useUploadIngestion } from './use-upload-ingestion'
 import { useUploadOptions } from './use-upload-options'
-
-const files = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`
-const links = (count: number) => `${count} ${count === 1 ? 'link' : 'links'}`
-
-/** "about 12 s left", "about 3 min left". */
-function remaining(seconds: number) {
-  if (!Number.isFinite(seconds) || seconds <= 0) return null
-  if (seconds < 60) return `about ${Math.max(1, Math.round(seconds))} s left`
-  if (seconds < 3600) return `about ${Math.round(seconds / 60)} min left`
-  return `about ${Math.round(seconds / 360) / 10} h left`
-}
+import { VirtualTrayList } from './virtual-tray-list'
 
 /** Where a field, a selection or an open dialog or menu owns a copy. */
 function copyBelongsElsewhere(event: ClipboardEvent) {
   if (pasteBelongsElsewhere(event.target)) return true
   if (pasteBelongsElsewhere(document.activeElement)) return true
-  // An open one: a menu still fading out after closing doesn't count.
   if (
     document.querySelector(
       ':is([role="dialog"], [role="alertdialog"], [role="menu"]):not([data-state="closed"])'
@@ -115,26 +131,18 @@ const textFor = (rows: readonly TrayFile[], format: LinkFormat) =>
     .join('\n')
 
 type UploadOptions = ReturnType<typeof useUploadOptions>
-/** What a file dropped now is uploaded as, or why it has to wait. */
-type UploadSettings =
-  { options: UploadOptions['options']; outcome: TrayOutcome } | { held: string }
 
 /** What a file dropped now is uploaded as, or why it has to wait. */
 function uploadSettings(
   options: UploadOptions,
   savedProfileId: string | null
-): UploadSettings {
+): IngestSettings {
   if (options.problem) return { held: options.problem }
   if (options.pending) return { held: 'Checking the folder…' }
   const { effective, choices, can: allowed, profiles } = options
-  // Visibility, expiration and tags are sent as they stand now, so a
-  // profile or default changed while the file waits can't change them.
-  // The profile goes by its ID: its naming and page style are read when
-  // the file arrives.
   const profileId =
     allowed.chooseProfile && choices.profileId === undefined
-      ? // A loaded "no default" is that, not the page's older value.
-        profiles.data
+      ? profiles.data
         ? profiles.data.defaultProfileId
         : savedProfileId
       : choices.profileId
@@ -169,10 +177,12 @@ function useMounted() {
   return mounted
 }
 
-/** Files dropped anywhere on the page; whether some are being dragged now. */
-function useDropAnywhere(add: (selected: readonly File[]) => void) {
+/** Files or folders dropped anywhere on the page; whether some are being dragged now. */
+function useDropAnywhere(onSnapshot: (snapshot: DropSnapshot) => void) {
   const [dragging, setDragging] = useState(false)
-  const addDropped = useEffectEvent((dropped: File[]) => add(dropped))
+  const handleDrop = useEffectEvent((snapshot: DropSnapshot) =>
+    onSnapshot(snapshot)
+  )
   useEffect(() => {
     let depth = 0
     const carriesFiles = (event: DragEvent) =>
@@ -195,10 +205,8 @@ function useDropAnywhere(add: (selected: readonly File[]) => void) {
       event.preventDefault()
       depth = 0
       setDragging(false)
-      addDropped(Array.from(event.dataTransfer?.files ?? []))
+      handleDrop(captureDropSnapshot(event.dataTransfer))
     }
-    // On `document`, beside the drop zone every dashboard page carries: it
-    // stops these events there, so they never reach `window`.
     document.addEventListener('dragenter', enter)
     document.addEventListener('dragleave', leave)
     document.addEventListener('dragover', over)
@@ -281,87 +289,22 @@ function usePasteAnywhere(add: (selected: readonly File[]) => void) {
   }, [add, canPaste, canShorten, router, toast])
 }
 
-/** Where the newest batch stands, from its files. */
-function batchSummary(trayFiles: readonly TrayFile[], batch: number) {
-  const newest = trayFiles.filter((file) => file.batch === batch)
-  const done = newest.filter((file) => file.result)
-  const sent = newest.reduce(
-    (sum, file) =>
-      sum +
-      (file.status === 'done'
-        ? file.size
-        : file.status === 'sending'
-          ? file.uploaded
-          : 0),
-    0
-  )
-  return {
-    newest,
-    earlier: trayFiles.filter((file) => file.batch !== batch).reverse(),
-    done,
-    held: newest.filter((file) => file.status === 'held'),
-    sending: newest.find((file) => file.status === 'sending'),
-    failed: newest.find((file) => file.status === 'failed'),
-    failedCount: newest.filter(({ status }) => status === 'failed').length,
-    waiting: newest.filter(({ status }) => status === 'waiting').length,
-    total: newest.reduce((sum, file) => sum + file.size, 0),
-    sent,
-    going: newest.some(
-      ({ status }) => status === 'waiting' || status === 'sending'
-    ),
-    publicDone: done.filter(
-      (file) => file.outcome?.visibility === 'PUBLIC' && file.result?.id
-    ),
-    batchFolder: newest.find((file) => file.outcome?.folder)?.outcome?.folder,
-    finished: trayFiles.some(
-      ({ status }) => status === 'done' || status === 'failed'
-    ),
-  }
-}
-type BatchSummary = ReturnType<typeof batchSummary>
-
-/** The batch's heading: where it stands, and the quieter detail beside it. */
-function batchStatus(
-  {
-    held,
-    going,
-    done,
-    failedCount,
-    newest,
-    sending,
-    total,
-    sent,
-    failed,
-    waiting,
-  }: BatchSummary,
-  paused: boolean
-): [string, string | null] {
-  if (held.length) return [`${files(held.length)} waiting`, null]
-  if (paused) return ['Paused', `${waiting} waiting`]
-  if (going)
-    return [
-      `Uploading ${Math.min(done.length + failedCount + 1, newest.length)} of ${newest.length}`,
-      sending?.speed
-        ? [
-            formatSpeed(sending.speed),
-            remaining((total - sent) / sending.speed),
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        : null,
-    ]
-  if (failed)
-    return [
-      `${done.length} of ${newest.length} uploaded`,
-      `${failedCount} failed`,
-    ]
-  return [`${files(done.length)} uploaded`, formatBytes(total)]
-}
-
-/** The label of the button that copies the batch's links. */
-function copyLabelFor(done: number, newest: number) {
-  if (done < newest) return `Copy ${done} of ${links(newest)}`
-  return done === 1 ? 'Copy link' : `Copy ${links(done)}`
+/** Keeps the browser tab title synced with upload progress or paused state. */
+function useTabTitleProgress(
+  going: boolean,
+  isPaused: boolean,
+  sent: number,
+  total: number
+) {
+  const pct = total > 0 ? Math.min(99, Math.floor((sent / total) * 100)) : 0
+  useEffect(() => {
+    if ((!going && !isPaused) || !total) return
+    const title = document.title
+    document.title = isPaused ? `Paused · ${title}` : `${pct}% · ${title}`
+    return () => {
+      document.title = title
+    }
+  }, [going, isPaused, pct, total])
 }
 
 /** Copying, sharing, deleting and making private, with what each says. */
@@ -385,9 +328,10 @@ function useTrayActions(tray: UploadTray, format: LinkFormat) {
     const ready = rows.filter((row) => row.result)
     if (!ready.length) return
     if (await copyText(textFor(ready, as))) {
-      flash(ready.map((row) => row.key))
+      flash(ready.length <= 50 ? ready.map((row) => row.key) : [])
       toast({
-        title: ready.length === 1 ? 'Copied' : `${links(ready.length)} copied`,
+        title:
+          ready.length === 1 ? 'Copied' : `${linksLabel(ready.length)} copied`,
       })
     } else
       toast({
@@ -429,7 +373,6 @@ function useTrayActions(tray: UploadTray, format: LinkFormat) {
     }
   }
 
-  // The quick fix for a file that went up public by mistake.
   const makePrivate = async (rows: readonly TrayFile[]) => {
     const targets = rows.filter(
       (row) => row.result?.id && row.outcome?.visibility === 'PUBLIC'
@@ -437,7 +380,7 @@ function useTrayActions(tray: UploadTray, format: LinkFormat) {
     let made = 0
     for (const row of targets) {
       try {
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one at a time, stopping at the first file that can't be changed, as its notice says
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one at a time, stopping at the first file that can't be changed
         await apiRequest(`/api/files/${encodeURIComponent(row.result!.id!)}`, {
           method: 'PATCH',
           body: { visibility: 'PRIVATE' },
@@ -458,7 +401,7 @@ function useTrayActions(tray: UploadTray, format: LinkFormat) {
     if (made) {
       router.refresh()
       toast({
-        title: made === 1 ? 'Made private' : `${files(made)} made private`,
+        title: made === 1 ? 'Made private' : `${filesLabel(made)} made private`,
         description: 'Only you can open them now.',
       })
     }
@@ -497,9 +440,11 @@ function useCopyShortcut(
         'text/plain',
         textFor(ready, formatRef.current)
       )
-      flashRef.current(ready.map((row) => row.key))
+      if (ready.length <= 50) flashRef.current(ready.map((row) => row.key))
       const said =
-        ready.length === 1 ? 'Link copied' : `${links(ready.length)} copied`
+        ready.length === 1
+          ? 'Link copied'
+          : `${linksLabel(ready.length)} copied`
       setAnnouncement(said)
       toast({ title: said })
     }
@@ -510,9 +455,9 @@ function useCopyShortcut(
 }
 
 /**
- * The Upload page. Files go up the moment they land, with the settings shown
- * above them, and each turns into its link. Ctrl/⌘+C copies the links of the
- * newest batch. The list lives for the tab, so leaving the page loses nothing.
+ * The Upload page. Files and entire folders go up the moment they land, with
+ * parallel resumable transfers, pause/resume controls, and virtualized lists
+ * for large batches.
  */
 export function UploadForm({
   maxSize,
@@ -520,14 +465,14 @@ export function UploadForm({
   folder,
   tips: initialTips = null,
 }: {
-  maxSize: number
+  /** Maximum file size in bytes, or null when unlimited. */
+  maxSize: number | null
   saved: SavedUploadSettings
   /** The folder a link to Upload names, when it is the account's. */
   folder?: { id: string; name: string } | null
   /** The tips to show while nothing is listed, unless the account hid them. */
   tips?: UploadTipsShown | null
 }) {
-  const hydrated = useHydrated()
   const mounted = useMounted()
   const searchParams = useSearchParams()
   const requested = folderDestination(searchParams.get('folder'))
@@ -540,37 +485,47 @@ export function UploadForm({
         }
       : null
   )
-  const { can } = usePermissions()
-  const { tray, files: trayFiles, batch, pausedBy } = useUploadTray()
+  const {
+    tray,
+    files: trayFiles,
+    batch,
+    pause,
+    speed: batchSpeed,
+    batchRootFolder,
+  } = useUploadTray()
   const [format, setFormat] = useLinkFormat()
-  const [refused, setRefused] = useState(0)
   const [deleting, setDeleting] = useState<TrayFile | null>(null)
-  const input = useRef<HTMLInputElement>(null)
+  const [tips, setTips] = useState(initialTips)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const folderInput = useRef<HTMLInputElement>(null)
   const { toast } = useToast()
   const router = useRouter()
-  const [tips, setTips] = useState(initialTips)
 
   const savedProfileId = saved.profile?.id ?? null
   const settings = useMemo(
     () => uploadSettings(options, savedProfileId),
     [options, savedProfileId]
   )
-  const settingsRef = useRef(settings)
-  useEffect(() => {
-    settingsRef.current = settings
+
+  const ingestion = useUploadIngestion({
+    tray,
+    maxSize,
+    settings,
+    canCreateFolders: options.can.chooseFolder,
+    baseFolderId: options.effective.folderId,
+    mounted,
   })
 
-  const add = useCallback(
-    (selected: readonly File[]) => {
-      if (!selected.length) return
-      setRefused(tray.add(selected, maxSize, settingsRef.current).length)
-    },
-    [tray, maxSize]
-  )
+  useEffect(() => {
+    const el = folderInput.current
+    if (!el) return
+    el.setAttribute('webkitdirectory', '')
+    el.setAttribute('directory', '')
+  }, [])
 
   // Files handed over by Paste, where they were pasted.
+  const { setRefused } = ingestion
   useEffect(() => {
-    // Pasted on Paste: they wait here until the settings are seen.
     const take = () => {
       const handed = takeHandoff('files')
       if (handed)
@@ -582,29 +537,22 @@ export function UploadForm({
     }
     take()
     return onHandoff(take)
-  }, [tray, maxSize])
+  }, [tray, maxSize, setRefused])
 
-  const dragging = useDropAnywhere(add)
-  usePasteAnywhere(add)
+  const dragging = useDropAnywhere(ingestion.handleDropSnapshot)
+  usePasteAnywhere(ingestion.addFlatFiles)
 
-  const summary = batchSummary(trayFiles, batch)
-  const { going, sent, total } = summary
-
-  // The tab says how far along it is, for someone working in another tab.
-  useEffect(() => {
-    if (!going || !total) return
-    const title = document.title
-    document.title = `${Math.min(99, Math.floor((sent / total) * 100))}% · ${title}`
-    return () => {
-      document.title = title
-    }
-  }, [going, sent, total])
+  const summary = useMemo(
+    () => batchSummary(trayFiles, batch, batchRootFolder),
+    [trayFiles, batch, batchRootFolder]
+  )
+  const isPaused =
+    pause.kind !== 'none' || (summary.pausedCount > 0 && !summary.going)
+  useTabTitleProgress(summary.going, isPaused, summary.sent, summary.total)
 
   const actions = useTrayActions(tray, format)
   const announcement = useCopyShortcut(tray, format, actions.flash)
 
-  // Hidden at once and for good. If that can't be saved, the tips come back
-  // rather than return unannounced on the next visit.
   const hideTips = async () => {
     const shown = tips
     setTips(null)
@@ -614,7 +562,6 @@ export function UploadForm({
         body: { hide: 'upload' },
         fallback: 'Your choice could not be saved.',
       })
-      // Going back to this page reuses what the server sent before.
       router.refresh()
     } catch (failure) {
       if (!mounted.current) return
@@ -629,39 +576,28 @@ export function UploadForm({
   }
 
   const empty = trayFiles.length === 0
-  const canDelete = can('files.delete')
-
-  const rowProps = (file: TrayFile) => ({
-    file,
-    format,
-    copied: actions.copied.has(file.key),
-    onCopy: (as: LinkFormat) => void actions.copy([file], as),
-    onCancel: () => tray.cancel(file.key),
-    onRetry: () => tray.retry(file.key),
-    onRemove: () => tray.remove(file.key),
-    onDelete:
-      canDelete && file.result?.id ? () => setDeleting(file) : undefined,
-    onMakePrivate:
-      options.can.share &&
-      file.result?.id &&
-      file.outcome?.visibility === 'PUBLIC'
-        ? () => void actions.makePrivate([file])
-        : undefined,
-  })
-  const tile = (file: TrayFile) => (
-    <TrayTile key={file.key} {...rowProps(file)} />
-  )
-  const choose = () => input.current?.click()
+  const chooseFiles = () => fileInput.current?.click()
+  const chooseFolder = () => folderInput.current?.click()
 
   return (
     <div className="space-y-6">
       <input
-        ref={input}
+        ref={fileInput}
         type="file"
         multiple
         hidden
         onChange={(event) => {
-          add(Array.from(event.target.files ?? []))
+          ingestion.addFlatFiles(Array.from(event.target.files ?? []))
+          event.target.value = ''
+        }}
+      />
+      <input
+        ref={folderInput}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          ingestion.addPickedFolder(event.target.files)
           event.target.value = ''
         }}
       />
@@ -676,13 +612,22 @@ export function UploadForm({
           <EmptyDropZone
             dragging={dragging}
             maxSize={maxSize}
-            onChoose={choose}
+            scanning={ingestion.scanning}
+            onCancelScan={ingestion.cancelScan}
+            onChooseFiles={chooseFiles}
+            onChooseFolder={chooseFolder}
             tips={
               tips && <UploadTips shown={tips} onHide={() => void hideTips()} />
             }
           />
         ) : (
-          <ChooseMore dragging={dragging} onChoose={choose} />
+          <ChooseMore
+            dragging={dragging}
+            scanning={ingestion.scanning}
+            onCancelScan={ingestion.cancelScan}
+            onChooseFiles={chooseFiles}
+            onChooseFolder={chooseFolder}
+          />
         )}
         <div className="border-t border-border/60 bg-muted/20 p-2.5 sm:p-3">
           <UploadOptionsBar state={options} passwordId="upload-password" />
@@ -690,43 +635,25 @@ export function UploadForm({
       </div>
 
       {!empty && (
-        <section aria-labelledby="upload-batch-heading" className="space-y-3">
-          <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            <BatchHeading
-              summary={summary}
-              paused={pausedBy !== null}
-              announcement={announcement}
-            />
-            <BatchActions
-              summary={summary}
-              tray={tray}
-              pausedBy={pausedBy}
-              settings={settings}
-              format={format}
-              onFormat={setFormat}
-              copyKey={
-                hydrated && /Mac|iPhone|iPad/.test(navigator.userAgent)
-                  ? '⌘C'
-                  : 'Ctrl+C'
-              }
-              // The share sheet is for phones and tablets; desktops copy.
-              canShare={
-                hydrated &&
-                typeof navigator.share === 'function' &&
-                window.matchMedia('(pointer: coarse)').matches
-              }
-              canMakePrivate={options.can.share}
-              onCopy={() => void actions.copy(summary.done)}
-              onShare={() => void actions.share(summary.done)}
-              onMakePrivate={() => void actions.makePrivate(summary.publicDone)}
-            />
-          </div>
-          <ul className={tileGrid}>{summary.newest.map(tile)}</ul>
-          <EarlierFiles files={summary.earlier} tile={tile} />
-        </section>
+        <BatchSection
+          summary={summary}
+          tray={tray}
+          pause={pause}
+          speed={batchSpeed}
+          settings={settings}
+          format={format}
+          onFormat={setFormat}
+          announcement={announcement}
+          canShareOption={options.can.share}
+          actions={actions}
+          onRequestDelete={setDeleting}
+        />
       )}
-      <RefusedNote refused={refused} maxSize={maxSize} />
-
+      <RefusedNote
+        refused={ingestion.refused}
+        unreadable={ingestion.unreadable}
+        maxSize={maxSize}
+      />
       <DeleteDialog
         file={deleting}
         onClose={() => setDeleting(null)}
@@ -736,16 +663,193 @@ export function UploadForm({
   )
 }
 
-/** Nothing listed yet: where to drop or choose files, and the tips. */
+function buildTrayItemProps({
+  file,
+  tray,
+  format,
+  actions,
+  canDelete,
+  canShareOption,
+  onRequestDelete,
+}: {
+  file: TrayFile
+  tray: UploadTray
+  format: LinkFormat
+  actions: ReturnType<typeof useTrayActions>
+  canDelete: boolean
+  canShareOption: boolean
+  onRequestDelete: (file: TrayFile) => void
+}): TrayItemProps {
+  const canPrivate =
+    canShareOption &&
+    Boolean(file.result?.id) &&
+    file.outcome?.visibility === 'PUBLIC'
+  return {
+    file,
+    liveFile: tray.fileFor(file.key),
+    format,
+    copied: actions.copied.has(file.key),
+    onCopy: (as: LinkFormat) => void actions.copy([file], as),
+    onPause: () => tray.pause(file.key),
+    onResume: () => tray.resume(file.key),
+    onCancel: () => tray.cancel(file.key),
+    onRetry: () => tray.retry(file.key),
+    onRemove: () => tray.remove(file.key),
+    onDelete:
+      canDelete && file.result?.id ? () => onRequestDelete(file) : undefined,
+    onMakePrivate: canPrivate
+      ? () => void actions.makePrivate([file])
+      : undefined,
+  }
+}
+
+function platformHints(hydrated: boolean) {
+  if (!hydrated) return { copyKey: 'Ctrl+C', canShare: false }
+  return {
+    copyKey: /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘C' : 'Ctrl+C',
+    canShare:
+      typeof navigator.share === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches,
+  }
+}
+
+/** The active batch section: heading, aggregate progress, filter/view bar, and cards/rows. */
+function BatchSection({
+  summary,
+  tray,
+  pause,
+  speed,
+  settings,
+  format,
+  onFormat,
+  announcement,
+  canShareOption,
+  actions,
+  onRequestDelete,
+}: {
+  summary: BatchSummary
+  tray: UploadTray
+  pause: PauseState
+  speed: number | null
+  settings: IngestSettings
+  format: LinkFormat
+  onFormat: (next: LinkFormat) => void
+  announcement: string
+  canShareOption: boolean
+  actions: ReturnType<typeof useTrayActions>
+  onRequestDelete: (file: TrayFile) => void
+}) {
+  const hydrated = useHydrated()
+  const { can } = usePermissions()
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [viewMode, setViewMode] = useState<ViewMode>('auto')
+  const canDelete = can('files.delete')
+  const { copyKey, canShare } = platformHints(hydrated)
+  const viewState = deriveBatchViewState(summary, pause, statusFilter, viewMode)
+  const visibleFiles = useMemo(
+    () =>
+      filterTrayFiles(
+        summary.newest,
+        viewState.activeFilter,
+        viewState.pinActiveFirst
+      ),
+    [summary.newest, viewState.activeFilter, viewState.pinActiveFirst]
+  )
+
+  const rowProps = (file: TrayFile): TrayItemProps =>
+    buildTrayItemProps({
+      file,
+      tray,
+      format,
+      actions,
+      canDelete,
+      canShareOption,
+      onRequestDelete,
+    })
+  const tile = (file: TrayFile) => (
+    <TrayTile key={file.key} {...rowProps(file)} />
+  )
+
+  return (
+    <section aria-labelledby="upload-batch-heading" className="space-y-3">
+      <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <BatchHeading
+          summary={summary}
+          pause={pause}
+          speed={speed}
+          announcement={announcement}
+        />
+        <BatchActions
+          summary={summary}
+          tray={tray}
+          pause={pause}
+          settings={settings}
+          format={format}
+          onFormat={onFormat}
+          copyKey={copyKey}
+          canShare={canShare}
+          canMakePrivate={canShareOption}
+          onCopy={() => void actions.copy(summary.done)}
+          onShare={() => void actions.share(summary.done)}
+          onMakePrivate={() => void actions.makePrivate(summary.publicDone)}
+        />
+      </div>
+
+      {viewState.showBatchProgress && (
+        <div className="space-y-1.5">
+          <Progress
+            value={viewState.percentDone}
+            aria-label="Overall upload progress"
+            className="h-1.5"
+          />
+          <p className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
+            <span>
+              {formatBytes(summary.sent)} / {formatBytes(summary.total)}
+            </span>
+            <span>{viewState.percentDone}%</span>
+          </p>
+        </div>
+      )}
+
+      {(viewState.showFilterStrip || viewState.showViewSwitch) && (
+        <BatchToolbar
+          summary={summary}
+          showFilterStrip={viewState.showFilterStrip}
+          showViewSwitch={viewState.showViewSwitch}
+          filter={viewState.activeFilter}
+          onFilter={setStatusFilter}
+          view={viewState.effectiveView}
+          onView={setViewMode}
+        />
+      )}
+
+      {viewState.effectiveView === 'list' ? (
+        <VirtualTrayList files={visibleFiles} rowProps={rowProps} />
+      ) : (
+        <ul className={tileGrid}>{visibleFiles.map(tile)}</ul>
+      )}
+
+      <EarlierFiles files={summary.earlier} tile={tile} rowProps={rowProps} />
+    </section>
+  )
+}
+
+/** Nothing listed yet: where to drop or choose files and folders, and the tips. */
 function EmptyDropZone({
   dragging,
   maxSize,
-  onChoose,
+  scanning,
+  onCancelScan,
+  onChooseFiles,
+  onChooseFolder,
   tips,
 }: {
   dragging: boolean
-  maxSize: number
-  onChoose: () => void
+  maxSize: number | null
+  scanning: { found: number } | null
+  onCancelScan: () => void
+  onChooseFiles: () => void
+  onChooseFolder: () => void
   tips: ReactNode
 }) {
   return (
@@ -761,82 +865,156 @@ function EmptyDropZone({
           dragging && 'scale-110 bg-primary text-primary-foreground'
         )}
       >
-        <Upload className="h-5 w-5" aria-hidden="true" />
+        {scanning ? (
+          <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+        ) : (
+          <Upload className="h-5 w-5" aria-hidden="true" />
+        )}
       </span>
       <h2 className="text-balance text-lg font-semibold tracking-tight [@media(pointer:coarse)]:sr-only">
-        {/* Touch has nothing to drop: the button says it. */}
-        {dragging ? 'Drop to upload' : 'Drop, paste or choose files'}
+        {scanning
+          ? `Scanning folder… ${scanning.found.toLocaleString()} found`
+          : dragging
+            ? 'Drop to upload'
+            : 'Drop, paste or choose files and folders'}
       </h2>
-      <Button
-        type="button"
-        className="mt-4 [@media(pointer:coarse)]:mt-0"
-        onClick={onChoose}
-      >
-        <Plus className="h-4 w-4" aria-hidden="true" />
-        Choose files
-      </Button>
-      <p className="mt-2 text-xs text-muted-foreground">
-        Up to {formatBytes(maxSize)} each
-      </p>
+      {scanning ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-4"
+          onClick={onCancelScan}
+        >
+          Cancel scan
+        </Button>
+      ) : (
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2 [@media(pointer:coarse)]:mt-0">
+          <Button type="button" onClick={onChooseFiles}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Choose files
+          </Button>
+          <Button type="button" variant="outline" onClick={onChooseFolder}>
+            <FolderPlus className="h-4 w-4" aria-hidden="true" />
+            Choose folder
+          </Button>
+        </div>
+      )}
+      {maxSize !== null && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Up to {formatBytes(maxSize)} each
+        </p>
+      )}
       {tips}
     </div>
   )
 }
 
-/** Files are listed: a slimmer row to add more. */
+/** Files are listed: a slimmer row to add more files or folders. */
 function ChooseMore({
   dragging,
-  onChoose,
+  scanning,
+  onCancelScan,
+  onChooseFiles,
+  onChooseFolder,
 }: {
   dragging: boolean
-  onChoose: () => void
+  scanning: { found: number } | null
+  onCancelScan: () => void
+  onChooseFiles: () => void
+  onChooseFolder: () => void
 }) {
+  if (scanning) {
+    return (
+      <div className="flex min-h-14 items-center justify-between gap-2 px-3 text-sm sm:px-4">
+        <span className="flex items-center gap-2 tabular-nums text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          Scanning folder… {scanning.found.toLocaleString()} found
+        </span>
+        <Button type="button" variant="ghost" size="sm" onClick={onCancelScan}>
+          Cancel
+        </Button>
+      </div>
+    )
+  }
   return (
-    <button
-      type="button"
-      onClick={onChoose}
+    <div
       className={cn(
-        'flex min-h-14 w-full items-center gap-2 px-3 text-left text-sm outline-none transition-colors hover:bg-muted/20 focus-visible:bg-muted/20 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none sm:px-4',
-        dragging ? 'bg-primary/5 text-primary' : 'text-muted-foreground'
+        'flex min-h-14 items-center transition-colors motion-reduce:transition-none',
+        dragging && 'bg-primary/5'
       )}
     >
-      <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-      {dragging ? (
-        <span className="font-medium">Drop to upload</span>
-      ) : (
-        <>
-          <span className="font-medium text-foreground">Choose more files</span>
-          <span className="hidden sm:inline [@media(pointer:coarse)]:hidden">
-            or drop and paste them anywhere
-          </span>
-        </>
-      )}
-    </button>
+      <button
+        type="button"
+        onClick={onChooseFiles}
+        className={cn(
+          'flex min-h-14 min-w-0 flex-1 items-center gap-2 px-3 text-left text-sm outline-none transition-colors hover:bg-muted/20 focus-visible:bg-muted/20 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none sm:px-4',
+          dragging ? 'text-primary' : 'text-muted-foreground'
+        )}
+      >
+        <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+        {dragging ? (
+          <span className="font-medium">Drop to upload</span>
+        ) : (
+          <>
+            <span className="truncate font-medium text-foreground">
+              Choose more files
+            </span>
+            <span className="hidden truncate sm:inline [@media(pointer:coarse)]:hidden">
+              or drop files and folders anywhere
+            </span>
+          </>
+        )}
+      </button>
+      <div className="shrink-0 pr-2 sm:pr-3">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-8 gap-1.5 text-muted-foreground hover:text-foreground"
+          onClick={onChooseFolder}
+        >
+          <FolderPlus className="h-4 w-4" aria-hidden="true" />
+          <span className="max-sm:sr-only">Add folder</span>
+        </Button>
+      </div>
+    </div>
   )
 }
 
 function BatchHeading({
   summary,
-  paused,
+  pause,
+  speed,
   announcement,
 }: {
   summary: BatchSummary
-  paused: boolean
+  pause: PauseState
+  speed: number | null
   announcement: string
 }) {
   const { failed, going, held, done, newest } = summary
-  const [status, detail] = batchStatus(summary, paused)
+  const [status, detail] = batchStatus(summary, pause, speed)
+  const paused = pause.kind !== 'none' || (summary.pausedCount > 0 && !going)
   return (
     <>
       <h2
         id="upload-batch-heading"
-        className="min-w-0 text-base font-semibold tracking-tight tabular-nums"
+        className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-base font-semibold tracking-tight tabular-nums"
       >
-        {status}
+        <span className="inline-flex items-center gap-1.5">
+          {pause.kind === 'offline' && (
+            <WifiOff
+              className="h-4 w-4 text-muted-foreground"
+              aria-hidden="true"
+            />
+          )}
+          {status}
+        </span>
         {detail && (
           <span
             className={cn(
-              'ml-2 text-xs font-normal tracking-normal',
+              'text-xs font-normal tracking-normal',
               failed && !going && !held.length && !paused
                 ? 'font-medium text-destructive'
                 : 'text-muted-foreground'
@@ -849,7 +1027,7 @@ function BatchHeading({
       </h2>
       <p className="sr-only" aria-live="polite">
         {done.length
-          ? `${done.length} of ${files(newest.length)} uploaded`
+          ? `${done.length} of ${filesLabel(newest.length)} uploaded`
           : ''}
       </p>
       <p className="sr-only" aria-live="polite">
@@ -859,11 +1037,11 @@ function BatchHeading({
   )
 }
 
-/** What the batch can do: open its folder, resume, upload, copy, clear. */
+/** What the batch can do: open its folder, pause/resume, retry failed, copy, clear. */
 function BatchActions({
   summary,
   tray,
-  pausedBy,
+  pause,
   settings,
   format,
   onFormat,
@@ -876,8 +1054,8 @@ function BatchActions({
 }: {
   summary: BatchSummary
   tray: UploadTray
-  pausedBy: number | null
-  settings: UploadSettings
+  pause: PauseState
+  settings: IngestSettings
   format: LinkFormat
   onFormat: (format: LinkFormat) => void
   copyKey: string
@@ -887,7 +1065,19 @@ function BatchActions({
   onShare: () => void
   onMakePrivate: () => void
 }) {
-  const { batchFolder, done, held, newest, finished } = summary
+  const {
+    batchFolder,
+    done,
+    held,
+    newest,
+    finished,
+    going,
+    pausedCount,
+    retryableFailedCount,
+    hasPending,
+  } = summary
+  const queuePaused = pause.kind !== 'none' || (pausedCount > 0 && !going)
+
   return (
     <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
       {batchFolder && done.length > 0 && (
@@ -898,14 +1088,39 @@ function BatchActions({
           </Link>
         </Button>
       )}
-      {pausedBy !== null && (
+      {going && pause.kind === 'none' && (
         <Button
+          type="button"
           variant="outline"
           className="px-3"
-          onClick={() => tray.retry(pausedBy)}
+          onClick={() => tray.pauseAll()}
+        >
+          <Pause className="h-4 w-4" aria-hidden="true" />
+          Pause
+        </Button>
+      )}
+      {queuePaused && (
+        <Button
+          type="button"
+          variant="outline"
+          className="px-3"
+          onClick={() => tray.resumeAll()}
+        >
+          <Play className="h-4 w-4" aria-hidden="true" />
+          Resume
+        </Button>
+      )}
+      {retryableFailedCount > 0 && pause.kind !== 'error' && (
+        <Button
+          type="button"
+          variant="outline"
+          className="px-3"
+          onClick={() => tray.retryFailed()}
         >
           <RotateCw className="h-4 w-4" aria-hidden="true" />
-          Resume
+          {retryableFailedCount === 1
+            ? 'Retry failed'
+            : `Retry ${retryableFailedCount.toLocaleString()} failed`}
         </Button>
       )}
       {held.length > 0 ? (
@@ -915,7 +1130,7 @@ function BatchActions({
           onClick={() => tray.release(settings)}
         >
           <Upload className="h-4 w-4" aria-hidden="true" />
-          Upload {files(held.length)}
+          Upload {filesLabel(held.length)}
         </Button>
       ) : (
         done.length > 0 && (
@@ -948,10 +1163,123 @@ function BatchActions({
         summary={summary}
         canShare={canShare}
         canMakePrivate={canMakePrivate}
+        hasPending={hasPending}
         onShare={onShare}
         onMakePrivate={onMakePrivate}
+        onCancelPending={() => tray.cancelPending()}
         onClear={() => tray.clear()}
       />
+    </div>
+  )
+}
+
+function BatchToolbar({
+  summary,
+  showFilterStrip,
+  showViewSwitch,
+  filter,
+  onFilter,
+  view,
+  onView,
+}: {
+  summary: BatchSummary
+  showFilterStrip: boolean
+  showViewSwitch: boolean
+  filter: StatusFilter
+  onFilter: (next: StatusFilter) => void
+  view: 'grid' | 'list'
+  onView: (next: ViewMode) => void
+}) {
+  const activeCount = summary.sendingCount + summary.waiting
+  const pills: { id: StatusFilter; label: string; count: number }[] = [
+    { id: 'all', label: 'All', count: summary.newest.length },
+    ...(activeCount > 0
+      ? [{ id: 'active' as const, label: 'Active', count: activeCount }]
+      : []),
+    ...(summary.pausedCount > 0
+      ? [{ id: 'paused' as const, label: 'Paused', count: summary.pausedCount }]
+      : []),
+    ...(summary.failedCount > 0
+      ? [{ id: 'failed' as const, label: 'Failed', count: summary.failedCount }]
+      : []),
+    ...(summary.done.length > 0 && summary.done.length < summary.newest.length
+      ? [{ id: 'done' as const, label: 'Done', count: summary.done.length }]
+      : []),
+  ]
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      {showFilterStrip && pills.length > 1 ? (
+        <div
+          role="group"
+          aria-label="Filter upload list"
+          className="flex flex-wrap items-center gap-1"
+        >
+          {pills.map((pill) => {
+            const selected = filter === pill.id
+            return (
+              <button
+                key={pill.id}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => onFilter(pill.id)}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none',
+                  selected
+                    ? 'border-primary/40 bg-primary/10 text-foreground'
+                    : 'border-border/60 bg-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground',
+                  pill.id === 'failed' && !selected && 'text-destructive'
+                )}
+              >
+                {pill.label}
+                <span className="opacity-70">
+                  {pill.count.toLocaleString()}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      ) : (
+        <span />
+      )}
+      {showViewSwitch && (
+        <div
+          role="group"
+          aria-label="Upload list layout"
+          className="inline-flex items-center rounded-lg border border-border/60 p-0.5"
+        >
+          <button
+            type="button"
+            aria-pressed={view === 'grid'}
+            aria-label="Card grid"
+            title="Card grid"
+            onClick={() => onView('grid')}
+            className={cn(
+              'flex h-7 w-7 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              view === 'grid'
+                ? 'bg-muted text-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === 'list'}
+            aria-label="Compact list"
+            title="Compact list"
+            onClick={() => onView('list')}
+            className={cn(
+              'flex h-7 w-7 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              view === 'list'
+                ? 'bg-muted text-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <List className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -961,20 +1289,24 @@ function BatchMenu({
   summary: { done, publicDone, finished },
   canShare,
   canMakePrivate,
+  hasPending,
   onShare,
   onMakePrivate,
+  onCancelPending,
   onClear,
 }: {
   summary: BatchSummary
   canShare: boolean
   canMakePrivate: boolean
+  hasPending: boolean
   onShare: () => void
   onMakePrivate: () => void
+  onCancelPending: () => void
   onClear: () => void
 }) {
   const sharing = canShare && done.length > 0
   const privatising = canMakePrivate && publicDone.length > 0
-  const batchMenu = sharing || privatising
+  const batchMenu = sharing || privatising || hasPending
   if (!batchMenu && !finished) return null
   return (
     <DropdownMenu modal={false}>
@@ -1003,8 +1335,20 @@ function BatchMenu({
             <EyeOff className="h-4 w-4" aria-hidden="true" />
             {publicDone.length === 1
               ? 'Make private'
-              : `Make ${publicDone.length} private`}
+              : `Make ${publicDone.length.toLocaleString()} private`}
           </DropdownMenuItem>
+        )}
+        {hasPending && (
+          <>
+            {(sharing || privatising) && <DropdownMenuSeparator />}
+            <DropdownMenuItem
+              onSelect={onCancelPending}
+              className="text-destructive focus:text-destructive"
+            >
+              <Ban className="h-4 w-4" aria-hidden="true" />
+              Cancel remaining
+            </DropdownMenuItem>
+          </>
         )}
         {finished && (
           <DropdownMenuItem className="sm:hidden" onSelect={onClear}>
@@ -1020,9 +1364,11 @@ function BatchMenu({
 function EarlierFiles({
   files: earlier,
   tile,
+  rowProps,
 }: {
   files: readonly TrayFile[]
   tile: (file: TrayFile) => ReactNode
+  rowProps: (file: TrayFile) => TrayItemProps
 }) {
   if (!earlier.length) return null
   return (
@@ -1035,30 +1381,56 @@ function EarlierFiles({
         Earlier
         <span className="ml-1 text-xs font-normal tabular-nums text-muted-foreground">
           <span className="sr-only">, </span>
-          {files(earlier.length)}
+          {filesLabel(earlier.length)}
         </span>
       </summary>
-      <ul className={cn(tileGrid, 'mt-3')}>{earlier.map(tile)}</ul>
+      <div className="mt-3">
+        {earlier.length >= VIRTUAL_LIST_THRESHOLD ? (
+          <VirtualTrayList files={earlier} rowProps={rowProps} />
+        ) : (
+          <ul className={tileGrid}>{earlier.map(tile)}</ul>
+        )}
+      </div>
     </details>
   )
 }
 
-/** Files too large to add, said once for the last selection. */
+/** Files too large or unreadable to add, said once for the last selection. */
 function RefusedNote({
   refused,
+  unreadable,
   maxSize,
 }: {
   refused: number
-  maxSize: number
+  unreadable: number
+  maxSize: number | null
 }) {
-  if (refused <= 0) return null
+  if (refused <= 0 && unreadable <= 0) return null
   return (
-    <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
-      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-      {refused === 1
-        ? `One file is larger than ${formatBytes(maxSize)} and wasn’t added.`
-        : `${refused} files are larger than ${formatBytes(maxSize)} and weren’t added.`}
-    </p>
+    <div className="space-y-1.5">
+      {refused > 0 && maxSize !== null && (
+        <p
+          role="alert"
+          className="flex items-start gap-2 text-sm text-destructive"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {refused === 1
+            ? `One file is larger than ${formatBytes(maxSize)} and wasn’t added.`
+            : `${refused.toLocaleString()} files are larger than ${formatBytes(maxSize)} and weren’t added.`}
+        </p>
+      )}
+      {unreadable > 0 && (
+        <p
+          role="alert"
+          className="flex items-start gap-2 text-sm text-destructive"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {unreadable === 1
+            ? 'One item in that folder couldn’t be read and was skipped.'
+            : `${unreadable.toLocaleString()} items in that folder couldn’t be read and were skipped.`}
+        </p>
+      )}
+    </div>
   )
 }
 

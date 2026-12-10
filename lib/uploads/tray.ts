@@ -1,13 +1,22 @@
 import { TRAY_ACTIVITY, setUploadActivity, uploadActivity } from './activity'
 import {
+  type ChunkResumeState,
   type UploadOptions,
   type UploadResponse,
+  type UploadTransferOptions,
+  WHOLE_FILE_MAX_BYTES,
+  abandonUploadSession,
   isUploadCancelled,
+  isUploadPaused,
   partitionBySize,
   refusedForGood,
   stopsEveryUpload,
+  uploadCancelled,
   uploadFile,
+  uploadPaused,
 } from './client'
+import { folderSegmentsOf } from './drop-entries'
+import { clearAccountResumeSessions } from './resume-store'
 import { createSpeedMeter } from './speed'
 
 /**
@@ -23,24 +32,35 @@ export type TrayOutcome = {
   folder: { id: string; name: string } | null
 }
 
-export type TrayStatus = 'held' | 'waiting' | 'sending' | 'done' | 'failed'
+export type TrayStatus =
+  'held' | 'waiting' | 'sending' | 'paused' | 'done' | 'failed'
+
+export type PauseState =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'user' }
+  | { readonly kind: 'offline' }
+  | { readonly kind: 'error'; readonly key: number; readonly reason: string }
 
 export type TrayFile = {
   readonly key: number
   /** Files added while others were still going share their batch. */
   readonly batch: number
   readonly name: string
+  /** Relative path from a folder drop, e.g. `Photos/2026/shot.jpg`. */
+  readonly relativePath?: string
+  /** Display folder subpath from a folder drop, e.g. `Photos/2026`. */
+  readonly folderPath?: string
   readonly size: number
   readonly type: string
-  /** An object URL for images, revoked when the file leaves the tray. */
-  readonly preview?: string
   readonly status: TrayStatus
-  /** Bytes sent in the current attempt. */
+  /** Bytes sent in the current attempt or preserved across a pause. */
   readonly uploaded: number
   /** Whole percent sent. */
   readonly progress: number
   /** Bytes per second while sending; null before it can be measured. */
   readonly speed: number | null
+  /** True when resuming from already-uploaded parts. */
+  readonly resumed?: boolean
   /** Why it failed, or what it waits for while held. */
   readonly reason?: string
   /** Failed for a reason trying again can't change, such as its type. */
@@ -55,13 +75,27 @@ export type TrayFile = {
   }
 }
 
+export type TrayItemInput = {
+  readonly file: File
+  readonly relativePath?: string | null
+  readonly options?: UploadOptions
+  readonly outcome?: TrayOutcome
+}
+
 type Entry = {
   file: File | null
   options: UploadOptions | null
+  resume: ChunkResumeState | null
 }
 
-/** Finished files kept in the list; older ones are let go, previews and all. */
-const KEPT = 100
+/**
+ * Finished files kept across older batches. The current active batch is never
+ * truncated mid-flight, so a 1,000+ file folder drop keeps every file visible.
+ */
+const DEFAULT_KEPT = 5_000
+const DEFAULT_CONCURRENCY = 6
+const DEFAULT_PROGRESS_FLUSH_MS = 80
+const MAX_TOTAL_PART_STREAMS = 8
 
 export type TrayState = {
   readonly files: readonly TrayFile[]
@@ -69,9 +103,18 @@ export type TrayState = {
   readonly batch: number
   /**
    * The failed file that stopped the line, which waits until it is retried
-   * or removed; null while the line moves.
+   * or removed; null while the line moves or when paused by user/offline.
    */
   readonly pausedBy: number | null
+  /** Discriminated pause state for the queue. */
+  readonly pause: PauseState
+  /** Aggregate throughput in bytes/sec across all active uploads in the batch. */
+  readonly speed: number | null
+  /** Root folder created or targeted by the newest batch when dropping a folder. */
+  readonly batchRootFolder: {
+    readonly id: string
+    readonly name: string
+  } | null
 }
 
 export type TraySettled = {
@@ -79,192 +122,657 @@ export type TraySettled = {
   readonly failure?: { readonly name: string; readonly reason: string }
 }
 
+export type TraySender = (
+  file: File,
+  options: UploadOptions,
+  onProgress?: (uploaded: number) => void,
+  signal?: AbortSignal,
+  transfer?: UploadTransferOptions
+) => Promise<UploadResponse>
+
+export type UploadTrayConfig = {
+  /** Maximum concurrent files uploading at once (default 6). */
+  concurrency?: number
+  /** Finished files retained across older batches (default 5,000). */
+  maxKept?: number
+  /** Coalescing window for byte-progress updates in ms (default 80; 0 = immediate). */
+  progressFlushMs?: number
+  /** Automatic retries per transient part/request error (default 4 when using default sender, 0 for custom mocks). */
+  maxRetries?: number
+  /** Base backoff in ms for retries (default 500). */
+  retryBaseMs?: number
+}
+
+const NO_PAUSE: PauseState = { kind: 'none' }
+
 const percent = (size: number, uploaded: number) =>
   size > 0 ? Math.min(100, Math.round((uploaded / size) * 100)) : 100
 
 let activityIds = TRAY_ACTIVITY
 
 /**
- * The Upload page's files for as long as the tab lives: files start as they
- * land, one at a time, each with the settings it was added with. Leaving the
- * page doesn't stop or forget them; a reload does. Files and links are kept in
- * memory only.
+ * The Upload page's high-throughput transfer engine for the lifetime of the tab:
+ * - Multi-file parallel uploads + sliding-window parallel parts for large files
+ * - First-class pause and resume (per-file, whole-batch, offline auto-pause/resume)
+ * - Preserves resumable chunk sessions across pauses, retries, and reloads
+ * - Lazy previews (no eager 1,000-blob URL allocations) and coalesced progress updates
  */
-export function createUploadTray(send = uploadFile) {
-  let state: TrayState = { files: [], batch: 0, pausedBy: null }
+export function createUploadTray(
+  send: TraySender = uploadFile,
+  config: UploadTrayConfig = {}
+) {
+  const maxConcurrent = Math.max(1, config.concurrency ?? DEFAULT_CONCURRENCY)
+  const maxKept = Math.max(1, config.maxKept ?? DEFAULT_KEPT)
+  const progressFlushMs =
+    config.progressFlushMs ??
+    (send === uploadFile ? DEFAULT_PROGRESS_FLUSH_MS : 0)
+  const maxRetries = config.maxRetries ?? (send === uploadFile ? 4 : 0)
+  const retryBaseMs = config.retryBaseMs ?? 500
+
+  let files: TrayFile[] = []
+  const indexByKey = new Map<number, number>()
+  let batch = 0
+  let pause: PauseState = NO_PAUSE
+  let batchSpeed: number | null = null
+  let batchRootFolder: { readonly id: string; readonly name: string } | null =
+    null
+  let state: TrayState = {
+    files,
+    batch,
+    pausedBy: null,
+    pause,
+    speed: null,
+    batchRootFolder: null,
+  }
+
   const entries = new Map<number, Entry>()
+  const active = new Map<
+    number,
+    { controller: AbortController; chunked: boolean }
+  >()
+  const pauseIntents = new Set<number>()
+  const autoPausedKeys = new Set<number>()
+  const cancelIntents = new Set<number>()
   const watchers = new Set<() => void>()
   const settledWatchers = new Set<(settled: TraySettled) => void>()
-  let keys = 0
-  let running = false
-  let current: { key: number; controller: AbortController } | null = null
-  let shown = 0
-  let owner: string | null = null
 
-  const update = (next: Partial<TrayState>) => {
-    state = { ...state, ...next }
+  let keys = 0
+  let owner: string | null = null
+  let shownActivityId = 0
+  let runUploaded: UploadResponse[] = []
+  let runFailure: TraySettled['failure'] = undefined
+  let runActive = false
+
+  let aggregateMeter = createSpeedMeter()
+  let flushTimer: ReturnType<typeof setTimeout> | null = null
+  let progressDirty = false
+
+  const rebuildIndex = () => {
+    indexByKey.clear()
+    for (let i = 0; i < files.length; i++) indexByKey.set(files[i]!.key, i)
+  }
+
+  const computeBatchStats = () => {
+    let total = 0
+    let done = 0
+    let failed = 0
+    let sending = 0
+    let paused = 0
+    let waiting = 0
+    let totalBytes = 0
+    let uploadedBytes = 0
+    let singleActive: TrayFile | null = null
+
+    for (const item of files) {
+      if (item.batch !== batch) continue
+      total += 1
+      totalBytes += item.size
+      if (item.status === 'done') {
+        done += 1
+        uploadedBytes += item.size
+      } else if (item.status === 'failed') {
+        failed += 1
+      } else if (item.status === 'sending') {
+        sending += 1
+        uploadedBytes += item.uploaded
+        if (!singleActive) singleActive = item
+      } else if (item.status === 'paused') {
+        paused += 1
+        uploadedBytes += item.uploaded
+      } else if (item.status === 'waiting') {
+        waiting += 1
+      }
+    }
+    return {
+      total,
+      done,
+      failed,
+      sending,
+      paused,
+      waiting,
+      totalBytes,
+      uploadedBytes,
+      singleActive,
+    }
+  }
+
+  const syncActivity = () => {
+    const stats = computeBatchStats()
+    const hasActivity = stats.sending > 0
+    const isPaused =
+      !hasActivity &&
+      (pause.kind === 'user' || pause.kind === 'offline' || stats.paused > 0)
+
+    if (hasActivity) {
+      if (!shownActivityId) shownActivityId = ++activityIds
+      const single = stats.total === 1 && stats.singleActive
+      const name = single
+        ? single.name
+        : `${stats.done} of ${stats.total} uploaded`
+      const size = single ? single.size : stats.totalBytes
+      const uploaded = single ? single.uploaded : stats.uploadedBytes
+      setUploadActivity({
+        file: {
+          id: shownActivityId,
+          name,
+          size,
+          uploaded,
+          progress: uploaded ? percent(size, uploaded) : 0,
+          speed: single ? single.speed : batchSpeed,
+        },
+        uploading: true,
+        paused: false,
+        batch: {
+          done: stats.done,
+          total: stats.total,
+          active: stats.sending,
+          failed: stats.failed,
+        },
+      })
+    } else if (isPaused && stats.total > 0) {
+      if (!shownActivityId) shownActivityId = ++activityIds
+      setUploadActivity({
+        file: {
+          id: shownActivityId,
+          name:
+            pause.kind === 'offline'
+              ? 'Offline · waiting to reconnect'
+              : `Paused · ${stats.done} of ${stats.total} uploaded`,
+          size: stats.totalBytes,
+          uploaded: stats.uploadedBytes,
+          progress: percent(stats.totalBytes, stats.uploadedBytes),
+          speed: null,
+        },
+        uploading: false,
+        paused: true,
+        batch: {
+          done: stats.done,
+          total: stats.total,
+          active: 0,
+          failed: stats.failed,
+        },
+      })
+    } else {
+      const latest = uploadActivity.get()
+      if (latest.file?.id === shownActivityId) {
+        setUploadActivity({
+          ...latest,
+          uploading: false,
+          paused: false,
+        })
+      }
+      shownActivityId = 0
+    }
+  }
+
+  const emit = () => {
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer)
+      flushTimer = null
+    }
+    progressDirty = false
+    state = {
+      files: [...files],
+      batch,
+      pausedBy: pause.kind === 'error' ? pause.key : null,
+      pause,
+      speed: active.size > 0 ? batchSpeed : null,
+      batchRootFolder,
+    }
+    syncActivity()
     for (const watch of watchers) watch()
   }
-  const patch = (key: number, next: Partial<TrayFile>) =>
-    update({
-      files: state.files.map((item) =>
-        item.key === key ? { ...item, ...next } : item
-      ),
-    })
-  const drop = (keys: ReadonlySet<number>) => {
-    for (const item of state.files)
-      if (keys.has(item.key)) {
-        if (item.preview) URL.revokeObjectURL(item.preview)
-        entries.delete(item.key)
+
+  const scheduleProgressEmit = () => {
+    if (progressFlushMs <= 0) {
+      emit()
+      return
+    }
+    progressDirty = true
+    if (flushTimer !== null) return
+    flushTimer = setTimeout(() => {
+      flushTimer = null
+      if (progressDirty) emit()
+    }, progressFlushMs)
+  }
+
+  const mutateFile = (
+    key: number,
+    next: Partial<TrayFile>,
+    immediate = true
+  ) => {
+    const idx = indexByKey.get(key)
+    if (idx === undefined) return
+    files[idx] = { ...files[idx]!, ...next }
+    if (immediate) emit()
+    else scheduleProgressEmit()
+  }
+
+  const dropKeys = (toRemove: ReadonlySet<number>, abandonSessions = false) => {
+    if (!toRemove.size) return
+    for (const key of toRemove) {
+      const entry = entries.get(key)
+      if (abandonSessions && entry?.resume) {
+        abandonUploadSession(entry.resume.uploadId, owner)
       }
-    update({ files: state.files.filter((item) => !keys.has(item.key)) })
+      entries.delete(key)
+    }
+    files = files.filter((item) => !toRemove.has(item.key))
+    rebuildIndex()
+    emit()
   }
-  /** Lets go of the oldest finished files beyond what the list keeps. */
+
+  /**
+   * Trims finished files from older batches beyond `maxKept` without ever
+   * dropping files from the current batch while it is active.
+   */
   const trim = () => {
-    const finished = state.files.filter(({ status }) => status === 'done')
-    if (finished.length > KEPT)
-      drop(
-        new Set(finished.slice(0, finished.length - KEPT).map(({ key }) => key))
-      )
+    const finished = files.filter(({ status }) => status === 'done')
+    if (finished.length <= maxKept) return
+    const excess = finished.length - maxKept
+    const candidates = finished.filter((item) => item.batch !== batch)
+    const removable =
+      candidates.length >= excess
+        ? candidates.slice(0, excess)
+        : finished.slice(0, excess)
+    if (removable.length) dropKeys(new Set(removable.map(({ key }) => key)))
   }
-  // A batch is open while any of it waits, is held or is being sent, so
-  // files added meanwhile join it. A refused file doesn't keep it open, or a
-  // drop minutes later would share its Copy.
-  const inFlight = () =>
-    state.files.some(
-      ({ status, batch }) =>
-        batch === state.batch &&
-        (status === 'waiting' || status === 'held' || status === 'sending')
+
+  const inFlightBatch = () =>
+    files.some(
+      (item) =>
+        item.batch === batch &&
+        (item.status === 'waiting' ||
+          item.status === 'held' ||
+          item.status === 'sending' ||
+          item.status === 'paused')
     )
 
-  async function run() {
-    if (running) return
-    running = true
-    const uploaded: UploadResponse[] = []
-    let failure: TraySettled['failure']
-    try {
-      for (;;) {
-        if (state.pausedBy !== null) break
-        const next = state.files.find(({ status }) => status === 'waiting')
-        const entry = next && entries.get(next.key)
-        if (!next || !entry?.file || !entry.options) break
-        const { file, options } = entry
-        const controller = new AbortController()
-        current = { key: next.key, controller }
-        const activity = ++activityIds
-        shown = activity
-        const measure = createSpeedMeter()
-        const show = (bytes: number, speed: number | null) => {
-          patch(next.key, {
-            status: 'sending',
-            uploaded: bytes,
-            progress: percent(file.size, bytes),
-            speed,
-          })
-          setUploadActivity({
-            file: {
-              id: activity,
-              name: file.name,
-              size: file.size,
-              uploaded: bytes,
-              progress: bytes ? percent(file.size, bytes) : 0,
-              speed,
-            },
-            uploading: true,
-          })
-        }
-        show(0, measure(0))
-        try {
-          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- files upload one at a time, in the order chosen
-          const response = await send(
-            file,
-            options,
-            (bytes) => {
-              if (!controller.signal.aborted) show(bytes, measure(bytes))
-            },
-            controller.signal
-          )
-          uploaded.push(response)
-          // Nothing of the file or its password is kept once it's sent.
-          entry.file = null
-          entry.options = null
-          patch(next.key, {
+  const settleIfIdle = () => {
+    if (active.size > 0) return
+    batchSpeed = null
+    if (!runActive) return
+    // Stay in runActive while more waiting files can still run.
+    if (
+      pause.kind === 'none' &&
+      files.some((item) => item.status === 'waiting')
+    )
+      return
+    runActive = false
+    const uploaded = runUploaded
+    const failure = runFailure
+    runUploaded = []
+    runFailure = undefined
+    trim()
+    emit()
+    if (uploaded.length || failure) {
+      const payload: TraySettled = failure
+        ? { uploaded, failure }
+        : { uploaded }
+      for (const watch of settledWatchers) watch(payload)
+    }
+  }
+
+  const partConcurrencyFor = () => {
+    let chunkedCount = 0
+    for (const item of active.values()) {
+      if (item.chunked) chunkedCount += 1
+    }
+    return Math.max(
+      2,
+      Math.floor(MAX_TOTAL_PART_STREAMS / Math.max(1, chunkedCount))
+    )
+  }
+
+  const measureAggregateSpeed = () => {
+    const stats = computeBatchStats()
+    const next = aggregateMeter(stats.uploadedBytes)
+    if (next !== null) batchSpeed = next
+  }
+
+  const launchFile = (item: TrayFile, entry: Entry) => {
+    if (!entry.file || !entry.options) return
+    const file = entry.file
+    const options = entry.options
+    const key = item.key
+    const controller = new AbortController()
+    const chunked = file.size > WHOLE_FILE_MAX_BYTES || Boolean(entry.resume)
+    active.set(key, { controller, chunked })
+
+    if (!runActive) {
+      runActive = true
+      runUploaded = []
+      runFailure = undefined
+      aggregateMeter = createSpeedMeter()
+    }
+
+    const measure = createSpeedMeter()
+    const initialBytes = entry.resume
+      ? [...entry.resume.parts.values()].reduce((sum, p) => sum + p.size, 0)
+      : 0
+
+    mutateFile(
+      key,
+      {
+        status: 'sending',
+        uploaded: initialBytes,
+        progress: percent(file.size, initialBytes),
+        speed: measure(initialBytes),
+        reason: undefined,
+        final: undefined,
+      },
+      true
+    )
+
+    const transferOptions: UploadTransferOptions = {
+      resume: entry.resume,
+      accountId: owner,
+      partConcurrency: partConcurrencyFor(),
+      maxRetries,
+      retryBaseMs,
+      onSession: (session, resumed) => {
+        const currentEntry = entries.get(key)
+        if (currentEntry) currentEntry.resume = session
+        if (resumed) mutateFile(key, { resumed: true }, false)
+      },
+    }
+
+    const onProgress = (bytes: number) => {
+      if (controller.signal.aborted) return
+      const speed = measure(bytes)
+      mutateFile(
+        key,
+        {
+          status: 'sending',
+          uploaded: bytes,
+          progress: percent(file.size, bytes),
+          speed,
+        },
+        false
+      )
+      measureAggregateSpeed()
+      scheduleProgressEmit()
+    }
+
+    const promise =
+      send === uploadFile
+        ? send(file, options, onProgress, controller.signal, transferOptions)
+        : send(file, options, onProgress, controller.signal)
+
+    void promise
+      .then((response) => {
+        active.delete(key)
+        runUploaded.push(response)
+        // Release the File and any password as soon as upload finishes.
+        entry.file = null
+        entry.options = null
+        entry.resume = null
+        mutateFile(
+          key,
+          {
             status: 'done',
             uploaded: file.size,
             progress: 100,
             speed: null,
+            resumed: undefined,
             result: {
               id: response.id,
               link: response.pageUrl || response.url,
               name: response.name,
             },
-          })
-        } catch (error) {
-          if (isUploadCancelled(error)) drop(new Set([next.key]))
-          else {
-            const reason =
-              error instanceof Error ? error.message : 'Upload failed'
-            failure = { name: file.name, reason }
-            patch(next.key, {
+          },
+          true
+        )
+        measureAggregateSpeed()
+        pump()
+      })
+      .catch((error: unknown) => {
+        active.delete(key)
+        const wasPaused = pauseIntents.delete(key) || isUploadPaused(error)
+        const wasCancelled =
+          !wasPaused && (cancelIntents.delete(key) || isUploadCancelled(error))
+        if (wasCancelled) {
+          autoPausedKeys.delete(key)
+          entry.resume = null
+          dropKeys(new Set([key]))
+        } else if (wasPaused) {
+          const wasErrorSibling = autoPausedKeys.delete(key)
+          const preservedBytes = entry.resume
+            ? [...entry.resume.parts.values()].reduce(
+                (sum, p) => sum + p.size,
+                0
+              )
+            : 0
+          mutateFile(
+            key,
+            {
+              status: wasErrorSibling ? 'waiting' : 'paused',
+              uploaded: preservedBytes,
+              progress: percent(file.size, preservedBytes),
+              speed: null,
+              resumed: preservedBytes > 0 ? true : undefined,
+            },
+            true
+          )
+        } else {
+          autoPausedKeys.delete(key)
+          const reason =
+            error instanceof Error ? error.message : 'Upload failed'
+          const preservedBytes = entry.resume
+            ? [...entry.resume.parts.values()].reduce(
+                (sum, p) => sum + p.size,
+                0
+              )
+            : 0
+          runFailure = { name: file.name, reason }
+          mutateFile(
+            key,
+            {
               status: 'failed',
-              uploaded: 0,
-              progress: 0,
+              uploaded: preservedBytes,
+              progress: percent(file.size, preservedBytes),
               speed: null,
               reason,
               final: refusedForGood(error),
-            })
-            // A refusal of this one file lets the rest go on.
-            if (stopsEveryUpload(error)) update({ pausedBy: next.key })
+            },
+            true
+          )
+          if (stopsEveryUpload(error) && pause.kind === 'none') {
+            pause = { kind: 'error', key, reason }
+            // Pause any sibling in-flight transfers cleanly so they return to
+            // waiting with their uploaded parts preserved instead of failing.
+            for (const [siblingKey, sibling] of active.entries()) {
+              pauseIntents.add(siblingKey)
+              autoPausedKeys.add(siblingKey)
+              sibling.controller.abort(uploadPaused())
+            }
+            emit()
           }
-        } finally {
-          current = null
         }
-      }
-    } finally {
-      running = false
-      trim()
-      const latest = uploadActivity.get()
-      if (latest.file?.id === shown)
-        setUploadActivity({ ...latest, uploading: false })
+        pump()
+      })
+  }
+
+  const pump = () => {
+    if (pause.kind !== 'none') {
+      settleIfIdle()
+      return
     }
-    if (uploaded.length || failure)
-      for (const watch of settledWatchers)
-        watch(failure ? { uploaded, failure } : { uploaded })
+    while (active.size < maxConcurrent) {
+      // Prioritize waiting files that already have partial progress to resume.
+      let candidate: TrayFile | undefined
+      for (const item of files) {
+        if (item.status !== 'waiting') continue
+        if (item.uploaded > 0) {
+          candidate = item
+          break
+        }
+        if (!candidate) candidate = item
+      }
+      if (!candidate) break
+      const entry = entries.get(candidate.key)
+      if (!entry?.file || !entry.options) {
+        mutateFile(candidate.key, {
+          status: 'failed',
+          reason: 'File is no longer available.',
+        })
+        continue
+      }
+      launchFile(candidate, entry)
+    }
+    settleIfIdle()
+  }
+
+  const pauseAllActive = () => {
+    for (const [activeKey, item] of active.entries()) {
+      pauseIntents.add(activeKey)
+      item.controller.abort(uploadPaused())
+    }
+  }
+
+  const addItemsInternal = (
+    items: readonly TrayItemInput[],
+    maxSize: number | null,
+    settings:
+      | {
+          options: UploadOptions
+          outcome?: TrayOutcome
+          rootFolder?: { id: string; name: string } | null
+        }
+      | { held: string }
+  ) => {
+    const sized = items.map((item) => ({ ...item, size: item.file.size }))
+    const { fitting, tooLarge } = partitionBySize(sized, maxSize)
+    if (!fitting.length) return tooLarge.map((item) => item.file)
+
+    const nextBatch = inFlightBatch() ? batch : batch + 1
+    if (nextBatch !== batch) {
+      batch = nextBatch
+      batchRootFolder =
+        'options' in settings ? (settings.rootFolder ?? null) : null
+      aggregateMeter = createSpeedMeter()
+      batchSpeed = null
+    } else if (
+      'options' in settings &&
+      settings.rootFolder &&
+      !batchRootFolder
+    ) {
+      batchRootFolder = settings.rootFolder
+    }
+
+    const added: TrayFile[] = fitting.map((item) => {
+      const key = ++keys
+      const itemOptions =
+        'options' in settings ? (item.options ?? settings.options) : null
+      const itemOutcome =
+        'options' in settings ? (item.outcome ?? settings.outcome) : undefined
+      entries.set(key, {
+        file: item.file,
+        options: itemOptions,
+        resume: null,
+      })
+      const segments = folderSegmentsOf(item.relativePath)
+      return {
+        key,
+        batch,
+        name: item.file.name,
+        ...(item.relativePath && { relativePath: item.relativePath }),
+        ...(segments.length > 0 && { folderPath: segments.join('/') }),
+        size: item.file.size,
+        type: item.file.type,
+        status: 'held' in settings ? 'held' : 'waiting',
+        reason: 'held' in settings ? settings.held : undefined,
+        outcome: itemOutcome,
+        uploaded: 0,
+        progress: 0,
+        speed: null,
+      }
+    })
+
+    for (const row of added) {
+      indexByKey.set(row.key, files.length)
+      files.push(row)
+    }
+    emit()
+    pump()
+    return tooLarge.map((item) => item.file)
   }
 
   return {
     getState: () => state,
+
+    /** Returns the live File handle while the file has not finished yet (for lazy previews). */
+    fileFor(key: number): File | null {
+      return entries.get(key)?.file ?? null
+    },
+
     /**
      * Makes the tray the signed-in account's: another account's files,
-     * links and passwords are dropped, and its upload stopped.
+     * links, passwords and resume pointers are dropped, and its uploads stopped.
      */
     claim(account: string) {
       if (owner === account) return
       if (owner !== null) {
-        current?.controller.abort()
-        drop(new Set(state.files.map(({ key }) => key)))
-        update({ pausedBy: null })
+        const previousOwner = owner
+        for (const [activeKey, item] of active.entries()) {
+          cancelIntents.add(activeKey)
+          item.controller.abort(uploadCancelled())
+        }
+        dropKeys(new Set(files.map(({ key }) => key)), true)
+        clearAccountResumeSessions(previousOwner)
+        pause = NO_PAUSE
+        batchRootFolder = null
+        emit()
       }
       owner = account
     },
-    /** Whether anything is still to be sent, which leaving the tab would stop. */
+
+    /** Whether anything is still to be sent or paused, which leaving the tab would stop. */
     busy: () =>
-      state.files.some(
+      files.some(
         ({ status }) =>
-          status === 'waiting' || status === 'sending' || status === 'held'
+          status === 'waiting' ||
+          status === 'sending' ||
+          status === 'held' ||
+          status === 'paused'
       ),
+
     /** Records a change made to a sent file since, such as making it private. */
     amend(key: number, outcome: Partial<TrayOutcome>) {
-      const item = state.files.find((file) => file.key === key)
-      if (!item?.outcome) return
-      patch(key, { outcome: { ...item.outcome, ...outcome } })
+      const idx = indexByKey.get(key)
+      if (idx === undefined) return
+      const item = files[idx]!
+      if (!item.outcome) return
+      mutateFile(key, { outcome: { ...item.outcome, ...outcome } })
     },
+
     subscribe(watch: () => void) {
       watchers.add(watch)
       return () => {
         watchers.delete(watch)
       }
     },
+
     /** Hears each run end: what arrived, and the failure that stopped it. */
     onSettled(watch: (settled: TraySettled) => void) {
       settledWatchers.add(watch)
@@ -272,14 +780,15 @@ export function createUploadTray(send = uploadFile) {
         settledWatchers.delete(watch)
       }
     },
+
     /**
-     * Adds files within the size limit and starts them. Without options they
+     * Adds flat files within the size limit and starts them. Without options they
      * are held, with the reason, until `release` gives them settings. Returns
      * the files over the limit.
      */
     add(
-      files: readonly File[],
-      maxSize: number,
+      selected: readonly File[],
+      maxSize: number | null,
       settings:
         | {
             options: UploadOptions
@@ -288,123 +797,266 @@ export function createUploadTray(send = uploadFile) {
           }
         | { held: string }
     ) {
-      const { fitting, tooLarge } = partitionBySize(files, maxSize)
-      if (!fitting.length) return tooLarge
-      const batch = inFlight() ? state.batch : state.batch + 1
-      const added = fitting.map((file): TrayFile => {
-        const key = ++keys
-        entries.set(key, {
-          file,
-          options: 'options' in settings ? settings.options : null,
-        })
-        return {
-          key,
-          batch,
-          name: file.name,
-          size: file.size,
-          type: file.type,
-          preview: file.type.startsWith('image/')
-            ? // react-doctor-disable-next-line react-doctor/no-create-object-url-without-revoke -- drop() releases previews when files leave the tray
-              URL.createObjectURL(file)
-            : undefined,
-          status: 'held' in settings ? 'held' : 'waiting',
-          reason: 'held' in settings ? settings.held : undefined,
-          outcome: 'options' in settings ? settings.outcome : undefined,
-          uploaded: 0,
-          progress: 0,
-          speed: null,
-        }
-      })
-      update({ files: [...state.files, ...added], batch })
-      void run()
-      return tooLarge
+      return addItemsInternal(
+        selected.map((file) => ({ file })),
+        maxSize,
+        settings
+      )
     },
+
+    /**
+     * Adds items with per-file folder paths and options (used by folder drops
+     * where each subfolder maps to its own VaultFolder ID).
+     */
+    addItems: addItemsInternal,
+
     /** Gives held files settings, or a new reason to wait. */
     release(
       settings:
-        { options: UploadOptions; outcome: TrayOutcome } | { held: string }
+        { options: UploadOptions; outcome?: TrayOutcome } | { held: string }
     ) {
-      const held = state.files.filter(({ status }) => status === 'held')
+      const held = files.filter(({ status }) => status === 'held')
       if (!held.length) return
       if ('held' in settings) {
         if (held.every(({ reason }) => reason === settings.held)) return
-        update({
-          files: state.files.map((item) =>
-            item.status === 'held' ? { ...item, reason: settings.held } : item
-          ),
-        })
+        for (const item of held) {
+          const idx = indexByKey.get(item.key)!
+          files[idx] = { ...files[idx]!, reason: settings.held }
+        }
+        emit()
         return
       }
       for (const { key } of held) {
         const entry = entries.get(key)
         if (entry) entry.options = settings.options
+        const idx = indexByKey.get(key)!
+        files[idx] = {
+          ...files[idx]!,
+          status: 'waiting',
+          reason: undefined,
+          outcome: settings.outcome,
+        }
       }
-      update({
-        files: state.files.map((item) =>
-          item.status === 'held'
-            ? {
-                ...item,
-                status: 'waiting',
-                reason: undefined,
-                outcome: settings.outcome,
-              }
-            : item
-        ),
-      })
-      void run()
+      emit()
+      pump()
     },
-    /** Stops a file that is waiting or being sent, and forgets it. */
+
+    /** Pauses one active or waiting file while keeping its uploaded parts alive. */
+    pause(key: number) {
+      const idx = indexByKey.get(key)
+      if (idx === undefined) return
+      const item = files[idx]!
+      if (item.status === 'sending') {
+        pauseIntents.add(key)
+        active.get(key)?.controller.abort(uploadPaused())
+        return
+      }
+      if (item.status === 'waiting') {
+        mutateFile(key, { status: 'paused', speed: null }, true)
+      }
+    },
+
+    /** Resumes one paused file from its saved parts. */
+    resume(key: number) {
+      const idx = indexByKey.get(key)
+      if (idx === undefined) return
+      const item = files[idx]!
+      if (item.status !== 'paused') return
+      if (pause.kind === 'user') pause = NO_PAUSE
+      mutateFile(key, { status: 'waiting', reason: undefined }, true)
+      pump()
+    },
+
+    /** Pauses the entire queue without discarding uploaded parts. */
+    pauseAll() {
+      const hasWork = files.some(
+        ({ status }) => status === 'sending' || status === 'waiting'
+      )
+      if (!hasWork && pause.kind === 'user') return
+      pause = { kind: 'user' }
+      pauseAllActive()
+      emit()
+    },
+
+    /** Resumes the queue and every paused file (and retries an error-paused head). */
+    resumeAll() {
+      const errorKey = pause.kind === 'error' ? pause.key : null
+      pause = NO_PAUSE
+      aggregateMeter = createSpeedMeter()
+      batchSpeed = null
+      let changed = false
+      for (let i = 0; i < files.length; i++) {
+        const item = files[i]!
+        if (item.status === 'paused') {
+          files[i] = { ...item, status: 'waiting', reason: undefined }
+          changed = true
+        } else if (
+          errorKey !== null &&
+          item.key === errorKey &&
+          item.status === 'failed'
+        ) {
+          files[i] = {
+            ...item,
+            status: 'waiting',
+            reason: undefined,
+            final: undefined,
+          }
+          changed = true
+        }
+      }
+      if (changed || errorKey !== null) emit()
+      else emit()
+      pump()
+    },
+
+    /** Handles browser offline/online transitions automatically. */
+    setOffline(offline: boolean) {
+      if (offline) {
+        if (!this.busy() || pause.kind === 'offline') return
+        pause = { kind: 'offline' }
+        pauseAllActive()
+        emit()
+        return
+      }
+      if (pause.kind === 'offline') {
+        this.resumeAll()
+      }
+    },
+
+    /** Stops a file that is waiting, paused, held, or sending, and frees its server parts. */
     cancel(key: number) {
-      if (current?.key === key) current.controller.abort()
-      else drop(new Set([key]))
+      const runningItem = active.get(key)
+      if (runningItem) {
+        cancelIntents.add(key)
+        runningItem.controller.abort(uploadCancelled())
+        return
+      }
+      dropKeys(new Set([key]), true)
+      if (pause.kind === 'error' && pause.key === key) {
+        pause = NO_PAUSE
+        emit()
+        pump()
+      }
     },
-    /** Sends a failed file again, and the files behind it. */
+
+    /** Cancels all pending, paused, held, and active files while keeping finished links. */
+    cancelPending() {
+      for (const [activeKey, item] of active.entries()) {
+        cancelIntents.add(activeKey)
+        item.controller.abort(uploadCancelled())
+      }
+      const pendingKeys = new Set(
+        files
+          .filter(
+            ({ status }) =>
+              status === 'waiting' || status === 'paused' || status === 'held'
+          )
+          .map(({ key }) => key)
+      )
+      pause = NO_PAUSE
+      dropKeys(pendingKeys, true)
+      emit()
+    },
+
+    /** Sends a failed file again (resuming from saved parts if chunked), and frees the line. */
     retry(key: number) {
-      const item = state.files.find((file) => file.key === key)
-      if (item?.status !== 'failed') return
-      update({
-        pausedBy: state.pausedBy === key ? null : state.pausedBy,
-        files: state.files.map((file) =>
-          file.key === key
-            ? {
-                ...file,
-                status: 'waiting',
-                reason: undefined,
-                final: undefined,
-              }
-            : file
-        ),
-      })
-      void run()
+      const idx = indexByKey.get(key)
+      if (idx === undefined) return
+      const item = files[idx]!
+      if (item.status !== 'failed') return
+      if (pause.kind === 'error' && pause.key === key) {
+        pause = NO_PAUSE
+        // Also wake any sibling files that were auto-paused by that error.
+        for (let i = 0; i < files.length; i++) {
+          if (files[i]!.status === 'paused') {
+            files[i] = { ...files[i]!, status: 'waiting', reason: undefined }
+          }
+        }
+      }
+      files[idx] = {
+        ...item,
+        status: 'waiting',
+        reason: undefined,
+        final: undefined,
+      }
+      emit()
+      pump()
     },
+
+    /** Retries every retryable failed file in the list at once. */
+    retryFailed() {
+      let changed = false
+      if (pause.kind === 'error') {
+        pause = NO_PAUSE
+        changed = true
+      }
+      for (let i = 0; i < files.length; i++) {
+        const item = files[i]!
+        if (item.status === 'failed' && !item.final) {
+          files[i] = {
+            ...item,
+            status: 'waiting',
+            reason: undefined,
+            final: undefined,
+          }
+          changed = true
+        } else if (item.status === 'paused' && changed) {
+          files[i] = { ...item, status: 'waiting', reason: undefined }
+        }
+      }
+      if (!changed) return
+      emit()
+      pump()
+    },
+
     /** Forgets a file that isn't being sent; a removed failure frees the line. */
     remove(key: number) {
-      const item = state.files.find((file) => file.key === key)
-      if (!item || item.status === 'sending') return
-      drop(new Set([key]))
-      if (state.pausedBy === key) {
-        update({ pausedBy: null })
-        void run()
+      const idx = indexByKey.get(key)
+      if (idx === undefined) return
+      const item = files[idx]!
+      if (item.status === 'sending') return
+      const wasErrorPause = pause.kind === 'error' && pause.key === key
+      if (wasErrorPause) {
+        pause = NO_PAUSE
+        for (let i = 0; i < files.length; i++) {
+          if (files[i]!.status === 'paused') {
+            files[i] = { ...files[i]!, status: 'waiting', reason: undefined }
+          }
+        }
       }
+      dropKeys(new Set([key]), true)
+      if (wasErrorPause) pump()
     },
+
     /** Forgets a finished file deleted elsewhere (its sheet), by its id. */
     forgetFile(fileId: string) {
-      const gone = state.files
+      const gone = files
         .filter((file) => file.status === 'done' && file.result?.id === fileId)
         .map(({ key }) => key)
-      if (gone.length) drop(new Set(gone))
+      if (gone.length) dropKeys(new Set(gone))
     },
-    /** Forgets every finished file; anything still going stays. */
+
+    /** Forgets every finished or failed file; anything still going stays. */
     clear() {
-      drop(
-        new Set(
-          state.files
-            .filter(({ status }) => status === 'done' || status === 'failed')
-            .map(({ key }) => key)
-        )
+      const clearable = new Set(
+        files
+          .filter(({ status }) => status === 'done' || status === 'failed')
+          .map(({ key }) => key)
       )
-      if (state.pausedBy !== null) update({ pausedBy: null })
-      void run()
+      if (pause.kind === 'error') {
+        pause = NO_PAUSE
+        for (let i = 0; i < files.length; i++) {
+          if (files[i]!.status === 'paused') {
+            files[i] = { ...files[i]!, status: 'waiting', reason: undefined }
+          }
+        }
+      }
+      dropKeys(clearable, true)
+      if (!files.length) {
+        batchRootFolder = null
+        emit()
+      }
+      pump()
     },
   }
 }

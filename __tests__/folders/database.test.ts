@@ -32,6 +32,7 @@ suite('vault folders against disposable PostgreSQL', () => {
   let service: typeof import('@/lib/folders/service')
   let shared: typeof import('@/lib/folders/shared')
   let folders: typeof import('@/app/api/folders/route')
+  let ensureFolders: typeof import('@/app/api/folders/ensure/route')
   let folder: typeof import('@/app/api/folders/[id]/route')
   let files: typeof import('@/app/api/files/route')
   let bulk: typeof import('@/app/api/files/folders/route')
@@ -52,6 +53,7 @@ suite('vault folders against disposable PostgreSQL', () => {
     service = await import('@/lib/folders/service')
     shared = await import('@/lib/folders/shared')
     folders = await import('@/app/api/folders/route')
+    ensureFolders = await import('@/app/api/folders/ensure/route')
     folder = await import('@/app/api/folders/[id]/route')
     files = await import('@/app/api/files/route')
     bulk = await import('@/app/api/files/folders/route')
@@ -718,6 +720,67 @@ suite('vault folders against disposable PostgreSQL', () => {
     await prisma.user.delete({ where: { id: 'folder-owner' } })
     expect(await prisma.vaultFolder.count()).toBe(0)
     expect(await prisma.file.count()).toBe(0)
+  })
+
+  it('ensures nested folder trees idempotently, reuses existing folders, and survives concurrent calls', async () => {
+    const existingRoot = await newFolder('Photos')
+    const response = await ensureFolders.POST(
+      request('/api/folders/ensure', 'POST', {
+        parentId: null,
+        paths: [
+          ['photos', '2026', 'Summer'],
+          ['Photos', '2026', 'Winter'],
+          ['Docs', 'Invoices'],
+        ],
+      })
+    )
+    expect(response.status).toBe(200)
+    const body = (await response.json()).data as {
+      folders: Record<
+        string,
+        { id: string; name: string; parentId: string | null }
+      >
+    }
+
+    expect(body.folders['photos']?.id).toBe(existingRoot.id)
+    const year2026 = body.folders['photos/2026']
+    expect(year2026?.parentId).toBe(existingRoot.id)
+    expect(body.folders['photos/2026/Summer']?.parentId).toBe(year2026?.id)
+    expect(body.folders['Photos/2026/Winter']?.parentId).toBe(year2026?.id)
+    expect(body.folders['Docs/Invoices']?.parentId).toBe(
+      body.folders['Docs']?.id
+    )
+
+    // Concurrent calls for overlapping trees resolve to identical IDs without duplicates.
+    const [r1, r2] = await Promise.all([
+      ensureFolders.POST(
+        request('/api/folders/ensure', 'POST', {
+          parentId: existingRoot.id,
+          paths: [['2026', 'Autumn', 'RAW']],
+        })
+      ),
+      ensureFolders.POST(
+        request('/api/folders/ensure', 'POST', {
+          parentId: existingRoot.id,
+          paths: [['2026', 'Autumn', 'JPG']],
+        })
+      ),
+    ])
+    expect(r1.status).toBe(200)
+    expect(r2.status).toBe(200)
+    const d1 = (await r1.json()).data.folders
+    const d2 = (await r2.json()).data.folders
+    expect(d1['2026/Autumn'].id).toBe(d2['2026/Autumn'].id)
+
+    // Rejects parentId owned by another user.
+    authentication.userId = 'folder-other'
+    const foreign = await ensureFolders.POST(
+      request('/api/folders/ensure', 'POST', {
+        parentId: existingRoot.id,
+        paths: [['Stolen']],
+      })
+    )
+    expect(foreign.status).toBe(404)
   })
 
   it('migrates alongside retired Folder tables and File.folderId without changing legacy data', async () => {

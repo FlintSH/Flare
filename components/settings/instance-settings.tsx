@@ -1913,6 +1913,9 @@ function MaxUploadSize({ form }: { form: SettingsForm }) {
     isFieldChanged,
     workingConfig,
   } = form
+  const limit = workingConfig.settings.general.storage.maxUploadSize
+  const unlimited = Boolean(limit.unlimited)
+
   const handleMaxUploadSizeChange = (value: string) => {
     if (!workingConfig?.settings?.general?.storage) return
     const numValue = Number.parseInt(value)
@@ -1929,61 +1932,114 @@ function MaxUploadSize({ form }: { form: SettingsForm }) {
     })
   }
 
+  const handleUnlimitedToggle = (checked: boolean) => {
+    handleSettingChange('general', {
+      storage: {
+        ...workingConfig.settings.general.storage,
+        maxUploadSize: {
+          ...workingConfig.settings.general.storage.maxUploadSize,
+          unlimited: checked,
+        },
+      },
+    })
+  }
+
   return (
-    <div className="space-y-2">
-      <Label>Maximum upload size</Label>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Label>Maximum upload size</Label>
         <div className="flex items-center gap-2">
-          <Input
-            aria-label="Maximum upload size"
-            type="number"
-            inputMode="numeric"
-            value={workingConfig.settings.general.storage.maxUploadSize.value}
-            onChange={(e) => handleMaxUploadSizeChange(e.target.value)}
-            placeholder="10"
-            className={cn(
-              numberFieldClassName,
-              getFieldClasses('general', ['storage', 'maxUploadSize', 'value'])
-            )}
-          />
-          {isFieldChanged('general', ['storage', 'maxUploadSize', 'value']) && (
-            <ChangeIndicator />
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Select
-            value={workingConfig.settings.general.storage.maxUploadSize.unit}
-            onValueChange={(value) =>
-              handleSettingChange('general', {
-                storage: {
-                  ...workingConfig.settings.general.storage,
-                  maxUploadSize: {
-                    ...workingConfig.settings.general.storage.maxUploadSize,
-                    unit: value as 'MB' | 'GB',
-                  },
-                },
-              })
-            }
+          <Label
+            htmlFor="max-upload-size-unlimited"
+            className="text-xs font-normal text-muted-foreground"
           >
-            <SelectTrigger
-              aria-label="Maximum upload size unit"
-              className={cn(
-                numberFieldClassName,
-                getFieldClasses('general', ['storage', 'maxUploadSize', 'unit'])
-              )}
-            >
-              <SelectValue placeholder="Unit" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="MB">MB</SelectItem>
-              <SelectItem value="GB">GB</SelectItem>
-            </SelectContent>
-          </Select>
-          {isFieldChanged('general', ['storage', 'maxUploadSize', 'unit']) && (
-            <ChangeIndicator />
-          )}
+            No limit
+          </Label>
+          <Switch
+            id="max-upload-size-unlimited"
+            checked={unlimited}
+            onCheckedChange={handleUnlimitedToggle}
+            className={getFieldClasses('general', [
+              'storage',
+              'maxUploadSize',
+              'unlimited',
+            ])}
+          />
+          {isFieldChanged('general', [
+            'storage',
+            'maxUploadSize',
+            'unlimited',
+          ]) && <ChangeIndicator />}
         </div>
       </div>
+      {!unlimited && (
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
+            <Input
+              aria-label="Maximum upload size"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              value={limit.value}
+              onChange={(e) => handleMaxUploadSizeChange(e.target.value)}
+              placeholder="100"
+              className={cn(
+                numberFieldClassName,
+                getFieldClasses('general', [
+                  'storage',
+                  'maxUploadSize',
+                  'value',
+                ])
+              )}
+            />
+            {isFieldChanged('general', [
+              'storage',
+              'maxUploadSize',
+              'value',
+            ]) && <ChangeIndicator />}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Select
+              value={limit.unit}
+              onValueChange={(value) =>
+                handleSettingChange('general', {
+                  storage: {
+                    ...workingConfig.settings.general.storage,
+                    maxUploadSize: {
+                      ...workingConfig.settings.general.storage.maxUploadSize,
+                      unit: value as 'MB' | 'GB' | 'TB',
+                    },
+                  },
+                })
+              }
+            >
+              <SelectTrigger
+                aria-label="Maximum upload size unit"
+                className={cn(
+                  numberFieldClassName,
+                  getFieldClasses('general', [
+                    'storage',
+                    'maxUploadSize',
+                    'unit',
+                  ])
+                )}
+              >
+                <SelectValue placeholder="Unit" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="MB">MB</SelectItem>
+                <SelectItem value="GB">GB</SelectItem>
+                <SelectItem value="TB">TB</SelectItem>
+              </SelectContent>
+            </Select>
+            {isFieldChanged('general', [
+              'storage',
+              'maxUploadSize',
+              'unit',
+            ]) && <ChangeIndicator />}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

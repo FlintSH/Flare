@@ -1,4 +1,4 @@
-import { type ComponentPropsWithoutRef, forwardRef } from 'react'
+import { type ComponentPropsWithoutRef, forwardRef, useState } from 'react'
 
 import Image from 'next/image'
 
@@ -10,10 +10,13 @@ import {
   Copy,
   EyeOff,
   File as FileIcon,
+  Folder,
   KeyRound,
   Loader2,
   Lock,
   MoreHorizontal,
+  Pause,
+  Play,
   RotateCw,
   Trash2,
   X,
@@ -36,32 +39,18 @@ import {
   LINK_FORMAT_NAMES,
   type LinkFormat,
 } from '@/lib/uploads/link-formats'
-import { formatTransfer } from '@/lib/uploads/speed'
 import type { TrayFile } from '@/lib/uploads/tray'
-import { cn, formatBytes } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
 
-/** The part of a link people tell apart: its last segment. */
-const endingOf = (url: string) => {
-  let path = url.replace(/^https?:\/\/[^/]+/, '')
-  try {
-    path = decodeURI(new URL(url).pathname)
-  } catch {
-    /* Shown as sent. */
-  }
-  return path.split('/').filter(Boolean).pop() ?? path
-}
-
-const extension = (name: string) => {
-  const dot = name.lastIndexOf('.')
-  return dot > 0 && dot < name.length - 1
-    ? name
-        .slice(dot + 1)
-        .toUpperCase()
-        .slice(0, 5)
-    : null
-}
+import {
+  endingOf,
+  fileExtension,
+  progressLine,
+  progressOf,
+} from './tray-display'
+import { useLazyPreview } from './use-lazy-preview'
 
 /**
  * A button over the picture: small to look at, with a larger target around
@@ -92,7 +81,7 @@ const OverlayButton = forwardRef<
  * A link's ending, cut at its start, so the suffix that tells two apart and
  * the extension stay in view.
  */
-function EndFirst({ text }: { text: string }) {
+export function EndFirst({ text }: { text: string }) {
   return (
     <span className="min-w-0 truncate [direction:rtl]">
       <bdi dir="ltr">{text}</bdi>
@@ -104,25 +93,14 @@ function EndFirst({ text }: { text: string }) {
 const overlayChip =
   'inline-flex h-6 items-center gap-1 rounded-md border border-border/40 bg-background/90 px-1.5 text-[11px] font-medium tracking-normal tabular-nums backdrop-blur-sm'
 
-/**
- * One file on the Upload page, as a card like the library's: its picture,
- * then its name and link. While it is sent a bar runs along the picture.
- */
-export function TrayTile({
-  file,
-  format,
-  copied,
-  onCopy,
-  onCancel,
-  onRetry,
-  onRemove,
-  onDelete,
-  onMakePrivate,
-}: {
+export type TrayItemProps = {
   file: TrayFile
+  liveFile: File | null
   format: LinkFormat
   copied: boolean
   onCopy: (format: LinkFormat) => void
+  onPause: () => void
+  onResume: () => void
   onCancel: () => void
   onRetry: () => void
   onRemove: () => void
@@ -130,7 +108,26 @@ export function TrayTile({
   onDelete?: () => void
   /** Missing unless the file is public and the role can change that. */
   onMakePrivate?: () => void
-}) {
+}
+
+/**
+ * One file on the Upload page, as a card like the library's: its picture,
+ * then its name and link. While it is sent a bar runs along the picture.
+ */
+export function TrayTile({
+  file,
+  liveFile,
+  format,
+  copied,
+  onCopy,
+  onPause,
+  onResume,
+  onCancel,
+  onRetry,
+  onRemove,
+  onDelete,
+  onMakePrivate,
+}: TrayItemProps) {
   const failed = file.status === 'failed'
 
   return (
@@ -143,8 +140,11 @@ export function TrayTile({
     >
       <TilePicture
         file={file}
+        liveFile={liveFile}
         format={format}
         onCopy={onCopy}
+        onPause={onPause}
+        onResume={onResume}
         onCancel={onCancel}
         onRemove={onRemove}
         onDelete={onDelete}
@@ -152,6 +152,15 @@ export function TrayTile({
       />
       <div className="flex min-h-[3.75rem] flex-1 flex-col border-t border-border/40 px-2.5 py-2 sm:px-3">
         <TileName file={file} />
+        {file.folderPath && (
+          <p
+            className="flex items-center gap-1 truncate text-[11px] text-muted-foreground"
+            title={file.folderPath}
+          >
+            <Folder className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{file.folderPath}</span>
+          </p>
+        )}
         <TileStatus
           file={file}
           format={format}
@@ -164,142 +173,207 @@ export function TrayTile({
   )
 }
 
-/** Where a file is in being sent. */
-function progressOf({ status, uploaded, size }: TrayFile) {
-  const sending = status === 'sending'
-  return {
-    sending,
-    finishing: sending && uploaded >= size,
-    going: status === 'waiting' || status === 'held' || sending,
-    failed: status === 'failed',
-  }
-}
-
 /** The file's picture, with its controls and progress over it. */
 function TilePicture({
   file,
+  liveFile,
   format,
   onCopy,
+  onPause,
+  onResume,
   onCancel,
   onRemove,
   onDelete,
   onMakePrivate,
-}: {
-  file: TrayFile
-  format: LinkFormat
-  onCopy: (format: LinkFormat) => void
-  onCancel: () => void
-  onRemove: () => void
-  onDelete?: () => void
-  onMakePrivate?: () => void
-}) {
-  const { status, name, result } = file
-  const { sending, finishing, going, failed } = progressOf(file)
-  const ext = extension(name)
+}: Omit<TrayItemProps, 'copied' | 'onRetry'>) {
+  const { sending, paused } = progressOf(file)
 
   return (
     <div className="relative aspect-[4/3] shrink-0 overflow-hidden bg-muted/60">
-      {file.preview ? (
-        <Image
-          src={file.preview}
-          alt=""
-          fill
-          unoptimized
-          sizes="(min-width: 1024px) 20vw, (min-width: 640px) 33vw, 50vw"
-          className={cn(
-            'object-cover transition-opacity motion-reduce:transition-none',
-            !result && (sending ? 'opacity-70' : 'opacity-40')
-          )}
-        />
-      ) : (
-        <div className="flex h-full flex-col items-center justify-center gap-2">
-          <FileIcon
-            className="h-9 w-9 text-muted-foreground"
-            aria-hidden="true"
-          />
-          {ext && (
-            <span className="rounded-md border border-border bg-background/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-              {ext}
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* Top right: cancel while it goes, the file's menu once it's in. */}
-      <div className="absolute right-2 top-2 flex gap-2">
-        {going &&
-          (finishing ? (
-            <span className={overlayChip}>
-              <Loader2
-                className="h-3.5 w-3.5 animate-spin"
-                aria-hidden="true"
-              />
-            </span>
-          ) : (
-            <OverlayButton
-              icon={X}
-              aria-label={`Cancel ${name}`}
-              title="Cancel"
-              onClick={onCancel}
-            />
-          ))}
-        {failed && (
-          <OverlayButton
-            icon={X}
-            aria-label={`Remove ${name}`}
-            title="Remove from the list"
-            onClick={onRemove}
-          />
-        )}
-        {result && (
-          <FileMenu
-            file={file}
-            format={format}
-            onCopy={onCopy}
-            onDelete={onDelete}
-            onMakePrivate={onMakePrivate}
-          />
-        )}
-      </div>
-
-      {/* Bottom left: how far along, or what it went up as. */}
-      <div className="pointer-events-none absolute bottom-2 left-2 flex gap-1">
-        {sending && !finishing && (
-          <span className={overlayChip}>{file.progress}%</span>
-        )}
-        {status === 'held' && (
-          <span className={cn(overlayChip, 'text-muted-foreground')}>
-            Not uploaded yet
-          </span>
-        )}
-        {result && <Badges file={file} />}
-      </div>
-
-      {sending && (
-        <>
-          <span
-            aria-hidden="true"
-            className="absolute inset-x-0 bottom-0 h-1 bg-background/60"
-          />
-          <span
-            aria-hidden="true"
-            className="absolute bottom-0 left-0 h-1 bg-primary transition-[width] duration-300 ease-out motion-reduce:transition-none"
-            style={{ width: `${file.progress}%` }}
-          />
-          <progress
-            aria-label={`Upload progress for ${name}`}
-            value={file.progress}
-            max={100}
-            className="sr-only"
-          />
-        </>
+      <TileMedia file={file} liveFile={liveFile} />
+      <TileTopControls
+        file={file}
+        format={format}
+        onCopy={onCopy}
+        onPause={onPause}
+        onResume={onResume}
+        onCancel={onCancel}
+        onRemove={onRemove}
+        onDelete={onDelete}
+        onMakePrivate={onMakePrivate}
+      />
+      <TileBottomBadges file={file} />
+      {(sending || (paused && file.uploaded > 0)) && (
+        <TileProgressBar file={file} paused={paused} />
       )}
     </div>
   )
 }
 
+function TileMedia({
+  file,
+  liveFile,
+}: {
+  file: TrayFile
+  liveFile: File | null
+}) {
+  const { sending } = progressOf(file)
+  const ext = fileExtension(file.name)
+  const preview = useLazyPreview(file, liveFile)
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null)
+  const showPreview = Boolean(preview && brokenUrl !== preview)
+
+  if (showPreview && preview) {
+    return (
+      <Image
+        src={preview}
+        alt=""
+        fill
+        unoptimized
+        sizes="(min-width: 1024px) 20vw, (min-width: 640px) 33vw, 50vw"
+        onError={() => setBrokenUrl(preview)}
+        className={cn(
+          'object-cover transition-opacity motion-reduce:transition-none',
+          !file.result && (sending ? 'opacity-70' : 'opacity-40')
+        )}
+      />
+    )
+  }
+
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-2">
+      <FileIcon className="h-9 w-9 text-muted-foreground" aria-hidden="true" />
+      {ext && (
+        <span className="rounded-md border border-border bg-background/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+          {ext}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function TileTopControls({
+  file,
+  format,
+  onCopy,
+  onPause,
+  onResume,
+  onCancel,
+  onRemove,
+  onDelete,
+  onMakePrivate,
+}: Omit<TrayItemProps, 'liveFile' | 'copied' | 'onRetry'>) {
+  const { status, name, result } = file
+  const { sending, paused, finishing, going, failed } = progressOf(file)
+  const canPause = (sending && !finishing) || status === 'waiting'
+
+  return (
+    <div className="absolute right-2 top-2 flex gap-1.5">
+      {canPause && (
+        <OverlayButton
+          icon={Pause}
+          aria-label={`Pause ${name}`}
+          title="Pause"
+          onClick={onPause}
+        />
+      )}
+      {paused && (
+        <OverlayButton
+          icon={Play}
+          aria-label={`Resume ${name}`}
+          title="Resume"
+          onClick={onResume}
+        />
+      )}
+      {going &&
+        (finishing ? (
+          <span className={overlayChip}>
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          </span>
+        ) : (
+          <OverlayButton
+            icon={X}
+            aria-label={`Cancel ${name}`}
+            title="Cancel"
+            onClick={onCancel}
+          />
+        ))}
+      {failed && (
+        <OverlayButton
+          icon={X}
+          aria-label={`Remove ${name}`}
+          title="Remove from the list"
+          onClick={onRemove}
+        />
+      )}
+      {result && (
+        <TrayFileMenu
+          file={file}
+          format={format}
+          onCopy={onCopy}
+          onDelete={onDelete}
+          onMakePrivate={onMakePrivate}
+        />
+      )}
+    </div>
+  )
+}
+
+function TileBottomBadges({ file }: { file: TrayFile }) {
+  const { sending, paused, finishing } = progressOf(file)
+  return (
+    <div className="pointer-events-none absolute bottom-2 left-2 flex gap-1">
+      {sending && !finishing && (
+        <span className={overlayChip}>{file.progress}%</span>
+      )}
+      {paused && (
+        <span className={cn(overlayChip, 'text-muted-foreground')}>
+          {file.uploaded > 0 ? `Paused · ${file.progress}%` : 'Paused'}
+        </span>
+      )}
+      {file.status === 'held' && (
+        <span className={cn(overlayChip, 'text-muted-foreground')}>
+          Not uploaded yet
+        </span>
+      )}
+      {file.result && <Badges file={file} />}
+    </div>
+  )
+}
+
+function TileProgressBar({
+  file,
+  paused,
+}: {
+  file: TrayFile
+  paused: boolean
+}) {
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 bottom-0 h-1 bg-background/60"
+      />
+      <span
+        aria-hidden="true"
+        className={cn(
+          'absolute bottom-0 left-0 h-1 transition-[width] duration-300 ease-out motion-reduce:transition-none',
+          paused ? 'bg-muted-foreground/60' : 'bg-primary'
+        )}
+        style={{ width: `${file.progress}%` }}
+      />
+      <progress
+        aria-label={`Upload progress for ${file.name}`}
+        value={file.progress}
+        max={100}
+        className="sr-only"
+      />
+    </>
+  )
+}
+
 /** The file's name: once it's in, a link to it (its sheet, where allowed). */
-function TileName({ file }: { file: TrayFile }) {
+export function TileName({ file }: { file: TrayFile }) {
   const { name, result } = file
   const { user } = usePermissions()
   const sheetId = allows(user, 'viewFiles') ? result?.id : undefined
@@ -365,16 +439,6 @@ function TileStatus({
   )
 }
 
-/** How far along a file is, in words, before it's in. */
-function progressLine(file: TrayFile) {
-  const { sending, finishing } = progressOf(file)
-  if (finishing) return 'Finishing…'
-  // The speed is said once, in the line above the cards.
-  if (sending) return formatTransfer(file.uploaded, file.size, null)
-  if (file.status === 'waiting') return `${formatBytes(file.size)} · waiting`
-  return formatBytes(file.size)
-}
-
 function TileFailure({
   file,
   onRetry,
@@ -405,7 +469,7 @@ function TileFailure({
           onClick={onRetry}
         >
           <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-          Retry
+          {file.uploaded > 0 ? 'Resume' : 'Retry'}
         </Button>
       )}
     </div>
@@ -470,27 +534,41 @@ function Reason({ text }: { text: string }) {
   )
 }
 
-function FileMenu({
+export function TrayFileMenu({
   file,
   format,
   onCopy,
   onDelete,
   onMakePrivate,
+  compact = false,
 }: {
   file: TrayFile
   format: LinkFormat
   onCopy: (format: LinkFormat) => void
   onDelete?: () => void
   onMakePrivate?: () => void
+  compact?: boolean
 }) {
   const link = file.result!.link
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <OverlayButton
-          icon={MoreHorizontal}
-          aria-label={`More for ${file.name}`}
-        />
+        {compact ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 shrink-0"
+            aria-label={`More for ${file.name}`}
+          >
+            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+          </Button>
+        ) : (
+          <OverlayButton
+            icon={MoreHorizontal}
+            aria-label={`More for ${file.name}`}
+          />
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
         {/* What it was uploaded as, readable on touch too. */}

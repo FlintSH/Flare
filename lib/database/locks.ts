@@ -18,10 +18,25 @@ export async function lockSettings(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(721150092)`
 }
 
+/** Shared read lock on instance settings: concurrent readers proceed together, writers still serialize. */
+export async function lockSettingsShared(tx: Tx) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(721150092)`
+}
+
 /** Role, permission and account-authority changes. Takes the settings lock first. */
 export async function lockRoleChanges(tx: Tx) {
   await lockSettings(tx)
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347202)`
+}
+
+/**
+ * Shared read lock on settings and role policy, taken in the same order as
+ * {@link lockRoleChanges}. Concurrent uploads read policy together while
+ * settings and role writers still wait for them and block new ones.
+ */
+export async function lockRoleChangesShared(tx: Tx) {
+  await lockSettingsShared(tx)
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(712347202)`
 }
 
 /** One account's row: its quota, files, folders, tags, profiles and credentials. */

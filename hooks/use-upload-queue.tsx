@@ -174,7 +174,7 @@ export function useUploadQueue({
     files,
     uploading,
     /** Queues files within the maximum size; returns the files over it. */
-    add: (selected: readonly File[], maxSize: number) =>
+    add: (selected: readonly File[], maxSize: number | null) =>
       queue.add(selected, maxSize),
     remove: queue.remove,
     clear: queue.clear,

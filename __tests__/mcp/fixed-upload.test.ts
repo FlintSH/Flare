@@ -1019,18 +1019,29 @@ describe('the type of an upload without fixed options', () => {
     ['a ZIP archive', ZIP, 'application/zip'],
     ['a PDF', PDF, 'application/pdf'],
   ])(
-    'is still refused when %s is sent as application/octet-stream',
+    'adopts the detected type when %s is sent as application/octet-stream',
     async (_what, body, detected) => {
-      await expect(
-        directUpload(await request({ body, type: UNNAMED }), user)
-      ).rejects.toMatchObject({
-        status: 400,
-        message: `File type mismatch: detected ${detected}, claimed ${UNNAMED}`,
-      })
-      expect(mocks.tx.file.create).not.toHaveBeenCalled()
-      expect(mocks.deleteFile).toHaveBeenCalledOnce()
+      const answer = await directUpload(
+        await request({ body, type: UNNAMED }),
+        user
+      )
+      expect(created()).toMatchObject({ mimeType: detected })
+      expect(answer).toMatchObject({ type: detected })
+      expect(mocks.deleteFile).not.toHaveBeenCalled()
     }
   )
+
+  it('still refuses an explicit cross-family mismatch on a regular upload', async () => {
+    await expect(
+      directUpload(await request({ body: ZIP, type: 'image/png' }), user)
+    ).rejects.toMatchObject({
+      status: 400,
+      message:
+        'File type mismatch: detected application/zip, claimed image/png',
+    })
+    expect(mocks.tx.file.create).not.toHaveBeenCalled()
+    expect(mocks.deleteFile).toHaveBeenCalledOnce()
+  })
 
   it('still stores unrecognizable bytes sent as application/octet-stream as that', async () => {
     await directUpload(await request({ body: UNKNOWN, type: UNNAMED }), user)

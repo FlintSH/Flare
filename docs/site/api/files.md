@@ -154,11 +154,11 @@ Base defaults are public visibility, no expiration, delete on expiration, origin
 | `429`  | Too many upload starts                                                                                                                                                                           | Honor `Retry-After: 60`.                                                                                                      |
 | `500`  | Upload/storage operation failed, or saved settings or profile options Flare can't read; the server logs the cause                                                                                | Check instance health and operator logs. Avoid blindly repeating a multipart upload if its response was lost.                 |
 
-`POST /api/files` and `POST /api/files/chunks` share a limit of **30 requests per 60 seconds per client IP per application process**. It runs before authentication. Limits reset on process restart and are not a distributed rate-limit service. Proxies should supply accurate client IP headers. Other file-read and part/completion routes do not use this upload-start limiter.
+`POST /api/files` and `POST /api/files/chunks` protect unauthenticated traffic at **30 requests per 60 seconds per client IP per application process**. Once a request authenticates, that IP point is returned so signed-in accounts and valid upload tokens can upload large folder batches without hitting an artificial 30/min ceiling. Operators who want a per-account cap can set [`FLARE_UPLOAD_RATE_LIMIT`](/hosting/configuration#core-environment-variables) to a positive integer (requests per 60 seconds per account per process). Limits reset on process restart and are not a distributed rate-limit service. Proxies should supply accurate client IP headers. Other file-read and part/completion routes do not use this upload-start limiter.
 
-Direct uploads and chunk parts can use the full limits described here. Earlier builds truncated any API request body over 10 MB, so direct uploads above that failed with `500`, and uploads with larger parts failed at completion with `400`; see [aligning upload limits](/hosting/reverse-proxy#align-all-upload-limits). Maximum file size and quota are operator settings, not fixed API constants. Flare uses powers of 1024 for its MB/GB limits. Accounts with `quotas.bypass` or Administrator are exempt from the default quota, but still subject to the maximum upload size. Quota and size are checked again when a file is finalized, so concurrent uploads cannot rely only on the earlier quota check. A file over the maximum file size answers `413` with `{"error":"A file exceeds the upload size limit."}`, and one over the remaining quota with `{"error":"This would exceed your storage quota."}`, whether a direct upload, chunk initialization or finalization finds it. Earlier versions worded these four ways, including `You have reached your storage quota.` when no quota was left and `The file exceeds the current upload size limit.` at finalization.
+Direct uploads and chunk parts can use the full limits described here. Earlier builds truncated any API request body over 10 MB, so direct uploads above that failed with `500`, and uploads with larger parts failed at completion with `400`; see [aligning upload limits](/hosting/reverse-proxy#align-all-upload-limits). Maximum file size and quota are operator settings, not fixed API constants. Flare uses powers of 1024 for its MB/GB/TB limits, and administrators can also enable **No limit** to remove the per-file cap. Accounts with `quotas.bypass` or Administrator are exempt from the default quota, but still subject to any configured maximum upload size. Quota and size are checked again when a file is finalized, so concurrent uploads cannot rely only on the earlier quota check. A file over the maximum file size answers `413` with `{"error":"A file exceeds the upload size limit."}`, and one over the remaining quota with `{"error":"This would exceed your storage quota."}`, whether a direct upload, chunk initialization or finalization finds it. Earlier versions worded these four ways, including `You have reached your storage quota.` when no quota was left and `The file exceeds the current upload size limit.` at finalization.
 
-The server checks detected file bytes against the claimed MIME type. A successful file-ready event means the upload was committed; optional OCR may finish later. Ordinary multipart uploads have no idempotency-key parameter: retrying after a lost response can create another file.
+The server checks detected file bytes against the claimed MIME type. When a client sends `application/octet-stream` (or omits the MIME type), Flare adopts the byte-detected MIME type automatically; mis-extensioned raster images (such as a WebP uploaded with `image/jpeg`) also store their detected raster image type. Explicit cross-family mismatches, such as uploading an executable or archive as `image/png`, still return `400`. A successful file-ready event means the upload was committed; optional OCR may finish later. Ordinary multipart uploads have no idempotency-key parameter: retrying after a lost response can create another file.
 
 Multipart filenames are read as UTF-8, which is what browsers, curl, and most HTTP libraries send, so `café 日本語.png` is stored as written. A client can instead declare the encoding with an RFC 5987 `filename*` parameter, such as `filename*=UTF-8''caf%C3%A9.png`. Builds before this change decoded a plain `filename` as Latin-1, so names with non-ASCII characters were stored garbled; those files keep their stored names.
 
@@ -533,9 +533,9 @@ The [audit log](/admin/audit) records a request-level `http.get` outcome with th
 
 ## Chunked uploads
 
-Chunked uploads let a client transfer parts before finalizing one file. Both local and S3 storage support Flare's authenticated part-upload route. S3 can additionally provide direct presigned part URLs.
+Chunked uploads let a client transfer parts in parallel, pause and resume across interruptions, and finalize one file. Both local and S3 storage support Flare's authenticated part-upload route. S3 additionally provides direct presigned part URLs so browser clients with bucket CORS can upload straight to object storage.
 
-All steps require **`files:upload`**. Use the same account throughout and keep the returned `uploadId` and each part's ETag. Flare's dashboard uses 5 MiB parts; choose part sizes compatible with your storage provider. Parts sent through Flare must be at most **64 MiB** and cannot exceed the declared total file size.
+All steps require **`files:upload`**. Use the same account throughout and keep the returned `uploadId` and each part's ETag. Flare's dashboard adapts part sizes automatically from **5 MiB up to 512 MiB** so files up to 5 TiB stay within the 10,000-part limit. Through Flare's authenticated part route, local storage streams parts directly to disk up to **512 MiB** per part, while S3-proxied parts are capped at **64 MiB** (direct presigned S3 PUTs allow up to **512 MiB** per part). No part may exceed the declared total file size.
 
 ### 1. Start the upload
 
@@ -549,7 +549,7 @@ curl --fail-with-body \
   "$FLARE_URL/api/files/chunks"
 ```
 
-Required fields are `filename` (1–255 characters), `mimeType` (1–255 characters), and `size` (positive integer **bytes**). The body also accepts the upload options above, including `profileId`, `folderId`, and `randomizeFileUrls`. Header/query profile/folder choices must agree with JSON choices if both are present. Unknown JSON fields are rejected, except the retired `copyFormat` compatibility field.
+Required fields are `filename` (1–255 characters), `mimeType` (1–255 characters), and `size` (positive integer **bytes**). An optional `partSize` (positive integer bytes) records the client's chosen part size for resume inspection. The body also accepts the upload options above, including `profileId`, `folderId`, and `randomizeFileUrls`. Header/query profile/folder choices must agree with JSON choices if both are present. Unknown JSON fields are rejected, except the retired `copyFormat` compatibility field.
 
 `filename` names the file; it never selects a folder or storage location. Flare keeps only the part after the last `/` or `\` as the display name and removes control characters, so `photos/2026/shot.png` and `C:\Users\me\shot.png` are both stored as `shot.png`. Multipart uploads to `POST /api/files` treat the form's filename the same way. A chunked `filename` with nothing left after that, such as `folder/` or `..`, returns `400` with `Invalid filename.`; a multipart upload in the same situation is named `file`. Earlier versions stored a chunked `filename` exactly as sent, so clients that put a path there now get only its last part. Files uploaded before this change keep their saved names.
 
@@ -557,12 +557,15 @@ Required fields are `filename` (1–255 characters), `mimeType` (1–255 charact
 {
   "data": {
     "uploadId": "0123456789abcdef0123456789abcdef",
-    "fileKey": "uploads/abc123/unique-object/archive.zip"
+    "fileKey": "uploads/abc123/unique-object/archive.zip",
+    "storageProvider": "local",
+    "maxPartSize": 536870912,
+    "expiresAt": "2026-12-11T03:00:00.000Z"
   }
 }
 ```
 
-Treat `fileKey` as an opaque internal key. It is not a share link or proof that a file has been published.
+On S3 storage, `storageProvider` is `"s3"`, `maxPartSize` is `67108864` (64 MiB for Flare-proxied parts), and `directMaxPartSize` is `536870912` (512 MiB for direct presigned part PUTs). Treat `fileKey` as an opaque internal key. It is not a share link or proof that a file has been published.
 
 ### 2. Upload parts through Flare
 
@@ -580,7 +583,35 @@ curl --fail-with-body --request PUT \
 { "data": { "etag": "\"provider-etag\"" } }
 ```
 
-Number parts from 1 through 10,000. Save the exact returned `data.etag`, including any quote characters in the value. The response field is lowercase `etag`; completion expects uppercase **`ETag`**. Retry a part using the same part number if necessary, and retain the ETag from the successful final write.
+Number parts from 1 through 10,000. Multiple parts for the same `uploadId` may be uploaded in parallel. Save the exact returned `data.etag`, including any quote characters in the value. The response field is lowercase `etag`; completion expects uppercase **`ETag`**. Retry a part using the same part number if necessary, and retain the ETag from the successful final write.
+
+### Optional: inspect and resume a session
+
+**`GET /api/files/chunks/{uploadId}`**
+
+```sh
+curl --fail-with-body \
+  -H "Authorization: Bearer $FLARE_TOKEN" \
+  "$FLARE_URL/api/files/chunks/$UPLOAD_ID"
+```
+
+```json
+{
+  "data": {
+    "uploadId": "0123456789abcdef0123456789abcdef",
+    "filename": "archive.zip",
+    "size": 10485760,
+    "partSize": 5242880,
+    "storageProvider": "local",
+    "maxPartSize": 536870912,
+    "expiresAt": "2026-12-11T03:00:00.000Z",
+    "completed": false,
+    "parts": [{ "PartNumber": 1, "ETag": "\"provider-etag\"", "size": 5242880 }]
+  }
+}
+```
+
+Returns the session's current uploaded parts (queried from storage where supported, with server-tracked part metadata as fallback) so a paused or restarted client can skip parts already received. If the session was already finalized, `completed` is `true` and `file` carries the upload-link object. Returns `404` when the session does not exist, has expired, belongs to another account, or was aborted on S3, and `409` if storage configuration changed.
 
 ### Optional: send parts directly to S3
 
@@ -590,7 +621,7 @@ Number parts from 1 through 10,000. Save the exact returned `data.etag`, includi
 { "data": { "url": "https://storage.example.com/presigned-part-url" } }
 ```
 
-For S3, PUT the raw part bytes to that URL and retain the storage response's `ETag` header. The URL already carries storage authorization; **do not send your Flare bearer token to it**. Presigned URLs expire after one hour. Browser clients also need appropriate storage CORS rules, including access to the ETag response header.
+For S3, PUT the raw part bytes to that URL and retain the storage response's `ETag` header. The URL already carries storage authorization; **do not send your Flare bearer token to it**. Presigned URLs expire after one hour. Browser clients also need appropriate storage CORS rules, including access to the `ETag` response header; see [direct browser uploads to S3](/hosting/storage#direct-browser-uploads-to-s3-cors).
 
 For local storage, the returned value uses the `local://` scheme and cannot be fetched over HTTP. Upload via Flare's authenticated PUT route instead.
 
@@ -633,11 +664,11 @@ Completion accepts permitted upload-option overrides, but cannot change the prof
 
 ### Session lifetime and recovery
 
-Upload metadata expires after **one hour of inactivity**. Requesting a part URL or successfully sending a part updates activity. Completion does not create an indefinite retention guarantee. The session ID is scoped to its account and, for bound tokens, its profile.
+Upload metadata expires after **24 hours of inactivity** (earlier builds used one hour). Inspecting the session, requesting a part URL, or successfully sending a part refreshes activity. Completion does not create an indefinite retention guarantee. The session ID is scoped to its account and, for bound tokens, its profile.
 
 Metadata is stored under `tmp/uploads` on the application filesystem. Multi-replica deployments must ensure all requests for a chunk session can reach its metadata and, for local storage, its temporary parts. An ephemeral restart can lose an in-progress upload even when finalized files are safely stored in S3.
 
-Changing storage provider/configuration during an upload causes `409`; start again against the current storage. Each new chunk session also records the actual provider identity that initialized its parts. Part-URL, part-write, and completion requests return `409` when that provider differs or the session lacks recorded provenance, including sessions started before the storage-provenance upgrade. Restart the entire affected upload with a new initialization request; repeatedly resending completion or old part numbers cannot repair it. Successfully completed files and successful request/response formats are unchanged. Flare has no API for querying which parts were uploaded; preserve your own part state.
+Changing storage provider/configuration during an upload causes `409`; start again against the current storage. Each new chunk session also records the actual provider identity that initialized its parts. Session-status, part-URL, part-write, and completion requests return `409` when that provider differs or the session lacks recorded provenance, including sessions started before the storage-provenance upgrade. Restart the entire affected upload with a new initialization request; repeatedly resending completion or old part numbers cannot repair it. Successfully completed files and successful request/response formats are unchanged.
 
 ### Cancel an upload
 
@@ -648,4 +679,4 @@ curl -X DELETE -H "Authorization: Bearer $FLARE_TOKEN" \
   "$FLARE_URL/api/files/chunks/$UPLOAD_ID"
 ```
 
-Sessions nobody cancels expire after an hour of inactivity, and the hourly cleanup now discards their storage parts the same way. Earlier builds only deleted the session's metadata, leaving S3 multipart parts and local temporary parts behind until a storage lifecycle rule or an administrator removed them.
+Sessions nobody cancels expire after 24 hours of inactivity, and the hourly cleanup discards their storage parts the same way. Earlier builds expired sessions after one hour and only deleted the session's metadata, leaving S3 multipart parts and local temporary parts behind until a storage lifecycle rule or an administrator removed them.

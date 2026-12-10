@@ -6,6 +6,7 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   ListMultipartUploadsCommand,
+  ListPartsCommand,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
@@ -470,5 +471,43 @@ export class S3StorageProvider implements StorageProvider {
     }
 
     return { ETag: response.ETag }
+  }
+
+  async listUploadedParts(
+    path: string,
+    uploadId: string
+  ): Promise<{ PartNumber: number; ETag: string; size: number }[]> {
+    const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
+    const parts: { PartNumber: number; ETag: string; size: number }[] = []
+    let marker: string | undefined
+
+    for (;;) {
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- S3 paginates ListParts sequentially via NextPartNumberMarker
+      const response = await this.client.send(
+        new ListPartsCommand({
+          Bucket: this.bucket,
+          Key: key,
+          UploadId: uploadId,
+          PartNumberMarker: marker,
+        })
+      )
+      for (const part of response.Parts ?? []) {
+        if (
+          typeof part.PartNumber === 'number' &&
+          typeof part.ETag === 'string' &&
+          part.ETag.length > 0
+        ) {
+          parts.push({
+            PartNumber: part.PartNumber,
+            ETag: part.ETag,
+            size: part.Size ?? 0,
+          })
+        }
+      }
+      if (!response.IsTruncated || !response.NextPartNumberMarker) break
+      marker = response.NextPartNumberMarker
+    }
+
+    return parts.sort((a, b) => a.PartNumber - b.PartNumber)
   }
 }

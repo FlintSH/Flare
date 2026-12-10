@@ -342,7 +342,7 @@
             }
           },
           "429": {
-            "description": "Upload-start rate limit: 30 requests per minute per client IP per application process.",
+            "description": "Upload-start rate limit: 30 requests per minute per client IP for unauthenticated floods, or the optional FLARE_UPLOAD_RATE_LIMIT per-account cap.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" },
@@ -533,7 +533,7 @@
             }
           },
           "429": {
-            "description": "Upload-start rate limit: 30 requests per minute per client IP per application process.",
+            "description": "Upload-start rate limit: 30 requests per minute per client IP for unauthenticated floods, or the optional FLARE_UPLOAD_RATE_LIMIT per-account cap.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" },
@@ -872,7 +872,7 @@
         "operationId": "uploadChunkPart",
         "summary": "Upload raw part bytes through Flare",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Works with local and S3 storage. At most 64 MiB and no more than declared total size. Save lowercase data.etag as uppercase ETag in the completion body. Refreshes session activity. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
+        "description": "Requires the files:upload scope. Works with local and S3 storage. Streams up to 512 MiB per part on local storage or up to 64 MiB when proxying S3 parts through Flare (direct presigned S3 PUTs allow up to 512 MiB), and no more than declared total size. Parts for the same uploadId may upload concurrently. Save lowercase data.etag as uppercase ETag in the completion body. Refreshes session activity. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
         "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
@@ -1071,15 +1071,75 @@
           "name": "uploadId",
           "in": "path",
           "required": true,
-          "description": "Upload session ID. Expires after one hour of inactivity.",
+          "description": "Upload session ID. Expires after 24 hours of inactivity.",
           "schema": { "type": "string", "pattern": "^[a-z0-9]{1,100}$" }
         }
       ],
+      "get": {
+        "operationId": "getChunkUploadStatus",
+        "summary": "Inspect a resumable chunk upload",
+        "tags": ["Files"],
+        "description": "Requires the files:upload scope. Returns the session's metadata, part-size limits, expiry timestamp, completion state, and the parts currently received so paused or restarted clients can resume without re-uploading finished parts. Refreshes session activity.",
+        "security": [{ "BearerAuth": [] }],
+        "x-flare-scope": "files:upload",
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ChunkStatusResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "Unauthorized" }
+              }
+            }
+          },
+          "403": {
+            "description": "Required current role permission is missing, or the token is bound to another upload profile.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "404": {
+            "description": "Upload session not found, expired, aborted, or started by another account.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "409": {
+            "description": "Storage configuration changed during the upload or session metadata lacks provenance.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "500": {
+            "description": "The operation could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        },
+        "x-flare-permissions": ["files.upload"]
+      },
       "delete": {
         "operationId": "cancelChunkUpload",
         "summary": "Cancel a chunk upload",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Ends an unfinished chunk session the token owner started: Flare forgets the session and storage discards its parts (S3 aborts the multipart upload; local storage deletes temporary parts). Returns 409 when the file was already created; delete that file instead. Sessions nobody cancels expire after one hour of inactivity and are cleaned up the same way.",
+        "description": "Requires the files:upload scope. Ends an unfinished chunk session the token owner started: Flare forgets the session and storage discards its parts (S3 aborts the multipart upload; local storage deletes temporary parts). Returns 409 when the file was already created; delete that file instead. Sessions nobody cancels expire after 24 hours of inactivity and are cleaned up the same way.",
         "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
@@ -1985,6 +2045,11 @@
             "minimum": 1,
             "description": "Total file bytes; verified after assembly."
           },
+          "partSize": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional client-selected part size in bytes, returned by session status checks for resume."
+          },
           "copyFormat": {
             "deprecated": true,
             "description": "Retired compatibility field. Any supplied value is discarded before validation."
@@ -2003,9 +2068,79 @@
               "fileKey": {
                 "type": "string",
                 "description": "Opaque internal storage key, not a public URL."
+              },
+              "storageProvider": {
+                "type": "string",
+                "enum": ["local", "s3"]
+              },
+              "maxPartSize": {
+                "type": "integer",
+                "description": "Maximum part size in bytes accepted by Flare's authenticated part route."
+              },
+              "directMaxPartSize": {
+                "type": "integer",
+                "description": "Maximum part size in bytes when uploading directly to S3 presigned part URLs."
+              },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Inactivity expiry timestamp for this chunk session."
               }
             },
-            "required": ["uploadId", "fileKey"]
+            "required": [
+              "uploadId",
+              "fileKey",
+              "storageProvider",
+              "maxPartSize",
+              "expiresAt"
+            ]
+          }
+        },
+        "required": ["data"]
+      },
+      "ChunkStatusResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "uploadId": { "type": "string", "pattern": "^[a-z0-9]{1,100}$" },
+              "filename": { "type": "string" },
+              "size": { "type": "integer", "minimum": 1 },
+              "partSize": { "type": "integer", "minimum": 1 },
+              "storageProvider": { "type": "string", "enum": ["local", "s3"] },
+              "maxPartSize": { "type": "integer" },
+              "directMaxPartSize": { "type": "integer" },
+              "expiresAt": { "type": "string", "format": "date-time" },
+              "completed": { "type": "boolean" },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "PartNumber": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10000
+                    },
+                    "ETag": { "type": "string" },
+                    "size": { "type": "integer", "minimum": 0 }
+                  },
+                  "required": ["PartNumber", "ETag"]
+                }
+              },
+              "file": { "$ref": "#/components/schemas/UploadLinks" }
+            },
+            "required": [
+              "uploadId",
+              "filename",
+              "size",
+              "storageProvider",
+              "maxPartSize",
+              "expiresAt",
+              "completed",
+              "parts"
+            ]
           }
         },
         "required": ["data"]
