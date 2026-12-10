@@ -25,8 +25,8 @@ const FindPalette = onDemand(() =>
 
 interface FindHostValue {
   features: InstanceFeatures
-  /** Opens the tag manager over whatever page this is. */
-  manageTags: () => void
+  /** Opens the tag manager over whatever page this is: its list, or a new tag. */
+  manageTags: (start?: 'new') => void
 }
 
 const FindContext = createContext<FindHostValue | null>(null)
@@ -51,7 +51,9 @@ export function FindHost({
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
-  const [managingTags, setManagingTags] = useState(false)
+  const [managingTags, setManagingTags] = useState<false | 'list' | 'new'>(
+    false
+  )
 
   const start = useCallback(() => FindPalette.show(() => setOpen(true)), [])
   useEffect(() => onOpenFind(start), [start])
@@ -94,7 +96,7 @@ export function FindHost({
   }, [open, start])
 
   const manageTags = useCallback(
-    () => TagManager.show(() => setManagingTags(true)),
+    (start?: 'new') => TagManager.show(() => setManagingTags(start ?? 'list')),
     []
   )
   const value = useMemo(
@@ -114,8 +116,12 @@ export function FindHost({
       )}
       {managingTags && (
         <TagManager
-          open={managingTags}
-          onOpenChange={setManagingTags}
+          open
+          onOpenChange={(showing) => {
+            if (!showing) setManagingTags(false)
+          }}
+          // "New tag" in search opens the manager on its form, not its list.
+          {...(managingTags === 'new' && { startNew: true })}
           // Files filtered by a tag that's gone would show nothing.
           onDeleted={(id) => {
             const { pathname, search } = window.location

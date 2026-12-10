@@ -42,6 +42,10 @@ vi.mock('next-auth/react', () => ({
   useSession: () => auth,
   signOut: vi.fn(),
 }))
+// The audit log reads its filters from the address.
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
+}))
 
 let client: QueryClient
 type Keys = { sessions: QueryKey; history: QueryKey }
@@ -393,25 +397,29 @@ describe('private account query lifetime', () => {
   )
 })
 
+function AuditViewer() {
+  return createElement(AuditLog, { initialPerson: null })
+}
+
 describe('administrator audit account boundary', () => {
   it('does not mount the audit viewer for a new account without audit.read', () => {
     auth.data!.user.permissions = ['audit.read']
-    expect(render(AuditLog)).toContain('Audit events')
+    expect(render(AuditViewer)).toContain('Audit events')
     authenticate('bob')
     auth.data!.user.permissions = ['files.read']
-    expect(render(AuditLog)).toBe('')
+    expect(render(AuditViewer)).toBe('')
   })
 
   it('hides the audit viewer once signed out even if prior administrator details remain', () => {
     auth.data!.user.permissions = ['administrator']
     auth.status = 'unauthenticated'
-    expect(render(AuditLog)).toBe('')
+    expect(render(AuditViewer)).toBe('')
   })
 
   it('keeps the audit viewer while a session refresh is loading', () => {
     auth.data!.user.permissions = ['administrator']
     auth.status = 'loading'
-    expect(render(AuditLog)).toContain('Audit events')
+    expect(render(AuditViewer)).toContain('Audit events')
   })
 })
 

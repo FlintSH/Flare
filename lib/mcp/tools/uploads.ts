@@ -10,7 +10,7 @@ import { uploadCapacity } from '@/lib/uploads/capacity'
 import { directUpload } from '@/lib/uploads/direct'
 import { uploadDisplayName } from '@/lib/uploads/display-name'
 import { TYPE_CHECK_BYTES } from '@/lib/uploads/finalize'
-import { resolveUploadOptions } from '@/lib/uploads/options'
+import { resolveUploadOptions, tokenFixesUploads } from '@/lib/uploads/options'
 import {
   PROFILE_TAG_LIMIT,
   type UploadRequestOptions,
@@ -88,7 +88,13 @@ const optionFields = {
     .enum(['delete', 'make_private'])
     .optional()
     .describe('What happens when the file expires'),
-  folder: z.string().max(1024).optional().describe('A folder path, name or ID'),
+  folder: z
+    .string()
+    .max(1024)
+    .optional()
+    .describe(
+      'A folder path, name or ID; "none" for no folder, also where the upload profile names one'
+    ),
   tags: z
     .array(z.string().min(1).max(200))
     .max(PROFILE_TAG_LIMIT)
@@ -136,9 +142,12 @@ async function uploadOptions(
   if (args.expiry_action)
     options.expiryAction =
       args.expiry_action === 'delete' ? 'DELETE' : 'SET_PRIVATE'
-  // Uploads go in no folder unless one is named, so "none" asks for nothing.
-  if (args.folder && args.folder.trim().toLowerCase() !== NONE)
-    options.folderId = pickFolder(await accountFolders(userId), args.folder).id
+  // An upload profile can name a folder, so "none" asks for no folder.
+  if (args.folder)
+    options.folderId =
+      args.folder.trim().toLowerCase() === NONE
+        ? null
+        : pickFolder(await accountFolders(userId), args.folder).id
   if (args.tags?.length)
     options.tagIds = [
       ...new Set((await pickTags(userId, args.tags)).map((tag) => tag.id)),
@@ -390,10 +399,11 @@ const createUploadUrlTool = defineTool({
     // What the URL fixes is everything the upload will use, the account's
     // defaults and its profile's settings included, as they stand now. A
     // profile made public a minute later cannot publish a file this URL was
-    // meant to keep private. A token bound to a profile is the exception: its
-    // uploads always follow that profile as it is when they happen, and it
-    // may not state the profile's settings itself.
-    const fixed: typeof requested = principal.user.apiToken?.profileId
+    // meant to keep private. A token whose upload settings are fixed, by the
+    // profile it is bound to or by settings of its own, is the exception: its
+    // uploads always follow those settings as they are when they happen, and
+    // it may not state them itself.
+    const fixed: typeof requested = tokenFixesUploads(principal.user.apiToken)
       ? requested
       : {
           ...requested,

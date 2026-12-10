@@ -2,7 +2,6 @@
 
 import {
   type KeyboardEvent,
-  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -20,35 +19,38 @@ import {
   Check,
   Copy,
   Download,
-  Globe,
   Loader2,
-  Lock,
   ScanText,
   Trash2,
 } from 'lucide-react'
 
 import { isArchiveCandidate } from '@/components/archives/archive-utils'
 import { fileActionAllowed } from '@/components/dashboard/file-card/actions'
-import {
-  ArchiveBrowserDialog,
-  ExpiryModal,
-  TagManager,
-} from '@/components/dashboard/library-dialogs'
+import { ArchiveBrowserDialog } from '@/components/dashboard/library-dialogs'
 import { useFileActions } from '@/components/file/actions/use-file-actions'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
+import { ExpiryRow } from '@/components/file/sheet/expiry-row'
+import {
+  expirySummary,
+  keepForInlineEditor,
+} from '@/components/file/sheet/row-helpers'
+import {
+  AccessSegments,
+  PasswordRow,
+  Row,
+  rowTextClassName,
+  sheetClassName,
+  sheetOverlayClassName,
+} from '@/components/file/sheet/rows'
 import { FileViewer } from '@/components/file/viewer/file-viewer'
+import { FolderPicker } from '@/components/folders/folder-picker'
+import { TagPicker } from '@/components/tags/tag-picker'
 import { Button } from '@/components/ui/button'
 import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import {
   Sheet,
   SheetContent,
@@ -62,24 +64,16 @@ import { sheetNeighbor, sheetSeed, viewImage } from '@/lib/client/file-sheet'
 import { isEditable } from '@/lib/client/paste-claim'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import { fileKind, fileTypeDescription } from '@/lib/files/file-kind'
-import { filePasswordHint } from '@/lib/files/password-policy'
 import { fileUrls, thumbnailLoader } from '@/lib/files/urls'
 import { folderPath } from '@/lib/folders/navigation'
 import { libraryChanged, onLibraryChange } from '@/lib/library/changes'
 import { libraryHref } from '@/lib/library/contract'
-import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
-import {
-  RELATIVE_EXPIRATIONS,
-  type RelativeExpiration,
-} from '@/lib/uploads/choices'
 import { formatLink } from '@/lib/uploads/link-formats'
-import { expirationDate } from '@/lib/uploads/schema'
 import { uploadTray } from '@/lib/uploads/tray'
 import { cn, formatFileSize } from '@/lib/utils'
 
 import { useFolders } from '@/hooks/use-folders'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useTags } from '@/hooks/use-tags'
 import { useToast } from '@/hooks/use-toast'
 
 const problem = (failure: unknown) =>
@@ -272,16 +266,12 @@ export function FileSheet({
     <Sheet open onOpenChange={(open) => !open && onClose()}>
       <SheetContent
         side="right"
-        // A light scrim, no blur: the page you came from stays in view.
-        overlayClassName="bg-[color-mix(in_srgb,var(--scrim)_60%,transparent)] backdrop-blur-none"
-        // The sheet itself takes focus, not its close button.
+        overlayClassName={sheetOverlayClassName}
         // Esc in a field being edited closes that field, not the sheet.
         onEscapeKeyDown={(event) => {
-          if (
-            (event.target as Element | null)?.closest?.('[data-inline-editor]')
-          )
-            event.preventDefault()
+          if (keepForInlineEditor(event)) event.preventDefault()
         }}
+        // The sheet itself takes focus, not its close button.
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           ;(event.currentTarget as HTMLElement | null)?.focus()
@@ -291,7 +281,7 @@ export function FileSheet({
         aria-busy={status === 'loading'}
         // ← and → step through the library's files, outside fields.
         onKeyDown={(event) => stepKey(event, id, onStep)}
-        className="flex w-full flex-col gap-0 overflow-hidden p-0 outline-none sm:max-w-[30rem]"
+        className={sheetClassName}
       >
         {file &&
         (file.id === id ? status !== 'missing' : status === 'loading') ? (
@@ -328,123 +318,16 @@ export function FileSheet({
   )
 }
 
-/** One property: its name in a narrow column, its value and controls beside it. */
-function Row({
-  label,
-  busy,
-  children,
-  below,
-}: {
-  label: string
-  busy?: boolean
-  children: ReactNode
-  /** What opens under the row, across the sheet's width. */
-  below?: ReactNode
-}) {
-  return (
-    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-3 px-5 py-2.5">
-      <dt className="flex min-h-8 items-center [@media(pointer:coarse)]:min-h-11 gap-1.5 text-sm text-muted-foreground">
-        {label}
-        {busy && (
-          <Loader2 className="h-3 w-3 animate-spin" aria-label="Saving" />
-        )}
-      </dt>
-      <dd className="min-w-0">{children}</dd>
-      {below && <dd className="col-span-2 min-w-0">{below}</dd>}
-    </div>
-  )
-}
-
-/** Two or more choices side by side, one of them on. */
-function Segments<Value extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  disabled,
-}: {
-  label: string
-  value: Value | null
-  options: readonly {
-    value: Value
-    label: string
-    icon?: typeof Globe
-    disabled?: boolean
-  }[]
-  onChange: (value: Value) => void
-  disabled?: boolean
-}) {
-  const usable = options.filter((option) => !disabled && !option.disabled)
-  // One stop on Tab, as a radio group: the chosen option (or the first).
-  const stop = usable.some((option) => option.value === value)
-    ? value
-    : usable[0]?.value
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      // The arrows move between options; Space or Enter chooses one. Moving
-      // alone changes nothing: here a choice can make a file public.
-      onKeyDown={(event) => {
-        const step =
-          event.key === 'ArrowRight' || event.key === 'ArrowDown'
-            ? 1
-            : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
-              ? -1
-              : 0
-        if (!step || usable.length < 2) return
-        event.preventDefault()
-        const buttons = [...event.currentTarget.querySelectorAll('button')]
-        // From the option that has focus (else the chosen one).
-        const focused =
-          options[buttons.indexOf(event.target as HTMLButtonElement)]
-        const at =
-          usable.indexOf(focused) >= 0
-            ? usable.indexOf(focused)
-            : usable.findIndex((option) => option.value === value)
-        const next =
-          usable[(Math.max(at, 0) + step + usable.length) % usable.length]
-        buttons[options.indexOf(next)]?.focus()
-      }}
-      className="flex flex-wrap gap-1 rounded-xl border border-border/40 bg-muted/60 p-1 dark:bg-muted/25"
-    >
-      {options.map((option) => {
-        const on = option.value === value
-        const Icon = option.icon
-        return (
-          <button
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            tabIndex={option.value === stop ? 0 : -1}
-            disabled={disabled || option.disabled}
-            onClick={() => !on && onChange(option.value)}
-            className={cn(
-              'inline-flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-2.5 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
-              on &&
-                'border-border bg-background text-foreground shadow-sm dark:border-border/60'
-            )}
-          >
-            {Icon && (
-              <Icon
-                className={cn('h-3.5 w-3.5', on && 'text-primary')}
-                aria-hidden="true"
-              />
-            )}
-            {option.label}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
-/** Saves one change, `key` busy while it runs; true once it saved. */
+/**
+ * Saves one change, `key` busy while it runs; true once it saved. `done` is
+ * what the toast says, worked out once it saved when it is a function. With
+ * no `done` the caller says how it went itself: nothing is toasted, and a
+ * failure is thrown to it.
+ */
 type Run = (
   key: string,
   work: () => Promise<Partial<FileType> | void>,
-  done: string
+  done: string | (() => string) | null
 ) => Promise<boolean | undefined>
 
 type FileActions = ReturnType<typeof useFileActions>
@@ -465,7 +348,6 @@ function FileSheetBody({
   const { toast } = useToast()
   const client = useQueryClient()
   const [busy, setBusy] = useState<string | null>(null)
-  const [managingTags, setManagingTags] = useState(false)
   const [browsing, setBrowsing] = useState(false)
   const can = (id: Parameters<typeof fileActionAllowed>[1]) =>
     fileActionAllowed(user, id)
@@ -497,10 +379,11 @@ function FileSheetBody({
         // The lists elsewhere catch up in the background; this sheet already
         // shows what was saved, so it doesn't wait for them.
         void changed()
-        toast({ title: done })
+        if (done) toast({ title: typeof done === 'function' ? done() : done })
         return true
       })
       .catch((failure: unknown) => {
+        if (!done) throw failure
         toast({
           title: 'That didn’t save',
           description: problem(failure),
@@ -568,14 +451,9 @@ function FileSheetBody({
 
         <dl className="divide-y divide-border/60 border-t border-border/60">
           <Row label="Access" busy={busy === 'visibility'}>
-            <Segments
-              label="Who can open it"
+            <AccessSegments
               value={file.visibility}
               disabled={!can('visibility') || !!busy}
-              options={[
-                { value: 'PUBLIC', label: 'Public', icon: Globe },
-                { value: 'PRIVATE', label: 'Private', icon: Lock },
-              ]}
               onChange={(visibility) =>
                 void patch(
                   'visibility',
@@ -586,13 +464,25 @@ function FileSheetBody({
             />
           </Row>
 
-          {/* A private file keeps the row while it has a password to remove. */}
-          {(file.visibility === 'PUBLIC' || file.hasPassword) &&
-            can('password') && (
-              <PasswordRow file={file} busy={busy} patch={patch} />
-            )}
+          {/* A private file keeps the row, which says why it has no password. */}
+          {can('password') && (
+            <PasswordRow
+              visibility={file.visibility}
+              hasPassword={file.hasPassword}
+              saving={busy === 'password'}
+              locked={!!busy}
+              onSet={async (password) =>
+                Boolean(await patch('password', { password }, 'Password set'))
+              }
+              onRemove={() =>
+                void patch('password', { password: null }, 'Password removed')
+              }
+            />
+          )}
 
-          {can('expiration') && <ExpiryRow file={file} busy={busy} run={run} />}
+          {can('expiration') && (
+            <FileExpiryRow file={file} busy={busy} run={run} />
+          )}
 
           <FolderRow file={file} busy={busy} canMove={can('move')} run={run} />
 
@@ -601,11 +491,15 @@ function FileSheetBody({
             busy={busy}
             canEdit={can('editTags')}
             run={run}
-            onManage={() => TagManager.show(() => setManagingTags(true))}
           />
 
           <Row label="Activity">
-            <p className="flex min-h-8 items-center [@media(pointer:coarse)]:min-h-11 text-sm tabular-nums text-muted-foreground">
+            <p
+              className={cn(
+                rowTextClassName,
+                'tabular-nums text-muted-foreground'
+              )}
+            >
               {file.views.toLocaleString()}{' '}
               {file.views === 1 ? 'view' : 'views'} ·{' '}
               {file.downloads.toLocaleString()}{' '}
@@ -618,13 +512,6 @@ function FileSheetBody({
       <SheetFooter file={file} actions={actions} />
 
       {actions.dialogs}
-      {managingTags && (
-        <TagManager
-          open
-          onOpenChange={setManagingTags}
-          onDeleted={() => void changed()}
-        />
-      )}
       {browsing && (
         <ArchiveBrowserDialog file={file} onClose={() => setBrowsing(false)} />
       )}
@@ -796,152 +683,7 @@ function LinkBar({ file, link }: { file: FileType; link: string }) {
   )
 }
 
-function PasswordRow({
-  file,
-  busy,
-  patch,
-}: {
-  file: FileType
-  busy: string | null
-  patch: (key: string, body: object, done: string) => ReturnType<Run>
-}) {
-  const [password, setPassword] = useState<string | null>(null)
-  const passwordHint = password ? filePasswordHint(password) : null
-  // Closing the field puts focus back on the button that opened it.
-  const closePassword = () => {
-    setPassword(null)
-    requestAnimationFrame(() =>
-      document
-        .querySelector<HTMLElement>('[data-edit-trigger="password"]')
-        ?.focus()
-    )
-  }
-  return (
-    <Row label="Password" busy={busy === 'password'}>
-      {password === null ? (
-        <div className="flex min-h-8 items-center [@media(pointer:coarse)]:min-h-11 gap-1 text-sm">
-          <span className="flex-1 text-muted-foreground">
-            {file.hasPassword ? 'Required' : 'None'}
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8"
-            data-edit-trigger="password"
-            disabled={!!busy}
-            onClick={() => setPassword('')}
-          >
-            {file.hasPassword ? 'Change' : 'Add'}
-          </Button>
-          {file.hasPassword && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 text-muted-foreground"
-              disabled={!!busy}
-              onClick={() =>
-                void patch('password', { password: null }, 'Password removed')
-              }
-            >
-              Remove
-            </Button>
-          )}
-        </div>
-      ) : (
-        // react-doctor-disable-next-line react-doctor/no-prevent-default -- an inline editor in a client-only sheet: it saves through the API and keeps the field on a failed save
-        <form
-          data-inline-editor
-          // Esc anywhere in the field (its buttons too) closes it.
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape') return
-            event.stopPropagation()
-            // Not while it saves: a failed save keeps the field.
-            if (!busy) closePassword()
-          }}
-          className="space-y-1"
-          onSubmit={async (event) => {
-            event.preventDefault()
-            if (!password || passwordHint) return
-            // A failed save keeps the field and what's in it.
-            if (await patch('password', { password }, 'Password set'))
-              closePassword()
-          }}
-        >
-          <div className="flex items-center gap-2">
-            <Input
-              type="password"
-              autoFocus
-              autoComplete="new-password"
-              aria-label="New password"
-              readOnly={!!busy}
-              placeholder="New password"
-              value={password}
-              aria-invalid={Boolean(passwordHint)}
-              aria-describedby={passwordHint ? 'password-hint' : undefined}
-              onChange={(event) => setPassword(event.target.value)}
-              className="h-8 min-w-0 flex-1"
-            />
-            <Button
-              type="submit"
-              size="sm"
-              className="h-8"
-              disabled={!password || Boolean(passwordHint) || !!busy}
-            >
-              Save
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-8"
-              disabled={!!busy}
-              onClick={closePassword}
-            >
-              Cancel
-            </Button>
-          </div>
-          {passwordHint && (
-            <p
-              id="password-hint"
-              role="alert"
-              className="text-xs text-destructive"
-            >
-              {passwordHint}
-            </p>
-          )}
-        </form>
-      )}
-    </Row>
-  )
-}
-
-type ExpiryOutcome = 'DELETE' | 'SET_PRIVATE'
-
-/**
- * What expiring does, chosen before or after the time: the file's own
- * choice, or the one this account may make. A set expiry keeps its outcome
- * chosen, even one the role may no longer pick; a new one starts on what
- * the role may.
- */
-function startingOutcome(
-  expires: Date | null,
-  saved: ExpiryOutcome,
-  canAct: (action: ExpiryOutcome) => boolean
-): ExpiryOutcome {
-  if (expires || canAct(saved)) return saved
-  return saved === 'DELETE' ? 'SET_PRIVATE' : 'DELETE'
-}
-
-/** What the Expires row says now. */
-function expirySummary(expires: Date | null, action: ExpiryOutcome) {
-  if (!expires) return 'Never'
-  return `${action === 'SET_PRIVATE' ? 'Goes private' : 'Deleted'} ${formatDistanceToNowStrict(
-    expires,
-    { addSuffix: true }
-  )}`
-}
-
-function ExpiryRow({
+function FileExpiryRow({
   file,
   busy,
   run,
@@ -950,219 +692,41 @@ function ExpiryRow({
   busy: string | null
   run: Run
 }) {
-  const { user } = usePermissions()
-  const [pickingDate, setPickingDate] = useState(false)
-  const [choosingExpiry, setChoosingExpiry] = useState(false)
   // One Date per value: the date dialog resets to it whenever it changes.
   const expires = useMemo(
     () => (file.expiresAt ? new Date(file.expiresAt) : null),
     [file.expiresAt]
   )
-  const expiryAction = file.expiryAction ?? 'DELETE'
-  const canAct = (action: ExpiryOutcome) => allows(user, EXPIRY_EFFECTS[action])
-  const savedThen = startingOutcome(expires, expiryAction, canAct)
-  // An outcome chosen in the choices lasts while they're open: closing them
-  // without saving drops it, and a save shows what was saved.
-  const [picked, setPicked] = useState(savedThen)
-  const then = choosingExpiry ? picked : savedThen
-  // A new outcome for the deadline already set waits for Save.
-  const unsaved = choosingExpiry && expires !== null && then !== expiryAction
-  // Closing the choices puts focus back on Change; after a save, once it
-  // has finished, as Change waits (disabled) while one runs.
-  const closeExpiry = () => {
-    setChoosingExpiry(false)
-    requestAnimationFrame(() =>
-      document
-        .querySelector<HTMLElement>('[data-edit-trigger="expiry"]')
-        ?.focus()
-    )
-  }
-  const setExpiry = (at: Date | null, action = expiryAction) =>
-    run(
-      'expiry',
-      async () => {
-        await apiRequest(`/api/files/${file.id}/expiry`, {
-          ...(at
-            ? { body: { expiresAt: at.toISOString(), action } }
-            : { method: 'DELETE' }),
-          fallback: 'Please try again.',
-        })
-        return at
-          ? {
-              expiresAt: at.toISOString(),
-              expiryAction: action as FileType['expiryAction'],
-            }
-          : { expiresAt: null }
-      },
-      at ? 'Expiration set' : 'It no longer expires'
-    )
-  const choose = async (value: string) => {
-    if (value === 'custom') return ExpiryModal.show(() => setPickingDate(true))
-    if (value === 'never' && !expires) return closeExpiry()
-    // Counted as uploads count it (a calendar month, not 30 days).
-    const at =
-      value === 'never'
-        ? null
-        : expirationDate(value as RelativeExpiration, new Date())
-    if (value !== 'never' && !at) return
-    // The choices stay open if it didn't save.
-    if (await setExpiry(at ? new Date(at) : null, then)) closeExpiry()
-  }
-  const toggle = async () => {
-    // Save keeps the choices open if it didn't save.
-    if (unsaved) {
-      if (await setExpiry(expires, then)) closeExpiry()
-      return
-    }
-    if (choosingExpiry) return closeExpiry()
-    setPicked(savedThen)
-    setChoosingExpiry(true)
-  }
-
+  const outcome = file.expiryAction ?? 'DELETE'
   return (
-    <>
-      <Row
-        label="Expires"
-        busy={busy === 'expiry'}
-        // The choices open in place under the row, across the sheet, so
-        // nothing covers the rows and actions below.
-        below={
-          choosingExpiry && (
-            <ExpiryChoices
-              busy={busy}
-              then={then}
-              expires={expires}
-              canAct={canAct}
-              onPick={setPicked}
-              onChoose={(value) => void choose(value)}
-              onClose={closeExpiry}
-            />
-          )
-        }
-      >
-        <div>
-          <div className="flex min-h-8 items-center [@media(pointer:coarse)]:min-h-11 gap-1 text-sm">
-            <span
-              className={cn(
-                'flex-1',
-                expires ? 'text-foreground' : 'text-muted-foreground'
-              )}
-            >
-              {expirySummary(expires, expiryAction)}
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8"
-              disabled={!!busy}
-              aria-expanded={choosingExpiry}
-              data-edit-trigger="expiry"
-              onClick={() => void toggle()}
-            >
-              {/* Save while a new outcome waits for the deadline already set. */}
-              {!choosingExpiry ? 'Change' : unsaved ? 'Save' : 'Done'}
-            </Button>
-          </div>
-        </div>
-      </Row>
-      {pickingDate && (
-        <ExpiryModal
-          isOpen
-          onOpenChange={setPickingDate}
-          onConfirm={async (date, action) => {
-            // The dialog's answer is the whole choice: once saved, the sheet
-            // shows it and closes its editor, so Done can't save an older
-            // outcome. If it isn't saved, the dialog stays with the date.
-            const chosen = (action as typeof expiryAction) ?? then
-            if (!(await setExpiry(date, chosen)))
-              throw new Error('The expiry wasn’t saved.')
-            setPicked(chosen)
-            setPickingDate(false)
-            closeExpiry()
-          }}
-          initialDate={expires}
-          initialAction={then as never}
-        />
-      )}
-    </>
-  )
-}
-
-/** The outcome and the times to choose from, open under the Expires row. */
-function ExpiryChoices({
-  busy,
-  then,
-  expires,
-  canAct,
-  onPick,
-  onChoose,
-  onClose,
-}: {
-  busy: string | null
-  then: ExpiryOutcome
-  expires: Date | null
-  canAct: (action: ExpiryOutcome) => boolean
-  onPick: (action: ExpiryOutcome) => void
-  onChoose: (value: string) => void
-  onClose: () => void
-}) {
-  // The choices open in full view, above the footer pinned under them.
-  const expiryChoices = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    expiryChoices.current?.scrollIntoView({ block: 'nearest' })
-  }, [])
-  return (
-    <div
-      ref={expiryChoices}
-      data-inline-editor
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape') return
-        event.stopPropagation()
-        if (!busy) onClose()
-      }}
-      className="scroll-mb-24 space-y-3 rounded-lg bg-muted/40 p-3 dark:bg-muted/20"
-    >
-      <div className="border-b border-border/60 pb-3">
-        <Segments
-          label="When it expires"
-          value={then}
-          disabled={!!busy}
-          options={[
-            {
-              value: 'DELETE',
-              label: 'Then delete',
-              disabled: !canAct('DELETE'),
-            },
-            {
-              value: 'SET_PRIVATE',
-              label: 'Then make private',
-              disabled: !canAct('SET_PRIVATE'),
-            },
-          ]}
-          // Chosen with the time it goes with: a time saves both,
-          // and Done keeps it for the deadline already set.
-          onChange={onPick}
-        />
-      </div>
-      <div className="grid grid-cols-3 gap-1">
-        {[
-          { value: 'never', label: 'Never' },
-          ...RELATIVE_EXPIRATIONS,
-          { value: 'custom', label: 'Date…' },
-        ].map(({ value, label }) => (
-          <Button
-            key={value}
-            variant={value === 'never' && !expires ? 'secondary' : 'outline'}
-            size="sm"
-            className="h-8"
-            disabled={!!busy || (value !== 'never' && !canAct(then))}
-            onClick={() => onChoose(value)}
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
-    </div>
+    <ExpiryRow
+      expires={expires}
+      outcome={outcome}
+      pending={expires !== null}
+      summary={expirySummary(expires, outcome)}
+      saving={busy === 'expiry'}
+      locked={!!busy}
+      save={(at, action) =>
+        run(
+          'expiry',
+          async () => {
+            await apiRequest(`/api/files/${file.id}/expiry`, {
+              ...(at
+                ? { body: { expiresAt: at.toISOString(), action } }
+                : { method: 'DELETE' }),
+              fallback: 'Please try again.',
+            })
+            return at
+              ? {
+                  expiresAt: at.toISOString(),
+                  expiryAction: action as FileType['expiryAction'],
+                }
+              : { expiresAt: null }
+          },
+          at ? 'Expiration set' : 'It no longer expires'
+        )
+      }
+    />
   )
 }
 
@@ -1178,9 +742,18 @@ function FolderRow({
   run: Run
 }) {
   const { folders } = useFolders()
+  const [choosing, setChoosing] = useState(false)
   const folder = folders.find(({ id }) => id === file.folderId)
-  const move = (folderId: string | null) =>
-    run(
+  // A folder made in the list is chosen before this row hears of it, so the
+  // toast reads its name from the folders as they are once the move saved.
+  const listed = useRef(folders)
+  useEffect(() => {
+    listed.current = folders
+  }, [folders])
+  const move = (folderId: string | null) => {
+    setChoosing(false)
+    if (folderId === (file.folderId ?? null)) return
+    void run(
       'move',
       async () => {
         await apiRequest('/api/files/folders', {
@@ -1189,13 +762,19 @@ function FolderRow({
         })
         return { folderId }
       },
-      folderId
-        ? `Moved to ${folders.find(({ id }) => id === folderId)?.name ?? 'the folder'}`
-        : 'Moved to Unfiled'
+      () =>
+        folderId
+          ? `Moved to ${
+              listed.current.some(({ id }) => id === folderId)
+                ? folderPath(listed.current, folderId)
+                : 'the folder'
+            }`
+          : 'Moved to Unfiled'
     )
+  }
   return (
     <Row label="Folder" busy={busy === 'move'}>
-      <div className="flex min-h-8 items-center [@media(pointer:coarse)]:min-h-11 gap-1 text-sm">
+      <div className={cn(rowTextClassName, 'gap-1')}>
         <Link
           href={libraryHref({ folder: file.folderId ?? 'unfiled' })}
           className="flex-1 truncate underline-offset-4 hover:underline"
@@ -1203,42 +782,35 @@ function FolderRow({
           {folder?.name ?? 'Unfiled'}
         </Link>
         {canMove && (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
+          <Popover
+            open={choosing}
+            // Not while its own move saves: the list would offer a second.
+            onOpenChange={(open) => setChoosing(open && busy !== 'move')}
+          >
+            <PopoverTrigger asChild>
               <Button
                 variant="ghost"
                 size="sm"
                 className="h-8"
-                disabled={!!busy}
+                // Its own move leaves it able to take focus: the list
+                // closes onto it, so the keys stay in the sheet.
+                disabled={!!busy && busy !== 'move'}
+                aria-disabled={busy === 'move' || undefined}
               >
                 Move
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
+            </PopoverTrigger>
+            {/* Inside the sheet, where the list scrolls and takes the keys. */}
+            <PopoverContent
+              inDialog
               align="end"
-              className="max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] w-64 overflow-y-auto"
+              className="w-72 max-w-[calc(100vw-2rem)] p-2"
             >
-              <DropdownMenuRadioGroup
-                value={file.folderId ?? ''}
-                onValueChange={(value) => void move(value || null)}
-              >
-                <DropdownMenuRadioItem value="">Unfiled</DropdownMenuRadioItem>
-                {[...folders]
-                  .sort((a, b) =>
-                    folderPath(folders, a.id).localeCompare(
-                      folderPath(folders, b.id)
-                    )
-                  )
-                  .map((entry) => (
-                    <DropdownMenuRadioItem key={entry.id} value={entry.id}>
-                      <span className="min-w-0 truncate">
-                        {folderPath(folders, entry.id)}
-                      </span>
-                    </DropdownMenuRadioItem>
-                  ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              {/* The list the selection's Move has: a folder that isn't
+                  there yet is made in it, and the file moves into it. */}
+              <FolderPicker value={file.folderId ?? null} onChange={move} />
+            </PopoverContent>
+          </Popover>
         )}
       </div>
     </Row>
@@ -1250,42 +822,45 @@ function TagsRow({
   busy,
   canEdit,
   run,
-  onManage,
 }: {
   file: FileType
   busy: string | null
   canEdit: boolean
   run: Run
-  onManage: () => void
 }) {
-  const { tags } = useTags()
-  const retag = (tagId: string, action: 'add' | 'remove') =>
-    run(
+  const fileTags = file.tags ?? []
+  const retag = async (
+    tag: { id: string; name: string },
+    action: 'add' | 'remove'
+  ) => {
+    // The list says what it added or removed, and shows a failure under its
+    // field, as it does for a selection: no toast as well.
+    const saved = await run(
       'tags',
       async () => {
         await apiRequest('/api/files/tags', {
           method: 'PATCH',
-          body: { fileIds: [file.id], tagId, action },
+          body: { fileIds: [file.id], tagId: tag.id, action },
           fallback: 'Please try again.',
         })
         // The file's tags as they now are, shown before the reload.
-        const current = file.tags ?? []
-        const tag = tags.find(({ id }) => id === tagId)
         return {
           tags:
-            action === 'add'
-              ? tag && !current.some(({ id }) => id === tagId)
-                ? [...current, { id: tag.id, name: tag.name }]
-                : current
-              : current.filter(({ id }) => id !== tagId),
+            action === 'remove'
+              ? fileTags.filter(({ id }) => id !== tag.id)
+              : fileTags.some(({ id }) => id === tag.id)
+                ? fileTags
+                : [...fileTags, { id: tag.id, name: tag.name }],
         }
       },
-      action === 'add' ? 'Tag added' : 'Tag removed'
+      null
     )
-  const fileTags = file.tags ?? []
+    // Another change to this file was still saving.
+    if (saved === undefined) throw new Error('Please try again.')
+  }
   return (
     <Row label="Tags" busy={busy === 'tags'}>
-      <div className="flex min-h-8 flex-wrap items-center [@media(pointer:coarse)]:min-h-11 gap-1.5 text-sm">
+      <div className={cn(rowTextClassName, 'flex-wrap gap-1.5')}>
         {fileTags.length ? (
           fileTags.map((tag) => (
             <Link
@@ -1300,46 +875,31 @@ function TagsRow({
           <span className="text-muted-foreground">None</span>
         )}
         {canEdit && (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
+          <Popover>
+            <PopoverTrigger asChild>
               <Button
                 variant="ghost"
                 size="sm"
                 className="ml-auto h-8"
-                disabled={!!busy}
+                // A tag saving from the list leaves its button as it is.
+                disabled={!!busy && busy !== 'tags'}
               >
                 {fileTags.length ? 'Edit' : 'Add'}
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
+            </PopoverTrigger>
+            <PopoverContent
+              inDialog
               align="end"
-              className="max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] w-60 overflow-y-auto"
+              className="w-72 max-w-[calc(100vw-2rem)] p-2"
             >
-              {tags.map((tag) => {
-                const on = fileTags.some(({ id }) => id === tag.id)
-                return (
-                  <DropdownMenuCheckboxItem
-                    key={tag.id}
-                    checked={on}
-                    // One change at a time: a tick during a save
-                    // would be lost, so it waits for it.
-                    disabled={!!busy}
-                    // Stays open, so several can change at once.
-                    onSelect={(event) => event.preventDefault()}
-                    onCheckedChange={() =>
-                      void retag(tag.id, on ? 'remove' : 'add')
-                    }
-                  >
-                    <span className="min-w-0 truncate">{tag.name}</span>
-                  </DropdownMenuCheckboxItem>
-                )
-              })}
-              {tags.length > 0 && <DropdownMenuSeparator />}
-              <DropdownMenuItem onSelect={onManage}>
-                {tags.length ? 'Manage tags…' : 'New tag…'}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              {/* The list the selection's Edit tags has: a name that isn't a
+                  tag yet is created and added to the file with Enter. */}
+              <TagPicker
+                value={fileTags.map(({ id }) => id)}
+                onToggle={retag}
+              />
+            </PopoverContent>
+          </Popover>
         )}
       </div>
     </Row>

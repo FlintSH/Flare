@@ -259,7 +259,7 @@
         "operationId": "uploadFile",
         "summary": "Upload one file",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Stream one multipart file. Select profile/folder in headers or query and naming in profile/account defaults before sending bytes. All upload limits and quota apply; accounts with quotas.bypass or Administrator are exempt from the default quota but not file-size limits. No multipart idempotency key is implemented. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage.",
+        "description": "Requires the files:upload scope. Stream one multipart file. Select profile/folder in headers or query and naming in a profile or the account's default upload settings before sending bytes. All upload limits and quota apply; accounts with quotas.bypass or Administrator are exempt from the default quota but not file-size limits. No multipart idempotency key is implemented. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage.",
         "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
@@ -310,7 +310,7 @@
             }
           },
           "403": {
-            "description": "Required current role permission is missing. Profile binding, ownership, or final token validity check failed, or a profileId form field names another profile than the X-Upload-Profile header or profileId query chose.",
+            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed, or a profileId form field names another profile than the X-Upload-Profile header or profileId query chose.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -370,7 +370,7 @@
             "name": "X-Upload-Folder",
             "in": "header",
             "required": false,
-            "description": "Owned destination folder ID; none means unfiled. Must agree with query/body selection.",
+            "description": "Owned destination folder ID; none means no folder, even where saved settings name one. Omitted, the token's upload settings or the profile in use decide. Must agree with query/body selection.",
             "schema": { "type": "string" }
           },
           {
@@ -384,7 +384,7 @@
             "name": "folderId",
             "in": "query",
             "required": false,
-            "description": "Owned folder ID or none. Must agree with header.",
+            "description": "Owned folder ID or none (no folder, even where saved settings name one). Must agree with header.",
             "schema": { "type": "string" }
           }
         ],
@@ -501,7 +501,7 @@
             }
           },
           "403": {
-            "description": "Required current role permission is missing. Profile binding, ownership, or final token validity check failed.",
+            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -561,7 +561,7 @@
             "name": "X-Upload-Folder",
             "in": "header",
             "required": false,
-            "description": "Owned destination folder ID; none means unfiled. Must agree with query/body selection.",
+            "description": "Owned destination folder ID; none means no folder, even where saved settings name one. Omitted, the token's upload settings or the profile in use decide. Must agree with query/body selection.",
             "schema": { "type": "string" }
           },
           {
@@ -575,7 +575,7 @@
             "name": "folderId",
             "in": "query",
             "required": false,
-            "description": "Owned folder ID or none. Must agree with header.",
+            "description": "Owned folder ID or none (no folder, even where saved settings name one). Must agree with header.",
             "schema": { "type": "string" }
           }
         ],
@@ -626,7 +626,7 @@
             }
           },
           "403": {
-            "description": "Required current role permission is missing. Profile binding, ownership, or final token validity check failed.",
+            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -729,7 +729,7 @@
             }
           },
           "403": {
-            "description": "Required current role permission is missing. Profile binding, ownership, or final token validity check failed.",
+            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -834,7 +834,7 @@
             }
           },
           "403": {
-            "description": "Required current role permission is missing. Profile binding, ownership, or final token validity check failed.",
+            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -903,7 +903,7 @@
             }
           },
           "403": {
-            "description": "Required current role permission is missing. Profile binding, ownership, or final token validity check failed.",
+            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -1013,7 +1013,7 @@
             }
           },
           "403": {
-            "description": "Required current role permission is missing. Profile binding, ownership, or final token validity check failed.",
+            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -1842,13 +1842,13 @@
             "type": ["string", "null"],
             "minLength": 1,
             "maxLength": 100,
-            "description": "Owned profile ID, or null to bypass the account default. A profile-bound token cannot switch profiles."
+            "description": "Owned profile ID, or null to bypass the account default. A token bound to a profile cannot name another, and a token with upload settings of its own can name only the account's default profile (or none when there is no default)."
           },
           "folderId": {
             "type": ["string", "null"],
             "minLength": 1,
             "maxLength": 128,
-            "description": "Owned destination folder ID, or null for unfiled. A request-only selection, fixed at initialization."
+            "description": "Owned destination folder ID, or null for no folder, even where saved settings name one. Omitted, the folder saved in the token's upload settings, then in the profile in use, applies; a saved folder that was deleted, or that the role cannot use without folders.manage, is ignored. Fixed at initialization."
           },
           "password": {
             "type": ["string", "null"],
@@ -1858,7 +1858,7 @@
           "expiresAt": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a profile-bound token."
+            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a token with upload settings."
           },
           "copyFormat": {
             "deprecated": true,
@@ -1866,7 +1866,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Omission inherits. Restrictions apply to profile-bound tokens and options fixed before bytes are written."
+        "description": "Omission inherits: from the token's upload settings, then the profile in use, then the account and instance defaults. A token with upload settings (a bound profile or settings of its own) refuses values that differ from them with 403; options are also fixed before bytes are written."
       },
       "MultipartUploadRequest": {
         "type": "object",
@@ -1901,11 +1901,11 @@
           },
           "profileId": {
             "type": "string",
-            "description": "Owned profile ID, or null to bypass the account default. A profile-bound token cannot switch profiles. Multipart uses an empty string or the literal string null for null. Select with X-Upload-Profile or the profileId query before sending bytes."
+            "description": "Owned profile ID, or null to bypass the account default. A token bound to a profile cannot name another, and a token with upload settings of its own can name only the account's default profile (or none when there is no default). Multipart uses an empty string or the literal string null for null. Select with X-Upload-Profile or the profileId query before sending bytes."
           },
           "folderId": {
             "type": "string",
-            "description": "Owned destination folder ID, or null for unfiled. A request-only selection, fixed at initialization. Multipart uses an empty string or the literal string null for null. Select with X-Upload-Folder or the folderId query before sending bytes."
+            "description": "Select the folder with X-Upload-Folder or the folderId query before sending bytes; this field may only repeat it, or ask for no folder. An empty string or the literal string null means no folder: the file is unfiled even where saved settings or X-Upload-Folder named one, unless the token has upload settings, which answers 403. A different folder answers 400. Omitted, the folder already selected applies: the request's, else the one saved in the token's upload settings, then in the profile in use; a saved folder that was deleted, or that the role cannot use without folders.manage, is ignored."
           },
           "password": {
             "type": "string",
@@ -1913,7 +1913,7 @@
           },
           "expiresAt": {
             "type": "string",
-            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a profile-bound token. Multipart uses an empty string or the literal string null for null."
+            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a token with upload settings. Multipart uses an empty string or the literal string null for null."
           },
           "file": {
             "type": "string",
@@ -1960,13 +1960,13 @@
             "type": ["string", "null"],
             "minLength": 1,
             "maxLength": 100,
-            "description": "Owned profile ID, or null to bypass the account default. A profile-bound token cannot switch profiles."
+            "description": "Owned profile ID, or null to bypass the account default. A token bound to a profile cannot name another, and a token with upload settings of its own can name only the account's default profile (or none when there is no default)."
           },
           "folderId": {
             "type": ["string", "null"],
             "minLength": 1,
             "maxLength": 128,
-            "description": "Owned destination folder ID, or null for unfiled. A request-only selection, fixed at initialization."
+            "description": "Owned destination folder ID, or null for no folder, even where saved settings name one. Omitted, the folder saved in the token's upload settings, then in the profile in use, applies; a saved folder that was deleted, or that the role cannot use without folders.manage, is ignored. Fixed at initialization."
           },
           "password": {
             "type": ["string", "null"],
@@ -1976,7 +1976,7 @@
           "expiresAt": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a profile-bound token."
+            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a token with upload settings."
           },
           "filename": { "type": "string", "minLength": 1, "maxLength": 255 },
           "mimeType": { "type": "string", "minLength": 1, "maxLength": 255 },
@@ -2046,13 +2046,13 @@
             "type": ["string", "null"],
             "minLength": 1,
             "maxLength": 100,
-            "description": "Owned profile ID, or null to bypass the account default. A profile-bound token cannot switch profiles."
+            "description": "Owned profile ID, or null to bypass the account default. A token bound to a profile cannot name another, and a token with upload settings of its own can name only the account's default profile (or none when there is no default)."
           },
           "folderId": {
             "type": ["string", "null"],
             "minLength": 1,
             "maxLength": 128,
-            "description": "Owned destination folder ID, or null for unfiled. A request-only selection, fixed at initialization."
+            "description": "Owned destination folder ID, or null for no folder, even where saved settings name one. Omitted, the folder saved in the token's upload settings, then in the profile in use, applies; a saved folder that was deleted, or that the role cannot use without folders.manage, is ignored. Fixed at initialization."
           },
           "password": {
             "type": ["string", "null"],
@@ -2062,7 +2062,7 @@
           "expiresAt": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a profile-bound token."
+            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a token with upload settings."
           },
           "uploadId": {
             "type": "string",
@@ -2136,13 +2136,13 @@
             "type": ["string", "null"],
             "minLength": 1,
             "maxLength": 100,
-            "description": "Owned profile ID, or null to bypass the account default. A profile-bound token cannot switch profiles."
+            "description": "Owned profile ID, or null to bypass the account default. A token bound to a profile cannot name another, and a token with upload settings of its own can name only the account's default profile (or none when there is no default)."
           },
           "folderId": {
             "type": ["string", "null"],
             "minLength": 1,
             "maxLength": 128,
-            "description": "Owned destination folder ID, or null for unfiled. A request-only selection, fixed at initialization."
+            "description": "Owned destination folder ID, or null for no folder, even where saved settings name one. Omitted, the folder saved in the token's upload settings, then in the profile in use, applies; a saved folder that was deleted, or that the role cannot use without folders.manage, is ignored. Fixed at initialization."
           },
           "password": {
             "type": ["string", "null"],
@@ -2152,7 +2152,7 @@
           "expiresAt": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a profile-bound token."
+            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a token with upload settings."
           },
           "uploadId": {
             "type": "string",

@@ -414,17 +414,23 @@ model UploadProfile {
 }
 
 model ApiToken {
-  id         String    @id @default(cuid())
-  userId     String
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name       String
-  hash       String    @unique
-  scopes     String[]
-  profileId  String?
-  expiresAt  DateTime?
-  revokedAt  DateTime?
-  lastUsedAt DateTime?
-  createdAt  DateTime  @default(now())
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name          String
+  hash          String    @unique
+  scopes        String[]
+  profileId     String?
+  // Upload settings of its own, in the shape of a profile's options. Any
+  // value, even an empty one, fixes what the token uploads with.
+  uploadOptions Json?
+  // The screenshot tool this connection was made for: `sharex`, `itake`,
+  // `flameshot`, `spectacle` or `bash`. Null for a plain API token.
+  tool          String?
+  expiresAt     DateTime?
+  revokedAt     DateTime?
+  lastUsedAt    DateTime?
+  createdAt     DateTime  @default(now())
 
   @@index([userId])
 }

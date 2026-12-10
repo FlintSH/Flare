@@ -15,7 +15,7 @@ const features = [
   [
     'Share',
     'File uploads',
-    'Drop, choose or paste files, set visibility, expiration, folder and tags in one row, and copy every link when they arrive. Large files go in chunks.',
+    'Drop, choose or paste files, start from your Default or a profile, change access, expiration, folder and tags in one row, and copy every link when they arrive. Large files go in chunks.',
     '/guide/uploading',
   ],
   [
@@ -27,7 +27,7 @@ const features = [
   [
     'Organize',
     'Search everything',
-    'Ctrl+K or ⌘K on any page opens one search for your files, links, folders, pages and settings, by the words you’d use, such as “sharex” or “2fa”.',
+    'Ctrl+K or ⌘K on any page opens one search for your files, links, folders, pages and settings, by the words you’d use, such as “sharex” or “2fa”, and starts things such as a new folder, a tool connection or an invite.',
     '/guide/moving-around',
   ],
   [
@@ -69,25 +69,25 @@ const features = [
   [
     'Share',
     'Screenshot tools',
-    'Download account-ready configurations for ShareX and iTake, or scripts for Flameshot, Spectacle, and Bash.',
+    'Connect ShareX, iTake, Flameshot, Spectacle or a Bash script. Each download is its own connection, with its own token and upload settings, that you can delete without touching the others.',
     '/guide/screenshot-tools',
   ],
   [
     'Organize',
     'Folders & subfolders',
-    'Give files a home, move them in bulk, and share direct public contents in a folder gallery.',
+    'Give files a home, create a folder right where you pick one, move files or whole folders, and share direct public contents in a folder gallery.',
     '/guide/folders',
   ],
   [
     'Organize',
     'Tags & automatic rules',
-    'Edit current tags across a retained selection, filter by a tag, and apply matching rules by filename or extracted image text.',
+    'Create a tag where you pick one, edit tags across a retained selection, filter by a tag, and tag files automatically by filename or extracted image text, including files you already have.',
     '/guide/tags',
   ],
   [
     'Organize',
     'Search & filters',
-    'Find files by name, OCR text, or what they show. Type, visibility, tag and upload date filters sit in the same search field as tokens, from one Filter panel or by typing them.',
+    'Find files by name, OCR text, or what they show. Type, access, tag and upload date filters sit in the same search field as tokens, from one Filter panel or by typing them.',
     '/guide/library',
   ],
   [
@@ -99,7 +99,7 @@ const features = [
   [
     'Organize',
     'Bulk actions',
-    'Select up to 100 files, even across a long scroll, and move, tag, archive or delete them together.',
+    'Select up to 100 files, even across a long scroll, and move, tag, change access and expiration, archive or delete them together.',
     '/guide/library#work-with-several-files',
   ],
   [
@@ -129,7 +129,7 @@ const features = [
   [
     'Personalize',
     'Upload profiles',
-    'Reuse visibility, expiration, URL naming, tags, and share-page preferences across clients.',
+    'Set a Default for every upload and keep named profiles with access, expiration, folder, tags, file naming, and share page style. Save them straight from the Upload page.',
     '/guide/upload-profiles',
   ],
   [
@@ -140,14 +140,14 @@ const features = [
   ],
   [
     'Personalize',
-    'Portable recipes & packs',
-    'Export upload preferences and appearance designs. Recipe tags remain specific to their original account.',
+    'Portable profiles & packs',
+    'Export upload profiles and appearance designs to files. An imported profile leaves out tags and folders the new account doesn’t have.',
     '/admin/appearance',
   ],
   [
     'Personalize',
     'Your account',
-    'Manage avatar, password, personal theme, upload token, default expiration, and data export.',
+    'Manage your name, avatar, email address, vanity URL, password, and data export. Switch your theme from the avatar menu.',
     '/guide/account',
   ],
   [
@@ -165,7 +165,7 @@ const features = [
   [
     'Personalize',
     'Login history & active sessions',
-    'Review recent sign-ins and their device details, then revoke one browser session or every session on your account.',
+    'Review recent sign-ins and their device details, then sign out one browser or every browser except the one you are using.',
     '/guide/account',
   ],
   [
@@ -177,7 +177,7 @@ const features = [
   [
     'Automate',
     'Scoped API tokens',
-    'Give each integration its own revocable permissions, expiration, and optional upload profile binding.',
+    'Give each integration its own revocable permissions, expiration, and optional upload settings.',
     '/api/authentication',
   ],
   [

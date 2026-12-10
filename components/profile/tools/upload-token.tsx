@@ -20,6 +20,10 @@ import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
 import { useUploadToken } from '@/hooks/use-upload-token'
 
+/**
+ * The account-wide upload token: show, copy and replace. Tools set up before
+ * each had a connection of its own still upload with it.
+ */
 export function UploadToken() {
   const {
     uploadToken,
@@ -49,9 +53,9 @@ export function UploadToken() {
     <div className="space-y-4">
       <div className="space-y-2">
         <Label htmlFor="upload-token">Account upload token</Label>
-        <p className="text-sm text-muted-foreground">
-          The downloads above already include it. Copy it only to set up another
-          uploader by hand.
+        <p className="text-pretty text-sm text-muted-foreground">
+          Configs and scripts that are not in the list above upload with this
+          token.
         </p>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="relative min-w-0 flex-1">
@@ -115,9 +119,9 @@ export function UploadToken() {
             <AlertDialogHeader>
               <AlertDialogTitle>Replace your upload token?</AlertDialogTitle>
               <AlertDialogDescription>
-                Tools using the current token stop uploading until you download
-                and import fresh configurations or paste in the new token. Named
-                API tokens keep working.
+                Tools set up with the current token stop uploading until you
+                connect them again or paste in the new token. The connections in
+                the list keep working.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

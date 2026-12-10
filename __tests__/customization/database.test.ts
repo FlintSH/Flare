@@ -591,6 +591,769 @@ suite('customization contracts against disposable PostgreSQL', () => {
     ).toBeNull()
   })
 
+  describe('connections and their upload settings', () => {
+    const command = async (body: Record<string, unknown>) => {
+      const response = await integrations.POST(
+        jsonRequest('/api/integrations', body)
+      )
+      return { status: response.status, body: await response.json() }
+    }
+    /** The account a secret uploads as, or null when it no longer works. */
+    async function asToken(secret: string) {
+      const session = authentication.user
+      authentication.user = null
+      try {
+        return await auth.getAuthenticatedUser(
+          new Request('http://localhost/api/files', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${secret}` },
+          })
+        )
+      } finally {
+        authentication.user = session
+      }
+    }
+    const stored = (id: string) =>
+      prisma.apiToken.findUniqueOrThrow({ where: { id } })
+    /** Whether the column holds SQL NULL, which is what "no settings" is. */
+    async function hasNoSettings(id: string) {
+      const [{ none }] = await prisma.$queryRaw<{ none: boolean }[]>`
+        SELECT "uploadOptions" IS NULL AS none FROM "ApiToken" WHERE "id" = ${id}
+      `
+      return none
+    }
+    const newProfile = (name: string, options = {}, userId = 'owner-one') =>
+      prisma.uploadProfile.create({ data: { userId, name, options } })
+    const newFolder = (name: string, userId = 'owner-one') =>
+      prisma.vaultFolder.create({
+        data: { userId, name, normalizedName: name.toLowerCase() },
+      })
+    const newTag = (name: string, userId = 'owner-one') =>
+      prisma.vaultTag.create({
+        data: { userId, name, normalizedName: name.toLowerCase() },
+      })
+    const SETTINGS = 'This token cannot override its upload settings.'
+
+    it('saves a token’s own settings and holds every upload to them', async () => {
+      const [tag, folder] = [await newTag('Shots'), await newFolder('Captures')]
+      const uploadOptions = {
+        visibility: 'PRIVATE',
+        expiration: 'DAY',
+        tagIds: [tag.id],
+        folderId: folder.id,
+      }
+      const created = await command({
+        action: 'create-token',
+        name: 'Screenshots',
+        scopes: ['files:upload'],
+        uploadOptions,
+      })
+      expect(created.status).toBe(200)
+      expect(created.body.token).toMatchObject({ uploadOptions, tool: null })
+      expect((await stored(created.body.token.id)).uploadOptions).toEqual(
+        uploadOptions
+      )
+
+      const user = await asToken(created.body.secret)
+      expect(user?.apiToken).toMatchObject({ profileId: null, uploadOptions })
+      await expect(options.resolveUploadOptions(user!)).resolves.toMatchObject({
+        visibility: 'PRIVATE',
+        expiration: 'DAY',
+        tagIds: [tag.id],
+        folderId: folder.id,
+        profileId: null,
+      })
+      for (const request of [
+        { visibility: 'PUBLIC' },
+        { expiration: 'DISABLED' },
+        { tagIds: [] },
+        { folderId: null },
+        { expiresAt: null },
+      ] satisfies Parameters<typeof options.resolveUploadOptions>[1][])
+        await expect(
+          options.resolveUploadOptions(user!, request)
+        ).rejects.toMatchObject({ status: 403, message: SETTINGS })
+
+      // The list shows the same settings, and never a secret or a digest.
+      const listed = await (
+        await integrations.GET(new Request('http://localhost/api/integrations'))
+      ).json()
+      expect(listed.tokens).toEqual([
+        expect.objectContaining({
+          id: created.body.token.id,
+          uploadOptions,
+          tool: null,
+        }),
+      ])
+      expect(JSON.stringify(listed)).not.toContain(created.body.secret)
+      expect(listed.tokens[0]).not.toHaveProperty('hash')
+    })
+
+    it('refuses settings that name another account’s tag, folder or profile', async () => {
+      const [tag, folder, profile] = [
+        await newTag('Theirs', 'owner-two'),
+        await newFolder('Theirs', 'owner-two'),
+        await newProfile('Theirs', {}, 'owner-two'),
+      ]
+      const create = (extra: Record<string, unknown>) =>
+        command({
+          action: 'create-token',
+          name: 'Client',
+          scopes: ['files:upload'],
+          ...extra,
+        })
+      expect(
+        (await create({ uploadOptions: { tagIds: [tag.id] } })).body
+      ).toEqual({
+        error: 'One or more tags are unavailable. Choose your tags again.',
+      })
+      expect(
+        (await create({ uploadOptions: { folderId: folder.id } })).body
+      ).toEqual({ error: 'Folder not found.' })
+      expect((await create({ profileId: profile.id })).body).toEqual({
+        error:
+          'Choose one of your upload profiles and enable the upload scope.',
+      })
+      const own = await create({})
+      for (const changes of [
+        { uploadOptions: { tagIds: [tag.id] } },
+        { uploadOptions: { folderId: folder.id } },
+        { profileId: profile.id },
+      ])
+        expect(
+          (
+            await command({
+              action: 'update-token',
+              id: own.body.token.id,
+              ...changes,
+            })
+          ).status
+        ).toBe(400)
+      expect(await prisma.apiToken.count()).toBe(1)
+      expect(await stored(own.body.token.id)).toMatchObject({
+        profileId: null,
+        uploadOptions: null,
+      })
+    })
+
+    it('edits a token in place: its secret keeps working and nothing else moves', async () => {
+      const profile = await newProfile('Bound', { visibility: 'PRIVATE' })
+      const created = await command({
+        action: 'create-token',
+        name: 'Client',
+        scopes: ['files:upload'],
+      })
+      const { id } = created.body.token
+      const before = await stored(id)
+
+      const bound = await command({
+        action: 'update-token',
+        id,
+        name: 'Laptop',
+        scopes: ['files:upload', 'urls:write'],
+        profileId: profile.id,
+        uploadOptions: { expiration: 'HOUR' },
+      })
+      expect(bound.status).toBe(200)
+      expect(bound.body).toEqual({
+        token: expect.objectContaining({
+          id,
+          name: 'Laptop',
+          scopes: ['files:upload', 'urls:write'],
+          profileId: profile.id,
+          uploadOptions: { expiration: 'HOUR' },
+        }),
+      })
+      const after = await stored(id)
+      expect(after.hash).toBe(before.hash)
+      expect(after.createdAt).toEqual(before.createdAt)
+      const user = await asToken(created.body.secret)
+      expect(user?.apiToken).toMatchObject({
+        profileId: profile.id,
+        uploadOptions: { expiration: 'HOUR' },
+      })
+      // The token's own setting goes over the profile's.
+      await expect(options.resolveUploadOptions(user!)).resolves.toMatchObject({
+        visibility: 'PRIVATE',
+        expiration: 'HOUR',
+      })
+
+      // Cleared, with null or with a set that chooses nothing: SQL NULL,
+      // and the token is free to choose again.
+      for (const uploadOptions of [null, {}]) {
+        await prisma.apiToken.update({
+          where: { id },
+          data: { uploadOptions: { expiration: 'HOUR' } },
+        })
+        const cleared = await command({
+          action: 'update-token',
+          id,
+          profileId: null,
+          uploadOptions,
+        })
+        expect(cleared.body.token).toMatchObject({
+          profileId: null,
+          uploadOptions: null,
+        })
+        expect(await hasNoSettings(id)).toBe(true)
+      }
+      const free = await asToken(created.body.secret)
+      await expect(
+        options.resolveUploadOptions(free!, { visibility: 'PUBLIC' })
+      ).resolves.toMatchObject({ visibility: 'PUBLIC' })
+    })
+
+    it('never widens a token through an edit: other accounts, revoked tokens, administration', async () => {
+      const mine = await command({
+        action: 'create-token',
+        name: 'Mine',
+        scopes: ['files:upload'],
+      })
+      const theirs = await prisma.apiToken.create({
+        data: {
+          userId: 'owner-two',
+          name: 'Theirs',
+          hash: 'their-digest',
+          scopes: ['files:upload'],
+        },
+      })
+      for (const body of [
+        { action: 'update-token', id: theirs.id, name: 'Taken' },
+        { action: 'rotate-token', id: theirs.id },
+        { action: 'revoke-token', id: theirs.id },
+      ])
+        expect((await command(body)).body).toEqual({
+          error: 'Token not found or already revoked.',
+        })
+      expect(
+        (await command({ action: 'delete-token', id: theirs.id })).body
+      ).toEqual({ error: 'Token not found.' })
+      expect(await stored(theirs.id)).toMatchObject({
+        name: 'Theirs',
+        hash: 'their-digest',
+        revokedAt: null,
+      })
+
+      // A revoked token stays revoked: no edit and no new secret.
+      await command({ action: 'revoke-token', id: mine.body.token.id })
+      for (const body of [
+        { action: 'update-token', id: mine.body.token.id, name: 'Back' },
+        { action: 'rotate-token', id: mine.body.token.id },
+      ])
+        expect((await command(body)).body).toEqual({
+          error: 'Token not found or already revoked.',
+        })
+      expect(await asToken(mine.body.secret)).toBeNull()
+
+      // An administration scope is never added, whoever asks.
+      authentication.user = { id: 'owner-one', permissions: ['administrator'] }
+      await config.updateConfig({
+        settings: { general: { mcp: { enabled: true, administration: true } } },
+      })
+      const agent = await command({
+        action: 'create-token',
+        name: 'Agent',
+        scopes: ['mcp', 'admin:read'],
+        expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+      })
+      expect(agent.status).toBe(200)
+      const expiresAt = (await stored(agent.body.token.id)).expiresAt
+      expect(
+        (
+          await command({
+            action: 'update-token',
+            id: agent.body.token.id,
+            scopes: ['mcp', 'admin:read', 'admin:users'],
+          })
+        ).body.error
+      ).toMatch(/can only be granted when a token is created/)
+      for (const later of [
+        new Date(Date.now() + 30 * 86_400_000).toISOString(),
+        null,
+      ])
+        expect(
+          (
+            await command({
+              action: 'update-token',
+              id: agent.body.token.id,
+              expiresAt: later,
+            })
+          ).body.error
+        ).toMatch(/cannot have its expiration moved later/)
+      expect(await stored(agent.body.token.id)).toMatchObject({
+        scopes: ['mcp', 'admin:read'],
+        expiresAt,
+      })
+      // A new secret does not move the date either.
+      const rotated = await command({
+        action: 'rotate-token',
+        id: agent.body.token.id,
+      })
+      expect(rotated.status).toBe(200)
+      expect((await stored(agent.body.token.id)).expiresAt).toEqual(expiresAt)
+    })
+
+    it('replaces a secret: the old one stops at once, with the transfer URLs made with it', async () => {
+      const created = await command({
+        action: 'create-token',
+        name: 'Client',
+        scopes: ['files:upload'],
+        uploadOptions: { visibility: 'PRIVATE' },
+      })
+      const { id } = created.body.token
+      const other = await command({
+        action: 'create-token',
+        name: 'Other',
+        scopes: ['files:upload'],
+      })
+      const transfer = (credential: string, secretHash: string) =>
+        prisma.agentTransfer.create({
+          data: {
+            userId: 'owner-one',
+            credential,
+            secretHash,
+            kind: 'upload',
+            expiresAt: new Date(Date.now() + 60_000),
+          },
+        })
+      await transfer(`token:${id}`, 'made-with-the-old-secret')
+      const kept = await transfer(
+        `token:${other.body.token.id}`,
+        'made-with-another-token'
+      )
+
+      const rotated = await command({ action: 'rotate-token', id })
+      expect(rotated.status).toBe(200)
+      expect(rotated.body).toEqual({
+        token: expect.objectContaining({
+          id,
+          uploadOptions: { visibility: 'PRIVATE' },
+        }),
+        secret: expect.stringMatching(/^flr_[\w-]{43}$/),
+        secretKind: 'token',
+      })
+      expect(rotated.body.secret).not.toBe(created.body.secret)
+      expect(await asToken(created.body.secret)).toBeNull()
+      const user = await asToken(rotated.body.secret)
+      expect(user?.apiToken).toMatchObject({
+        id,
+        uploadOptions: { visibility: 'PRIVATE' },
+      })
+      expect(
+        (await prisma.agentTransfer.findMany()).map((entry) => entry.id)
+      ).toEqual([kept.id])
+      // The other token is untouched.
+      expect(await asToken(other.body.secret)).not.toBeNull()
+
+      // Deleting removes the row, live or revoked, and its transfer URLs.
+      await command({ action: 'revoke-token', id: other.body.token.id })
+      expect(
+        (await command({ action: 'delete-token', id: other.body.token.id }))
+          .body
+      ).toEqual({ ok: true })
+      expect((await command({ action: 'delete-token', id })).body).toEqual({
+        ok: true,
+      })
+      expect(await prisma.apiToken.count()).toBe(0)
+      expect(await prisma.agentTransfer.count()).toBe(0)
+      expect(await asToken(rotated.body.secret)).toBeNull()
+    })
+
+    it.each(['sharex', 'itake', 'flameshot', 'spectacle', 'bash'])(
+      'connects %s with a token of its own, whose file is the only copy of the secret',
+      async (tool) => {
+        vi.stubEnv('NEXTAUTH_URL', 'https://files.example/')
+        const folder = await newFolder('Captures')
+        const connected = await command({
+          action: 'connect-tool',
+          tool,
+          name: `My ${tool}`,
+          uploadOptions: { visibility: 'PRIVATE', folderId: folder.id },
+        })
+        expect(connected.status).toBe(200)
+        expect(connected.body).not.toHaveProperty('secret')
+        const { token, download } = connected.body
+        expect(await stored(token.id)).toMatchObject({
+          name: `My ${tool}`,
+          tool,
+          scopes: ['files:upload'],
+          expiresAt: null,
+          profileId: null,
+          uploadOptions: { visibility: 'PRIVATE', folderId: folder.id },
+        })
+        expect(download.content).toContain('https://files.example/api/files')
+        expect(download.content).not.toContain('profileId')
+        const [secret] = download.content.match(/flr_[\w-]{43}/) ?? []
+        const user = await asToken(secret)
+        expect(user?.apiToken).toMatchObject({ id: token.id })
+        await expect(
+          options.resolveUploadOptions(user!)
+        ).resolves.toMatchObject({ visibility: 'PRIVATE', folderId: folder.id })
+
+        // Downloading again is a new secret in a new file.
+        const again = await command({ action: 'rotate-token', id: token.id })
+        expect(again.body).not.toHaveProperty('secret')
+        expect(again.body.download.filename).toBe(download.filename)
+        const [next] = again.body.download.content.match(/flr_[\w-]{43}/) ?? []
+        expect(next).not.toBe(secret)
+        expect(await asToken(secret)).toBeNull()
+        expect((await asToken(next))?.apiToken?.id).toBe(token.id)
+        // It only ever uploads.
+        expect(
+          (
+            await command({
+              action: 'update-token',
+              id: token.id,
+              scopes: ['files:upload', 'urls:write'],
+            })
+          ).body
+        ).toEqual({
+          error:
+            'A screenshot tool connection only uploads files, so its permissions cannot change.',
+        })
+      }
+    )
+
+    it('hands a deleted profile’s settings to its tokens in the same transaction, so each uploads as before', async () => {
+      const [tag, folder] = [await newTag('Blog'), await newFolder('Inbox')]
+      // The default would make their uploads private, expiring and filed.
+      const fallback = await newProfile('Default', {
+        visibility: 'PRIVATE',
+        expiration: 'WEEK',
+        expiryAction: 'DELETE',
+        folderId: folder.id,
+      })
+      const doomed = await newProfile('Doomed', {
+        visibility: 'PUBLIC',
+        tagIds: [tag.id],
+      })
+      await prisma.user.update({
+        where: { id: 'owner-one' },
+        data: {
+          defaultUploadProfileId: fallback.id,
+          defaultFileExpirationAction: 'SET_PRIVATE',
+        },
+      })
+      const bind = (name: string, extra = {}) =>
+        command({
+          action: 'create-token',
+          name,
+          scopes: ['files:upload'],
+          profileId: doomed.id,
+          ...extra,
+        })
+      const plain = await bind('Plain')
+      const own = await bind('Own settings', {
+        uploadOptions: { visibility: 'PRIVATE', expiration: 'HOUR' },
+      })
+      const revoked = await bind('Revoked')
+      await command({ action: 'revoke-token', id: revoked.body.token.id })
+      const expired = await bind('Expired')
+      await prisma.apiToken.update({
+        where: { id: expired.body.token.id },
+        data: { expiresAt: new Date(Date.now() - 1000) },
+      })
+      // Another account's token that happens to name the same ID.
+      const foreign = await prisma.apiToken.create({
+        data: {
+          userId: 'owner-two',
+          name: 'Foreign',
+          hash: 'foreign-digest',
+          scopes: ['files:upload'],
+          profileId: doomed.id,
+        },
+      })
+
+      // The page can say who uses it first: the tokens that still work.
+      const listed = await (
+        await profiles.GET(new Request('http://localhost/api/upload-profiles'))
+      ).json()
+      const usedBy = Object.fromEntries(
+        listed.data.profiles.map(
+          (profile: { name: string; usedBy: { name: string }[] }) => [
+            profile.name,
+            profile.usedBy.map(({ name }) => name),
+          ]
+        )
+      )
+      expect(usedBy).toEqual({ Default: [], Doomed: ['Own settings', 'Plain'] })
+
+      /** What a token's uploads come out as, the profile they name aside. */
+      const uploads = async (secret: string) => {
+        const {
+          profileId: _profile,
+          profileRevision: _revision,
+          profileEffectiveRevision: _effective,
+          expiresAt: _expiresAt,
+          ...settings
+        } = await options.resolveUploadOptions((await asToken(secret))!)
+        return settings
+      }
+      const before = {
+        plain: await uploads(plain.body.secret),
+        own: await uploads(own.body.secret),
+      }
+      expect(before.plain).toMatchObject({
+        visibility: 'PUBLIC',
+        expiration: 'DISABLED',
+        expiryAction: 'SET_PRIVATE',
+        tagIds: [tag.id],
+        folderId: null,
+      })
+      expect(before.own).toMatchObject({
+        visibility: 'PRIVATE',
+        expiration: 'HOUR',
+      })
+
+      const { DELETE } = await import('@/app/api/upload-profiles/[id]/route')
+      expect(
+        (
+          await DELETE(
+            new Request(`http://localhost/api/upload-profiles/${doomed.id}`, {
+              method: 'DELETE',
+            }),
+            { params: Promise.resolve({ id: doomed.id }) }
+          )
+        ).status
+      ).toBe(200)
+
+      // Every token of the account keeps the profile's settings, working or
+      // not, and the account's own where the default would now decide.
+      const kept = {
+        visibility: 'PUBLIC',
+        tagIds: [tag.id],
+        expiration: 'DISABLED',
+        expiryAction: 'SET_PRIVATE',
+        folderId: null,
+      }
+      for (const { body } of [plain, revoked, expired])
+        expect(await stored(body.token.id)).toMatchObject({
+          profileId: null,
+          uploadOptions: kept,
+        })
+      // Its own settings stay over the profile's.
+      expect(await stored(own.body.token.id)).toMatchObject({
+        profileId: null,
+        uploadOptions: { ...kept, visibility: 'PRIVATE', expiration: 'HOUR' },
+      })
+      expect(await stored(foreign.id)).toMatchObject({
+        profileId: doomed.id,
+        uploadOptions: null,
+      })
+
+      // They upload exactly as they did, and still cannot choose.
+      expect(await uploads(plain.body.secret)).toEqual(before.plain)
+      expect(await uploads(own.body.secret)).toEqual(before.own)
+      const user = await asToken(plain.body.secret)
+      for (const request of [{ visibility: 'PRIVATE' }, { profileId: null }])
+        await expect(
+          options.resolveUploadOptions(user!, request as never)
+        ).rejects.toMatchObject({ status: 403, message: SETTINGS })
+      // The screen lists the settings each one kept.
+      const screen = await (
+        await integrations.GET(new Request('http://localhost/api/integrations'))
+      ).json()
+      expect(
+        screen.tokens.find(
+          (token: { id: string }) => token.id === plain.body.token.id
+        )
+      ).toMatchObject({ profileId: null, uploadOptions: kept })
+    })
+
+    it('leaves the tokens of a deleted default profile with its settings over the account’s', async () => {
+      const doomed = await newProfile('Only', { visibility: 'PRIVATE' })
+      await prisma.user.update({
+        where: { id: 'owner-one' },
+        data: { defaultUploadProfileId: doomed.id },
+      })
+      const created = await command({
+        action: 'create-token',
+        name: 'Bound',
+        scopes: ['files:upload'],
+        profileId: doomed.id,
+      })
+      const { DELETE } = await import('@/app/api/upload-profiles/[id]/route')
+      await DELETE(
+        new Request(`http://localhost/api/upload-profiles/${doomed.id}`, {
+          method: 'DELETE',
+        }),
+        { params: Promise.resolve({ id: doomed.id }) }
+      )
+      expect(await stored(created.body.token.id)).toMatchObject({
+        profileId: null,
+        uploadOptions: { visibility: 'PRIVATE' },
+      })
+      expect(
+        (await prisma.user.findUniqueOrThrow({ where: { id: 'owner-one' } }))
+          .defaultUploadProfileId
+      ).toBeNull()
+      await expect(
+        options.resolveUploadOptions((await asToken(created.body.secret))!)
+      ).resolves.toMatchObject({ profileId: null, visibility: 'PRIVATE' })
+    })
+
+    it('keeps refusing a token that names a profile deleted before tokens were unbound', async () => {
+      const created = await command({
+        action: 'create-token',
+        name: 'Stale',
+        scopes: ['files:upload'],
+      })
+      await prisma.apiToken.update({
+        where: { id: created.body.token.id },
+        data: { profileId: 'deleted-long-ago' },
+      })
+      const user = await asToken(created.body.secret)
+      await expect(options.resolveUploadOptions(user!)).rejects.toMatchObject({
+        status: 404,
+        message: 'Upload profile not found.',
+      })
+    })
+
+    it('ignores a saved folder that is gone, and still refuses one the request names', async () => {
+      const folder = await newFolder('Captures')
+      const created = await command({
+        action: 'create-token',
+        name: 'Filed',
+        scopes: ['files:upload'],
+        uploadOptions: { folderId: folder.id },
+      })
+      const profile = await newProfile('Filed', { folderId: folder.id })
+      // Removed without the cleanup, as by an older version mid-upgrade.
+      await prisma.vaultFolder.delete({ where: { id: folder.id } })
+      const user = await asToken(created.body.secret)
+      await expect(options.resolveUploadOptions(user!)).resolves.toMatchObject({
+        folderId: null,
+      })
+      await expect(
+        options.resolveUploadOptions(await principal(), {
+          profileId: profile.id,
+        })
+      ).resolves.toMatchObject({ profileId: profile.id, folderId: null })
+      await expect(
+        options.resolveUploadOptions(await principal(), { folderId: folder.id })
+      ).rejects.toMatchObject({ status: 404, message: 'Folder not found.' })
+    })
+
+    it('creates a profile and makes it the default together, or does neither', async () => {
+      const folder = await newFolder('Captures')
+      const made = await profiles.POST(
+        jsonRequest('/api/upload-profiles', {
+          name: 'Screens',
+          options: { visibility: 'PRIVATE', folderId: folder.id },
+          makeDefault: true,
+        })
+      )
+      expect(made.status).toBe(201)
+      const profile = (await made.json()).data
+      expect(profile).toMatchObject({
+        name: 'Screens',
+        options: { visibility: 'PRIVATE', folderId: folder.id },
+      })
+      expect(profile).not.toHaveProperty('makeDefault')
+      const account = () =>
+        prisma.user.findUniqueOrThrow({ where: { id: 'owner-one' } })
+      expect((await account()).defaultUploadProfileId).toBe(profile.id)
+      await expect(
+        options.resolveUploadOptions(await principal())
+      ).resolves.toMatchObject({ profileId: profile.id, folderId: folder.id })
+
+      // A name that is taken changes nothing, the default included.
+      const taken = await profiles.POST(
+        jsonRequest('/api/upload-profiles', {
+          name: 'Screens',
+          options: {},
+          makeDefault: true,
+        })
+      )
+      expect(taken.status).toBe(409)
+      // Nor does a folder of another account.
+      const foreign = await newFolder('Theirs', 'owner-two')
+      const refused = await profiles.POST(
+        jsonRequest('/api/upload-profiles', {
+          name: 'Elsewhere',
+          options: { folderId: foreign.id },
+          makeDefault: true,
+        })
+      )
+      expect(refused.status).toBe(404)
+      expect(await refused.json()).toEqual({ error: 'Folder not found.' })
+      expect(await prisma.uploadProfile.count()).toBe(1)
+      expect((await account()).defaultUploadProfileId).toBe(profile.id)
+
+      // Without the flag the default stays where it is.
+      const second = await profiles.POST(
+        jsonRequest('/api/upload-profiles', { name: 'Second', options: {} })
+      )
+      expect(second.status).toBe(201)
+      expect((await account()).defaultUploadProfileId).toBe(profile.id)
+    })
+
+    it('renames a webhook, moves it and replaces its signing secret', async () => {
+      const created = await command({
+        action: 'create-webhook',
+        name: 'Receiver',
+        url: 'http://127.0.0.1:39999/events',
+      })
+      const { id } = created.body.webhook
+      const before = await prisma.webhook.findUniqueOrThrow({ where: { id } })
+      const { decryptSecret } = await import('@/lib/security/secret-box')
+      const moved = await command({
+        action: 'update-webhook',
+        id,
+        name: 'Moved',
+        url: 'http://127.0.0.1:39998/hooks',
+      })
+      expect(moved.body).toEqual({
+        webhook: expect.objectContaining({
+          id,
+          name: 'Moved',
+          url: 'http://127.0.0.1:39998/hooks',
+          enabled: true,
+        }),
+      })
+      expect(moved.body.webhook).not.toHaveProperty('secret')
+      // The secret stays through a rename or a move.
+      expect(
+        (await prisma.webhook.findUniqueOrThrow({ where: { id } })).secret
+      ).toBe(before.secret)
+      // An address Flare would not send to is refused, and nothing is saved.
+      expect(
+        (await command({ action: 'update-webhook', id, url: 'not a url' }))
+          .status
+      ).toBe(400)
+
+      const rotated = await command({ action: 'rotate-webhook-secret', id })
+      expect(rotated.body).toEqual({
+        webhook: expect.objectContaining({ id, name: 'Moved' }),
+        secret: expect.stringMatching(/^whsec_[\w-]{43}$/),
+        secretKind: 'webhook',
+      })
+      expect(rotated.body.secret).not.toBe(created.body.secret)
+      const after = await prisma.webhook.findUniqueOrThrow({ where: { id } })
+      expect(after.url).toBe('http://127.0.0.1:39998/hooks')
+      expect(after.secret).not.toContain(rotated.body.secret)
+      expect(decryptSecret(after.secret, webhooks.WEBHOOK_SECRET_PURPOSE)).toBe(
+        rotated.body.secret
+      )
+
+      // Another account's webhook is not there to change.
+      authentication.user = {
+        id: 'owner-two',
+        permissions: [...DEFAULT_PERMISSIONS],
+      }
+      for (const body of [
+        { action: 'update-webhook', id, name: 'Taken' },
+        { action: 'rotate-webhook-secret', id },
+      ])
+        expect((await command(body)).body).toEqual({
+          error: 'Webhook not found.',
+        })
+      expect(
+        (await prisma.webhook.findUniqueOrThrow({ where: { id } })).secret
+      ).toBe(after.secret)
+    })
+  })
+
   it('claims deliveries once across workers and recovers an expired lease', async () => {
     const result = await integrations.POST(
       jsonRequest('/api/integrations', {

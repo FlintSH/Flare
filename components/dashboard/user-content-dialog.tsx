@@ -225,9 +225,11 @@ export function UserContentDialog({
         isOpen={isFileSettingsOpen}
         // The file stays selected, so the dialog doesn't change as it closes.
         onClose={() => setIsFileSettingsOpen(false)}
-        onSave={async (changes) => {
-          if (selectedFile) await files.update(selectedFile.id, changes)
-        }}
+        onSave={async (changes, done) =>
+          selectedFile
+            ? files.update(selectedFile.id, changes, done)
+            : undefined
+        }
       />
 
       <AlertDialog
@@ -312,13 +314,13 @@ function UserFilesTab({
           }
         >
           <SelectTrigger
-            aria-label="Filter user files by visibility"
+            aria-label="Filter user files by access"
             className="min-w-0 flex-1 sm:w-40 sm:flex-none"
           >
-            <SelectValue placeholder="Any visibility" />
+            <SelectValue placeholder="Any access" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Any visibility</SelectItem>
+            <SelectItem value="all">Any access</SelectItem>
             <SelectItem value="PUBLIC">Public</SelectItem>
             <SelectItem value="PRIVATE">Private</SelectItem>
           </SelectContent>
@@ -359,7 +361,7 @@ function UserFilesTab({
               <TableHead>Name</TableHead>
               <TableHead className="hidden w-32 lg:table-cell">Type</TableHead>
               <TableHead className="hidden w-[6.5rem] sm:table-cell">
-                Visibility
+                Access
               </TableHead>
               <TableHead className="hidden w-24 text-right sm:table-cell">
                 Size

@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   tags: vi.fn(),
   profiles: vi.fn(),
   account: vi.fn(),
+  savedFolder: vi.fn(),
   createTransfer: vi.fn(),
   countTransfers: vi.fn(),
   quotas: { enabled: false, default: { value: 10, unit: 'MB' } },
@@ -32,6 +33,8 @@ vi.mock('@/lib/security/rate-limit', () => ({
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     user: { findUnique: mocks.account },
+    // The folder saved settings name, looked up to see it is still there.
+    vaultFolder: { findFirst: mocks.savedFolder },
     uploadProfile: {
       findMany: mocks.profiles,
       findFirst: async ({ where }: { where: { id: string } }) =>
@@ -188,6 +191,12 @@ beforeEach(() => {
     defaultFileExpirationAction: 'DELETE',
     defaultUploadProfileId: null,
   })
+  mocks.savedFolder.mockImplementation(
+    async ({ where }: { where: { id: string; userId: string } }) =>
+      where.userId === 'owner' && where.id.startsWith('folder-')
+        ? { id: where.id }
+        : null
+  )
   mocks.countTransfers.mockResolvedValue(0)
   mocks.createTransfer.mockResolvedValue({})
   mocks.directUpload.mockImplementation(async (request: Request) => {
@@ -553,10 +562,17 @@ describe('upload options', () => {
     expect(mocks.folders).toHaveBeenCalledWith('owner')
   })
 
-  it('reads "none" as no folder, which is where uploads go anyway', async () => {
-    await upload({ folder: 'None' })
-    expect(await options()).toEqual({})
+  it('reads "none" as no folder, stated so a folder the profile names is left out', async () => {
+    for (const folder of ['none', 'None', ' NONE ']) {
+      mocks.directUpload.mockClear()
+      await upload({ folder })
+      expect(await options()).toEqual({ folderId: null })
+    }
+    // Nothing is looked up: "none" is never the name of a folder here.
     expect(mocks.folders).not.toHaveBeenCalled()
+    expect(tool('upload_file').input.shape.folder.description).toBe(
+      'A folder path, name or ID; "none" for no folder, also where the upload profile names one'
+    )
   })
 
   it('refuses a folder the account does not have', async () => {
@@ -902,6 +918,61 @@ describe('create_upload_url', () => {
     expect(stored().options.options).not.toHaveProperty('expiresAt')
   })
 
+  describe("the folder the account's default profile names", () => {
+    beforeEach(() => {
+      mocks.profiles.mockResolvedValue([
+        {
+          id: 'profile-shots',
+          name: 'Screenshots',
+          options: { folderId: 'folder-work' },
+          updatedAt: new Date('2026-11-01T00:00:00.000Z'),
+        },
+      ])
+      mocks.account.mockResolvedValue({
+        randomizeFileUrls: false,
+        defaultFileExpiration: 'DISABLED',
+        defaultFileExpirationAction: 'DELETE',
+        defaultUploadProfileId: 'profile-shots',
+      })
+    })
+
+    it('is fixed in the row as it stands now', async () => {
+      await call('create_upload_url', {})
+      expect(stored().options.options).toEqual({
+        ...DEFAULTS,
+        profileId: 'profile-shots',
+        folderId: 'folder-work',
+      })
+      expect(mocks.savedFolder).toHaveBeenCalledExactlyOnceWith({
+        where: { id: 'folder-work', userId: 'owner' },
+        select: { id: true },
+      })
+    })
+
+    it('gives way to the folder the caller names, and to "none"', async () => {
+      await call('create_upload_url', { folder: 'Work/Reports' })
+      expect(stored().options.options).toMatchObject({
+        profileId: 'profile-shots',
+        folderId: 'folder-reports',
+      })
+      mocks.createTransfer.mockClear()
+      await call('create_upload_url', { folder: 'none' })
+      expect(stored().options.options).toMatchObject({
+        profileId: 'profile-shots',
+        folderId: null,
+      })
+    })
+
+    it('is left out once that folder is gone, and the upload still goes through', async () => {
+      mocks.savedFolder.mockResolvedValue(null)
+      await call('create_upload_url', {})
+      expect(stored().options.options).toEqual({
+        ...DEFAULTS,
+        profileId: 'profile-shots',
+      })
+    })
+  })
+
   it('fixes "no profile" when the caller asks for none, whatever the account default is', async () => {
     mocks.account.mockResolvedValue({
       randomizeFileUrls: false,
@@ -1076,6 +1147,117 @@ describe('create_upload_url', () => {
       message: 'This token cannot override its upload profile.',
     })
     expect(mocks.createTransfer).not.toHaveBeenCalled()
+  })
+
+  describe('a token with upload settings of its own', () => {
+    const own = (uploadOptions: Record<string, string>) =>
+      context({
+        user: {
+          apiToken: {
+            id: 'token-1',
+            scopes: ['mcp', 'files:upload'],
+            profileId: null,
+            uploadOptions,
+          },
+        },
+      })
+    const REFUSAL = {
+      status: 403,
+      message: 'This token cannot override its upload settings.',
+    }
+
+    it('stores only what was asked, so its uploads follow those settings as they then are', async () => {
+      const token = own({ visibility: 'PRIVATE', folderId: 'folder-work' })
+      await call('create_upload_url', {}, token)
+      // None of the token's settings is copied into the row.
+      expect(stored().options).toEqual({ options: {} })
+      mocks.createTransfer.mockClear()
+      // Stating a setting as the token has it is not an override.
+      await call(
+        'create_upload_url',
+        { filename: 'shot.png', visibility: 'private', folder: 'Work' },
+        token
+      )
+      expect(stored().options).toEqual({
+        filename: 'shot.png',
+        options: { visibility: 'PRIVATE', folderId: 'folder-work' },
+      })
+    })
+
+    it('refuses a setting stated differently, and any exact expiry time', async () => {
+      const token = own({ visibility: 'PRIVATE', folderId: 'folder-work' })
+      for (const args of [
+        { visibility: 'public' },
+        { folder: 'Work/Reports' },
+        { folder: 'none' },
+        // The token leaves these to the account, which keeps files for good.
+        { expires_in: 'day' },
+        { expiry_action: 'make_private' },
+        { tags: ['Invoice'] },
+        { expires_at: '2031-05-06T07:08:09Z' },
+      ])
+        await expect(
+          call('create_upload_url', args, token)
+        ).rejects.toMatchObject(REFUSAL)
+      expect(mocks.createTransfer).not.toHaveBeenCalled()
+    })
+
+    it('uploads over the default profile, and may not name another or none', async () => {
+      mocks.account.mockResolvedValue({
+        randomizeFileUrls: false,
+        defaultFileExpiration: 'DISABLED',
+        defaultFileExpirationAction: 'DELETE',
+        defaultUploadProfileId: 'profile-shots',
+      })
+      const token = own({ visibility: 'PRIVATE' })
+      for (const profile of ['Docs', 'none'])
+        await expect(
+          call('create_upload_url', { profile }, token)
+        ).rejects.toMatchObject(REFUSAL)
+      expect(mocks.createTransfer).not.toHaveBeenCalled()
+      // Naming the default itself changes nothing.
+      await call('create_upload_url', { profile: 'Screenshots' }, token)
+      expect(stored().options).toEqual({
+        options: { profileId: 'profile-shots' },
+      })
+    })
+
+    it('is held to the account settings when its own are empty', async () => {
+      // What a token keeps once the profile it was bound to is deleted.
+      const token = own({})
+      await call('create_upload_url', {}, token)
+      expect(stored().options).toEqual({ options: {} })
+      for (const args of [
+        { visibility: 'private' },
+        { profile: 'Docs' },
+        { expires_in: 'week' },
+      ])
+        await expect(
+          call('create_upload_url', args, token)
+        ).rejects.toMatchObject(REFUSAL)
+      // A folder is not fixed where the settings name none.
+      mocks.createTransfer.mockClear()
+      await call('create_upload_url', { folder: 'Work' }, token)
+      expect(stored().options).toEqual({
+        options: { folderId: 'folder-work' },
+      })
+    })
+
+    it('hands upload_file the same token, so the shared upload path holds it to those settings', async () => {
+      const token = own({ visibility: 'PRIVATE' })
+      await call(
+        'upload_file',
+        { filename: 'a.txt', text: 'a', visibility: 'public' },
+        token
+      )
+      const { account, fixed } = await received()
+      // What was asked goes on unchanged; the refusal is the upload's own.
+      expect(fixed.options).toEqual({ visibility: 'PUBLIC' })
+      expect(account.apiToken).toMatchObject({
+        profileId: null,
+        uploadOptions: { visibility: 'PRIVATE' },
+      })
+    })
   })
 
   it('states the smaller of the file limit and the quota left', async () => {

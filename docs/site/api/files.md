@@ -78,12 +78,20 @@ Signed-out visitors can open a public file's share page, `/raw`, and `/direct` w
 
 Use request headers or query parameters for decisions that affect where and how the upload starts:
 
-| Selection          | Header                         | Query alternative       | Special value                                   |
-| ------------------ | ------------------------------ | ----------------------- | ----------------------------------------------- |
-| Upload profile     | `X-Upload-Profile: PROFILE_ID` | `?profileId=PROFILE_ID` | `none` bypasses your account's default profile. |
-| Destination folder | `X-Upload-Folder: FOLDER_ID`   | `?folderId=FOLDER_ID`   | `none` leaves the file unfiled.                 |
+| Selection          | Header                         | Query alternative       | Special value                                                                   |
+| ------------------ | ------------------------------ | ----------------------- | ------------------------------------------------------------------------------- |
+| Upload profile     | `X-Upload-Profile: PROFILE_ID` | `?profileId=PROFILE_ID` | `none` bypasses your account's default profile.                                 |
+| Destination folder | `X-Upload-Folder: FOLDER_ID`   | `?folderId=FOLDER_ID`   | `none` leaves the file unfiled, even where the profile or token names a folder. |
 
-IDs must belong to your account. If both header and query are supplied, they must agree. A bound token cannot use a different profile or `none`.
+IDs must belong to your account. If both header and query are supplied, they must agree; otherwise the answer is `400` with `Conflicting upload profile selections.` or `Conflicting upload folder selections.` A token with [upload settings](./authentication#upload-settings-on-a-token) limits both choices.
+
+Where the file lands:
+
+1. The folder the request names, or no folder for `none`. A folder that doesn't exist or isn't yours answers `404` with `Folder not found.`
+2. Otherwise, the folder saved in the token's own upload settings, then the one saved in the profile in use: the token's bound profile, the profile the request names, or the account's default profile.
+3. Otherwise, no folder.
+
+A saved folder that has since been deleted is ignored, so the file is unfiled instead of the upload failing. So is a saved folder while the uploader's role lacks `folders.manage`. Saving a folder in the account's default profile therefore files every upload that names no folder, including uploads from scripts and tools; send `X-Upload-Folder: none` to keep one unfiled. Archives created or extracted in the library always use the destination chosen there, never a profile's folder. An agent token with fixed upload settings is held to their folder by the [MCP archive tools](./mcp#archives-and-the-account-export).
 
 ```sh
 curl --fail-with-body \
@@ -94,11 +102,11 @@ curl --fail-with-body \
   "$FLARE_URL/api/files"
 ```
 
-For ordinary multipart uploads, a `profileId` or `folderId` form field cannot change a selection after the upload starts. Choose them in the header/query instead. Likewise, choose URL randomization in a saved profile or your account defaults before sending the file; a differing multipart `randomizeFileUrls` value is rejected. These refusals are the same as when [completing a chunked upload](#chunked-uploads): a different `profileId` answers `403` with `The upload profile cannot change after upload starts.`, and a different `randomizeFileUrls` `400` with `The naming strategy cannot change after upload starts.` Earlier versions answered both with `400` on direct uploads, with `Select the profile using X-Upload-Profile before uploading.` and `Select a naming strategy in your upload profile.`
+For ordinary multipart uploads, a `profileId` or `folderId` form field cannot change a selection after the upload starts. Choose them in the header/query instead. A `folderId` field that repeats the folder the upload already resolved to is accepted. An empty or `null` field means no folder: the file is unfiled even where a saved folder or `X-Upload-Folder` applied, as with `X-Upload-Folder: none`. A token with [upload settings](./authentication#upload-settings-on-a-token) is refused that with `403`, `This token cannot override its upload profile.` or `This token cannot override its upload settings.`, as it is refused the header. A different `folderId` answers `400` with `The upload folder cannot change after upload starts. Select it using X-Upload-Folder before uploading.` Likewise, choose URL randomization in a saved profile or your Default before sending the file; a differing multipart `randomizeFileUrls` value is rejected. These refusals are the same as when [completing a chunked upload](#chunked-uploads): a different `profileId` answers `403` with `The upload profile cannot change after upload starts.`, and a different `randomizeFileUrls` `400` with `The naming strategy cannot change after upload starts.` Earlier versions answered both with `400` on direct uploads, with `Select the profile using X-Upload-Profile before uploading.` and `Select a naming strategy in your upload profile.`
 
 ### Upload options
 
-Omitting an option inherits the selected profile or account/default value. Supplying an explicit value overrides it, subject to [bound-token restrictions](./authentication#bind-uploads-to-a-profile).
+Omitting an option inherits the selected profile or account/default value. Supplying an explicit value overrides it, subject to the restrictions of a [token with upload settings](./authentication#upload-settings-on-a-token).
 
 | Option              | Values                                             | Behavior                                                                                                                                                                                                                                          |
 | ------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -111,7 +119,7 @@ Omitting an option inherits the selected profile or account/default value. Suppl
 | `tagIds`            | Array of owned tag IDs, maximum 20                 | Adds the selected profile/manual tags. For multipart forms, send a JSON array encoded as a string.                                                                                                                                                |
 | `randomizeFileUrls` | Boolean                                            | Randomized URL naming. Set before upload via profile/account settings, or in the chunk initialization JSON.                                                                                                                                       |
 | `profileId`         | Owned profile ID, or `null`                        | Selects a profile. For multipart use the header/query described above; chunk initialization also accepts JSON.                                                                                                                                    |
-| `folderId`          | Owned folder ID, or `null`                         | Selects a destination folder. This is a request option, not a saved profile option.                                                                                                                                                               |
+| `folderId`          | Owned folder ID, or `null`                         | Selects a destination folder; `null` means no folder, even where saved settings name one. Omitted, the token's settings or the profile decide, as [above](#select-a-profile-and-folder-before-sending-bytes).                                     |
 
 Multipart fields are strings: use `true`/`false` for booleans, and an empty string or `null` string for nullable `password`, `expiresAt`, `profileId`, and `folderId`. In JSON bodies use actual booleans, arrays, and `null`.
 
@@ -130,21 +138,21 @@ curl --fail-with-body \
   "$FLARE_URL/api/files"
 ```
 
-Base defaults are public visibility, no expiration, delete on expiration, original-name URLs, no tags, and framed sharing. Account defaults supply naming and expiration settings, and the instance's published sharing configuration supplies the base share style. A selected profile overrides those defaults; permitted request options take final precedence. The retired `copyFormat` option is ignored for compatibility, in requests and in saved profiles alike. A saved profile option Flare can't read answers `500` with `Upload could not be completed.`; earlier versions answered `400` with `Invalid upload options.` and logged nothing.
+Base defaults are public visibility, no expiration, delete on expiration, original-name URLs, no tags, no folder, and framed sharing. Account defaults supply naming and expiration settings, and the instance's published sharing configuration supplies the base share style. The profile in use overrides those defaults, a token's own [upload settings](./authentication#upload-settings-on-a-token) override the profile, and permitted request options take final precedence. The retired `copyFormat` option is ignored for compatibility, in requests and in saved profiles alike. A saved profile option Flare can't read answers `500` with `Upload could not be completed.`; earlier versions answered `400` with `Invalid upload options.` and logged nothing.
 
 ### Upload errors and limits
 
-| Status | Common cause                                                                                                                                                    | Recovery                                                                                                                      |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Missing file; wrong content type; invalid options; changing the folder or naming too late; duplicate chunk part; expiration already passed; file type mismatch  | Fix the request. Select profile and folder before upload.                                                                     |
-| `401`  | Authentication or scope failure                                                                                                                                 | Check the [authentication guide](./authentication).                                                                           |
-| `403`  | Profile binding conflict; changing the profile once the upload has started; token invalidated before finalization; a browser-session upload from another origin | Use the allowed profile or replace the credential.                                                                            |
-| `404`  | Selected profile/folder/tag or chunk session not found                                                                                                          | Verify ownership and IDs. Start a new chunk session if it expired.                                                            |
-| `409`  | Storage configuration changed during chunk upload; part sent after completion                                                                                   | Start again after a storage change. Do not upload new parts to a completed session.                                           |
-| `413`  | Instance upload limit, remaining quota, or part-size limit exceeded                                                                                             | Check the instance limit, free storage, or send smaller parts.                                                                |
-| `415`  | A browser session sent a chunk step's JSON with another content type                                                                                            | Send `Content-Type: application/json`, as the [browser-session write rule](./authentication#browser-session-writes) requires. |
-| `429`  | Too many upload starts                                                                                                                                          | Honor `Retry-After: 60`.                                                                                                      |
-| `500`  | Upload/storage operation failed, or saved settings or profile options Flare can't read; the server logs the cause                                               | Check instance health and operator logs. Avoid blindly repeating a multipart upload if its response was lost.                 |
+| Status | Common cause                                                                                                                                                                                     | Recovery                                                                                                                      |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Missing file; wrong content type; invalid options; changing the folder or naming too late; duplicate chunk part; expiration already passed; file type mismatch                                   | Fix the request. Select profile and folder before upload.                                                                     |
+| `401`  | Authentication or scope failure                                                                                                                                                                  | Check the [authentication guide](./authentication).                                                                           |
+| `403`  | A token with upload settings was asked for different ones; changing the profile once the upload has started; token invalidated before finalization; a browser-session upload from another origin | Leave out the fixed options, change the token's settings, or replace the credential.                                          |
+| `404`  | Selected profile/folder/tag or chunk session not found                                                                                                                                           | Verify ownership and IDs. Start a new chunk session if it expired.                                                            |
+| `409`  | Storage configuration changed during chunk upload; part sent after completion                                                                                                                    | Start again after a storage change. Do not upload new parts to a completed session.                                           |
+| `413`  | Instance upload limit, remaining quota, or part-size limit exceeded                                                                                                                              | Check the instance limit, free storage, or send smaller parts.                                                                |
+| `415`  | A browser session sent a chunk step's JSON with another content type                                                                                                                             | Send `Content-Type: application/json`, as the [browser-session write rule](./authentication#browser-session-writes) requires. |
+| `429`  | Too many upload starts                                                                                                                                                                           | Honor `Retry-After: 60`.                                                                                                      |
+| `500`  | Upload/storage operation failed, or saved settings or profile options Flare can't read; the server logs the cause                                                                                | Check instance health and operator logs. Avoid blindly repeating a multipart upload if its response was lost.                 |
 
 `POST /api/files` and `POST /api/files/chunks` share a limit of **30 requests per 60 seconds per client IP per application process**. It runs before authentication. Limits reset on process restart and are not a distributed rate-limit service. Proxies should supply accurate client IP headers. Other file-read and part/completion routes do not use this upload-start limiter.
 
@@ -621,7 +629,7 @@ This endpoint returns the **upload-link object directly**:
 
 Alternatively, **`PUT /api/files/chunks`** accepts the same body plus `uploadId` and returns **`{ "data": { ...uploadLinks } }`**. Use one completion route consistently in your client. A body without a string `uploadId` answers `400` with `Upload ID is required.`, a JSON `null` body included, which earlier builds answered with `500`.
 
-Completion accepts permitted upload-option overrides, but cannot change the profile, folder, or naming strategy chosen at initialization. Bound-token restrictions still apply. Repeating completion after a lost response returns the existing file while the upload session remains available; it does not publish another copy or enqueue another normal file-ready event.
+Completion accepts permitted upload-option overrides, but cannot change the profile, folder, or naming strategy chosen at initialization. The restrictions of a [token with upload settings](./authentication#upload-settings-on-a-token) still apply. Repeating completion after a lost response returns the existing file while the upload session remains available; it does not publish another copy or enqueue another normal file-ready event.
 
 ### Session lifetime and recovery
 

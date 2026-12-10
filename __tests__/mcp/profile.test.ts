@@ -50,6 +50,7 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   recheck: vi.fn(),
   fileNow: vi.fn(),
+  folders: vi.fn(),
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -78,7 +79,7 @@ vi.mock('@/lib/config', async (importOriginal) => ({
   getConfig: async () => structuredClone(DEFAULT_CONFIG),
 }))
 vi.mock('@/lib/files/delivery', () => ({ findFile: mocks.findFile }))
-vi.mock('@/lib/folders/service', () => ({ listFolders: vi.fn() }))
+vi.mock('@/lib/folders/service', () => ({ listFolders: mocks.folders }))
 vi.mock('@/lib/tags/manage', () => ({ listTags: mocks.tags }))
 vi.mock('@/lib/storage', () => ({
   getStorageProvider: async () => ({ getFileStream: mocks.stream }),
@@ -122,6 +123,8 @@ type Grant = { scopes: readonly string[]; permissions: readonly Permission[] }
 
 /** The upload profile the calling token is bound to; null for one that is not. */
 let boundTo: string | null
+/** The upload settings the calling token carries itself; undefined for none. */
+let ownSettings: Record<string, unknown> | undefined
 
 /** What a tool is handed for one call, with the catalog's own effect rule. */
 function contextFor(name: ToolName, grant: Grant): ToolContext {
@@ -138,6 +141,7 @@ function contextFor(name: ToolName, grant: Grant): ToolContext {
       id: 't1',
       scopes: [...grant.scopes, 'mcp'],
       profileId: boundTo,
+      ...(ownSettings && { uploadOptions: ownSettings as never }),
     },
   }
   const principal = {
@@ -252,6 +256,12 @@ const tag = (id: string, name: string): TagView => ({
   fileCount: 0,
 })
 const TAGS = [tag('t-work', 'Work'), tag('t-old', 'Old')]
+/** The account's folders: Captures, and Work with 2026 inside it. */
+const FOLDERS = [
+  { id: 'f-captures', name: 'Captures', parentId: null },
+  { id: 'f-work', name: 'Work', parentId: null },
+  { id: 'f-2026', name: '2026', parentId: 'f-work' },
+].map((folder) => ({ ...folder, fileCount: 0, shareToken: null }))
 
 const PNG = Buffer.concat([
   Buffer.from('89504e470d0a1a0a', 'hex'),
@@ -293,6 +303,8 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
   boundTo = null
+  ownSettings = undefined
+  mocks.folders.mockImplementation(async () => FOLDERS)
   owner.shares = true
   written = []
   row = {
@@ -1697,7 +1709,7 @@ describe('update_profile', () => {
     it('says in about a hundred words what the tool changes and what cannot be undone or hidden', () => {
       expect(description.split(/\s+/).length).toBeLessThanOrEqual(110)
       for (const sentence of [
-        "Change this account's own settings: display name, vanity ID, upload defaults, theme, link embed and avatar.",
+        "Change this account's own settings: display name, vanity ID, default upload settings, theme, link embed and avatar.",
         'Arguments left out stay as they are.',
         'Changing or removing the vanity ID breaks links that use the old one, a default expiry deletes or makes private every later upload that sets none, and the avatar is public.',
         "The email address, the password, passkeys and everything else about signing in cannot be changed here: the owner does that on Flare's Profile page.",
@@ -1729,7 +1741,7 @@ describe('update_profile', () => {
         'default_expiry_action',
       ])
         expect(told(argument), argument).toMatch(
-          /A token bound to an upload profile cannot set this$/
+          /A token bound to an upload profile, or with upload settings of its own, cannot set this$/
         )
       for (const placeholder of [
         '{{filename}}',
@@ -2713,11 +2725,172 @@ describe('save_upload_profile', () => {
     })
   })
 
+  describe('the folder a profile files uploads in', () => {
+    it.each([
+      ['its path', 'Work/2026', 'f-2026', 'Work/2026'],
+      ['its name', 'captures', 'f-captures', 'Captures'],
+      ['its ID', 'f-work', 'f-work', 'Work'],
+    ])('saves one named by %s', async (_how, folder, id, path) => {
+      const { structured } = await call('save_upload_profile', {
+        name: 'Filed',
+        folder,
+      })
+      expect(mocks.create).toHaveBeenCalledExactlyOnceWith('owner', {
+        name: 'Filed',
+        options: { folderId: id },
+      })
+      expect(structured.profile).toMatchObject({ name: 'Filed', folder: path })
+    })
+
+    it('changes it and takes it out, leaving every other setting as saved', async () => {
+      profiles = [
+        saved('p-filed', 'Filed', {
+          visibility: 'PRIVATE',
+          folderId: 'f-captures',
+        }),
+      ]
+      const moved = await call('save_upload_profile', {
+        profile: 'Filed',
+        folder: 'Work',
+      })
+      expect(mocks.update).toHaveBeenLastCalledWith(
+        'owner',
+        'p-filed',
+        expect.any(String),
+        {
+          name: 'Filed',
+          options: { visibility: 'PRIVATE', folderId: 'f-work' },
+        }
+      )
+      expect(moved.structured.profile).toMatchObject({ folder: 'Work' })
+
+      for (const folder of [null, 'none', ' None ']) {
+        const { structured } = await call('save_upload_profile', {
+          profile: 'Filed',
+          folder,
+        })
+        expect(mocks.update).toHaveBeenLastCalledWith(
+          'owner',
+          'p-filed',
+          expect.any(String),
+          { name: 'Filed', options: { visibility: 'PRIVATE' } }
+        )
+        expect(structured.profile).not.toHaveProperty('folder')
+      }
+    })
+
+    it('keeps the folder through a change to something else', async () => {
+      profiles = [saved('p-filed', 'Filed', { folderId: 'f-2026' })]
+      const { structured } = await call('save_upload_profile', {
+        profile: 'Filed',
+        share_style: 'framed',
+      })
+      expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+        'owner',
+        'p-filed',
+        expect.any(String),
+        { name: 'Filed', options: { folderId: 'f-2026', shareStyle: 'framed' } }
+      )
+      expect(structured.profile).toMatchObject({ folder: 'Work/2026' })
+      // The folders are read only for a profile that names one.
+      mocks.folders.mockClear()
+      await call('save_upload_profile', { profile: 'Filed', folder: null })
+      expect(mocks.folders).not.toHaveBeenCalled()
+    })
+
+    it('saves nothing for the folder a profile already has', async () => {
+      profiles = [saved('p-filed', 'Filed', { folderId: 'f-work' })]
+      await call('save_upload_profile', { profile: 'Filed', folder: 'Work' })
+      expect(mocks.update).not.toHaveBeenCalled()
+    })
+
+    it('shows no folder for one deleted since, as uploads ignore it', async () => {
+      profiles = [saved('p-filed', 'Filed', { folderId: 'f-gone' })]
+      const { structured } = await call('save_upload_profile', {
+        profile: 'Filed',
+        name: 'Renamed',
+      })
+      expect(structured.profile).not.toHaveProperty('folder')
+    })
+
+    it('refuses a folder that is not the account’s, and saves nothing', async () => {
+      const error = await refusal('save_upload_profile', {
+        name: 'Filed',
+        folder: 'Elsewhere',
+      })
+      expect(error.message).toBe(
+        'No folder matches "Elsewhere". Call list_folders to see the folders and their paths.'
+      )
+      expectNothingChanged()
+    })
+
+    it('needs nothing more than the tool does: a folder changes no expiry or visibility', async () => {
+      row.defaultUploadProfileId = 'p-private'
+      await call('save_upload_profile', { profile: 'Private', folder: 'Work' })
+      expect(written).toEqual(['update'])
+    })
+  })
+
+  describe('a token with upload settings of its own', () => {
+    const everything = granted('save_upload_profile', DELETES, HIDES)
+    const FIXED =
+      "This token's upload settings are fixed, so it cannot change upload profiles. Use a connection whose upload settings are not fixed."
+
+    it.each<[string, Record<string, unknown>]>([
+      ['settings its owner chose', { visibility: 'PRIVATE' }],
+      // What a deleted profile, tag or folder leaves a token with.
+      ['settings with nothing chosen', {}],
+    ])('cannot save a profile while it carries %s', async (_what, settings) => {
+      ownSettings = settings
+      for (const args of [
+        { name: 'New', visibility: 'private' },
+        { profile: 'Private', make_default: true },
+        { profile: 'Private', folder: 'Work' },
+      ]) {
+        const error = await refusal('save_upload_profile', args, everything)
+        expect(error.outcome).toBe('denied')
+        expect(error.message).toBe(FIXED)
+      }
+      expect(mocks.profiles).not.toHaveBeenCalled()
+      expectNothingChanged()
+    })
+
+    it('cannot delete one either, or change the upload defaults', async () => {
+      ownSettings = {}
+      expect(
+        (await refusal('delete_upload_profile', { profile: 'Private' })).message
+      ).toBe(FIXED)
+      const error = await refusal('update_profile', {
+        default_expiry: 'never',
+        randomize_file_urls: true,
+      })
+      expect(error.outcome).toBe('denied')
+      expect(error.message).toBe(
+        "This token's upload settings are fixed, so it cannot change `randomize_file_urls`, `default_expiry`, which decide how uploads behave. Leave them out, or use a connection whose upload settings are not fixed."
+      )
+      expectNothingChanged()
+      // What does not decide uploads is its to change, as for a bound token.
+      await call('update_profile', { name: 'Renamed' })
+      expect(written).toEqual(['saveSettings'])
+    })
+
+    it('is worded as bound when it is bound to a profile as well', async () => {
+      boundTo = 'p-screens'
+      ownSettings = { tagIds: ['t-work'] }
+      expect(
+        (await refusal('save_upload_profile', { name: 'New' })).message
+      ).toBe(
+        'This token is bound to the upload profile "Screenshots", so it cannot change upload profiles. Use a connection that is not bound to a profile.'
+      )
+    })
+  })
+
   it('takes no argument it does not describe', () => {
     const { input } = tool('save_upload_profile')
     expect(Object.keys(input.shape).sort()).toEqual([
       'expiry',
       'expiry_action',
+      'folder',
       'make_default',
       'name',
       'profile',
@@ -2729,7 +2902,9 @@ describe('save_upload_profile', () => {
     ])
     for (const args of [
       { name: 'New', password: 'secret' },
-      { name: 'New', folder: 'Work' },
+      { name: 'New', folder: '' },
+      { name: 'New', folder: 7 },
+      { name: 'New', folderId: 'f-work' },
       { name: 'New', copyFormat: 'markdown' },
       { name: 'New', visibility: 'unlisted' },
       { name: 'New', share_style: 'fancy' },
@@ -2868,6 +3043,46 @@ describe('delete_upload_profile', () => {
     }
   )
 
+  describe('with tokens bound to the profile, which keep its settings', () => {
+    it('needs nothing more where the account alone would publish their uploads', async () => {
+      // No default profile, and the account is public: the tokens bound to
+      // Private do not fall back to it, so nothing is judged for them.
+      await call('delete_upload_profile', { profile: 'Private' })
+      expect(written).toEqual(['remove'])
+    })
+
+    it('needs nothing more where the default profile would delete their uploads', async () => {
+      profiles.push(
+        saved('p-default', 'Default', {
+          visibility: 'PUBLIC',
+          expiration: 'DAY',
+          expiryAction: 'DELETE',
+        })
+      )
+      row.defaultUploadProfileId = 'p-default'
+      await call('delete_upload_profile', { profile: 'Private' })
+      expect(written).toEqual(['remove'])
+    })
+  })
+
+  it('still judges the default it deletes', async () => {
+    row.defaultUploadProfileId = 'p-private'
+    const error = await refusal('delete_upload_profile', {
+      profile: 'Private',
+    })
+    expect(error.outcome).toBe('denied')
+    expect(error.message).toBe(
+      'Uploads that name no profile would be public. Not allowed: visibility_public'
+    )
+    expectNothingChanged()
+    await call(
+      'delete_upload_profile',
+      { profile: 'Private' },
+      granted('delete_upload_profile', 'visibility_public')
+    )
+    expect(written).toEqual(['remove'])
+  })
+
   it('takes a profile and nothing else', () => {
     const { input } = tool('delete_upload_profile')
     expect(input.safeParse({}).success).toBe(false)
@@ -2877,17 +3092,21 @@ describe('delete_upload_profile', () => {
 
   it('tells the model what stops working', () => {
     const { description } = tool('delete_upload_profile')
-    expect(description).toMatch(/tokens bound to it can no longer upload/)
+    // Tokens bound to the profile go on uploading, with its settings.
+    expect(description).toContain(
+      'Tokens bound to it keep working and keep its settings, which become their own: their uploads do not change, and they still cannot choose their own options.'
+    )
     expect(description).toMatch(
-      /A token bound to an upload profile cannot use this tool\./
+      /A token whose upload settings are fixed cannot use this tool\.$/
     )
     expect(description).toMatch(
       /If it was the default profile, the account has no default afterwards/
     )
     expect(description).toMatch(/^Delete an upload profile\. Files already/)
-    // Handing uploads back to the account can delete, hide or publish them.
+    // Handing uploads that name no profile back to the account can delete,
+    // hide or publish them.
     expect(description).toContain(
-      'deleting, hiding or publishing them then needs Delete files or Change sharing.'
+      'uploads that name no profile follow the account settings; deleting, hiding or publishing them then needs Delete files or Change sharing.'
     )
     expect(description.split(/\s+/).length).toBeLessThanOrEqual(110)
     expect(tool('delete_upload_profile').input.shape.profile.description).toBe(

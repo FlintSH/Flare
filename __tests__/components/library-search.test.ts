@@ -554,7 +554,7 @@ describe('the Filter panel', () => {
     render(createElement(Library, { types: [] }))
     const panel = openPanel()
     expect(panel.queryByRole('region', { name: 'Type' })).toBeNull()
-    expect(panel.getByRole('region', { name: 'Visibility' })).toBeTruthy()
+    expect(panel.getByRole('region', { name: 'Access' })).toBeTruthy()
   })
 
   it('shows each type when part of a group is chosen', () => {

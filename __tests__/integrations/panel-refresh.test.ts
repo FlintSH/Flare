@@ -23,6 +23,11 @@ vi.mock('next-auth/react', () => ({
   }),
 }))
 
+// The panel asks the address whether to open a form; no router runs here.
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
+}))
+
 const fetchMock = vi.fn<typeof fetch>()
 let client: QueryClient
 

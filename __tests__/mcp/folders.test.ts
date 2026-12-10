@@ -304,16 +304,113 @@ describe('save_folder', () => {
     expect(audit).toMatchObject({ targetType: 'folder', targetId: 'f-reports' })
   })
 
-  it('does not offer to move a folder', async () => {
-    await expect(
-      call('save_folder', {
-        folder: 'Work/Reports',
-        name: 'Reports',
-        parent: 'Personal',
+  it('moves a folder into another, and answers its new path', async () => {
+    mocks.update.mockResolvedValue(
+      folder('f-taxes', 'Taxes', 'f-work', { fileCount: 3, shareToken: TOKEN })
+    )
+    const { structured, audit } = await call('save_folder', {
+      folder: 'Personal/Taxes',
+      parent: 'Work',
+    })
+    // Only the place: the name and the sharing stay as they are.
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith('owner', 'f-taxes', {
+      parentId: 'f-work',
+    })
+    expect(structured).toEqual({
+      folder: {
+        id: 'f-taxes',
+        path: 'Work/Taxes',
+        name: 'Taxes',
+        file_count: 3,
+        share_url: `https://flare.test/s/folders/${TOKEN}`,
+      },
+    })
+    expect(audit).toMatchObject({ targetType: 'folder', targetId: 'f-taxes' })
+    expect(mocks.create).not.toHaveBeenCalled()
+  })
+
+  it.each(['none', ' None '])(
+    'moves a folder to the top level with the parent %j',
+    async (parent) => {
+      mocks.update.mockResolvedValue(folder('f-taxes', 'Taxes', null))
+      const { structured } = await call('save_folder', {
+        folder: 'Personal/Taxes',
+        parent,
       })
-    ).rejects.toThrow(/cannot move a folder/)
+      expect(mocks.update).toHaveBeenCalledExactlyOnceWith('owner', 'f-taxes', {
+        parentId: null,
+      })
+      expect(structured.folder).toMatchObject({ path: 'Taxes' })
+    }
+  )
+
+  it('renames and moves a folder in one call', async () => {
+    mocks.update.mockResolvedValue(folder('f-taxes', 'Tax 2026', 'f-work'))
+    const { structured } = await call('save_folder', {
+      folder: 'Personal/Taxes',
+      name: 'Tax 2026',
+      parent: 'f-work',
+    })
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith('owner', 'f-taxes', {
+      name: 'Tax 2026',
+      parentId: 'f-work',
+    })
+    expect(structured.folder).toMatchObject({ path: 'Work/Tax 2026' })
+  })
+
+  it('words a move into itself or its own subfolder as the service does', async () => {
+    const { FolderError } = await vi.importActual<
+      typeof import('@/lib/folders/service')
+    >('@/lib/folders/service')
+    mocks.update.mockRejectedValue(
+      new FolderError(
+        'A folder cannot be moved into itself or one of its subfolders.'
+      )
+    )
+    await expect(
+      call('save_folder', { folder: 'Work', parent: 'Work/Reports' })
+    ).rejects.toMatchObject({
+      status: 400,
+      message: 'A folder cannot be moved into itself or one of its subfolders.',
+    })
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith('owner', 'f-work', {
+      parentId: 'f-reports',
+    })
+  })
+
+  it('refuses a new parent that does not exist, and a change that changes nothing', async () => {
+    await expect(
+      call('save_folder', { folder: 'Work', parent: 'Missing' })
+    ).rejects.toThrow(/No folder matches "Missing"/)
+    await expect(call('save_folder', { folder: 'Work' })).rejects.toThrow(
+      'Nothing to change. Give a new `name`, a new `parent`, or both.'
+    )
     expect(mocks.update).not.toHaveBeenCalled()
     expect(mocks.create).not.toHaveBeenCalled()
+  })
+
+  it('needs a name for a new folder', async () => {
+    for (const args of [{}, { parent: 'Work' }])
+      await expect(call('save_folder', args)).rejects.toThrow(
+        'Give the new folder a `name`, or say which `folder` to rename or move.'
+      )
+    expect(mocks.create).not.toHaveBeenCalled()
+  })
+
+  it('tells the model a folder can be moved, and where it cannot go', () => {
+    const { description, input } = tool('save_folder')
+    expect(description).toContain(
+      'To move, give `folder` and its new `parent`, or "none" for the top level'
+    )
+    expect(description).toContain(
+      'A folder cannot be moved into itself or one of its subfolders'
+    )
+    expect(description).not.toMatch(/[\u2013\u2014]/)
+    expect(Object.keys(input.shape).sort()).toEqual([
+      'folder',
+      'name',
+      'parent',
+    ])
   })
 
   it('refuses the names the route refuses, in its words', async () => {

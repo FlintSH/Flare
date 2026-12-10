@@ -23,6 +23,7 @@ import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
 import { getStorageProvider } from '@/lib/storage'
 import { AVATAR_POLICY } from '@/lib/storage/avatar-policy'
+import { tokenFixesUploads } from '@/lib/uploads/options'
 import type { ProfileCheck } from '@/lib/uploads/profiles'
 import { removeOwnAvatar, uploadAvatar } from '@/lib/users/avatar'
 import {
@@ -81,25 +82,36 @@ export function wordFor<Word extends string>(
 const named = (values: readonly string[]) =>
   values.map((value) => `\`${value}\``).join(', ')
 
+const UNBOUND = 'a connection that is not bound to a profile'
+
 /**
- * The upload profile a named token is bound to, as a refusal names it, or
- * null. Such a token uploads with settings it did not choose, so no tool lets
- * it change what decides how uploads behave.
+ * Why a named token's upload settings are fixed, and the connection to use
+ * in its place, as a refusal says them; null for a connection that chooses
+ * its own. A token bound to an upload profile, or one that carries upload
+ * settings of its own, uploads with settings it did not choose, so no tool
+ * lets it change what decides how uploads behave.
  */
-export async function boundProfile({
+export async function fixedUploads({
   user,
-}: AgentPrincipal): Promise<string | null> {
-  const id = user.apiToken?.profileId
-  if (!id) return null
+}: AgentPrincipal): Promise<{ why: string; instead: string } | null> {
+  const token = user.apiToken
+  if (!token || !tokenFixesUploads(token)) return null
+  const id = token.profileId
+  if (!id)
+    return {
+      why: "This token's upload settings are fixed",
+      instead: 'a connection whose upload settings are not fixed',
+    }
   const profile = await prisma.uploadProfile.findFirst({
     where: { id, userId: user.id },
     select: { name: true },
   })
   // A profile deleted since has only its ID left to go by.
-  return profile ? `"${profile.name}"` : id
+  return {
+    why: `This token is bound to the upload profile ${profile ? `"${profile.name}"` : id}`,
+    instead: UNBOUND,
+  }
 }
-
-export const UNBOUND = 'a connection that is not bound to a profile'
 
 // ---------------------------------------------------------------------------
 // update_profile
@@ -401,7 +413,8 @@ export async function readAccountSettings(
   })
 }
 
-const BOUND_CANNOT_SET = 'A token bound to an upload profile cannot set this'
+const BOUND_CANNOT_SET =
+  'A token bound to an upload profile, or with upload settings of its own, cannot set this'
 /**
  * What a change to an expiry needs: what it does to every way of uploading,
  * with each profile or none, counting what profiles take from the account.
@@ -489,7 +502,7 @@ const UPLOAD_DEFAULT_ARGUMENTS = [
 
 const updateProfileTool = defineTool({
   name: 'update_profile',
-  description: `Change this account's own settings: display name, vanity ID, upload defaults, theme, link embed and avatar. Arguments left out stay as they are. Changing or removing the vanity ID breaks links that use the old one, a default expiry deletes or makes private every later upload that sets none, and the avatar is public. The email address, the password, passkeys and everything else about signing in cannot be changed here: the owner does that on Flare's Profile page. Everything is checked before anything is saved; if a part still fails to save, the error says what was saved and what was not. get_account reads the current values.`,
+  description: `Change this account's own settings: display name, vanity ID, default upload settings, theme, link embed and avatar. Arguments left out stay as they are. Changing or removing the vanity ID breaks links that use the old one, a default expiry deletes or makes private every later upload that sets none, and the avatar is public. The email address, the password, passkeys and everything else about signing in cannot be changed here: the owner does that on Flare's Profile page. Everything is checked before anything is saved; if a part still fails to save, the error says what was saved and what was not. get_account reads the current values.`,
   input: z.strictObject({
     name: z
       .string()
@@ -563,10 +576,10 @@ const updateProfileTool = defineTool({
     const defaults = UPLOAD_DEFAULT_ARGUMENTS.filter(
       (argument) => args[argument] !== undefined
     )
-    const bound = defaults.length ? await boundProfile(principal) : null
-    if (bound)
+    const fixed = defaults.length ? await fixedUploads(principal) : null
+    if (fixed)
       throw new ToolError(
-        `This token is bound to the upload profile ${bound}, so it cannot change ${named(defaults)}, which ${defaults.length > 1 ? 'decide' : 'decides'} how uploads behave. Leave ${defaults.length > 1 ? 'them' : 'it'} out, or use ${UNBOUND}.`,
+        `${fixed.why}, so it cannot change ${named(defaults)}, which ${defaults.length > 1 ? 'decide' : 'decides'} how uploads behave. Leave ${defaults.length > 1 ? 'them' : 'it'} out, or use ${fixed.instead}.`,
         'denied'
       )
     requireNamedAction(

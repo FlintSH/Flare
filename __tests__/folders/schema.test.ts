@@ -68,18 +68,34 @@ describe('folder input', () => {
     expect(folderNameSchema.safeParse(name).success).toBe(false)
   )
 
-  it('accepts only explicit rename or sharing changes, never arbitrary tokens or hierarchy rewrites', () => {
+  it('accepts only explicit rename, move or sharing changes, never arbitrary tokens or owners', () => {
     expect(folderUpdateSchema.parse({ sharing: false })).toEqual({
       sharing: false,
     })
+    // A move names the new parent, or null for the top level.
+    expect(folderUpdateSchema.parse({ parentId: 'parent' })).toEqual({
+      parentId: 'parent',
+    })
+    expect(folderUpdateSchema.parse({ parentId: null })).toEqual({
+      parentId: null,
+    })
+    expect(
+      folderUpdateSchema.parse({ name: ' Work ', parentId: 'parent' })
+    ).toEqual({ name: 'Work', parentId: 'parent' })
     for (const input of [
       {},
       { shareToken: 'guessable' },
-      { parentId: 'child' },
+      { parentId: '' },
+      { parentId: 'x'.repeat(129) },
+      { parentId: 7 },
+      { parentId: ['parent'] },
       { name: 'Work', userId: 'other' },
     ]) {
       expect(folderUpdateSchema.safeParse(input).success).toBe(false)
     }
+    expect(folderUpdateSchema.safeParse({}).error?.issues[0]?.message).toBe(
+      'Choose a name, a parent folder or a sharing setting to update.'
+    )
   })
 
   it('requires a deliberate destination, permits unfiling, and bounds bulk requests', () => {

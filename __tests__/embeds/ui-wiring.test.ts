@@ -165,8 +165,8 @@ describe('profile', () => {
     formattedUsed: '',
     usagePercentage: 0,
     initialSection: 'embeds' as const,
-    initialPreference: { themeMode: 'inherit' as const },
     initialEmbed: DEFAULT_PERSONAL_EMBED,
+    invitesInUsers: false,
     appearance: {
       brand: DEFAULT_APPEARANCE.brand,
       sharing: DEFAULT_APPEARANCE.sharing,
@@ -174,7 +174,7 @@ describe('profile', () => {
   }
 
   it('offers Embeds after Uploads to someone who may share files', () => {
-    session.permissions = ['files.share', 'files.upload']
+    session.permissions = ['files.share', 'files.upload', 'profile.update']
     window.history.replaceState(null, '', '/dashboard/profile?section=embeds')
     render(createElement(ProfileClient, props))
     const nav = within(
@@ -183,8 +183,8 @@ describe('profile', () => {
     const titles = nav
       .getAllByRole('button')
       .map((button) => button.textContent)
-    expect(titles[1]).toContain('Uploads')
-    expect(titles[2]).toBe('EmbedsLink previews in chat apps')
+    expect(titles[2]).toContain('Uploads')
+    expect(titles[3]).toBe('EmbedsLink previews in chat apps')
     expect(screen.getByRole('heading', { name: 'Embeds' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Save embed' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Rich embed/ }))

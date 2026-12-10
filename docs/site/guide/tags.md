@@ -16,7 +16,7 @@ Tags, automatic matching rules, and tag names belong to your account. They are n
 ## Add a tag to a file
 
 1. In **Files**, choose the file to open its [sheet](./moving-around#a-sheet-for-every-file-and-link), and choose **Add** (or **Edit**) beside **Tags**.
-2. Tick the tags you want; each tick saves at once, and the menu stays open for the next. **New tag…** (or **Manage tags…** once you have some) creates one.
+2. Tick the tags you want; each tick saves at once, and the list stays open for the next. Type in **Find or create a tag…** to narrow the list. A name you don't have yet offers **Create “…”**: choose it, or press <kbd>Enter</kbd>, and the tag is made and added to the file. With no tags yet, the list says **Type a name to create your first tag.** <kbd>Esc</kbd> first clears what you typed and keeps the list open; the next <kbd>Esc</kbd> closes it.
 
 To tag several files at once, choose **Select** in **Files**, pick the files and choose **Edit tags** in the selection bar. That editor searches your tags, creates one from what you type, and waits for the files' current tags to load before showing them checked, unchecked or mixed.
 
@@ -24,11 +24,11 @@ Tag names can be up to 40 characters. Use short names that will make sense when 
 
 <Screenshot src="/screenshots/timeline/library-tags.webp" alt="Edit tags showing Favorites unchecked after another client removed it from a selected file and the library was refreshed" caption="The editor reads current assignments before showing checked, unchecked, or mixed tags." />
 
-You can also open the tag manager from the **Tags** button on **Upload** and **Paste** (**New tag…** before you have one, **Manage tags…** after), or by typing `tags` into [search](./moving-around#search-everything).
+The **Tags** chip on **Upload** and **Paste**, and on your Default, profiles and connections, works the same way: find a tag, or type a new name and choose **Create “…”** or press <kbd>Enter</kbd>. The new tag is listed and ticked at once; if the list then can't be loaded again, the chip still names it and the list offers **Retry loading tags**. To rename tags or give them rules, open the tag manager: **Manage tags** in the library's **Filter** panel, or type `tags` into [search](./moving-around#search-everything). Typing `new tag` or `add tag rule` opens it straight on **New tag**.
 
 ## Tag several files together
 
-Choose **Select**, select individual files or **Select visible files**, and open **Edit tags**. Flare first refreshes the selected files’ details, including files outside the visible window. If that check fails, the editor stays closed; retry the action, or choose **Done** and select again if a file is no longer available.
+Choose **Select**, select individual files or **Select visible files**, and open **Edit tags**. The editor is titled **Tag 12 files** for several files, or **Edit tags** for one. Flare first refreshes the selected files’ details, including files outside the visible window. If that check fails, the editor stays closed; retry the action, or choose **Done** and select again if a file is no longer available.
 
 <Screenshot src="/screenshots/timeline/library-refreshed-tags.webp" alt="Edit tags for the selected Alpine morning file showing Favorites unchecked after reloading its current tag membership" caption="After another client removes Favorites, opening Edit tags shows its current unchecked state, including when the selected card is outside the visible window." />
 
@@ -52,7 +52,7 @@ Tags filter your own library. A bookmarked tagged view is not a public collectio
 
 ## Rename and remove tags
 
-Open **Filter** in the library's search field and choose **Manage tags** beside **Tag** to edit the tag list. Renaming updates the label wherever that tag is used. Deleting a tag removes the label from files and upload profiles while keeping all files intact.
+Open **Filter** in the library's search field and choose **Manage tags** beside **Tag** to edit the tag list. Renaming updates the label wherever that tag is used. Deleting a tag removes the label from files, from your Default and upload profiles, and from connections that add it, while keeping all files intact. Its confirmation asks **Delete “…”?** (or **Delete “…” and its rule?** when the tag has an automatic rule) and notes that files with the tag aren't deleted; if your Default, another upload profile, or an active connection adds the tag (and your role can read them), it adds a **Used by …** line naming them.
 
 Deleting a tag also removes its matching rule. Disabling a rule without deleting the tag leaves existing assignments in place.
 
@@ -81,7 +81,12 @@ Create **Support request** with an **Extracted text** rule for `ticket number`. 
 
 ### Apply a rule to older files
 
-Saving a rule affects new uploads or newly extracted text. To include older files, save the rule, then choose **Apply rule to existing files…** in its editor.
+Saving a rule affects new uploads or newly extracted text. When you save a new rule, or change what one looks for, the tag manager asks **Apply rule to existing files?** with **Files you already have that match get “…” too.** Existing files keep their other tags, and tags you removed stay removed.
+
+- **Apply to existing files** tags every file the rule matches now. **Rule applied** says how many, such as **12 files tagged.**
+- **Not now** leaves older files as they are. You can apply the rule later with **Apply rule to existing files…** in the tag's editor.
+
+The question appears only when your role can apply rules to existing files (`files.update` as well as `tags.manage`).
 
 For extracted-text rules, this checks text already saved by OCR. It does not start OCR across every image in your library. Extract text from an older image first if it has no saved OCR result.
 
@@ -95,11 +100,11 @@ If automatic tagging temporarily fails after OCR, Flare keeps the extracted text
 
 ## Apply tags with an upload profile
 
-Choose tags in an [upload profile](./upload-profiles) to label every new upload made with that profile. This applies to browser uploads, pastes, chunked uploads, and supported external tools. A profile can select up to 20 tags.
+Choose tags in your [Default](./upload-profiles#account-upload-defaults), an [upload profile](./upload-profiles) or a connection to label every new upload made with it. This applies to browser uploads, pastes, chunked uploads, and [screenshot tools](./screenshot-tools). Each can select up to 20 tags.
 
-Profiles are useful when a source identifies the topic more reliably than a filename: for example, a capture tool bound to a **Bug reports** profile can always assign **Support**.
+This is useful when a source identifies the topic more reliably than a filename: for example, a screenshot tool connected with **Support** under its **Tags** always assigns it.
 
-Exported recipes include the selected tags' account-specific IDs. A recipe containing tags can be imported only when those tags still exist in the importing account. Remove the tag choices before exporting a recipe intended for somebody else.
+A profile exported with **Export to file** names its tags by their account-specific IDs. Importing it into another account leaves those tags out and says so; choose that account's own tags before saving.
 
 ## When a tag does not appear
 

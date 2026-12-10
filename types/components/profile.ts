@@ -1,9 +1,7 @@
-import type {
-  AppearanceDocument,
-  PersonalAppearance,
-} from '@/lib/customization/schema'
+import type { AppearanceDocument } from '@/lib/customization/schema'
 import type { PersonalEmbed } from '@/lib/embeds/schema'
 import type { PROFILE_SECTIONS } from '@/lib/preferences/navigation'
+import type { UploadProfileOptions } from '@/lib/uploads/schema'
 
 export interface User {
   id: string
@@ -29,10 +27,13 @@ export interface ProfileClientProps {
   formattedUsed: string
   usagePercentage: number
   initialSection: (typeof PROFILE_SECTIONS)[number]
-  initialPreference: PersonalAppearance
   initialEmbed: PersonalEmbed
   /** The published instance appearance that embeds are written from. */
   appearance: Pick<AppearanceDocument, 'brand' | 'sharing'>
+  /** This person manages invites in Users › Invites, so Profile has none. */
+  invitesInUsers: boolean
+  /** What an upload that picks nothing gets, for roles that can't list profiles. */
+  uploadBase?: Required<UploadProfileOptions>
 }
 
 export interface ProfileStorageProps {

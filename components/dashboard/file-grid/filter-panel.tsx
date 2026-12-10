@@ -216,7 +216,7 @@ function VisibilitySection({
   onNarrow: (changes: Narrowing) => void
 }) {
   return (
-    <Section title="Visibility">
+    <Section title="Access">
       {VISIBILITY_FILTERS.map(({ value, label }) => (
         <Choice
           key={value}

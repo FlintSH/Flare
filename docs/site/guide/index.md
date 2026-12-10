@@ -40,26 +40,28 @@ Continue with [uploading files](./uploading) and [sharing and privacy](./sharing
 
 ## Find your way around
 
-The bar at the top of the dashboard holds your own places: **Files**, **Upload**, **Paste**, and **Links**. If your roles let you help run the instance, an **Admin** menu follows after a thin divider. Your avatar at the right opens the account menu, with **Search**, **Profile** and **Sign out**.
+The bar at the top of the dashboard holds your own places: **Files**, **Upload**, **Paste**, and **Links**. If your roles let you help run the instance, an **Admin** menu follows after a thin divider. Your avatar at the right opens the account menu, with **Search**, **Profile**, your [theme](./appearance#choose-your-workspace-theme) (when your roles let you choose one) and **Sign out**.
 
 You don't need to know where something lives. Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>) and type what you're after, a file or a setting such as `sharex`. Click any file or short link to open its sheet, where everything about it can change. Paste a file, link or text on any page and Flare offers the one thing to do with it. See [Search, sheets and paste anywhere](./moving-around).
 
 <Screenshot src="/screenshots/navigation/admin-menu.webp" alt="Dashboard bar with Files, Upload, Paste, and Links, then a divider and an open Admin menu listing Users, Roles, Audit log, and Settings, each with a short description" caption="Administration pages share one Admin menu, so the bar stays the same length however much access you have." />
 
-| Place                      | What you can do                                                                                                                                       |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Files**                  | Search, preview, download, organize, and manage access to uploaded files and pastes.                                                                  |
-| **Upload**                 | Queue files and choose the destination, upload profile, visibility, password, and expiration.                                                         |
-| **Paste**                  | Save text or code as a shareable file.                                                                                                                |
-| **Links**                  | Create short redirects under your instance's domain and see their click counts.                                                                       |
-| **Profile → Account**      | Update identity, password, email, appearance, login history, and active sessions.                                                                     |
-| **Profile → Uploads**      | Configure screenshot tools, reusable upload profiles, and account upload defaults.                                                                    |
-| **Profile → Integrations** | Create scoped API tokens and outgoing webhooks, and [connect an AI agent](./agents) and manage the ones you signed in, where your instance allows it. |
-| **Profile → Your data**    | Check storage use, export data, or delete your account.                                                                                               |
-| **Admin → Users**          | Manage accounts and their roles. Needs `users.read`; the **Invites** tab needs `invites.create` or `invites.manage`.                                  |
-| **Admin → Roles**          | Create and combine permission groups. Needs `roles.manage`.                                                                                           |
-| **Admin → Audit log**      | Investigate activity across the instance. Needs `audit.read`.                                                                                         |
-| **Admin → Settings**       | Configure the instance. Needs `settings.read`.                                                                                                        |
+| Place                      | What you can do                                                                                                                                    |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Files**                  | Search, preview, download, organize, and manage access to uploaded files and pastes.                                                               |
+| **Upload**                 | Queue files and choose the destination, upload profile, visibility, password, and expiration.                                                      |
+| **Paste**                  | Save text or code as a shareable file.                                                                                                             |
+| **Links**                  | Create short redirects under your instance's domain and see their click counts.                                                                    |
+| **Profile → Account**      | Update your name, avatar, email address, and vanity URL.                                                                                           |
+| **Profile → Security**     | Manage sign-in security, your password, active sessions, and login history.                                                                        |
+| **Profile → Uploads**      | Set your Default upload settings and keep reusable upload profiles.                                                                                |
+| **Profile → Integrations** | Connect screenshot tools, API tokens, and [AI agents](./agents) under **Connections**, and send events to webhooks, where your instance allows it. |
+| **Profile → Invites**      | Create and track [invite links](./invites). If you can open **Users**, they are under **Users → Invites** instead.                                 |
+| **Profile → Your data**    | Check storage use, export data, or delete your account.                                                                                            |
+| **Admin → Users**          | Manage accounts and their roles. Needs `users.read`; the **Invites** tab needs `invites.create` or `invites.manage`.                               |
+| **Admin → Roles**          | Create and combine permission groups. Needs `roles.manage`.                                                                                        |
+| **Admin → Audit log**      | Investigate activity across the instance. Needs `audit.read`.                                                                                      |
+| **Admin → Settings**       | Configure the instance. Needs `settings.read`.                                                                                                     |
 
 What you see depends on your [roles](/admin/roles): Everyone supplies the starting permissions, other roles add to them, and administrators can restrict the baseline. A missing place or unavailable action usually means your roles don't include it.
 
@@ -68,7 +70,7 @@ The **Admin** menu lists only the pages your roles allow. If they allow just one
 
 The instance name and logo at the start of the bar open **Files**, or **Profile** if your roles don't include `files.read`. A bookmark or link to a page your roles don't allow opens **Profile** instead.
 
-<Screenshot src="/screenshots/navigation/account-menu.webp" alt="Account menu open below the avatar, showing the account's name and email address, then Profile and Sign out" caption="Sign out here, from the navigation sheet on a phone, or from the top of Profile." />
+<Screenshot src="/screenshots/navigation/account-menu.webp" alt="Account menu open below the avatar, showing the account's name and email address, then Search, Profile, the theme row with System, Light and Dark, and Sign out" caption="Sign out here, from the navigation sheet on a phone, or from the top of Profile." />
 
 :::
 
@@ -97,19 +99,19 @@ Profile and Settings remember the selected section in the page address, so brows
 ## Upload workflows {#build-a-workflow-that-fits}
 
 ::: details I share screenshots throughout the day
-Create a **Public screenshots** [upload profile](./upload-profiles), review its defaults, and download a [capture-tool configuration](./screenshot-tools) from that profile. A capture can upload and copy its share link without opening the dashboard. Add a filename tag rule to collect related captures automatically.
+[Connect your capture tool](./screenshot-tools) under **Profile → Integrations → Connections** and choose its upload settings there, such as **Public** access and a **Screenshots** folder, or a **Public screenshots** [upload profile](./upload-profiles). A capture can upload and copy its share link without opening the dashboard. Add a filename tag rule to collect related captures automatically.
 :::
 
 ::: details I need a private working library
-Create a private upload profile and make it your default. Use [folders](./folders) for projects and [tags](./tags) for topics that cross project boundaries. Private files are accessible to you (with `files.read`) and accounts with `content.read`. Making a folder public does not expose its private files.
+Set **Private** access in your [Default](./upload-profiles#account-upload-defaults), or create a private upload profile and choose **Use as default**. Use [folders](./folders) for projects and [tags](./tags) for topics that cross project boundaries. Private files are accessible to you (with `files.read`) and accounts with `content.read`. Making a folder public does not expose its private files.
 :::
 
 ::: details I send temporary reviews or recordings
-Use a profile with public visibility, a relative expiration, and **Make private** as its expiry action. The public link stops being accessible after the scheduled action runs, while the file remains in your library. Choose **Delete file** instead if you also want Flare to remove the stored copy.
+Use a profile with public visibility, a relative expiration, and **Make it private** as its expiry action. The public link stops being accessible after the scheduled action runs, while the file remains in your library. Choose **Delete it** instead if you also want Flare to remove the stored copy.
 :::
 
 ::: details I want to automate uploads
-Start with a generated [Bash script](./screenshot-tools#bash-upload-any-file). For a custom application, use a [named API token](../api/authentication) with only the permissions it needs. [Webhooks](../api/webhooks) notify a receiver when a file is ready.
+Start with a generated [Bash script](./screenshot-tools#bash-upload-any-file). For a custom application, create an [API token](./screenshot-tools#api-tokens-for-your-own-scripts) under **New connection** with only the permissions it needs; the [authentication guide](../api/authentication) covers the requests. [Webhooks](../api/webhooks) notify a receiver when a file is ready.
 :::
 
 ## A few things to know early

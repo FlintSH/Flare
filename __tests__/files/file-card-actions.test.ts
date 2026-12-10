@@ -15,7 +15,10 @@ vi.mock('next-auth/react', () => ({
   }),
 }))
 // Menus render their items as if open.
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => {} }) }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: () => {} }),
+  useSearchParams: () => new URLSearchParams(),
+}))
 vi.mock('@/components/ui/dropdown-menu', () => {
   const part = ({ children }: { children?: React.ReactNode }) =>
     React.createElement('div', null, children)

@@ -42,14 +42,14 @@ import {
 const MINUTES = ARCHIVE_LIMITS.timeoutMs / 60_000
 
 /** What both tools say about how long a call takes and what its results are. */
-const OPERATION_NOTE = `A call can take up to ${MINUTES} minutes, and Flare runs one archive operation for an account at a time. What it creates is private and never expires, unless \`profile\` names an upload profile to follow.`
+const OPERATION_NOTE = `A call can take up to ${MINUTES} minutes, and Flare runs one archive operation for an account at a time. What it creates is private and never expires, unless \`profile\` names an upload profile to follow. A token whose upload settings are fixed creates it with those settings, in the folder they name when they name one.`
 
 const profile = z
   .string()
   .max(100)
   .optional()
   .describe(
-    'An upload profile ID or name from get_account whose settings the new files get; left out or "none", they are private and never expire. A token bound to an upload profile always uses that one'
+    'An upload profile ID or name from get_account whose settings the new files get; left out or "none", they are private and never expire. A token whose upload settings are fixed always uses those'
   )
 
 /**
@@ -58,7 +58,8 @@ const profile = z
  * bound to a profile publishes with that profile, named or not, and is
  * refused any other, as its uploads are. The archive services select no
  * profile by themselves, so without this such a token's results would be
- * refused only once they were made.
+ * refused only once they were made. A token with upload settings of its own
+ * is held to them, and to the folder they name, by the services.
  */
 async function resultProfile(
   principal: AgentPrincipal,

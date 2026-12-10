@@ -58,6 +58,15 @@ interface ImageLightboxProps {
   positionLabel?: string
   /** Offer Copy link; the library passes the viewer's `files.share` permission. */
   canCopyLink?: boolean
+  /**
+   * What Copy puts on the clipboard for an image's link, and what the control
+   * is called: the link itself, as “Copy link”, unless the library gives the
+   * format chosen under “Copy as”.
+   */
+  copyAs?: {
+    label: string
+    text: (link: string, image: LightboxImage) => string
+  }
 }
 
 const controlClass =
@@ -77,6 +86,7 @@ export function ImageLightbox({
   navigationPending = false,
   positionLabel,
   canCopyLink = false,
+  copyAs,
 }: ImageLightboxProps) {
   const { toast } = useToast()
   const hasPrevious = hasPreviousProp ?? index > 0
@@ -182,12 +192,16 @@ export function ImageLightbox({
               <button
                 type="button"
                 className={controlClass}
-                aria-label="Copy link"
-                title="Copy link"
+                aria-label={copyAs?.label ?? 'Copy link'}
+                title={copyAs?.label ?? 'Copy link'}
                 onClick={async () => {
                   try {
+                    const link = new URL(
+                      current.shareUrl!,
+                      window.location.origin
+                    ).href
                     await navigator.clipboard.writeText(
-                      new URL(current.shareUrl!, window.location.origin).href
+                      copyAs ? copyAs.text(link, current) : link
                     )
                     toast({ title: 'Link copied' })
                   } catch {

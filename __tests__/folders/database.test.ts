@@ -291,6 +291,207 @@ suite('vault folders against disposable PostgreSQL', () => {
     ).toMatchObject({ name: 'Own', shareToken: null })
   })
 
+  describe('moving a folder into another', () => {
+    const patch = (id: string, data: unknown) =>
+      folder.PATCH(request(`/api/folders/${id}`, 'PATCH', data), {
+        params: Promise.resolve({ id }),
+      })
+    const parentOf = async (id: string) =>
+      (await prisma.vaultFolder.findUniqueOrThrow({ where: { id } })).parentId
+
+    it('takes its files, its subfolders and its public link along', async () => {
+      const work = await newFolder('Work')
+      const reports = await newFolder('Reports', work.id)
+      const year = await newFolder('2026', reports.id)
+      const archive = await newFolder('Archive')
+      const inside = await file({ folderId: reports.id })
+      const shared = await (await patch(reports.id, { sharing: true })).json()
+
+      const moved = await patch(reports.id, { parentId: archive.id })
+      expect(moved.status).toBe(200)
+      expect((await moved.json()).data).toEqual({
+        id: reports.id,
+        name: 'Reports',
+        parentId: archive.id,
+        fileCount: 1,
+        shareToken: shared.data.shareToken,
+      })
+      expect(await parentOf(year.id)).toBe(reports.id)
+      expect(
+        await prisma.file.findUniqueOrThrow({ where: { id: inside.id } })
+      ).toMatchObject({
+        folderId: reports.id,
+        urlPath: inside.urlPath,
+        path: inside.path,
+      })
+
+      // To the top level, renamed in the same request.
+      const top = await patch(reports.id, { parentId: null, name: 'Yearly' })
+      expect((await top.json()).data).toMatchObject({
+        name: 'Yearly',
+        parentId: null,
+        shareToken: shared.data.shareToken,
+      })
+      // Naming the parent it already has changes nothing.
+      expect((await patch(year.id, { parentId: reports.id })).status).toBe(200)
+      expect(await parentOf(year.id)).toBe(reports.id)
+    })
+
+    it('refuses a move into itself or anything below it', async () => {
+      const work = await newFolder('Work')
+      const reports = await newFolder('Reports', work.id)
+      const year = await newFolder('2026', reports.id)
+      for (const [id, parentId] of [
+        [work.id, work.id],
+        [work.id, reports.id],
+        [work.id, year.id],
+        [reports.id, year.id],
+      ]) {
+        const refused = await patch(id, { parentId })
+        expect(refused.status).toBe(400)
+        expect(await refused.json()).toMatchObject({
+          error:
+            'A folder cannot be moved into itself or one of its subfolders.',
+        })
+      }
+      expect(await parentOf(work.id)).toBeNull()
+      expect(await parentOf(reports.id)).toBe(work.id)
+      expect(await parentOf(year.id)).toBe(reports.id)
+    })
+
+    it('refuses a parent of another account and a name already taken there', async () => {
+      const work = await newFolder('Work')
+      const reports = await newFolder('Reports', work.id)
+      await newFolder('reports')
+      const archive = await newFolder('Archive')
+      await newFolder('REPORTS', archive.id)
+      const foreign = await prisma.vaultFolder.create({
+        data: {
+          userId: 'folder-other',
+          name: 'Theirs',
+          normalizedName: 'theirs',
+        },
+      })
+
+      const theirs = await patch(reports.id, { parentId: foreign.id })
+      expect(theirs.status).toBe(404)
+      expect(await theirs.json()).toMatchObject({ error: 'Folder not found.' })
+      // The top level and a folder each refuse a second "Reports".
+      for (const parentId of [null, archive.id]) {
+        const taken = await patch(reports.id, { parentId })
+        expect(taken.status).toBe(409)
+        expect(await taken.json()).toMatchObject({
+          error: 'A folder with that name already exists here.',
+        })
+      }
+      expect(await parentOf(reports.id)).toBe(work.id)
+      // A new name in the same request settles it.
+      expect(
+        (await patch(reports.id, { parentId: null, name: 'Reports 2' })).status
+      ).toBe(200)
+
+      // Another account cannot move this one's folders, nor into them.
+      authentication.userId = 'folder-other'
+      expect((await patch(reports.id, { parentId: null })).status).toBe(404)
+      expect((await patch(foreign.id, { parentId: work.id })).status).toBe(404)
+      expect(await parentOf(foreign.id)).toBeNull()
+    })
+
+    it('holds two moves that would close a loop to one', async () => {
+      const left = await newFolder('Left')
+      const right = await newFolder('Right')
+      const results = await Promise.all([
+        patch(left.id, { parentId: right.id }),
+        patch(right.id, { parentId: left.id }),
+      ])
+      expect(results.map((result) => result.status).sort()).toEqual([200, 400])
+      const parents = [await parentOf(left.id), await parentOf(right.id)]
+      expect(parents.filter((parent) => parent === null)).toHaveLength(1)
+    })
+  })
+
+  it('takes a deleted folder out of the upload profiles and tokens that saved it', async () => {
+    const captures = await newFolder('Captures')
+    const other = await newFolder('Other')
+    const loaded = new Date('2026-09-18T00:00:00.000Z')
+    const profile = (name: string, options: object, userId = 'folder-owner') =>
+      prisma.uploadProfile.create({
+        data: { userId, name, options, updatedAt: loaded },
+      })
+    const token = (
+      name: string,
+      uploadOptions?: object,
+      userId = 'folder-owner'
+    ) =>
+      prisma.apiToken.create({
+        data: {
+          userId,
+          name,
+          hash: `${userId}-${name}`,
+          scopes: ['files:upload'],
+          ...(uploadOptions && { uploadOptions }),
+        },
+      })
+    const filed = await profile('Filed', {
+      folderId: captures.id,
+      visibility: 'PRIVATE',
+    })
+    const elsewhere = await profile('Elsewhere', { folderId: other.id })
+    const tool = await token('Tool', {
+      folderId: captures.id,
+      expiration: 'DAY',
+    })
+    const onlyFolder = await token('Only folder', { folderId: captures.id })
+    const revoked = await prisma.apiToken.update({
+      where: { id: (await token('Revoked', { folderId: captures.id })).id },
+      data: { revokedAt: new Date() },
+    })
+    const plain = await token('Plain')
+    // Another account's settings are never rewritten, whatever they hold.
+    const foreignProfile = await profile(
+      'Foreign',
+      { folderId: captures.id },
+      'folder-other'
+    )
+    const foreignToken = await token(
+      'Foreign',
+      { folderId: captures.id },
+      'folder-other'
+    )
+
+    expect(
+      (
+        await folder.DELETE(request(`/api/folders/${captures.id}`, 'DELETE'), {
+          params: Promise.resolve({ id: captures.id }),
+        })
+      ).status
+    ).toBe(200)
+
+    const savedProfile = (id: string) =>
+      prisma.uploadProfile.findUniqueOrThrow({ where: { id } })
+    const savedToken = (id: string) =>
+      prisma.apiToken.findUniqueOrThrow({ where: { id } })
+    const changed = await savedProfile(filed.id)
+    expect(changed.options).toEqual({ visibility: 'PRIVATE' })
+    // A new revision makes an editor still open on the old one reload first.
+    expect(changed.updatedAt.getTime()).toBeGreaterThan(loaded.getTime())
+    expect(await savedProfile(elsewhere.id)).toEqual(elsewhere)
+    expect((await savedToken(tool.id)).uploadOptions).toEqual({
+      expiration: 'DAY',
+    })
+    // Settings with nothing left in them stay settings: the token is still
+    // held to the default and cannot choose.
+    expect((await savedToken(onlyFolder.id)).uploadOptions).toEqual({})
+    expect((await savedToken(revoked.id)).uploadOptions).toEqual({})
+    expect((await savedToken(plain.id)).uploadOptions).toBeNull()
+    expect((await savedProfile(foreignProfile.id)).options).toEqual({
+      folderId: captures.id,
+    })
+    expect((await savedToken(foreignToken.id)).uploadOptions).toEqual({
+      folderId: captures.id,
+    })
+  })
+
   it('preserves stored URLs, paths, privacy and tags through a move and return to unfiled', async () => {
     const photos = await newFolder('Photos')
     const ownFile = await file({

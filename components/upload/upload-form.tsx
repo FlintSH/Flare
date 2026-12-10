@@ -143,7 +143,7 @@ function uploadSettings(
     options: pinnedUploadOptions(
       { ...choices, profileId, password: options.options.password ?? '' },
       effective,
-      { share: allowed.share, tag: allowed.tag }
+      { share: allowed.share, tag: allowed.tag, folder: allowed.chooseFolder }
     ),
     outcome: {
       visibility: effective.visibility,

@@ -1362,6 +1362,121 @@ suite('account security against disposable PostgreSQL', () => {
     ).toEqual({ revokedCount: 1, signedOut: true })
   })
 
+  it('signs out every other session, keeps the caller and leaves the account version alone', async () => {
+    const current = await trackedSession()
+    const phone = await trackedSession()
+    const laptop = await trackedSession(1, 'passkey')
+    await prisma.user.create({
+      data: {
+        id: 'second-owner',
+        email: 'second@example.invalid',
+        urlId: 'second-owner',
+        uploadToken: 'second-owner',
+      },
+    })
+    const foreign = await browserSessions.createBrowserSession(
+      'second-owner',
+      1,
+      'oidc',
+      { ipAddress: null, userAgent: null }
+    )
+    // Already ended or expired sessions are not counted as signed out now.
+    const ended = await trackedSession()
+    await prisma.browserSession.update({
+      where: { id: ended.user.sessionId },
+      data: { revokedAt: new Date('2026-01-01T00:00:00Z') },
+    })
+    const expired = await trackedSession()
+    await prisma.browserSession.update({
+      where: { id: expired.user.sessionId },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    })
+
+    expect(await browserSessions.revokeOtherBrowserSessions(current)).toEqual({
+      revokedCount: 2,
+      signedOut: false,
+    })
+
+    const listing = await browserSessions.listBrowserSessions(current)
+    expect(listing.sessions.map((row) => row.id)).toEqual([
+      current.user.sessionId,
+    ])
+    expect(listing.sessions[0].current).toBe(true)
+    await expect(
+      browserSessions.validateBrowserSession(
+        'security-owner',
+        current.user.sessionId,
+        1
+      )
+    ).resolves.toBeTruthy()
+    for (const other of [phone, laptop])
+      await expect(
+        browserSessions.validateBrowserSession(
+          'security-owner',
+          other.user.sessionId,
+          1
+        )
+      ).rejects.toMatchObject({ status: 401 })
+    // The earlier end is kept as it was.
+    expect(
+      (
+        await prisma.browserSession.findUniqueOrThrow({
+          where: { id: ended.user.sessionId },
+        })
+      ).revokedAt
+    ).toEqual(new Date('2026-01-01T00:00:00Z'))
+    // Another account's sessions are not this account's "everywhere else".
+    await expect(
+      browserSessions.validateBrowserSession('second-owner', foreign.id, 1)
+    ).resolves.toBeTruthy()
+    // No version change: the caller's cookie, API credentials and a new
+    // sign-in all keep working.
+    expect(
+      await prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } })
+    ).toMatchObject({ sessionVersion: 1, uploadToken: 'security-token' })
+    await expect(trackedSession()).resolves.toBeTruthy()
+
+    // Nothing left to sign out is not an error.
+    const fresh = await browserSessions.listBrowserSessions(current)
+    expect(fresh.sessions).toHaveLength(2)
+    expect(await browserSessions.revokeOtherBrowserSessions(current)).toEqual({
+      revokedCount: 1,
+      signedOut: false,
+    })
+    expect(await browserSessions.revokeOtherBrowserSessions(current)).toEqual({
+      revokedCount: 0,
+      signedOut: false,
+    })
+  })
+
+  it('refuses to sign out other sessions for a caller that is no longer signed in', async () => {
+    const current = await trackedSession()
+    const other = await trackedSession()
+    // A session someone else already ended cannot end the rest.
+    await browserSessions.revokeBrowserSessions(current, other.user.sessionId)
+    await expect(
+      browserSessions.revokeOtherBrowserSessions(other)
+    ).rejects.toMatchObject({ status: 401 })
+    // Nor can a cookie from before the account's sessions were all ended,
+    // or one without a session record.
+    await expect(
+      browserSessions.revokeOtherBrowserSessions({
+        ...current,
+        user: { ...current.user, sessionVersion: 0 },
+      })
+    ).rejects.toMatchObject({ status: 401 })
+    await expect(
+      browserSessions.revokeOtherBrowserSessions(session())
+    ).rejects.toMatchObject({ status: 401 })
+    await expect(
+      browserSessions.validateBrowserSession(
+        'security-owner',
+        current.user.sessionId,
+        1
+      )
+    ).resolves.toBeTruthy()
+  })
+
   it('fences concurrent login and revoke-all with the account version and preserves API credentials', async () => {
     const current = await trackedSession()
     await trackedSession()

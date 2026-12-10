@@ -27,12 +27,16 @@ Everyone cannot be deleted, renamed, reordered, manually assigned, or granted Ad
 
 [Watch the recorded create-and-assign walkthrough](/demos#create-and-assign-a-role), then follow these steps on your own instance.
 
-1. Choose **Admin → Roles**, then **Create role**. Give it a clear name, such as **Content moderators**, a short description, and a distinguishable color. Until you save it, the role list shows the new role as **Not saved yet**.
-2. Under **Permissions**, choose a group to expand its switches, or use **Find a permission…** to open all matching groups. Each group starts collapsed and shows how many of its permissions this role explicitly grants. Choose individual permissions for a narrowly scoped role; **Enable group** / **Clear group** changes the grantable switches in that group. While searching, these actions are named **Enable matches** / **Clear matches** and affect only the matching grantable permissions.
-3. Set **Position** below the roles that should manage it. Higher positions mean higher authority for managing roles and accounts; position does not add feature permissions. Below Administrator, you can choose only positions under your own highest role. Another number shows the allowed range under the field and keeps **Save role** off until you correct it. Earlier versions locked the whole editor of a new role, including **Position** and **Save role**, once its number reached your highest role, so only discarding the role got you out.
-4. Choose **Save role** in the bar at the end of the editor. While the role has unsaved changes, that bar stays at the bottom of the screen as you scroll. Creating a role does not assign it to anyone.
-5. In **Users**, open **Edit user → Roles** and select the additional roles it should receive. Everyone is already included automatically. Save the account.
+1. Choose **Admin → Roles**, then **New role**. Give it a clear name, such as **Content moderators**, a short description, and a distinguishable color. Until you save it, the role list shows the new role as **Not saved yet**.
+2. Under **Permissions**, choose a group to expand its switches, or use **Find a permission…** to open all matching groups. Each group starts collapsed and shows how many of its permissions this role explicitly grants. Choose individual permissions for a narrowly scoped role; **Enable group** / **Clear group** changes the grantable switches in that group. While searching, these actions are named **Enable matches** / **Clear matches** and affect only the matching grantable permissions. <kbd>Enter</kbd> in the search field only searches; it never saves the role.
+3. Set **Position** below the roles that should manage it. Higher positions mean higher authority for managing roles and accounts; position does not add feature permissions. Below Administrator, you can choose only positions under your own highest role. Another number shows the allowed range under the field and keeps **Create role** (**Save role** for a saved role) off until you correct it. Earlier versions locked the whole editor of a new role, including **Position** and **Save role**, once its number reached your highest role, so only discarding the role got you out.
+4. Choose **Create role** in the bar at the end of the editor; for a role that is already saved, the button reads **Save role**. While the role has unsaved changes, that bar stays at the bottom of the screen as you scroll. Creating a role does not assign it to anyone.
+5. Assign it under **Members**, beside the editor: choose **Add people**, search by **Name or email…**, and pick each person. Each change saves at once; **Remove** takes the role away again. Your own row has no **Remove**, so one click can't lock you out of this page. If a change fails, **Couldn’t add …** or **Couldn’t remove …** gives the reason, and the list shows who holds the role now. You can also open **Edit user → Roles** in **Users** and select the role there. Everyone is already included automatically.
 6. Ask the person to refresh their workspace. Confirm that their intended workflow works and unrelated administrative actions are unavailable.
+
+**Members** lists 25 people per page with a count beside the heading, and says **Create the role to add people.** for a role that isn't saved yet. Seeing who holds a role needs `users.read`; without it the panel says **Seeing who holds a role needs the “View users” permission.** Adding and removing people goes through the same account update as **Edit user**, so it needs `users.roles` and the usual [delegation rules](#delegate-without-handing-over-the-instance): a role you can't grant says **You can only assign roles below your highest role, with permissions you have.**, and **Remove** is absent for a person you can't manage. Everyone has no members list, since it applies to every account.
+
+Role pickers in **New user**, **Edit user**, and the invite form's **Roles for new accounts** end with **New role** for someone with `roles.manage`. It opens the role editor in a **New role** dialog, and the role made there with **Create role** is selected when the dialog closes.
 
 Role names are 1–50 characters, descriptions up to 300 characters, and colors use six-digit hex values. An instance can have at most 100 roles, including Everyone and Admin. Several roles may have the same permissions. Use a small set of clear responsibilities before introducing many overlapping roles.
 
@@ -82,39 +86,45 @@ Your own verification, enrollment, recovery, and confirmed email-change flows re
 
 The file library shows each action only to roles with the permissions below; when an action changes something, the server checks the same permissions.
 
-| Action in the library                                                                         | Needs                                                                                           |
-| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| **Copy link** (cards, sheets and image viewer), **Access** and **Password** in a file's sheet | `files.share`                                                                                   |
-| **Expires → Change** in a file's sheet                                                        | `files.update`; scheduling also needs `files.delete` to delete or `files.share` to make private |
-| **Delete file**                                                                               | `files.delete`                                                                                  |
-| **Browse archive**                                                                            | `files.read`                                                                                    |
-| Tags in a file's sheet, **Edit tags** for a selection                                         | `files.update` and `tags.manage`                                                                |
-| **Apply rule to existing files…** in **Manage tags**                                          | `tags.manage` and `files.update`                                                                |
-| **Move** in a file's sheet or for a selection                                                 | `files.update` and `folders.manage`                                                             |
-| **Create archive**                                                                            | `files.read` and `files.upload`; `folders.manage` to save into a folder                         |
-| **Extract all**                                                                               | `files.read`, `files.upload`, and `folders.manage`                                              |
-| **Upload here**                                                                               | `files.upload` and `folders.manage`                                                             |
-| **New folder**, **Rename folder**, **New subfolder**, **Remove folder**                       | `folders.manage`                                                                                |
-| **Share folder**                                                                              | `folders.share` and `folders.manage`                                                            |
+| Action in the library                                                                         | Needs                                                                                                                |
+| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **Copy link** (cards, sheets and image viewer), **Access** and **Password** in a file's sheet | `files.share`                                                                                                        |
+| **Expires → Change** in a file's sheet                                                        | `files.update`; scheduling also needs `files.delete` to delete or `files.share` to make private                      |
+| **Delete file**                                                                               | `files.delete`                                                                                                       |
+| **Browse archive**                                                                            | `files.read`                                                                                                         |
+| Tags in a file's sheet, **Edit tags** for a selection                                         | `files.update` and `tags.manage`                                                                                     |
+| **Apply rule to existing files…** in **Manage tags**                                          | `tags.manage` and `files.update`                                                                                     |
+| **Move** in a file's sheet or for a selection                                                 | `files.update` and `folders.manage`                                                                                  |
+| **Access and expiration** for a selection                                                     | `files.share` to change access or passwords, `files.update` with the expiry action's permission to change expiration |
+| **Create archive**                                                                            | `files.read` and `files.upload`; `folders.manage` to save into a folder                                              |
+| **Extract all**                                                                               | `files.read`, `files.upload`, and `folders.manage`                                                                   |
+| **Upload here**                                                                               | `files.upload` and `folders.manage`                                                                                  |
+| **New folder**, **Rename folder**, **Move to…**, **New subfolder**, **Remove folder**         | `folders.manage`                                                                                                     |
+| **Share folder**                                                                              | `folders.share` and `folders.manage`                                                                                 |
 
-**Select** appears when a role allows **Create archive**, **Move**, or **Edit tags**. Earlier versions showed **Upload here** to roles with `files.upload` but not `folders.manage`, and **Share folder** to roles with `folders.share` but not `folders.manage`; the upload, or creating or disabling the link, then failed. Both now appear only when the action can succeed.
+**Select** appears when a role allows any action for a selection: **Create archive**, **Move**, **Edit tags**, **Access and expiration**, or **Delete**. Earlier versions showed **Upload here** to roles with `files.upload` but not `folders.manage`, and **Share folder** to roles with `folders.share` but not `folders.manage`; the upload, or creating or disabling the link, then failed. Both now appear only when the action can succeed.
 
 Dashboard pages and Profile cards follow the same rule:
 
-| Page or card                                                                                              | Needs                                                                        |
-| --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| **Files**                                                                                                 | `files.read`                                                                 |
-| **Upload**                                                                                                | `files.upload`                                                               |
-| **Paste**                                                                                                 | `files.upload` and `pastes.create`                                           |
-| **Links**                                                                                                 | `links.read`                                                                 |
-| **Admin → Users**                                                                                         | `users.read`; its **Invites** tab needs `invites.create` or `invites.manage` |
-| **Admin → Roles**                                                                                         | `roles.manage`                                                               |
-| **Admin → Audit log**                                                                                     | `audit.read`                                                                 |
-| **Admin → Settings**                                                                                      | `settings.read`                                                              |
-| **Profile → Uploads → Screenshot tools**, and a saved upload profile's **Use this profile in your tools** | `files.upload` and `tokens.manage`                                           |
-| **Profile → Your data → Export**                                                                          | `profile.export`, `files.read`, and `links.read`                             |
-| **Profile → Integrations → Agents**, and **Agent access** in **New token**                                | `tokens.manage`, while the instance's MCP server is on                       |
-| **Allow** on the **Connect an agent** screen an agent's sign-in opens                                     | `tokens.manage`, while the instance's MCP server is on                       |
+| Page or card                                                             | Needs                                                                                                             |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| **Files**                                                                | `files.read`                                                                                                      |
+| **Upload**                                                               | `files.upload`                                                                                                    |
+| **Paste**                                                                | `files.upload` and `pastes.create`                                                                                |
+| **Links**                                                                | `links.read`                                                                                                      |
+| **Admin → Users**                                                        | `users.read`; its **Invites** tab needs `invites.create` or `invites.manage`                                      |
+| **Admin → Roles**                                                        | `roles.manage`                                                                                                    |
+| **Admin → Audit log**                                                    | `audit.read`                                                                                                      |
+| **Admin → Settings**                                                     | `settings.read`                                                                                                   |
+| **Profile → Uploads**                                                    | `uploadProfiles.manage`, or `files.upload` and `profile.update`                                                   |
+| **Profile → Integrations → Connections**                                 | `tokens.manage`                                                                                                   |
+| Screenshot tools in **New connection**, and **Older setups**             | `files.upload` and `tokens.manage`                                                                                |
+| **Profile → Integrations → Webhooks**                                    | `webhooks.manage`                                                                                                 |
+| **Profile → Invites**                                                    | `invites.create` or `invites.manage`, without `users.read`; with `users.read` invites are under **Admin → Users** |
+| **Profile → Your data → Export**                                         | `profile.export`, `files.read`, and `links.read`                                                                  |
+| **AI agent** in **New connection**, and **Agent access** on an API token | `tokens.manage`, while the instance's MCP server is on                                                            |
+| **Allow** on the **Connect an agent** screen an agent's sign-in opens    | `tokens.manage`, while the instance's MCP server is on                                                            |
+| **Connect an agent** in **Admin → Settings → Access**                    | `settings.read` and `tokens.manage`, once the MCP server is saved on                                              |
 
 Opening the address of a page without its permissions leads to **Profile**, which every account has, and a signed-out visitor to the sign-in page. Earlier versions sent people without `users.read` from **Users** to **Files** instead.
 
@@ -167,7 +177,7 @@ Agents can still give out roles with other powerful permissions, such as managin
 
 ### Manage permissions on a phone
 
-The same role groups and permission search are available on narrow screens. Open the navigation menu, choose **Roles** under **Admin**, then select a role or choose **Create role**. The page scrolls down to the role's editor, below the role list. Expand a permission group or search for the permission, adjust its switches, then choose **Save role**. Role hierarchy and validation are the same as on desktop.
+The same role groups and permission search are available on narrow screens. Open the navigation menu, choose **Roles** under **Admin**, then select a role or choose **New role**. The page scrolls down to the role's editor, below the role list. Expand a permission group or search for the permission, adjust its switches, then choose **Save role**, or **Create role** for a new one. Role hierarchy and validation are the same as on desktop.
 
 <div style="max-width: 390px; margin-inline: auto">
 <Screenshot src="/screenshots/roles/roles-mobile.webp" alt="Mobile role editor with separate View all content, Edit all content, and Delete all content switches" caption="Content reading, editing, and deletion remain separate choices on a phone." />

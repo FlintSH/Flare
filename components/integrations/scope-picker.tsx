@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 
 import {
   ADMINISTRATION_NOTE,
-  SIGN_IN_ONLY_REASON,
+  LOCKED_REASON,
   type ScopeCredential,
   type ScopeEntry,
   offeredScopes,
@@ -38,6 +38,10 @@ const GROUPS = [
  * an agent and all of them show (`agent="always"`); with those scopes in view
  * the list is long enough to group under Files, Short links, Account and,
  * while administration through MCP is on, Administration.
+ *
+ * `held` is what an existing token holds. Each of those stays listed while
+ * it is ticked, even when it is no longer offered (the server went off, or
+ * the role changed), so it can always be taken away.
  */
 export function ScopePicker({
   selected,
@@ -48,6 +52,7 @@ export function ScopePicker({
   credential,
   agent = 'optional',
   only,
+  held = [],
   locked = [],
   narrow = false,
 }: {
@@ -62,7 +67,9 @@ export function ScopePicker({
   agent?: 'optional' | 'always'
   /** Show no scope outside this list, such as what a sign-in asked for. */
   only?: readonly string[]
-  /** Scopes shown that cannot be ticked; see `SIGN_IN_ONLY_REASON`. */
+  /** What the token being edited holds, shown while ticked even if not offered. */
+  held?: readonly string[]
+  /** Scopes shown that cannot be ticked; see `LOCKED_REASON`. */
   locked?: readonly string[]
   /** One column at every width, for a card too narrow for two. */
   narrow?: boolean
@@ -71,9 +78,18 @@ export function ScopePicker({
   const agentAccess = API_SCOPE_CATALOG.find(({ scope }) => scope === MCP_SCOPE)
   const agentOn = mcp && (agent === 'always' || selected.includes(MCP_SCOPE))
   const onlySet = only && new Set(only)
-  const shown = offeredScopes(can, mcp, administration).filter(
+  const offered = new Set(
+    offeredScopes(can, mcp, administration).map(({ scope }) => scope)
+  )
+  /** Held by the token and not yet unticked. */
+  const stillHeld = (scope: string) =>
+    held.includes(scope) && selected.includes(scope)
+  const shown = API_SCOPE_CATALOG.filter(
     ({ scope }) =>
-      (agentOn || scopeWorksOverApi(scope)) && (!onlySet || onlySet.has(scope))
+      scope !== MCP_SCOPE &&
+      (stillHeld(scope) ||
+        (offered.has(scope) && (agentOn || scopeWorksOverApi(scope)))) &&
+      (!onlySet || onlySet.has(scope))
   )
   const columns = cn('grid gap-2', !narrow && 'sm:grid-cols-2')
 
@@ -118,14 +134,9 @@ export function ScopePicker({
           >
             {label}
           </span>
-          {/* In the grouped columns a description can wrap, so it sets its
-              own line height there. */}
-          <span
-            className={cn(
-              'text-xs text-muted-foreground',
-              mcp && 'mt-0.5 block text-pretty'
-            )}
-          >
+          {/* In a column a description can wrap, so it sets its own line
+              height. */}
+          <span className="mt-0.5 block text-pretty text-xs text-muted-foreground">
             {description}
           </span>
           {lockedOff && (
@@ -133,7 +144,7 @@ export function ScopePicker({
               id={`${id}-${scope}-locked`}
               className="mt-1 block text-pretty text-xs font-medium text-muted-foreground"
             >
-              {SIGN_IN_ONLY_REASON}
+              {LOCKED_REASON[credential]}
             </span>
           )}
         </span>
@@ -141,7 +152,14 @@ export function ScopePicker({
     )
   }
 
-  if (!mcp) return <div className="space-y-2">{shown.map(row)}</div>
+  // With the server off, only a token that still has Agent access shows it.
+  if (!mcp)
+    return (
+      <div className={columns}>
+        {agentAccess && stillHeld(MCP_SCOPE) && row(agentAccess)}
+        {shown.map(row)}
+      </div>
+    )
 
   return (
     <div className="space-y-3">

@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  PROFILE_ANCHOR_ALIASES,
+  PROFILE_SECTIONS,
+  PROFILE_SECTION_ALIASES,
   SETTINGS_SECTIONS,
   SETTINGS_SECTION_ALIASES,
 } from '@/lib/preferences/navigation'
@@ -67,26 +70,41 @@ class Details {
   parentElement: Details | null = null
 }
 
-function render(
-  initialSection: (typeof SETTINGS_SECTIONS)[number] = 'appearance'
-) {
-  let result: ReturnType<
-    typeof usePreferenceSection<(typeof SETTINGS_SECTIONS)[number]>
-  >
+// This harness invokes each render explicitly; React itself is mocked above.
+function renderWith<T>(hook: () => T) {
+  let result: T
   do {
     harness.dirty = false
     harness.cursor = 0
     harness.effects = []
-    // This harness invokes each render explicitly; React itself is mocked above.
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    result = usePreferenceSection(
+    result = hook()
+    harness.effects.forEach((effect) => effect())
+  } while (harness.dirty)
+  return result!
+}
+
+function render(
+  initialSection: (typeof SETTINGS_SECTIONS)[number] = 'appearance'
+) {
+  return renderWith(() =>
+    usePreferenceSection(
       SETTINGS_SECTIONS,
       initialSection,
       SETTINGS_SECTION_ALIASES
     )
-    harness.effects.forEach((effect) => effect())
-  } while (harness.dirty)
-  return result!
+  )
+}
+
+/** The Profile page, as the server renders it for an address it can't see whole. */
+function renderProfile() {
+  return renderWith(() =>
+    usePreferenceSection(
+      PROFILE_SECTIONS,
+      'account',
+      PROFILE_SECTION_ALIASES,
+      PROFILE_ANCHOR_ALIASES
+    )
+  )
 }
 
 function flushFrames() {
@@ -134,7 +152,10 @@ beforeEach(() => {
   vi.stubGlobal('HTMLDetailsElement', Details)
 })
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
 describe('preference browser navigation', () => {
   it('replaces a legacy entry and reveals only its target disclosure after rendering', () => {
@@ -223,5 +244,89 @@ describe('preference browser navigation', () => {
     listeners.get('hashchange')!()
     expect(() => render()).not.toThrow()
     expect(frames.size).toBe(0)
+  })
+
+  it('follows a card that moved to another section, and reveals it there', () => {
+    href = 'https://flare.example/dashboard/profile?section=account#password'
+    expect(renderProfile()[0]).toBe('security')
+    expect(history.replaceState).toHaveBeenCalledWith(
+      null,
+      '',
+      '/dashboard/profile?section=security#password'
+    )
+    expect(history.pushState).not.toHaveBeenCalled()
+    flushFrames()
+    expect(target!.scrollIntoView).toHaveBeenCalledOnce()
+
+    // Back to an entry that still has the old address.
+    href = 'https://flare.example/dashboard/profile?section=appearance'
+    listeners.get('popstate')!()
+    expect(renderProfile()[0]).toBe('account')
+    expect(href).toBe('https://flare.example/dashboard/profile?section=account')
+  })
+
+  it('puts a revealed card back while the page loads, until the reader moves it', () => {
+    vi.useFakeTimers()
+    const observers: {
+      resized: () => void
+      observe: ReturnType<typeof vi.fn>
+      disconnect: ReturnType<typeof vi.fn>
+    }[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn()
+        disconnect = vi.fn()
+        constructor(resized: () => void) {
+          observers.push({
+            resized,
+            observe: this.observe,
+            disconnect: this.disconnect,
+          })
+        }
+      }
+    )
+    const body = {}
+    vi.stubGlobal('document', { body, getElementById: vi.fn(() => target) })
+
+    href =
+      'https://flare.example/dashboard/profile?section=account#login-history'
+    renderProfile()
+    // One for the address as it arrived, one for where its card is now.
+    const settling = observers.at(-1)!
+    expect(settling.observe).toHaveBeenCalledWith(body)
+    flushFrames()
+    expect(target!.scrollIntoView).toHaveBeenCalledOnce()
+
+    // The cards above finish loading and push the target down.
+    settling.resized()
+    expect(target!.scrollIntoView).toHaveBeenCalledTimes(2)
+
+    expect(settling.disconnect).not.toHaveBeenCalled()
+    listeners.get('wheel')!()
+    expect(settling.disconnect).toHaveBeenCalled()
+  })
+
+  it('stops following a revealed card once the page has had time to load', () => {
+    vi.useFakeTimers()
+    const disconnect = vi.fn()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn()
+        disconnect = disconnect
+      }
+    )
+    vi.stubGlobal('document', {
+      body: {},
+      getElementById: vi.fn(() => target),
+    })
+    href =
+      'https://flare.example/dashboard/settings?section=appearance#advanced-styles'
+    render()
+    vi.advanceTimersByTime(2999)
+    expect(disconnect).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(disconnect).toHaveBeenCalledOnce()
   })
 })

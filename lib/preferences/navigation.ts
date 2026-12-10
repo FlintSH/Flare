@@ -8,15 +8,27 @@ export const SETTINGS_SECTIONS = [
 
 export const PROFILE_SECTIONS = [
   'account',
+  'security',
   'uploads',
-  'embeds',
   'integrations',
+  'embeds',
   'invites',
   'data',
 ] as const
 
+type ProfileSection = (typeof PROFILE_SECTIONS)[number]
+
+/** Where an old address leads now. Without an anchor: the top of the section. */
+type PreferenceTarget<T extends string> = { section: T; anchor?: string }
+
+/** Sections that are gone, by the name they had in `?section=`. */
 export type PreferenceSectionAliases<T extends string> = Readonly<
-  Record<string, { section: T; anchor: string }>
+  Record<string, PreferenceTarget<T>>
+>
+
+/** Cards that moved or merged, by their old `section#anchor`. */
+export type PreferenceAnchorAliases<T extends string> = Readonly<
+  Record<string, PreferenceTarget<T>>
 >
 
 export const SETTINGS_SECTION_ALIASES = {
@@ -26,10 +38,28 @@ export const SETTINGS_SECTION_ALIASES = {
   (typeof SETTINGS_SECTIONS)[number]
 >
 
+/** The theme is chosen in the account menu now, so its section is Account. */
 export const PROFILE_SECTION_ALIASES = {
-  appearance: { section: 'account', anchor: 'workspace-appearance' },
-  security: { section: 'account', anchor: 'password' },
-} as const satisfies PreferenceSectionAliases<(typeof PROFILE_SECTIONS)[number]>
+  appearance: { section: 'account' },
+} as const satisfies PreferenceSectionAliases<ProfileSection>
+
+export const PROFILE_ANCHOR_ALIASES = {
+  // Account used to hold everything that is now Security.
+  'account#sign-in-security': {
+    section: 'security',
+    anchor: 'sign-in-security',
+  },
+  'account#password': { section: 'security', anchor: 'password' },
+  'account#active-sessions': { section: 'security', anchor: 'active-sessions' },
+  'account#login-history': { section: 'security', anchor: 'login-history' },
+  'account#workspace-appearance': { section: 'account' },
+  // Tools, tokens and agents are one Connections list.
+  'uploads#upload-tools': { section: 'integrations', anchor: 'connections' },
+  'integrations#api-tokens': { section: 'integrations', anchor: 'connections' },
+  'integrations#agents': { section: 'integrations', anchor: 'connections' },
+  // Upload defaults are the first row of the profiles list.
+  'uploads#upload-defaults': { section: 'uploads', anchor: 'upload-profiles' },
+} as const satisfies PreferenceAnchorAliases<ProfileSection>
 
 function readSectionAlias<T extends string>(
   value: string | string[] | undefined | null,
@@ -47,6 +77,19 @@ function readSectionAlias<T extends string>(
   return sections.includes(alias.section) ? alias : undefined
 }
 
+function readAnchorAlias<T extends string>(
+  section: T,
+  hash: string,
+  sections: readonly T[],
+  aliases?: PreferenceAnchorAliases<T>
+) {
+  const key = `${section}${hash}`
+  if (hash.length < 2 || !aliases || !Object.hasOwn(aliases, key))
+    return undefined
+  const alias = aliases[key]
+  return sections.includes(alias.section) ? alias : undefined
+}
+
 export function readPreferenceSection<T extends string>(
   value: string | string[] | undefined | null,
   sections: readonly T[],
@@ -58,11 +101,17 @@ export function readPreferenceSection<T extends string>(
     : (readSectionAlias(value, sections, aliases)?.section ?? fallback)
 }
 
+/**
+ * The section an address shows, and the address as it is written today. The
+ * server never sees the fragment, so only the browser can follow a card that
+ * moved to another section (`anchors`).
+ */
 export function resolvePreferenceUrl<T extends string>(
   input: URL,
   sections: readonly T[],
   fallback: T,
-  aliases?: PreferenceSectionAliases<T>
+  aliases?: PreferenceSectionAliases<T>,
+  anchors?: PreferenceAnchorAliases<T>
 ) {
   const url = new URL(input)
   const values = url.searchParams.getAll('section')
@@ -72,7 +121,14 @@ export function resolvePreferenceUrl<T extends string>(
   const alias = readSectionAlias(value, sections, aliases)
   if (alias) {
     url.searchParams.set('section', section)
-    if (!url.hash) url.hash = alias.anchor
+    if (!url.hash && alias.anchor) url.hash = alias.anchor
   }
-  return { section, url }
+  const moved =
+    values.length > 1
+      ? undefined
+      : readAnchorAlias(section, url.hash, sections, anchors)
+  if (!moved) return { section, url }
+  url.searchParams.set('section', moved.section)
+  url.hash = moved.anchor ?? ''
+  return { section: moved.section, url }
 }

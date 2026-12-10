@@ -4,6 +4,7 @@ import { prisma } from '@/lib/database/prisma'
 import { validateOwnedFolderId } from '@/lib/folders/service'
 import { HttpError } from '@/lib/http/errors'
 import { parseInput } from '@/lib/http/request'
+import { allows } from '@/lib/permissions/actions'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { validateOwnedTagIds } from '@/lib/tags/service'
 
@@ -14,6 +15,8 @@ import {
 import { findOwnedProfile, missingUploadProfile } from './profiles'
 import {
   type ResolvedUploadOptions,
+  UPLOAD_SETTING_KEYS,
+  type UploadProfileOptions,
   type UploadRequestOptions,
   mergeUploadOptions,
   uploadProfileOptionsSchema,
@@ -91,6 +94,85 @@ function sameOption(left: unknown, right: unknown) {
   return left === right
 }
 
+type ApiToken = NonNullable<AuthenticatedUser['apiToken']>
+
+/**
+ * A token's own upload settings, or null for a token without any. A stored
+ * value this version cannot read throws, as a profile's does, so the upload
+ * is refused before it could go out with fewer settings than were saved.
+ */
+export function tokenUploadOptions(
+  token: Pick<ApiToken, 'uploadOptions'> | undefined
+): UploadProfileOptions | null {
+  const stored = token?.uploadOptions
+  return stored === null || stored === undefined
+    ? null
+    : uploadProfileOptionsSchema.parse(stored)
+}
+
+/**
+ * Whether a token always uploads with saved settings: those of the profile
+ * it is bound to, its own, or both. No request changes them.
+ */
+export function tokenFixesUploads(
+  token: Pick<ApiToken, 'profileId' | 'uploadOptions'> | undefined
+): boolean {
+  return Boolean(
+    token &&
+    (token.profileId ||
+      (token.uploadOptions !== null && token.uploadOptions !== undefined))
+  )
+}
+
+/**
+ * What a token that fixes its uploads answers a request that states one of
+ * them differently. A token bound to a profile keeps the words it has always
+ * used, whether or not it also carries settings of its own.
+ */
+function fixedRefusals(token: ApiToken) {
+  return token.profileId
+    ? {
+        setting: 'This token cannot override its upload profile.',
+        expiration: 'This token cannot override its profile expiration.',
+      }
+    : {
+        setting: 'This token cannot override its upload settings.',
+        expiration: 'This token cannot override its upload settings.',
+      }
+}
+
+/**
+ * The folder saved settings name, or null when they name none, it is gone,
+ * or the uploader's role cannot file uploads into folders. A folder a
+ * request names is checked strictly instead; one that was saved and later
+ * removed, or saved by a role that could use it, must not fail every upload
+ * that follows.
+ */
+async function savedFolder(
+  user: AuthenticatedUser,
+  folderId: string | null | undefined
+): Promise<string | null> {
+  if (!folderId || !allows(user, 'fileIntoFolder')) return null
+  const folder = await prisma.vaultFolder.findFirst({
+    where: { id: folderId, userId: user.id },
+    select: { id: true },
+  })
+  return folder?.id ?? null
+}
+
+/**
+ * The options one upload uses. Each layer overrides the one before it:
+ * Flare's defaults, the account's own settings, the profile (the one the
+ * token is bound to, else the one the request names, else the account's
+ * default), the token's own settings, and last what the request states.
+ *
+ * A token bound to a profile or carrying settings of its own always uploads
+ * with them: a request that states one of them differently is refused, and
+ * so is one that names a profile other than the one the token uploads with,
+ * which is the profile it is bound to or else the account's default. The
+ * folder is fixed only when those settings name one the upload can use: one
+ * that still exists, for a role that may file uploads into folders.
+ */
 export async function resolveUploadOptions(
   user: AuthenticatedUser,
   input: UploadRequestOptions = {},
@@ -107,7 +189,9 @@ export async function resolveUploadOptions(
     },
   })
   if (!account) throw new UploadError('Account no longer exists.', 401)
-  const boundProfile = user.apiToken?.profileId
+  const token = user.apiToken
+  const fixes = Boolean(token && tokenFixesUploads(token))
+  const boundProfile = token?.profileId
   if (
     boundProfile &&
     request.profileId !== undefined &&
@@ -115,6 +199,18 @@ export async function resolveUploadOptions(
   )
     throw new UploadError(
       'This token is restricted to its upload profile.',
+      403
+    )
+  // Settings of its own sit over the account's default profile. Naming
+  // another, or none, would change every setting the token leaves to it.
+  if (
+    fixes &&
+    !boundProfile &&
+    request.profileId !== undefined &&
+    request.profileId !== account.defaultUploadProfileId
+  )
+    throw new UploadError(
+      'This token cannot override its upload settings.',
       403
     )
   const profileId =
@@ -128,29 +224,36 @@ export async function resolveUploadOptions(
   const profileOptions = profile
     ? uploadProfileOptionsSchema.parse(profile.options)
     : {}
-  const config = await getConfig()
+  // The token's own settings go over the profile's.
+  const { folderId: namedFolder, ...saved } = {
+    ...profileOptions,
+    ...tokenUploadOptions(token),
+  }
+  const [folder, config] = await Promise.all([
+    savedFolder(user, namedFolder),
+    getConfig(),
+  ])
   const defaults = accountUploadOptions(account, config)
-  if (boundProfile) {
-    const bound = mergeUploadOptions(defaults, profileOptions, {}, now)
-    for (const key of Object.keys(
-      uploadProfileOptionsSchema.shape
-    ) as (keyof typeof profileOptions)[]) {
-      if (request[key] !== undefined && !sameOption(request[key], bound[key]))
-        throw new UploadError(
-          'This token cannot override its upload profile.',
-          403
-        )
+  if (token && fixes) {
+    const refusal = fixedRefusals(token)
+    const fixed = mergeUploadOptions(defaults, saved, {}, now)
+    for (const key of UPLOAD_SETTING_KEYS) {
+      if (request[key] !== undefined && !sameOption(request[key], fixed[key]))
+        throw new UploadError(refusal.setting, 403)
     }
     if (request.expiresAt !== undefined)
-      throw new UploadError(
-        'This token cannot override its profile expiration.',
-        403
-      )
+      throw new UploadError(refusal.expiration, 403)
+    if (folder && request.folderId !== undefined && request.folderId !== folder)
+      throw new UploadError(refusal.setting, 403)
   }
-  const resolved = mergeUploadOptions(defaults, profileOptions, request, now)
+  const { folderId: requestedFolder, ...requested } = request
+  const resolved = mergeUploadOptions(defaults, saved, requested, now)
   return {
     ...resolved,
-    folderId: await validateOwnedFolderId(user.id, request.folderId ?? null),
+    folderId:
+      requestedFolder !== undefined
+        ? await validateOwnedFolderId(user.id, requestedFolder)
+        : folder,
     tagIds: await validateOwnedTagIds(user.id, resolved.tagIds),
     profileId: profile?.id ?? null,
     profileRevision: profile?.updatedAt.toISOString() ?? null,
@@ -166,16 +269,28 @@ export async function resolveUploadOptions(
   }
 }
 
+/**
+ * The options an upload ends with: what it started with, and what the form
+ * or the completing request states once the bytes have arrived. Those can
+ * no longer change the profile, the naming or the folder, which the upload
+ * began with, with one exception: asking for no folder, which needs nothing
+ * checked, files the upload in none, as `X-Upload-Folder: none` does. A
+ * token that fixes its uploads is refused that, as it is refused the header.
+ */
 export function applyUploadOverrides(
   user: AuthenticatedUser,
   resolved: ResolvedUploadOptions,
   input: UploadRequestOptions
 ): ResolvedUploadOptions {
   const request = parseInput(uploadRequestOptionsSchema, input)
-  if (
-    request.folderId !== undefined &&
-    request.folderId !== (resolved.folderId ?? null)
-  )
+  const fixed =
+    user.apiToken && tokenFixesUploads(user.apiToken)
+      ? fixedRefusals(user.apiToken)
+      : null
+  const folder = resolved.folderId ?? null
+  const unfiled = request.folderId === null && folder !== null
+  if (unfiled && fixed) throw new UploadError(fixed.setting, 403)
+  if (request.folderId !== undefined && request.folderId !== folder && !unfiled)
     throw new UploadError(
       'The upload folder cannot change after upload starts. Select it using X-Upload-Folder before uploading.'
     )
@@ -194,27 +309,17 @@ export function applyUploadOverrides(
     throw new UploadError(
       'The naming strategy cannot change after upload starts.'
     )
-  if (user.apiToken?.profileId) {
-    for (const key of Object.keys(
-      uploadProfileOptionsSchema.shape
-    ) as (keyof typeof resolved)[]) {
-      if (
-        key in request &&
-        !sameOption(request[key as keyof UploadRequestOptions], resolved[key])
-      )
-        throw new UploadError(
-          'This token cannot override its upload profile.',
-          403
-        )
+  if (fixed) {
+    for (const key of UPLOAD_SETTING_KEYS) {
+      if (key in request && !sameOption(request[key], resolved[key]))
+        throw new UploadError(fixed.setting, 403)
     }
     if (request.expiresAt !== undefined)
-      throw new UploadError(
-        'This token cannot override its profile expiration.',
-        403
-      )
+      throw new UploadError(fixed.expiration, 403)
   }
+  const { folderId: _folder, ...requested } = request
   const merged = mergeUploadOptions({}, resolved, {
-    ...request,
+    ...requested,
     expiresAt:
       request.expiresAt !== undefined
         ? request.expiresAt
@@ -224,7 +329,7 @@ export function applyUploadOverrides(
   })
   return {
     ...merged,
-    folderId: resolved.folderId ?? null,
+    folderId: unfiled ? null : folder,
     profileId: resolved.profileId,
     profileRevision: resolved.profileRevision,
     password:

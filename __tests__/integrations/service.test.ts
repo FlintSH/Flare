@@ -66,12 +66,18 @@ const commands = {
     name: 'Client',
     scopes: ['files:upload'],
   },
+  'update-token': { action: 'update-token', id: 'token', name: 'Renamed' },
   'revoke-token': { action: 'revoke-token', id: 'token' },
+  'delete-token': { action: 'delete-token', id: 'token' },
+  'rotate-token': { action: 'rotate-token', id: 'token' },
+  'connect-tool': { action: 'connect-tool', tool: 'sharex', name: 'ShareX' },
   'create-webhook': {
     action: 'create-webhook',
     name: 'Receiver',
     url: 'https://hooks.example/flare',
   },
+  'update-webhook': { action: 'update-webhook', id: 'hook', name: 'Renamed' },
+  'rotate-webhook-secret': { action: 'rotate-webhook-secret', id: 'hook' },
   'toggle-webhook': { action: 'toggle-webhook', id: 'hook', enabled: false },
   'delete-webhook': { action: 'delete-webhook', id: 'hook' },
   'test-webhook': { action: 'test-webhook', id: 'hook' },
@@ -109,8 +115,15 @@ afterEach(() => vi.unstubAllEnvs())
 describe('integration commands', () => {
   it.each([
     ['create-token', 'tokens.manage', 'webhooks.manage'],
+    ['update-token', 'tokens.manage', 'webhooks.manage'],
     ['revoke-token', 'tokens.manage', 'webhooks.manage'],
+    ['delete-token', 'tokens.manage', 'webhooks.manage'],
+    ['rotate-token', 'tokens.manage', 'webhooks.manage'],
+    // A tool's file holds a credential, so uploading alone is not enough.
+    ['connect-tool', 'tokens.manage', 'files.upload'],
     ['create-webhook', 'webhooks.manage', 'tokens.manage'],
+    ['update-webhook', 'webhooks.manage', 'tokens.manage'],
+    ['rotate-webhook-secret', 'webhooks.manage', 'tokens.manage'],
     ['toggle-webhook', 'webhooks.manage', 'tokens.manage'],
     ['delete-webhook', 'webhooks.manage', 'tokens.manage'],
     ['test-webhook', 'webhooks.manage', 'tokens.manage'],
@@ -197,7 +210,7 @@ describe('integration commands', () => {
     const result = (await runIntegrationCommand(
       owner,
       commands['create-webhook']
-    )) as { secret: string; secretKind: string }
+    )) as unknown as { secret: string; secretKind: string }
     expect(result).toEqual({
       webhook: { id: 'hook' },
       secret: expect.stringMatching(/^whsec_[\w-]{43}$/),

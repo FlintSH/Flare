@@ -86,6 +86,7 @@ const stored = {
   hash: hashApiToken('flr_AgentToken'),
   scopes: ['files:read', 'files:content', 'mcp'],
   profileId: 'profile-1' as string | null,
+  uploadOptions: null as Record<string, unknown> | null,
   revokedAt: null as Date | null,
   expiresAt: null as Date | null,
   lastUsedAt: null,
@@ -220,12 +221,36 @@ describe('authenticateAgent', () => {
       id: 'token-1',
       scopes: ['files:read', 'files:content', 'mcp'],
       profileId: 'profile-1',
+      uploadOptions: null,
     })
     withToken({ profileId: null })
     expect(
       (await authenticateAgent(request('Bearer flr_AgentToken')))!.user.apiToken
         ?.profileId
     ).toBeNull()
+  })
+
+  it("carries the token's own upload settings, as they are stored", async () => {
+    // Empty settings are kept apart from none: they still fix the uploads.
+    for (const uploadOptions of [
+      { visibility: 'PRIVATE', folderId: 'folder-1' },
+      {},
+    ]) {
+      withToken({ profileId: null, uploadOptions })
+      const principal = await authenticateAgent(
+        request('Bearer flr_AgentToken')
+      )
+      expect(principal!.user.apiToken).toStrictEqual({
+        id: 'token-1',
+        scopes: ['files:read', 'files:content', 'mcp'],
+        profileId: null,
+        uploadOptions,
+      })
+      // A transfer URL is followed as the same token, with the same settings.
+      expect(
+        (await credentialPrincipal(principal!.credentialKey))!.user.apiToken
+      ).toStrictEqual(principal!.user.apiToken)
+    }
   })
 
   it('returns no secret of the account or the token', async () => {

@@ -1,3 +1,5 @@
+import type { Prisma } from '@prisma/client'
+
 import { setAuditActor } from '@/lib/audit'
 import { getAccessSession } from '@/lib/auth'
 import { prisma } from '@/lib/database/prisma'
@@ -32,7 +34,17 @@ export type AuthenticatedUser = {
    * the MCP endpoint: nothing here ever answers it.
    */
   credential: 'session' | 'token' | 'upload-token' | 'agent'
-  apiToken?: { id: string; scopes: string[]; profileId: string | null }
+  apiToken?: {
+    id: string
+    scopes: string[]
+    profileId: string | null
+    /**
+     * The token's own upload settings as stored, or null without any. Any
+     * value fixes what the token uploads with; uploads read it with
+     * `tokenUploadOptions`.
+     */
+    uploadOptions?: Prisma.JsonValue | null
+  }
   /** The connection an agent credential belongs to, and what this request may do with it. */
   agentConnection?: { id: string; scopes: string[] }
 }
@@ -68,6 +80,7 @@ export async function getAuthenticatedUser(
         id: token.id,
         scopes: token.scopes,
         profileId: token.profileId,
+        uploadOptions: token.uploadOptions,
       },
     }
   }

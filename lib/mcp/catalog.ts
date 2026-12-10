@@ -252,7 +252,7 @@ export const TOOL_CATALOG = {
     annotations: destroy,
   },
   save_folder: {
-    title: 'Create or rename a folder',
+    title: 'Create, rename, or move a folder',
     scopes: ['files:organize'],
     permissions: action('manageFolders'),
     annotations: add,

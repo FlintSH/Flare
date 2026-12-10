@@ -5,13 +5,13 @@ import { useRouter } from 'next/navigation'
 import { ToastAction } from '@/components/ui/toast'
 import { UPLOAD_PROFILES } from '@/components/upload-profiles/profile-picker'
 
-import {
-  defaultsWritten,
-  setDefaultProfile,
-  updateProfile,
-} from '@/lib/client/profile'
+import { defaultsWritten, updateProfile } from '@/lib/client/profile'
 import { RefusedRequest } from '@/lib/client/request'
-import type { ExpiryAction } from '@/lib/uploads/choices'
+import {
+  type SavedProfiles,
+  saveDefaultUploadSettings,
+} from '@/lib/client/upload-settings'
+import type { ExpiryAction, UploadSettingsOptions } from '@/lib/uploads/choices'
 import type { UploadProfileOptions } from '@/lib/uploads/schema'
 
 import { useAccountRefresh } from '@/hooks/use-account-query'
@@ -19,14 +19,19 @@ import { useToast } from '@/hooks/use-toast'
 
 type Expiration = Required<UploadProfileOptions>['expiration']
 
-/**
- * Saving a choice made on Upload or Paste as a default, from the chip that
- * made it: the account's expiry, or the default upload profile. Each save
- * can be undone from its notice, which restores what was there before.
- */
 /** Saves in progress in this tab, one per default. */
 const saving = { expiry: false, profile: false }
 
+/** Said under "Default saved": what the Default is for. */
+const DEFAULT_USE =
+  'Uploads, pastes and tools without their own settings use it.'
+
+/**
+ * Saving settings as the default: every chip on Upload or Paste, or a
+ * profile's settings, into the Default, or, for a role without upload
+ * profiles, the expiry into the account's own. Each save can be undone from
+ * its notice, which restores what was there before.
+ */
 export function useSaveDefaults() {
   const router = useRouter()
   const { toast } = useToast()
@@ -62,9 +67,6 @@ export function useSaveDefaults() {
       title: 'Nothing undone',
       description: 'Your default changed again since then.',
     })
-
-  const writeDefaultProfile = (profileId: string | null) =>
-    setDefaultProfile(profileId)
 
   /**
    * Undo for a saved default: restores what was there, once, and only while
@@ -126,7 +128,36 @@ export function useSaveDefaults() {
     </ToastAction>
   )
 
+  /** Saves the Default and says so, with Undo; false when it was refused. */
+  const writeDefault = async (
+    list: SavedProfiles,
+    options: UploadSettingsOptions,
+    done: () => void,
+    notice: { title: string; description?: string }
+  ) => {
+    try {
+      const writing = saveDefaultUploadSettings(list, options)
+      // Undo only while no other write to the default started after this
+      // one: counted as each starts, so read before this one answers.
+      const written = defaultsWritten.profile
+      const { undo } = await writing
+      done()
+      // Saved: the page catching up failing doesn't undo that.
+      await settle().catch(() => {})
+      toast({
+        ...notice,
+        action: undoAction('profile', written, 'Undo the new default', undo),
+      })
+      return true
+    } catch (failure) {
+      failed(failure, 'Couldn’t save the default')
+      return false
+    }
+  }
+
   return {
+    /** Shows a change to the profiles everywhere: the list, then the page. */
+    settle,
     /** Makes this expiry the account's own; `done` clears the chip's choice. */
     async saveExpiry(
       next: { expiration: Expiration; action: ExpiryAction; label: string },
@@ -162,38 +193,37 @@ export function useSaveDefaults() {
       // Reached however the save ended: the catch only shows a notice.
       saving.expiry = false
     },
-    /** Makes a profile (or none) the default; `done` clears the chip's choice. */
-    async makeDefault(
-      profile: { id: string; name: string } | null,
-      previousId: string | null,
-      done: () => void
+    /**
+     * Saves these settings as the Default; `done` clears the chips' choices.
+     * The notice is "Default saved" with what the Default is for, then
+     * `note` (what was left out, if anything was); a `title` replaces both.
+     * Answers whether it saved.
+     */
+    async saveDefault(
+      list: SavedProfiles,
+      options: UploadSettingsOptions,
+      done: () => void,
+      { title, note }: { title?: string; note?: string } = {}
     ) {
-      if (saving.profile) return busyNotice()
-      saving.profile = true
-      try {
-        const writing = writeDefaultProfile(profile?.id ?? null)
-        const saved = defaultsWritten.profile
-        await writing
-        done()
-        // Saved: the page catching up failing doesn't undo that.
-        await settle().catch(() => {})
-        toast({
-          title: profile
-            ? `${profile.name} is your default profile`
-            : 'No default profile',
-          description: 'Uploads, pastes and your screenshot tools use it.',
-          action: undoAction(
-            'profile',
-            saved,
-            'Undo the default profile change',
-            () => writeDefaultProfile(previousId)
-          ),
-        })
-      } catch (failure) {
-        failed(failure, 'Couldn’t change the default profile')
+      if (saving.profile) {
+        busyNotice()
+        return false
       }
-      // Reached however the save ended: the catch only shows a notice.
+      saving.profile = true
+      const saved = await writeDefault(
+        list,
+        options,
+        done,
+        title
+          ? { title }
+          : {
+              title: 'Default saved',
+              description: [DEFAULT_USE, note].filter(Boolean).join(' '),
+            }
+      )
+      // Reached however the save ended: a refusal only shows a notice.
       saving.profile = false
+      return saved
     },
   }
 }

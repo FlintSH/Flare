@@ -35,7 +35,11 @@ import {
   prepareUploadDestination,
   publishPreparedUpload,
 } from '@/lib/uploads/finalize'
-import { UploadError, resolveUploadOptions } from '@/lib/uploads/options'
+import {
+  UploadError,
+  resolveUploadOptions,
+  tokenFixesUploads,
+} from '@/lib/uploads/options'
 import { ProfileNotFoundError, findOwnedProfile } from '@/lib/uploads/profiles'
 import {
   type ResolvedUploadOptions,
@@ -412,6 +416,13 @@ async function preflightCapacity(actor: ArchiveActor, sizes: number[]) {
   assertFits(uploadCapacity(config, actor.user, user.storageUsed), sizes)
 }
 
+/**
+ * What the results are published with, and where: the named profile's
+ * settings, else private and unexpiring, in the folder the request names.
+ * A token that fixes its uploads publishes with what it fixes, as its
+ * uploads do: asked for no folder, the results go where its settings put
+ * uploads, and another folder or profile is refused.
+ */
 async function archiveOptions(
   actor: ArchiveActor,
   input: {
@@ -421,14 +432,18 @@ async function archiveOptions(
     profileEffectiveRevision?: string
   }
 ) {
+  const fixes = Boolean(
+    actor.user.apiToken && tokenFixesUploads(actor.user.apiToken)
+  )
   let options: ResolvedUploadOptions
   try {
-    options = input.profileId
-      ? await resolveUploadOptions(actor.user, {
-          profileId: input.profileId,
-          folderId: input.folderId,
-        })
-      : privateOptions(input.folderId)
+    options =
+      input.profileId || fixes
+        ? await resolveUploadOptions(actor.user, {
+            ...(input.profileId && { profileId: input.profileId }),
+            ...((input.folderId || !fixes) && { folderId: input.folderId }),
+          })
+        : privateOptions(input.folderId)
   } catch (error) {
     if (
       (input.profileRevision || input.profileEffectiveRevision) &&
@@ -629,6 +644,7 @@ export async function extractArchive(
 ) {
   await validateOwnedFolderId(actor.user.id, input.folderId)
   const options = await archiveOptions(actor, input)
+  const parentId = options.folderId ?? null
   // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- inspecting stages the archive on disk, so it starts only once the options are accepted
   const { file: source, manifest } = await inspect(actor, id, operation, true)
   const directories = plannedDirectories(manifest)
@@ -671,11 +687,11 @@ export async function extractArchive(
           actionPermissions('extractArchive'),
           options
         )
-        await validateOwnedFolderId(actor.user.id, input.folderId, tx)
+        await validateOwnedFolderId(actor.user.id, parentId, tx)
         const wrapper = await insertFolder(
           tx,
           actor.user.id,
-          { name: input.name, parentId: input.folderId },
+          { name: input.name, parentId },
           { id: true }
         )
         const folderIds = new Map([['', wrapper.id]])
@@ -772,6 +788,7 @@ export async function createAccountArchive(
     throw new ArchiveError('Your role cannot save archives into folders.', 403)
   await validateOwnedFolderId(actor.user.id, input.folderId)
   const options = await archiveOptions(actor, input)
+  const folderId = options.folderId ?? null
   // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- sources are read only once the folder and profile are accepted, keeping refusals in order
   const sources = await ownedFiles(actor, input.fileIds)
   const names = memberNames(sources)
@@ -819,16 +836,14 @@ export async function createAccountArchive(
           actor,
           sources,
           actionPermissions(
-            input.folderId
-              ? ['createArchive', 'fileIntoFolder']
-              : 'createArchive'
+            folderId ? ['createArchive', 'fileIntoFolder'] : 'createArchive'
           ),
           options
         )
         operation.signal.throwIfAborted()
         const result = await publishPreparedUpload({
           ...prepared,
-          options: { ...prepared.options, folderId: input.folderId },
+          options: { ...prepared.options, folderId },
           transaction: tx,
         })
         operation.signal.throwIfAborted()

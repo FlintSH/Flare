@@ -2,6 +2,8 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
+import type { StoredFileAccess } from '@/components/dashboard/user-list-utils'
+
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import type { AccountFile, FileSettings } from '@/lib/files/manage'
 import type { AccountShortLink, AccountShortLinkPage } from '@/lib/links/schema'
@@ -157,23 +159,38 @@ export function useUserFiles(user: User | null) {
         })
       }
     },
-    async update(fileId: string, changes: FileSettings) {
+    /**
+     * Saves one change to a file and says `done` once it has. Answers with
+     * the file's access as stored then, or nothing when it didn't save.
+     */
+    async update(
+      fileId: string,
+      changes: FileSettings,
+      done: string
+    ): Promise<StoredFileAccess | undefined> {
       if (!user) return
 
       try {
-        await apiRequest(`/api/users/${user.id}/files/${fileId}`, {
-          method: 'PATCH',
-          body: changes,
-          fallback: 'Please try again.',
-        })
+        const updated = await apiRequest<StoredFileAccess>(
+          `/api/users/${user.id}/files/${fileId}`,
+          {
+            method: 'PATCH',
+            body: changes,
+            fallback: 'Please try again.',
+          }
+        )
 
-        toast({ title: 'File updated' })
+        toast({ title: done })
 
         fetchPage(user.id, page)
+        return {
+          visibility: updated.visibility,
+          hasPassword: updated.hasPassword,
+        }
       } catch (error) {
         console.error('Error updating file settings:', error)
         toast({
-          title: 'Couldn’t update the file',
+          title: 'That didn’t save',
           description: failureMessage(error, 'Please try again.'),
           variant: 'destructive',
         })

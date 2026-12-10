@@ -1,8 +1,10 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 
 import Link from 'next/link'
+
+import { useQueryClient } from '@tanstack/react-query'
 
 import { PermissionGate } from '@/components/roles/permission-gate'
 import { Label } from '@/components/ui/label'
@@ -21,7 +23,11 @@ import {
   type UploadProfileView,
 } from '@/lib/uploads/schema'
 
-import { useAccountQuery } from '@/hooks/use-account-query'
+import {
+  accountKey,
+  useAccountQuery,
+  useSessionScope,
+} from '@/hooks/use-account-query'
 import { usePermissions } from '@/hooks/use-permissions'
 
 export type ProfilesData = {
@@ -53,6 +59,33 @@ export function useUploadProfiles(refreshKey = 0) {
         ? 'Could not load upload profiles.'
         : failure.message,
   }
+}
+
+/**
+ * Puts a profile that was just made into the list every page holds, in its
+ * place by name, from the answer that made it: it can be chosen at once,
+ * and stays listed if reading the list again fails.
+ */
+export function useListProfile() {
+  const client = useQueryClient()
+  const scope = useSessionScope()
+  return useCallback(
+    (profile: UploadProfileView) => {
+      client.setQueriesData<ProfilesData>(
+        { queryKey: accountKey(UPLOAD_PROFILES, scope) },
+        (data) =>
+          !data || data.profiles.some(({ id }) => id === profile.id)
+            ? data
+            : {
+                ...data,
+                profiles: [...data.profiles, profile].sort((a, b) =>
+                  a.name.localeCompare(b.name)
+                ),
+              }
+      )
+    },
+    [client, scope]
+  )
 }
 
 const FIXED_PRIVATE =

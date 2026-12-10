@@ -26,26 +26,37 @@ import {
   EXPIRY_ACTION,
   EXPIRY_NEEDS,
   PROFILE_EFFECTS,
-  UNBOUND,
-  boundProfile,
   expiry,
   expiryAction,
+  fixedUploads,
   profileProof,
   requireNamedAction,
   wordFor,
 } from './profile'
-import { ownProfile, pickTags, sentence, serviceInput } from './shared'
+import {
+  NONE,
+  accountFolders,
+  folderPathMap,
+  ownProfile,
+  pickFolder,
+  pickTags,
+  sentence,
+  serviceInput,
+} from './shared'
 
 const VISIBILITY = { public: 'PUBLIC', private: 'PRIVATE' } as const
 const visibility = z.enum(['public', 'private'])
 const shareStyle = z.enum(['minimal', 'framed', 'delivery'])
 
-/** Refuses a token bound to an upload profile, which may not change profiles. */
-async function refuseBoundToken(principal: AgentPrincipal) {
-  const bound = await boundProfile(principal)
-  if (bound)
+/**
+ * Refuses a token whose upload settings are fixed, by the profile it is
+ * bound to or by settings of its own: it may not change profiles.
+ */
+async function refuseFixedToken(principal: AgentPrincipal) {
+  const fixed = await fixedUploads(principal)
+  if (fixed)
     throw new ToolError(
-      `This token is bound to the upload profile ${bound}, so it cannot change upload profiles. Use ${UNBOUND}.`,
+      `${fixed.why}, so it cannot change upload profiles. Use ${fixed.instead}.`,
       'denied'
     )
 }
@@ -80,6 +91,12 @@ export const uploadProfileSchema = z.object({
     .array(z.string())
     .optional()
     .describe('The tags every file uploaded with the profile gets, by name'),
+  folder: z
+    .string()
+    .optional()
+    .describe(
+      'The folder files uploaded with the profile go in, by path; absent when it names none'
+    ),
 })
 export type UploadProfileRow = z.infer<typeof uploadProfileSchema>
 
@@ -99,10 +116,23 @@ export async function profileTagNames(
   return new Map(tags.map((tag) => [tag.id, tag.name]))
 }
 
+/**
+ * The paths of the folders these profiles put files in, read from the
+ * account once. A folder deleted since has none, as uploads ignore it.
+ */
+export async function profileFolderPaths(
+  userId: string,
+  profiles: readonly UploadProfileView[]
+): Promise<Map<string, string>> {
+  if (!profiles.some(({ options }) => options.folderId)) return new Map()
+  return folderPathMap(await accountFolders(userId))
+}
+
 export function uploadProfileRow(
   { id, name, options, updatedAt }: UploadProfileView,
   defaultId: string | null | undefined,
-  tagNames: ReadonlyMap<string, string>
+  tagNames: ReadonlyMap<string, string>,
+  folderPaths: ReadonlyMap<string, string>
 ): UploadProfileRow {
   const tags = (options.tagIds ?? []).flatMap((tag) => tagNames.get(tag) ?? [])
   return compact({
@@ -117,6 +147,7 @@ export function uploadProfileRow(
     randomize_file_urls: options.randomizeFileUrls,
     share_style: options.shareStyle,
     tags: tags.length ? tags : undefined,
+    folder: options.folderId ? folderPaths.get(options.folderId) : undefined,
   })
 }
 
@@ -128,6 +159,8 @@ function sameOptions(a: UploadProfileOptions, b: UploadProfileOptions) {
         ...options,
         // No tags and an empty list of tags are one choice.
         tagIds: options.tagIds?.length ? [...options.tagIds].sort() : undefined,
+        // As are no folder and a folder saved as none.
+        folderId: options.folderId ?? undefined,
       })
         .filter(([, value]) => value !== undefined)
         .sort(([left], [right]) => left.localeCompare(right))
@@ -171,6 +204,7 @@ const SETTING_ARGUMENTS = [
   'randomize_file_urls',
   'share_style',
   'tags',
+  'folder',
 ] as const
 
 const saveUploadProfileTool = defineTool({
@@ -229,6 +263,15 @@ const saveUploadProfileTool = defineTool({
       .describe(
         `The tags every file gets: names or IDs from list_tags, up to ${PROFILE_TAG_LIMIT}. An empty list or null means none`
       ),
+    folder: z
+      .string()
+      .min(1)
+      .max(1024)
+      .nullable()
+      .optional()
+      .describe(
+        'The folder every file goes in: a path, name or ID from list_folders. "none" or null means none. An upload that names a folder of its own goes there instead'
+      ),
     make_default: z
       .boolean()
       .optional()
@@ -249,7 +292,7 @@ const saveUploadProfileTool = defineTool({
   }),
   async run(args, context) {
     const { principal } = context
-    await refuseBoundToken(principal)
+    await refuseFixedToken(principal)
     requireNamedAction(context, PROFILE_EFFECTS, args.expiry_action)
     const userId = principal.user.id
     const current =
@@ -313,6 +356,13 @@ const saveUploadProfileTool = defineTool({
               ),
             ]
           : null
+      )
+    if (args.folder !== undefined)
+      choose(
+        'folderId',
+        args.folder === null || args.folder.trim().toLowerCase() === NONE
+          ? null
+          : pickFolder(await accountFolders(userId), args.folder).id
       )
     const input = serviceInput(
       uploadProfileInputSchema,
@@ -384,7 +434,8 @@ const saveUploadProfileTool = defineTool({
         profile: uploadProfileRow(
           profile,
           defaultId,
-          await profileTagNames(userId, [profile])
+          await profileTagNames(userId, [profile]),
+          await profileFolderPaths(userId, [profile])
         ),
         created: !saved || undefined,
       }),
@@ -395,7 +446,7 @@ const saveUploadProfileTool = defineTool({
 const deleteUploadProfileTool = defineTool({
   name: 'delete_upload_profile',
   description:
-    'Delete an upload profile. Files already uploaded with it stay as they are. Uploads that name the profile are refused afterwards, and tokens bound to it can no longer upload: a token cannot be bound to another profile, so each has to be replaced. If it was the default profile, the account has no default afterwards and uploads that name no profile follow the account settings; deleting, hiding or publishing them then needs Delete files or Change sharing. A deleted profile cannot be restored; save_upload_profile can create one with the same settings, which bound tokens do not follow. A token bound to an upload profile cannot use this tool.',
+    'Delete an upload profile. Files already uploaded with it stay as they are. Uploads that name the profile are refused afterwards. Tokens bound to it keep working and keep its settings, which become their own: their uploads do not change, and they still cannot choose their own options. If it was the default profile, the account has no default afterwards and uploads that name no profile follow the account settings; deleting, hiding or publishing them then needs Delete files or Change sharing. A deleted profile cannot be restored. A token whose upload settings are fixed cannot use this tool.',
   input: z.strictObject({
     profile: z
       .string()
@@ -413,7 +464,7 @@ const deleteUploadProfileTool = defineTool({
   }),
   async run(args, context) {
     const { principal } = context
-    await refuseBoundToken(principal)
+    await refuseFixedToken(principal)
     const userId = principal.user.id
     const profile = await ownProfile(userId, args.profile)
     setAuditTarget({
@@ -423,6 +474,8 @@ const deleteUploadProfileTool = defineTool({
     })
     // Deleting the default hands uploads that name no profile back to the
     // account's own settings, which the profile may have been holding off.
+    // The tokens bound to the profile keep its settings as their own, so
+    // nothing changes for their uploads.
     let wasDefault = false
     const deleted = await deleteProfile(
       userId,

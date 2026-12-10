@@ -1,17 +1,13 @@
 'use client'
 
-import { useState } from 'react'
-
-import { Eye, EyeOff } from 'lucide-react'
+import { useId, useRef, useState } from 'react'
 
 import {
-  type FileSettingsForm,
-  type VisibilityChoice,
-  fileSettingsChanges,
-  fileSettingsForm,
+  type StoredFileAccess,
+  fileAccess,
 } from '@/components/dashboard/user-list-utils'
-import { filePasswordFieldProps } from '@/components/file/file-password-field'
-import { FilePasswordHint } from '@/components/file/file-password-hint'
+import { keepForInlineEditor } from '@/components/file/sheet/row-helpers'
+import { AccessSegments, PasswordRow, Row } from '@/components/file/sheet/rows'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -21,27 +17,30 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 
 import type { AccountFile, FileSettings } from '@/lib/files/manage'
-import { filePasswordHint } from '@/lib/files/password-policy'
 
 interface FileSettingsDialogProps {
   file: AccountFile | null
   isOpen: boolean
   onClose: () => void
-  onSave: (changes: FileSettings) => Promise<void>
+  /**
+   * Saves one change and says `done` once it has. Answers with the file's
+   * access as stored then, or nothing when it didn't save.
+   */
+  onSave: (
+    changes: FileSettings,
+    done: string
+  ) => Promise<StoredFileAccess | undefined>
 }
 
+/**
+ * Another account's file, with the rows its owner sees in the file sheet
+ * (Access and Password): the sheet's own rows and controls, so the words and
+ * the behavior are the same. Each change saves at once. Moderation has no
+ * expiry of its own, so there is no Expires row, and nothing here shows what
+ * the file holds.
+ */
 export function FileSettingsDialog({
   file,
   isOpen,
@@ -55,7 +54,12 @@ export function FileSettingsDialog({
         if (!open) onClose()
       }}
     >
-      <DialogContent>
+      <DialogContent
+        // Esc in the password field closes that field, not the dialog.
+        onEscapeKeyDown={(event) => {
+          if (keepForInlineEditor(event)) event.preventDefault()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>File settings</DialogTitle>
           <DialogDescription className="break-words">
@@ -64,128 +68,82 @@ export function FileSettingsDialog({
         </DialogHeader>
         {/* Mounted only while the dialog is open, so each opening starts
             from the file. */}
-        {file && (
-          <FileSettingsFields
-            key={file.id}
-            file={file}
-            onClose={onClose}
-            onSave={onSave}
-          />
-        )}
+        {file && <FileSettingsRows key={file.id} file={file} onSave={onSave} />}
+        <DialogFooter>
+          <Button type="button" onClick={onClose}>
+            Done
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
 }
 
-function FileSettingsFields({
-  file,
-  onClose,
-  onSave,
-}: Omit<FileSettingsDialogProps, 'file' | 'isOpen'> & { file: AccountFile }) {
-  const [form, setForm] = useState(() => fileSettingsForm(file))
-  const [isSubmitting, setIsSubmitting] = useState(false)
-  const { visibility, password, removePassword } = form
-  const isProtected = file.visibility === 'PROTECTED'
-  const changes = fileSettingsChanges(file, form)
-  const canSave =
-    Object.keys(changes).length > 0 && !(password && filePasswordHint(password))
-  const edit = (change: Partial<FileSettingsForm>) =>
-    setForm({ ...form, ...change })
+// A little narrower on a phone, where the dialog has less room than the file
+// sheet: Public and Private still sit side by side.
+const rowClassName =
+  'grid-cols-[5rem_minmax(0,1fr)] px-3 sm:grid-cols-[5.5rem_minmax(0,1fr)] sm:px-4'
 
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    if (!canSave) return
-    setIsSubmitting(true)
-    try {
-      await onSave(changes)
-      onClose()
-    } catch (error) {
-      console.error('Error saving file settings:', error)
-    }
-    setIsSubmitting(false)
+function FileSettingsRows({
+  file,
+  onSave,
+}: Pick<FileSettingsDialogProps, 'onSave'> & { file: AccountFile }) {
+  // What the list said, then what each save answers with.
+  const [access, setAccess] = useState(() => fileAccess(file))
+  const [busy, setBusy] = useState<'visibility' | 'password' | null>(null)
+  const running = useRef(false)
+  const unknownId = useId()
+
+  /** Saves one change, `key` busy while it runs; true once it saved. */
+  async function save(
+    key: 'visibility' | 'password',
+    changes: FileSettings,
+    done: string
+  ) {
+    // A ref as well as the state: two clicks in one frame both see `busy`
+    // unset, but not this.
+    if (running.current) return false
+    running.current = true
+    setBusy(key)
+    const saved = await onSave(changes, done)
+    if (saved) setAccess(saved)
+    running.current = false
+    setBusy(null)
+    return Boolean(saved)
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
-      <div className="grid gap-4">
-        <div className="space-y-2">
-          <Label htmlFor="visibility">Visibility</Label>
-          <Select
-            value={visibility}
-            onValueChange={(value: VisibilityChoice) =>
-              edit({ visibility: value })
-            }
-          >
-            <SelectTrigger id="visibility">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {isProtected && (
-                <SelectItem value="KEEP">Keep current visibility</SelectItem>
-              )}
-              <SelectItem value="PUBLIC">
-                <div className="flex items-center gap-2">
-                  <Eye className="h-4 w-4" />
-                  Public
-                </div>
-              </SelectItem>
-              <SelectItem value="PRIVATE">
-                <div className="flex items-center gap-2">
-                  <EyeOff className="h-4 w-4" />
-                  Private
-                </div>
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="password-protection">
-            {isProtected ? 'New password' : 'Password protection'}
-          </Label>
-          <Input
-            id="password-protection"
-            type="password"
-            autoComplete="new-password"
-            value={password}
-            disabled={removePassword}
-            onChange={(e) => edit({ password: e.target.value })}
-            placeholder={
-              removePassword
-                ? 'The password is removed when you save'
-                : isProtected
-                  ? 'Leave empty to keep the current password'
-                  : 'Leave empty for no password'
-            }
-            {...filePasswordFieldProps('password-protection-hint', password)}
-          />
-          <FilePasswordHint id="password-protection-hint" password={password} />
-          {isProtected && (
-            <div className="flex items-center justify-between gap-4 pt-1">
-              <Label htmlFor="remove-password">Remove password</Label>
-              <Switch
-                id="remove-password"
-                checked={removePassword}
-                onCheckedChange={(checked) =>
-                  edit({ removePassword: checked, password: '' })
-                }
-              />
-            </div>
-          )}
-        </div>
-      </div>
-      <DialogFooter>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={onClose}
-          disabled={isSubmitting}
-        >
-          Cancel
-        </Button>
-        <Button type="submit" disabled={isSubmitting || !canSave}>
-          {isSubmitting ? 'Saving…' : 'Save changes'}
-        </Button>
-      </DialogFooter>
-    </form>
+    <dl className="divide-y divide-border/60 rounded-xl border border-border/60">
+      <Row label="Access" busy={busy === 'visibility'} className={rowClassName}>
+        <AccessSegments
+          value={access.visibility}
+          disabled={!!busy}
+          describedBy={access.visibility === null ? unknownId : undefined}
+          onChange={(visibility) =>
+            void save(
+              'visibility',
+              { visibility },
+              visibility === 'PUBLIC' ? 'Now public' : 'Now private'
+            )
+          }
+        />
+        {access.visibility === null && (
+          <p id={unknownId} className="mt-1.5 text-xs text-muted-foreground">
+            Not shown for a file with a password.
+          </p>
+        )}
+      </Row>
+      <PasswordRow
+        visibility={access.visibility}
+        hasPassword={access.hasPassword}
+        saving={busy === 'password'}
+        locked={!!busy}
+        onSet={(password) => save('password', { password }, 'Password set')}
+        onRemove={() =>
+          void save('password', { password: null }, 'Password removed')
+        }
+        className={rowClassName}
+      />
+    </dl>
   )
 }

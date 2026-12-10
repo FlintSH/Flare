@@ -2,6 +2,8 @@
 
 import { Fragment, useEffect, useState } from 'react'
 
+import { useSearchParams } from 'next/navigation'
+
 import {
   Activity,
   AlertCircle,
@@ -12,19 +14,25 @@ import {
   RefreshCw,
   Search,
   Shield,
+  X,
   XCircle,
 } from 'lucide-react'
 import { useSession } from 'next-auth/react'
 
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
+import { PersonSearch } from '@/components/roles/person-search'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 
-import type { AuditQuery } from '@/lib/audit/query'
 import {
   AUDIT_OUTCOMES,
   type AuditEventView,
@@ -36,31 +44,20 @@ import { hasPermission } from '@/lib/permissions/catalog'
 import { cn } from '@/lib/utils'
 
 import { SessionScoped } from '@/hooks/use-account-query'
+import { usePermissions } from '@/hooks/use-permissions'
 
-type Filters = {
-  q: string
-  category: string
-  action: string
-  outcome: string
-  range: string
-  from: string
-  to: string
-  actorId: string
-  targetId: string
-  requestId: string
-}
-const emptyFilters: Filters = {
-  q: '',
-  category: '',
-  action: '',
-  outcome: '',
-  range: 'all',
-  from: '',
-  to: '',
-  actorId: '',
-  targetId: '',
-  requestId: '',
-}
+import {
+  AUDIT_PATH,
+  type Filters,
+  auditQuery,
+  countActive,
+  emptyFilters,
+  filtersFromAddress,
+  filtersToAddress,
+} from './audit-filters'
+
+/** An account the log can be filtered to, and the name to show for it. */
+export type AuditPerson = { id: string; name: string }
 
 /** UI shortcuts use the same exact filters as the audit form and API. */
 const INVESTIGATIONS = [
@@ -428,23 +425,49 @@ function EventDetails({
   )
 }
 
-export function AuditLog() {
+export function AuditLog({
+  initialPerson,
+}: {
+  /** The account the address's `actorId` names, when the page may name it. */
+  initialPerson: AuditPerson | null
+}) {
   const { data: session } = useSession()
   return (
     <SessionScoped>
       {() =>
-        hasPermission(session?.user, 'audit.read') ? <AccountAuditLog /> : null
+        hasPermission(session?.user, 'audit.read') ? (
+          <AccountAuditLog initialPerson={initialPerson} />
+        ) : null
       }
     </SessionScoped>
   )
 }
 
-function AccountAuditLog() {
-  const [draft, setDraft] = useState<Filters>(emptyFilters)
-  const [active, setActive] = useState<Filters>(emptyFilters)
+function AccountAuditLog({ initialPerson }: Parameters<typeof AuditLog>[0]) {
+  // The applied filters live in the address, so a filtered log can be linked
+  // to, as "View activity" on the Users page does.
+  const params = useSearchParams()
+  const asked = filtersFromAddress((name) => params.get(name))
+  const address = filtersToAddress(asked).toString()
+  const [draft, setDraft] = useState<Filters>(asked)
+  const [active, setActive] = useState<Filters>(asked)
   const [page, setPage] = useState(1)
   const [refresh, setRefresh] = useState(0)
   const [result, setResult] = useState<AuditPage | null>(null)
+  // Names of the people picked in the form, by account ID.
+  const [picked, setPicked] = useState<Record<string, string>>({})
+  // An address with other filters, as a link here has, starts the log from
+  // them. Whatever else draws the page again (an upload finishing, a file
+  // dragged over the window) leaves the form and the page reached alone.
+  const [seen, setSeen] = useState(address)
+  if (address !== seen) {
+    setSeen(address)
+    if (address !== filtersToAddress(active).toString()) {
+      setDraft(asked)
+      setActive(asked)
+      setPage(1)
+    }
+  }
   // The request the shown result and error answer; a different one is still
   // loading.
   const [settled, setSettled] = useState<{
@@ -475,6 +498,14 @@ function AccountAuditLog() {
     return () => controller.abort()
   }, [active, page, refresh])
 
+  /** The name to show for an account ID: the one picked, or the log's own. */
+  const personName = (id: string) =>
+    picked[id] ??
+    (initialPerson?.id === id ? initialPerson.name : null) ??
+    result?.events.find((event) => event.actorId === id && event.actorName)
+      ?.actorName ??
+    null
+
   function update(field: keyof Filters, value: string) {
     setDraft((previous) => ({ ...previous, [field]: value }))
   }
@@ -482,6 +513,12 @@ function AccountAuditLog() {
     setDraft(next)
     setActive(next)
     setPage(1)
+    const query = filtersToAddress(next).toString()
+    window.history.replaceState(
+      null,
+      '',
+      query ? `${AUDIT_PATH}?${query}` : AUDIT_PATH
+    )
   }
   function apply(field: 'actorId' | 'targetId' | 'requestId', value: string) {
     applyFilters({ ...active, [field]: value })
@@ -510,6 +547,10 @@ function AccountAuditLog() {
         loading={loading}
         update={update}
         onApply={applyFilters}
+        personName={personName}
+        onPersonPicked={(person) =>
+          setPicked((previous) => ({ ...previous, [person.id]: person.name }))
+        }
       />
 
       {error && <AuditError error={error} onRetry={reload} />}
@@ -521,6 +562,7 @@ function AccountAuditLog() {
         page={page}
         apply={apply}
         onPage={setPage}
+        personName={personName}
       />
     </div>
   )
@@ -529,31 +571,6 @@ function AccountAuditLog() {
 type AuditOutcomeResult =
   | { ok: true; page: AuditPage }
   | { ok: false; refused: boolean; message: string }
-
-/** The audit API query for the applied filters. */
-function auditQuery(active: Filters, page: number) {
-  const query = new URLSearchParams({ page: String(page), limit: '50' })
-  for (const field of [
-    'q',
-    'category',
-    'action',
-    'outcome',
-    'actorId',
-    'targetId',
-    'requestId',
-  ] as const satisfies readonly (keyof AuditQuery & keyof Filters)[])
-    if (active[field].trim()) query.set(field, active[field].trim())
-  if (active.range !== 'all' && active.range !== 'custom')
-    query.set(
-      'from',
-      new Date(Date.now() - Number(active.range) * 86400000).toISOString()
-    )
-  if (active.range === 'custom') {
-    if (active.from) query.set('from', new Date(active.from).toISOString())
-    if (active.to) query.set('to', new Date(active.to).toISOString())
-  }
-  return query
-}
 
 /** One page of events. It never rejects; a refusal says whether to drop the shown page. */
 async function loadAudit(
@@ -595,7 +612,11 @@ function choices(values: string[] | undefined, current: string) {
   return [...new Set([...(values ?? []), current].filter(Boolean))].sort()
 }
 
-function describeCriteria(active: Filters) {
+function describeCriteria(
+  active: Filters,
+  personName: (id: string) => string | null
+) {
+  const person = active.actorId && personName(active.actorId)
   return [
     active.q && `Search: ${active.q}`,
     active.category && `Category: ${active.category}`,
@@ -606,19 +627,11 @@ function describeCriteria(active: Filters) {
       ? `Time: ${active.from.replace('T', ' ') || 'any start'} to ${active.to.replace('T', ' ') || 'any end'}`
       : active.range !== 'all' &&
         `Time: last ${active.range} ${active.range === '1' ? 'day' : 'days'}`,
-    active.actorId && `Actor ID: ${active.actorId}`,
+    active.actorId &&
+      (person ? `Person: ${person}` : `Actor ID: ${active.actorId}`),
     active.targetId && `Target ID: ${active.targetId}`,
     active.requestId && `Request ID: ${active.requestId}`,
   ].filter(Boolean)
-}
-
-function countActive(active: Filters) {
-  return Object.entries(active).filter(
-    ([key, value]) =>
-      value &&
-      !['from', 'to'].includes(key) &&
-      !(key === 'range' && value === 'all')
-  ).length
 }
 
 function FilterForm({
@@ -628,6 +641,8 @@ function FilterForm({
   loading,
   update,
   onApply,
+  personName,
+  onPersonPicked,
 }: {
   draft: Filters
   active: Filters
@@ -635,7 +650,18 @@ function FilterForm({
   loading: boolean
   update: (field: keyof Filters, value: string) => void
   onApply: (next: Filters) => void
+  personName: (id: string) => string | null
+  onPersonPicked: (person: AuditPerson) => void
 }) {
+  const { can } = usePermissions()
+  // Finding a person by name lists accounts, which needs its own permission.
+  // Without it the exact ID field stays, as before.
+  const canFindPeople = can('users.read')
+  const idFilters = [
+    ...(canFindPeople ? [] : ([['actorId', 'Actor ID']] as const)),
+    ['targetId', 'Target ID'],
+    ['requestId', 'Request ID'],
+  ] as const
   const pendingFilters = JSON.stringify(draft) !== JSON.stringify(active)
   const categories = choices(result?.filters.categories, draft.category)
   const actions = choices(result?.filters.actions, draft.action)
@@ -752,6 +778,16 @@ function FilterForm({
           <option value="30">Last 30 days</option>
           <option value="custom">Custom range</option>
         </FilterSelect>
+        {canFindPeople && (
+          <PersonFilter
+            id={draft.actorId}
+            name={draft.actorId ? personName(draft.actorId) : null}
+            onChange={(person) => {
+              if (person?.name) onPersonPicked({ ...person, name: person.name })
+              update('actorId', person?.id ?? '')
+            }}
+          />
+        )}
         {draft.range === 'custom' &&
           (['from', 'to'] as const).map((field) => (
             <div className="space-y-2" key={field}>
@@ -767,26 +803,17 @@ function FilterForm({
             </div>
           ))}
       </div>
-      <details
-        open={
-          Boolean(draft.actorId || draft.targetId || draft.requestId) ||
-          undefined
-        }
-      >
+      <details open={idFilters.some(([field]) => draft[field]) || undefined}>
         <summary
           data-flare-control
           className="w-fit cursor-pointer rounded-sm text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
-          Filter by actor, target, or request ID
+          {canFindPeople
+            ? 'Filter by target or request ID'
+            : 'Filter by actor, target, or request ID'}
         </summary>
         <div className="mt-4 grid gap-4 sm:grid-cols-3">
-          {(
-            [
-              ['actorId', 'Actor ID'],
-              ['targetId', 'Target ID'],
-              ['requestId', 'Request ID'],
-            ] as const
-          ).map(([field, label]) => (
+          {idFilters.map(([field, label]) => (
             <div className="space-y-2" key={field}>
               <Label htmlFor={`filter-${field}`}>{label}</Label>
               <Input
@@ -821,6 +848,83 @@ function FilterForm({
   )
 }
 
+/**
+ * The person whose activity to show, found by name or email. An ID that
+ * matches nobody (a deleted account's) can still be used as it is.
+ */
+function PersonFilter({
+  id,
+  name,
+  onChange,
+}: {
+  id: string
+  name: string | null
+  onChange: (person: { id: string; name: string | null } | null) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const pick = (person: { id: string; name: string | null }) => {
+    onChange(person)
+    setOpen(false)
+  }
+  return (
+    <div className="space-y-2">
+      <Label htmlFor="audit-person">Person</Label>
+      <div className="relative">
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <button
+              id="audit-person"
+              type="button"
+              data-flare-control
+              className={cn(
+                'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-control bg-transparent px-3 py-1 text-left text-base shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background md:text-sm',
+                id && 'pr-9'
+              )}
+            >
+              <span className="truncate">{id ? (name ?? id) : 'Anyone'}</span>
+              {/* As the selects beside it; a chosen person has Clear here. */}
+              {!id && (
+                <ChevronDown
+                  className="h-4 w-4 shrink-0 opacity-50"
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-80 p-0">
+            <PersonSearch
+              label="Find a person"
+              onPick={pick}
+              standing={(person) => ({ chosen: person.id === id })}
+              empty={(query) => (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => pick({ id: query, name: null })}
+                >
+                  Filter by this account ID
+                </Button>
+              )}
+            />
+          </PopoverContent>
+        </Popover>
+        {id && (
+          <button
+            type="button"
+            data-flare-control
+            aria-label="Clear person"
+            onClick={() => onChange(null)}
+            className="absolute right-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function AuditError({
   error,
   onRetry,
@@ -849,6 +953,7 @@ function ActivitySection({
   page,
   apply,
   onPage,
+  personName,
 }: {
   result: AuditPage | null
   loading: boolean
@@ -857,8 +962,9 @@ function ActivitySection({
   page: number
   apply: (field: 'actorId' | 'targetId' | 'requestId', value: string) => void
   onPage: (page: number) => void
+  personName: (id: string) => string | null
 }) {
-  const activeCriteria = describeCriteria(active)
+  const activeCriteria = describeCriteria(active, personName)
   return (
     <section
       className="overflow-hidden rounded-2xl border border-border/60 bg-panel shadow-sm"

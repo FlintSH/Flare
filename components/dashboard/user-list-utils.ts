@@ -25,43 +25,25 @@ export function getPaginationRange(
   return Array.from({ length: end - start + 1 }, (_, i) => start + i)
 }
 
-/** `KEEP` sends no visibility. */
-export type VisibilityChoice = NonNullable<FileSettings['visibility']> | 'KEEP'
+/** A file's access as stored: who can open it, and whether a password is asked. */
+export interface StoredFileAccess {
+  visibility: NonNullable<FileSettings['visibility']>
+  hasPassword: boolean
+}
 
-export interface FileSettingsForm {
-  visibility: VisibilityChoice
-  /** A new password; empty keeps the current one. */
-  password: string
-  removePassword: boolean
+/** A file's access as far as the moderation list says it. */
+export interface FileAccess {
+  /** Null while unknown: the list doesn't say it for a file with a password. */
+  visibility: StoredFileAccess['visibility'] | null
+  hasPassword: boolean
 }
 
 /**
- * Where the dialog starts. The list doesn't say which visibility a
- * password-protected file has, so its dialog starts from keeping it.
+ * Where the file settings dialog starts. A password-protected file is listed
+ * as `PROTECTED`, without its stored visibility; a save answers with it.
  */
-export function fileSettingsForm(
-  file: Pick<AccountFile, 'visibility'>
-): FileSettingsForm {
-  return {
-    visibility: file.visibility === 'PROTECTED' ? 'KEEP' : file.visibility,
-    password: '',
-    removePassword: false,
-  }
-}
-
-/** What saving the dialog sends: only what it changes. */
-export function fileSettingsChanges(
-  file: Pick<AccountFile, 'visibility'>,
-  form: FileSettingsForm
-): FileSettings {
-  return {
-    ...(form.visibility !== 'KEEP' && form.visibility !== file.visibility
-      ? { visibility: form.visibility }
-      : {}),
-    ...(form.removePassword
-      ? { password: null }
-      : form.password
-        ? { password: form.password }
-        : {}),
-  }
+export function fileAccess(file: Pick<AccountFile, 'visibility'>): FileAccess {
+  return file.visibility === 'PROTECTED'
+    ? { visibility: null, hasPassword: true }
+    : { visibility: file.visibility, hasPassword: false }
 }

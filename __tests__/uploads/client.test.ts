@@ -182,7 +182,11 @@ describe('whole-file uploads', () => {
     const [inherited, explicit] = FakeRequest.sent
     expect(inherited.headers).toEqual({})
     expect(fields(inherited)).toEqual([['file', 'file:note.txt']])
-    expect(explicit.headers).toEqual({ 'X-Upload-Profile': 'none' })
+    // "No folder" is said out loud: saved settings can name one.
+    expect(explicit.headers).toEqual({
+      'X-Upload-Profile': 'none',
+      'X-Upload-Folder': 'none',
+    })
     expect(fields(explicit)).toEqual([
       ['file', 'file:note.txt'],
       ['expiresAt', ''],
@@ -269,10 +273,16 @@ describe('chunked uploads', () => {
       mimeType: 'application/zip',
       size: 10485761,
       profileId: null,
-      folderId: null,
       visibility: 'PUBLIC',
       expiresAt: null,
     })
+  })
+
+  it('say "no folder" at the start only when it was chosen', async () => {
+    chunkServer()
+    await uploadFile(sized(10 * MiB + 1), { folderId: null })
+    const [start] = FakeRequest.sent
+    expect(JSON.parse(start.body as string)).toMatchObject({ folderId: null })
   })
 
   it('send 5 MiB parts, three at a time, and complete with the parts in order', async () => {

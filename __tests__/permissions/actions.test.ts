@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   BATCH_ACTIONS,
+  FILE_ACTIONS,
   fileActionAllowed,
 } from '@/components/dashboard/file-card/actions'
 
@@ -106,11 +107,34 @@ describe('action permissions', () => {
       BATCH_ACTIONS.some((action) =>
         fileActionAllowed(role(...permissions), action)
       )
-    expect(canSelect('files.read', 'files.update', 'files.share')).toBe(false)
+    expect(canSelect('files.read')).toBe(false)
     expect(canSelect('files.read', 'files.upload')).toBe(true)
     expect(canSelect('files.update', 'folders.manage')).toBe(true)
     expect(canSelect('files.update', 'tags.manage')).toBe(true)
     expect(canSelect('files.read', 'files.delete')).toBe(true)
     expect(canSelect('folders.manage', 'tags.manage')).toBe(false)
+  })
+
+  it('opens the selection’s sheet with either of its rows', () => {
+    const offered = (...permissions: string[]) =>
+      fileActionAllowed(role(...permissions), 'access')
+    // Access needs what one file's Access row needs, Expires what its
+    // Expires row needs; the sheet shows whichever the role has.
+    expect(offered('files.share')).toBe(true)
+    expect(offered('files.update')).toBe(true)
+    expect(offered('files.share', 'files.update')).toBe(true)
+    expect(offered('files.read', 'files.delete', 'tags.manage')).toBe(false)
+    expect(fileActionAllowed(role('files.share'), 'visibility')).toBe(true)
+    expect(fileActionAllowed(role('files.share'), 'expiration')).toBe(false)
+    expect(fileActionAllowed(role('files.update'), 'expiration')).toBe(true)
+    expect(fileActionAllowed(role('files.update'), 'visibility')).toBe(false)
+  })
+
+  it('names the card’s Copy item after the format it copies', () => {
+    const label = (format: 'link' | 'direct' | 'markdown') =>
+      FILE_ACTIONS.copyLink.menu({ hasPassword: false, busy: false, format })
+    expect(label('link')).toBe('Copy link')
+    expect(label('direct')).toBe('Copy direct link')
+    expect(label('markdown')).toBe('Copy Markdown')
   })
 })

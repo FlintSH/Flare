@@ -47,8 +47,8 @@ export function FindPalette({
   /** `false` when it closes because you went somewhere: focus stays there. */
   onClose: (restoreFocus?: boolean) => void
   features: InstanceFeatures
-  /** Opens the tag manager, which the host holds. */
-  onManageTags: () => void
+  /** Opens the tag manager, which the host holds: its list, or a new tag. */
+  onManageTags: (start?: 'new') => void
 }) {
   const { user } = usePermissions()
   // What had focus when search opened (the account menu's button, the

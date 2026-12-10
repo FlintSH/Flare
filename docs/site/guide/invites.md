@@ -12,19 +12,19 @@ An invite link lets someone create their own account on a Flare instance, even w
 
 Administrators can always create invites. Other people need the **Create invites** permission. An administrator can give it to every account with **Let everyone create invites** in [Settings → Access](/admin/users#invite-links), or to selected people through a [role](/admin/roles). Until then, invites are administrator-only.
 
-If **Profile → Invites** is missing, your roles do not include Create invites. Ask an administrator for an invite-enabled role or for a link for the person you want to invite.
+Your invites live in **Profile → Invites**. If you can also open **Users**, they live in **Users → Invites** instead, beside everyone else's you are allowed to see, and the Profile address leads there. If neither shows invites, your roles do not include Create invites. Ask an administrator for an invite-enabled role or for a link for the person you want to invite.
 
-## Create an invite link
+## Create an invite {#create-an-invite-link}
 
-1. Open **Profile → Invites** and choose **Create invite** in the padded **Invite links** card to open the creation dialog. People who manage accounts can use **Users → Invites** instead; it creates the same kind of link.
+1. Open **Profile → Invites** (or **Users → Invites** if you can open Users) and choose **New invite** in the **Invite links** card. You can also search for `invite` and choose the **Invite someone** start, which opens the same dialog once. If you are at your active-invite limit, the page opens without it.
 2. Optionally add a **Note** such as “For Sam” so you recognize the link later. Only you and people who manage all invites see it. The person you invite never sees the note.
 3. Choose **Uses**: how many accounts the link can create. Choose **1 person** unless you are deliberately inviting a group.
 4. Choose **Expires after**. A shorter lifetime limits the damage if the link is forwarded.
 5. If you can assign roles, optionally select **Roles for new accounts**. Everyone applies automatically, so leave this empty for an ordinary account.
-6. Choose **Create invite link**.
+6. Choose **Create invite**.
 7. In **Your invite link is ready**, choose **Copy link**, or **Share…** when your browser offers system sharing. Send the link privately to the person you are inviting, then choose **Done**.
 
-<Screenshot src="/screenshots/invites/create-invite.webp" alt="Create an invite link dialog with the note For Sam Rivera, Uses set to 1 person, Expires after set to 7 days, and the Moderator role selected" caption="Choose uses, an expiry, and optional roles before creating the link." />
+<Screenshot src="/screenshots/invites/create-invite.webp" alt="New invite dialog with the note For Sam Rivera, Uses set to 1 person, Expires after set to 7 days, and the Moderator role selected" caption="Choose uses, an expiry, and optional roles before creating the link." />
 
 <Screenshot src="/screenshots/invites/invite-ready.webp" alt="Your invite link is ready dialog showing a blurred invite link, a Copied button, and the summary Single use, an expiry date, and Grants Moderator" caption="The link is ready to copy. The token is blurred in this screenshot." />
 
@@ -79,15 +79,15 @@ Unless you can create accounts directly, your invites follow the instance's memb
 An invite counts toward your active limit until it is used up, expires, or is revoked. Paused invites still count. Revoke an invite you no longer need to free a slot.
 
 <div style="max-width: 390px; margin-inline: auto">
-<Screenshot src="/screenshots/invites/profile-invites-mobile.webp" alt="Profile Invites on a 390-pixel phone screen with the Create invite button and the member limit note" caption="Invites work on a phone too." />
+<Screenshot src="/screenshots/invites/profile-invites-mobile.webp" alt="Profile Invites on a 390-pixel phone screen with the New invite button and the member limit note" caption="Invites work on a phone too." />
 </div>
 
 ## Troubleshooting
 
 | Symptom                                     | What to check                                                                                                                                                                                                                                |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Profile → Invites** is missing            | Your roles do not include Create invites. Ask an administrator.                                                                                                                                                                              |
-| **Create invite** is disabled               | You reached your active-invite limit. Revoke an invite or wait for one to be used or expire.                                                                                                                                                 |
+| **Profile → Invites** is missing            | If you can open **Users**, your invites are under **Users → Invites**. Otherwise your roles do not include Create invites. Ask an administrator.                                                                                             |
+| **New invite** is disabled                  | You reached your active-invite limit. Revoke an invite or wait for one to be used or expire.                                                                                                                                                 |
 | A choice such as **Never** is unavailable   | Member limits cap uses and expiry. Ask an administrator if you need a longer-lived or multi-use link.                                                                                                                                        |
 | One of your links shows **Paused**          | You can no longer create invites or grant a role it includes, or Flare is asking you to verify your email address. Verify your address, or revoke the link and create one without that role, or ask an administrator to restore your access. |
 | Someone says the link is unavailable        | Check the link's status. Create a new link if it ended.                                                                                                                                                                                      |

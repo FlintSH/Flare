@@ -1,8 +1,9 @@
-import type { Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 
-import { getConfig } from '@/lib/config'
+import { getConfig, readConfig } from '@/lib/config'
 import { lockRoleChanges, lockUploadProfiles } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { validateOwnedFolderId } from '@/lib/folders/service'
 import { HttpError } from '@/lib/http/errors'
 import {
   type PermissionSubject,
@@ -14,9 +15,12 @@ import {
   accountUploadOptions,
   effectiveUploadRevision,
 } from './effective-settings'
+import { savedSettings } from './saved-references'
 import {
+  UPLOAD_DEFAULTS,
   type UploadProfileInput,
   type UploadProfileOptions,
+  type UploadProfileUse,
   mergeUploadOptions,
   uploadProfileOptionsSchema,
   uploadRecipe,
@@ -77,8 +81,18 @@ export async function generatorProfile(
   return { id, name }
 }
 
+/**
+ * A token that still works: not revoked and not expired. Only these count as
+ * using a profile.
+ */
+export const liveToken = (now = new Date()) =>
+  ({
+    revokedAt: null,
+    OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+  }) satisfies Prisma.ApiTokenWhereInput
+
 export async function listProfiles(user: PermissionSubject & { id: string }) {
-  const [profiles, account] = await Promise.all([
+  const [profiles, account, bound] = await Promise.all([
     prisma.uploadProfile.findMany({
       where: { userId: user.id },
       orderBy: { name: 'asc' },
@@ -92,8 +106,20 @@ export async function listProfiles(user: PermissionSubject & { id: string }) {
         defaultFileExpirationAction: true,
       },
     }),
+    // What keeps a profile's settings when it is deleted, so the page can
+    // say so first.
+    prisma.apiToken.findMany({
+      where: { userId: user.id, profileId: { not: null }, ...liveToken() },
+      select: { id: true, name: true, profileId: true },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    }),
   ])
   if (!account) throw new HttpError(401, 'Account no longer exists.')
+  const usedBy = new Map<string, UploadProfileUse[]>()
+  for (const { id, name, profileId } of bound) {
+    if (!profileId) continue
+    usedBy.set(profileId, [...(usedBy.get(profileId) ?? []), { id, name }])
+  }
   const accountOptions = accountUploadOptions(account, await getConfig())
   const canShare = hasPermission(user, 'files.share')
   const selected = profiles.find(
@@ -116,6 +142,7 @@ export async function listProfiles(user: PermissionSubject & { id: string }) {
           view.options,
           canShare
         ),
+        usedBy: usedBy.get(profile.id) ?? [],
       }
     }),
     defaultProfileId: account.defaultUploadProfileId,
@@ -147,12 +174,19 @@ function changeProfiles<T>(
   })
 }
 
-/** The caller holds `lockUploadProfiles`. */
-async function withOwnedTags(
+/**
+ * Saved settings whose tags and folder are the account's own, as a profile
+ * or a token stores them. The caller holds `lockUploadProfiles`, which
+ * deleting a tag or a folder takes too, so neither can go while these
+ * settings are being saved with it.
+ */
+export async function withOwnedReferences(
   tx: Prisma.TransactionClient,
   userId: string,
   options: UploadProfileOptions
-) {
+): Promise<UploadProfileOptions> {
+  if (options.folderId)
+    await validateOwnedFolderId(userId, options.folderId, tx)
   return options.tagIds
     ? {
         ...options,
@@ -170,7 +204,11 @@ async function createIn(
   { name, options }: UploadProfileInput
 ) {
   return tx.uploadProfile.create({
-    data: { userId, name, options: await withOwnedTags(tx, userId, options) },
+    data: {
+      userId,
+      name,
+      options: await withOwnedReferences(tx, userId, options),
+    },
   })
 }
 
@@ -184,7 +222,7 @@ async function updateIn(
 ) {
   const result = await tx.uploadProfile.updateMany({
     where: { id, userId, updatedAt: new Date(revision) },
-    data: { name, options: await withOwnedTags(tx, userId, options) },
+    data: { name, options: await withOwnedReferences(tx, userId, options) },
   })
   if (!result.count) return null
   return tx.uploadProfile.findUniqueOrThrow({ where: { id } })
@@ -284,7 +322,93 @@ export async function saveProfileAndDefault(
   )
 }
 
-/** Answers whether a profile was deleted; false for one that was not there. */
+const SETTING_KEYS = Object.keys(uploadProfileOptionsSchema.shape)
+
+/** The settings a stored value saves, as stored: nothing else it may hold. */
+function storedSettings(value: Prisma.JsonValue | null): Prisma.JsonObject {
+  const saved = savedSettings(value) ?? {}
+  return Object.fromEntries(
+    SETTING_KEYS.filter((key) => key in saved).map((key) => [key, saved[key]])
+  )
+}
+
+/**
+ * What the account's own settings give for each setting its default profile
+ * saves. A profile that leaves a setting out uploads with the account's own,
+ * never with the default profile's, so a token that leaves a profile for the
+ * default needs these to keep uploading as it did.
+ */
+async function accountOverDefaultIn(
+  tx: Tx,
+  userId: string
+): Promise<Prisma.JsonObject> {
+  const account = await tx.user.findUnique({
+    where: { id: userId },
+    select: {
+      defaultUploadProfileId: true,
+      randomizeFileUrls: true,
+      defaultFileExpiration: true,
+      defaultFileExpirationAction: true,
+    },
+  })
+  const fallback = account?.defaultUploadProfileId
+    ? await tx.uploadProfile.findFirst({
+        where: { id: account.defaultUploadProfileId, userId },
+        select: { options: true },
+      })
+    : null
+  if (!account || !fallback) return {}
+  const own: Prisma.JsonObject = {
+    ...UPLOAD_DEFAULTS,
+    ...accountUploadOptions(account, await readConfig(tx)),
+  }
+  return Object.fromEntries(
+    Object.keys(storedSettings(fallback.options)).map((key) => [key, own[key]])
+  )
+}
+
+/**
+ * Hands a deleted profile's settings to the tokens bound to it, so each goes
+ * on uploading exactly as it did: its own settings stay over the profile's,
+ * and a token without any takes the profile's. Where the profile left a
+ * setting to the account and the default profile saves one, the token keeps
+ * the account's. Every bound token ends with settings of its own, which
+ * still fix what it uploads with, so deleting a profile never lets a token
+ * choose more than it could, or publish more. The caller holds
+ * `lockUploadProfiles`, which every write of a token's profile or settings
+ * takes too, and has already taken the profile out of the default.
+ */
+async function handSettingsToTokensIn(
+  tx: Tx,
+  userId: string,
+  profile: { id: string; options: Prisma.JsonValue }
+) {
+  const tokens = await tx.apiToken.findMany({
+    where: { userId, profileId: profile.id },
+    select: { id: true, uploadOptions: true },
+  })
+  if (!tokens.length) return
+  const kept = {
+    ...(await accountOverDefaultIn(tx, userId)),
+    ...storedSettings(profile.options),
+  }
+  for (const { id, uploadOptions } of tokens)
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- updates run inside the transaction, which runs one query at a time
+    await tx.apiToken.update({
+      where: { id },
+      data: {
+        profileId: null,
+        uploadOptions: { ...kept, ...storedSettings(uploadOptions) },
+      },
+    })
+}
+
+/**
+ * Answers whether a profile was deleted; false for one that was not there.
+ * The tokens bound to it keep its settings as their own. A token that names
+ * a profile deleted before tokens kept anything stays as it is, and its
+ * uploads stay refused.
+ */
 export async function deleteProfile(
   userId: string,
   id: string,
@@ -295,9 +419,15 @@ export async function deleteProfile(
     async (tx) => {
       await check?.(tx)
       await clearDefaultIn(tx, userId, id)
+      const profile = await tx.uploadProfile.findFirst({
+        where: { id, userId },
+        select: { id: true, options: true },
+      })
+      // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the row is read before it is deleted, in one transaction
       const { count } = await tx.uploadProfile.deleteMany({
         where: { id, userId },
       })
+      if (count && profile) await handSettingsToTokensIn(tx, userId, profile)
       return count > 0
     },
     Boolean(check)
@@ -314,37 +444,4 @@ export async function setDefaultProfile(
 
 export async function profileRecipe(userId: string, id: string) {
   return uploadRecipe(profileView(await findOwnedProfile(prisma, userId, id)))
-}
-
-/**
- * Takes a deleted tag out of the profiles that select it, leaving their other
- * options as saved, so the profiles stay usable. Each one it changes gets a new
- * revision, so an editor open on it reloads before saving. Run it in the
- * transaction that deletes the tag, after `lockUploadProfiles`.
- */
-export async function removeTagFromProfiles(
-  tx: Prisma.TransactionClient,
-  userId: string,
-  tagId: string
-) {
-  const profiles = await tx.uploadProfile.findMany({
-    where: { userId },
-    select: { id: true, options: true },
-  })
-  for (const { id, options } of profiles) {
-    if (!options || typeof options !== 'object' || Array.isArray(options))
-      continue
-    if (!Array.isArray(options.tagIds) || !options.tagIds.includes(tagId))
-      continue
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- updates run inside the transaction, which runs one query at a time
-    await tx.uploadProfile.update({
-      where: { id },
-      data: {
-        options: {
-          ...options,
-          tagIds: options.tagIds.filter((selected) => selected !== tagId),
-        },
-      },
-    })
-  }
 }

@@ -4,10 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
 import { FileSettingsDialog } from '@/components/dashboard/file-settings-dialog'
-import {
-  fileSettingsChanges,
-  fileSettingsForm,
-} from '@/components/dashboard/user-list-utils'
+import { fileAccess } from '@/components/dashboard/user-list-utils'
 
 import { type AccountFile, fileSettingsSchema } from '@/lib/files/manage'
 
@@ -17,8 +14,8 @@ const { passThrough } = vi.hoisted(() => ({
 
 vi.mock('@/lib/database/prisma', () => ({ prisma: {} }))
 vi.mock('@/lib/storage', () => ({ getStorageProvider: vi.fn() }))
-// Radix renders dialogs and menus into a portal, which has no place on the
-// server; plain elements show what they hold.
+// Radix renders dialogs into a portal, which has no place on the server;
+// plain elements show what they hold.
 vi.mock('@/components/ui/dialog', () => ({
   Dialog: ({ open, children }: { open: boolean; children: ReactNode }) =>
     open ? children : null,
@@ -27,15 +24,6 @@ vi.mock('@/components/ui/dialog', () => ({
   DialogTitle: passThrough,
   DialogDescription: passThrough,
   DialogFooter: passThrough,
-}))
-vi.mock('@/components/ui/select', () => ({
-  Select: ({ value, children }: { value: string; children: ReactNode }) =>
-    createElement('div', { 'data-value': value }, children),
-  SelectItem: ({ value, children }: { value: string; children: ReactNode }) =>
-    createElement('div', { 'data-item': value }, children),
-  SelectTrigger: passThrough,
-  SelectValue: () => null,
-  SelectContent: passThrough,
 }))
 
 const file: AccountFile = {
@@ -57,64 +45,76 @@ function render(target: AccountFile) {
       file: target,
       isOpen: true,
       onClose: () => {},
-      onSave: async () => {},
+      onSave: async () => undefined,
     })
   )
 }
 
+/** Whether the Access option with this label is the chosen one. */
+function chosen(html: string, label: 'Public' | 'Private') {
+  const option = (
+    html.match(/<button[^>]*role="radio"[^>]*>.*?<\/button>/g) ?? []
+  ).find((button) => button.endsWith(`${label}</button>`))
+  expect(option).toBeDefined()
+  return option!.includes('aria-checked="true"')
+}
+
 describe('moderation file settings', () => {
-  it('opens a password-protected file on keeping its visibility', () => {
-    expect(fileSettingsForm(protectedFile).visibility).toBe('KEEP')
+  it('uses the file sheet’s words: Access and Password', () => {
+    const html = render(file)
+    expect(html).toContain('>Access<')
+    expect(html).toContain('>Password<')
+    expect(html).toContain('aria-label="Who can open it"')
+    expect(html).not.toContain('Visibility')
+    expect(html).not.toContain('Password protection')
+    // Each change saves at once, so the dialog only has to be closed.
+    expect(html).toContain('>Done<')
+    expect(html).not.toContain('type="submit"')
+  })
+
+  it('opens a public or private file on its own access', () => {
+    expect(fileAccess(file)).toEqual({
+      visibility: 'PUBLIC',
+      hasPassword: false,
+    })
+    const open = render(file)
+    expect(chosen(open, 'Public')).toBe(true)
+    expect(chosen(open, 'Private')).toBe(false)
+    // A public file can get a password; there is none to remove.
+    expect(open).toContain('>None<')
+    expect(open).toContain('>Add<')
+    expect(open).not.toContain('>Remove<')
+
+    const closed = render({ ...file, visibility: 'PRIVATE' })
+    expect(chosen(closed, 'Private')).toBe(true)
+    expect(chosen(closed, 'Public')).toBe(false)
+    // The Password row stays and says why there is nothing to set.
+    expect(closed).toContain('>Password<')
+    expect(closed).toContain('Private files don’t need a password.')
+    expect(closed).not.toContain('>Add<')
+  })
+
+  it('opens a password-protected file without guessing who can open it', () => {
+    // The list reports PROTECTED in place of the stored visibility.
+    expect(fileAccess(protectedFile)).toEqual({
+      visibility: null,
+      hasPassword: true,
+    })
     const html = render(protectedFile)
-    expect(html).toContain('data-value="KEEP"')
-    expect(html).toContain('Keep current visibility')
-    expect(html).toContain('Leave empty to keep the current password')
-    expect(html).toContain('Remove password')
-    // Nothing to save until something changes.
-    expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled/)
+    expect(chosen(html, 'Public')).toBe(false)
+    expect(chosen(html, 'Private')).toBe(false)
+    expect(html).toContain('>Required<')
+    expect(html).toContain('>Change<')
+    expect(html).toContain('>Remove<')
   })
 
-  it('opens any other file on its own visibility, with nothing to remove', () => {
-    for (const visibility of ['PUBLIC', 'PRIVATE'] as const) {
-      expect(fileSettingsForm({ visibility }).visibility).toBe(visibility)
-      const html = render({ ...file, visibility })
-      expect(html).toContain(`data-value="${visibility}"`)
-      expect(html).not.toContain('data-item="KEEP"')
-      expect(html).not.toContain('Remove password')
-    }
-  })
-
-  it('sends only what changed, in a form the server accepts', () => {
-    const start = fileSettingsForm(protectedFile)
-    const cases = [
-      [protectedFile, start, {}],
-      [
-        protectedFile,
-        { ...start, visibility: 'PRIVATE' },
-        { visibility: 'PRIVATE' },
-      ],
-      [
-        protectedFile,
-        { ...start, password: 'new secret' },
-        { password: 'new secret' },
-      ],
-      [protectedFile, { ...start, removePassword: true }, { password: null }],
-      [file, fileSettingsForm(file), {}],
-      [
-        file,
-        { ...fileSettingsForm(file), visibility: 'PRIVATE' },
-        { visibility: 'PRIVATE' },
-      ],
-      [
-        file,
-        { ...fileSettingsForm(file), password: 'new secret' },
-        { password: 'new secret' },
-      ],
-    ] as const
-    for (const [target, form, sent] of cases) {
-      const changes = fileSettingsChanges(target, form)
-      expect(changes).toEqual(sent)
+  it('sends changes the moderation route accepts', () => {
+    for (const changes of [
+      { visibility: 'PUBLIC' },
+      { visibility: 'PRIVATE' },
+      { password: 'new secret' },
+      { password: null },
+    ])
       expect(strict.safeParse(changes).success).toBe(true)
-    }
   })
 })

@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
     delete: vi.fn(),
   },
   file: { count: vi.fn(), groupBy: vi.fn(), updateMany: vi.fn() },
+  uploadProfile: { findMany: vi.fn(), update: vi.fn() },
+  apiToken: { findMany: vi.fn(), update: vi.fn() },
   $queryRaw: vi.fn(),
   transaction: vi.fn(),
 }))
@@ -242,5 +244,161 @@ describe('owner-isolated folder mutations', () => {
       })
     )
     expect(mocks.file.updateMany).not.toHaveBeenCalled()
+  })
+})
+
+describe('moving a folder', () => {
+  // Work > Reports > 2026, and Archive beside Work.
+  const tree = [
+    { id: 'work', parentId: null },
+    { id: 'reports', parentId: 'work' },
+    { id: '2026', parentId: 'reports' },
+    { id: 'archive', parentId: null },
+  ]
+  beforeEach(() => {
+    mocks.vaultFolder.findMany.mockResolvedValue(tree)
+    mocks.vaultFolder.findFirst.mockImplementation(async ({ where }) => {
+      const found = tree.find(({ id }) => id === where.id)
+      return found ? { ...found, shareToken: null } : null
+    })
+  })
+  const written = () => mocks.vaultFolder.update.mock.calls[0][0]
+
+  it('puts it under another folder of the account, with the account locked', async () => {
+    await updateFolder('owner', 'reports', { parentId: 'archive' })
+    // The new parent is looked up among the owner's folders.
+    expect(mocks.vaultFolder.findFirst).toHaveBeenCalledWith({
+      where: { id: 'archive', userId: 'owner' },
+      select: { id: true },
+    })
+    expect(written()).toMatchObject({
+      where: { id: 'reports', userId: 'owner' },
+      data: { parentId: 'archive' },
+    })
+    expect(mocks.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.vaultFolder.findFirst.mock.invocationCallOrder[0]
+    )
+    // Its files and subfolders are not touched: they move with it.
+    expect(mocks.file.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('moves it to the top level with a null parent', async () => {
+    await updateFolder('owner', 'reports', { parentId: null })
+    expect(written().data).toEqual({ parentId: null })
+    expect(mocks.vaultFolder.findMany).not.toHaveBeenCalled()
+  })
+
+  it('renames and moves in one change', async () => {
+    await updateFolder('owner', '2026', { name: 'Old', parentId: 'archive' })
+    expect(written().data).toEqual({
+      name: 'Old',
+      normalizedName: 'old',
+      parentId: 'archive',
+    })
+  })
+
+  it.each([
+    ['itself', 'work', 'work'],
+    ['its subfolder', 'work', 'reports'],
+    ['a folder further down', 'work', '2026'],
+    ['its own subfolder, from the middle of the tree', 'reports', '2026'],
+  ])('refuses to move it into %s', async (_where, id, parentId) => {
+    await expect(updateFolder('owner', id, { parentId })).rejects.toMatchObject(
+      {
+        status: 400,
+        message:
+          'A folder cannot be moved into itself or one of its subfolders.',
+      }
+    )
+    expect(mocks.vaultFolder.update).not.toHaveBeenCalled()
+  })
+
+  it('refuses a parent that is not one of the account’s folders', async () => {
+    await expect(
+      updateFolder('owner', 'reports', { parentId: 'someone-elses' })
+    ).rejects.toMatchObject({ status: 404, message: 'Folder not found.' })
+    expect(mocks.vaultFolder.update).not.toHaveBeenCalled()
+  })
+
+  it('leaves a folder that is already there where it is', async () => {
+    await updateFolder('owner', 'reports', { parentId: 'work', name: 'Same' })
+    expect(written().data).toEqual({ name: 'Same', normalizedName: 'same' })
+    expect(mocks.vaultFolder.findMany).not.toHaveBeenCalled()
+  })
+
+  it('stops walking a tree that loops, should stored data ever hold one', async () => {
+    mocks.vaultFolder.findMany.mockResolvedValue([
+      ...tree,
+      { id: 'a', parentId: 'b' },
+      { id: 'b', parentId: 'a' },
+    ])
+    mocks.vaultFolder.findFirst.mockImplementation(async ({ where }) => ({
+      id: where.id,
+      parentId: null,
+      shareToken: null,
+    }))
+    await updateFolder('owner', 'archive', { parentId: 'a' })
+    expect(written().data).toEqual({ parentId: 'a' })
+  })
+})
+
+describe('deleting a folder that saved settings name', () => {
+  it('takes it out of the profiles and tokens that file uploads in it', async () => {
+    mocks.vaultFolder.findMany.mockResolvedValue([])
+    mocks.uploadProfile.findMany.mockResolvedValue([
+      { id: 'filed', options: { folderId: 'folder', visibility: 'PRIVATE' } },
+      { id: 'elsewhere', options: { folderId: 'other' } },
+      { id: 'plain', options: {} },
+    ])
+    mocks.apiToken.findMany.mockResolvedValue([
+      { id: 'tool', uploadOptions: { folderId: 'folder', tagIds: ['shots'] } },
+      { id: 'only-folder', uploadOptions: { folderId: 'folder' } },
+      { id: 'elsewhere', uploadOptions: { folderId: 'other' } },
+      { id: 'none', uploadOptions: null },
+    ])
+    await deleteFolder('owner', 'folder')
+    expect(mocks.uploadProfile.findMany).toHaveBeenCalledWith({
+      where: { userId: 'owner' },
+      select: { id: true, options: true },
+    })
+    expect(mocks.uploadProfile.update.mock.calls).toEqual([
+      [
+        {
+          where: { id: 'filed' },
+          data: { options: { visibility: 'PRIVATE' } },
+        },
+      ],
+    ])
+    expect(mocks.apiToken.findMany).toHaveBeenCalledWith({
+      where: { userId: 'owner' },
+      select: { id: true, uploadOptions: true },
+    })
+    expect(mocks.apiToken.update.mock.calls).toEqual([
+      [
+        {
+          where: { id: 'tool' },
+          data: { uploadOptions: { tagIds: ['shots'] } },
+        },
+      ],
+      // Left with settings that choose nothing, which still fix its uploads.
+      [{ where: { id: 'only-folder' }, data: { uploadOptions: {} } }],
+    ])
+    // After the folder is gone, in the same transaction, under the row lock.
+    expect(mocks.vaultFolder.delete.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.uploadProfile.findMany.mock.invocationCallOrder[0]
+    )
+    expect(mocks.transaction).toHaveBeenCalledTimes(1)
+    expect(mocks.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.vaultFolder.delete.mock.invocationCallOrder[0]
+    )
+  })
+
+  it('changes no saved settings for a folder that is not the account’s', async () => {
+    mocks.vaultFolder.findFirst.mockResolvedValue(null)
+    await expect(deleteFolder('owner', 'foreign')).rejects.toMatchObject({
+      status: 404,
+    })
+    expect(mocks.uploadProfile.findMany).not.toHaveBeenCalled()
+    expect(mocks.apiToken.findMany).not.toHaveBeenCalled()
   })
 })
