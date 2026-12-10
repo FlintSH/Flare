@@ -290,7 +290,7 @@ async function lockPublication(
     const config = await readConfig(tx)
     const revision = effectiveUploadRevision(
       actor.user.id,
-      options.profileId,
+      profile.id,
       accountUploadOptions(user, config),
       uploadProfileOptionsSchema.parse(profile.options),
       hasPermission(access, 'files.share')

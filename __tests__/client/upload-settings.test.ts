@@ -172,7 +172,7 @@ describe('saveDefaultUploadSettings', () => {
     expect(sent()[0]).toMatchObject({ method: 'POST' })
   })
 
-  it('reuses a profile already named Default, and Undo restores both', async () => {
+  it('reuses a profile already named Default in one request, and Undo restores both in one request', async () => {
     const named = profile('p3', DEFAULT_PROFILE_NAME, { tagIds: ['a'] })
     const saved = profile(
       'p3',
@@ -181,7 +181,6 @@ describe('saveDefaultUploadSettings', () => {
       '2026-12-02T00:00:00.000Z'
     )
     answer(saved)
-    answer({})
     const result = await saveDefaultUploadSettings(
       { profiles: [named], defaultProfileId: null },
       options
@@ -190,24 +189,18 @@ describe('saveDefaultUploadSettings', () => {
       {
         method: 'PUT',
         url: '/api/upload-profiles/p3',
-        body: { name: 'Default', options, revision: named.updatedAt },
-      },
-      {
-        method: 'PUT',
-        url: '/api/upload-profiles/default',
-        body: { profileId: 'p3' },
+        body: {
+          name: 'Default',
+          options,
+          revision: named.updatedAt,
+          makeDefault: true,
+        },
       },
     ])
 
-    answer({})
     answer(named)
     await result.undo()
-    expect(sent().slice(2)).toEqual([
-      {
-        method: 'PUT',
-        url: '/api/upload-profiles/default',
-        body: { profileId: null },
-      },
+    expect(sent().slice(1)).toEqual([
       {
         method: 'PUT',
         url: '/api/upload-profiles/p3',
@@ -215,6 +208,7 @@ describe('saveDefaultUploadSettings', () => {
           name: 'Default',
           options: { tagIds: ['a'] },
           revision: saved.updatedAt,
+          makeDefault: false,
         },
       },
     ])
@@ -232,13 +226,13 @@ describe('saveDefaultUploadSettings', () => {
         list: { profiles: [], defaultProfileId: null },
         answers: [profile('p2', DEFAULT_PROFILE_NAME, options)],
       },
-      // A profile already named Default: two requests, still one write.
+      // A profile already named Default: saved and made default in one request.
       {
         list: {
           profiles: [profile('p3', DEFAULT_PROFILE_NAME)],
           defaultProfileId: null,
         },
-        answers: [profile('p3', DEFAULT_PROFILE_NAME, options), {}],
+        answers: [profile('p3', DEFAULT_PROFILE_NAME, options)],
       },
     ]
     for (const { list, answers } of cases) {
@@ -254,7 +248,6 @@ describe('saveDefaultUploadSettings', () => {
 
   it('counts each Undo as a write too, as it starts', async () => {
     answer(profile('p3', DEFAULT_PROFILE_NAME, options))
-    answer({})
     const { undo } = await saveDefaultUploadSettings(
       {
         profiles: [profile('p3', DEFAULT_PROFILE_NAME)],
@@ -262,7 +255,6 @@ describe('saveDefaultUploadSettings', () => {
       },
       options
     )
-    answer({})
     answer(profile('p3', DEFAULT_PROFILE_NAME))
     const before = defaultsWritten.profile
     const undoing = undo()

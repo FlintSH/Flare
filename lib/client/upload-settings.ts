@@ -34,13 +34,6 @@ const postProfile = (input: NewProfile) =>
     fallback: SAVE_FAILED,
   })
 
-const putDefaultProfile = (profileId: string | null) =>
-  apiRequest('/api/upload-profiles/default', {
-    method: 'PUT',
-    body: { profileId },
-    fallback: SAVE_FAILED,
-  })
-
 /**
  * Whether a name is the Default's. Only the Default goes by it, so no other
  * profile can be given it from here and be taken for the first row.
@@ -63,19 +56,26 @@ export async function createUploadProfile(input: NewProfile) {
 }
 
 /**
- * Saves a profile's settings, and its name when one is given. Refused (409)
+ * Saves a profile's settings, its name when one is given, and optionally
+ * whether it is the account's default in the same transaction. Refused (409)
  * when the profile changed since `profile` was read.
  */
 export function saveUploadProfile(
   profile: Pick<UploadProfileView, 'id' | 'name' | 'updatedAt'>,
   options: UploadSettingsOptions,
-  name = profile.name
+  name = profile.name,
+  makeDefault?: boolean
 ) {
   return apiRequest<UploadProfileView>(
     `/api/upload-profiles/${encodeURIComponent(profile.id)}`,
     {
       method: 'PUT',
-      body: { name, options, revision: profile.updatedAt },
+      body: {
+        name,
+        options,
+        revision: profile.updatedAt,
+        ...(makeDefault !== undefined && { makeDefault }),
+      },
       fallback: SAVE_FAILED,
     }
   )
@@ -143,14 +143,12 @@ async function writeDefault(
       },
     }
   }
-  const profile = await saveUploadProfile(named, options)
-  await putDefaultProfile(profile.id)
+  const profile = await saveUploadProfile(named, options, named.name, true)
   return {
     profile,
-    undo: async () => {
+    undo: () => {
       defaultsWritten.profile += 1
-      await putDefaultProfile(null)
-      await saveUploadProfile(profile, named.options)
+      return saveUploadProfile(profile, named.options, named.name, false)
     },
   }
 }

@@ -8,12 +8,14 @@ import {
 } from '@/lib/users/account-policy'
 import { urlIdSchema, vanityIdSchema } from '@/lib/users/public-id'
 
+const roleIdList = z.array(z.string().min(1).max(128)).max(100)
+
 export const UserSchema = z.strictObject({
   id: z.string().optional(),
   name: accountNameSchema,
   email: accountEmailSchema,
   password: accountPasswordSchema.optional(),
-  roleIds: z.array(z.string().min(1).max(128)).max(100).optional(),
+  roleIds: roleIdList.optional(),
   urlId: urlIdSchema.optional(),
   // Empty form fields clear the vanity URL; omitted fields leave it unchanged.
   vanityId: vanityIdSchema
@@ -21,6 +23,21 @@ export const UserSchema = z.strictObject({
     .nullable()
     .optional(),
 })
+
+export const UserUpdateSchema = UserSchema.partial()
+  .extend({
+    addRoleIds: roleIdList.optional(),
+    removeRoleIds: roleIdList.optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.roleIds === undefined ||
+      (value.addRoleIds === undefined && value.removeRoleIds === undefined),
+    {
+      message: 'Send either roleIds or addRoleIds/removeRoleIds, not both',
+    }
+  )
 
 export interface UserResponse {
   id: string

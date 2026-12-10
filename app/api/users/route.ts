@@ -1,4 +1,4 @@
-import { UserResponse, UserSchema } from '@/types/dto/user'
+import { UserResponse, UserSchema, UserUpdateSchema } from '@/types/dto/user'
 
 import { assertPermission, requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
@@ -55,7 +55,7 @@ export const PUT = api(async (request) => {
     throw new HttpError(400, 'Provide a JSON object')
   assertPermission(actor, userUpdatePermission(Object.keys(json)))
 
-  const result = UserSchema.partial().safeParse(json)
+  const result = UserUpdateSchema.safeParse(json)
   if (!result.success) {
     throw new HttpError(400, result.error.issues[0].message)
   }

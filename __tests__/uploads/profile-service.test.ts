@@ -1,6 +1,9 @@
 import { DELETE as deleteTag } from '@/app/api/tags/[id]/route'
 import { GET as exportRecipe } from '@/app/api/upload-profiles/[id]/export/route'
-import { DELETE as deleteProfile } from '@/app/api/upload-profiles/[id]/route'
+import {
+  DELETE as deleteProfile,
+  PUT as updateProfileRoute,
+} from '@/app/api/upload-profiles/[id]/route'
 import { PUT as chooseDefault } from '@/app/api/upload-profiles/default/route'
 import { GET, POST } from '@/app/api/upload-profiles/route'
 import { Prisma } from '@prisma/client'
@@ -18,7 +21,9 @@ const database = vi.hoisted(() => ({
     deleteMany: vi.fn(),
     findFirst: vi.fn(),
     findMany: vi.fn(),
+    findUniqueOrThrow: vi.fn(),
     update: vi.fn(),
+    updateMany: vi.fn(),
   },
   apiToken: { findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   user: {
@@ -636,5 +641,99 @@ describe('deleting a profile that tokens are bound to', () => {
     expect(response.status).toBe(200)
     expect(database.apiToken.findMany).not.toHaveBeenCalled()
     expect(database.apiToken.update).not.toHaveBeenCalled()
+  })
+
+  it('saves profile settings and sets or clears the default in one transaction', async () => {
+    const nextUpdatedAt = new Date('2026-09-19T00:00:00.000Z')
+    database.uploadProfile.findFirst.mockResolvedValue({
+      ...saved,
+      updatedAt,
+    })
+    database.uploadProfile.updateMany.mockResolvedValue({ count: 1 })
+    database.uploadProfile.findUniqueOrThrow.mockResolvedValue({
+      ...saved,
+      options: { visibility: 'PUBLIC' },
+      updatedAt: nextUpdatedAt,
+    })
+    database.user.findUniqueOrThrow.mockResolvedValue({
+      defaultUploadProfileId: saved.id,
+    })
+
+    const makeDefaultResponse = await updateProfileRoute(
+      request(
+        `/api/upload-profiles/${saved.id}`,
+        'PUT',
+        JSON.stringify({
+          name: saved.name,
+          options: { visibility: 'PUBLIC' },
+          revision: updatedAt.toISOString(),
+          makeDefault: true,
+        })
+      ),
+      params(saved.id)
+    )
+    expect(makeDefaultResponse.status).toBe(200)
+    expect(database.$transaction).toHaveBeenCalledTimes(1)
+    expect(database.user.update).toHaveBeenCalledWith({
+      where: { id: 'alice' },
+      data: { defaultUploadProfileId: saved.id },
+    })
+
+    database.$transaction.mockClear()
+    database.user.update.mockClear()
+    database.uploadProfile.findFirst.mockResolvedValue({
+      ...saved,
+      updatedAt: nextUpdatedAt,
+    })
+    database.uploadProfile.findUniqueOrThrow.mockResolvedValue({
+      ...saved,
+      updatedAt,
+    })
+    database.user.findUniqueOrThrow.mockResolvedValue({
+      defaultUploadProfileId: null,
+    })
+
+    const clearDefaultResponse = await updateProfileRoute(
+      request(
+        `/api/upload-profiles/${saved.id}`,
+        'PUT',
+        JSON.stringify({
+          name: saved.name,
+          options: saved.options,
+          revision: nextUpdatedAt.toISOString(),
+          makeDefault: false,
+        })
+      ),
+      params(saved.id)
+    )
+    expect(clearDefaultResponse.status).toBe(200)
+    expect(database.$transaction).toHaveBeenCalledTimes(1)
+    expect(database.user.updateMany).toHaveBeenCalledWith({
+      where: { id: 'alice', defaultUploadProfileId: saved.id },
+      data: { defaultUploadProfileId: null },
+    })
+
+    database.user.update.mockClear()
+    database.uploadProfile.updateMany.mockClear()
+    database.uploadProfile.findFirst.mockResolvedValue({
+      ...saved,
+      updatedAt: nextUpdatedAt,
+    })
+    const stale = await updateProfileRoute(
+      request(
+        `/api/upload-profiles/${saved.id}`,
+        'PUT',
+        JSON.stringify({
+          name: saved.name,
+          options: { visibility: 'PUBLIC' },
+          revision: updatedAt.toISOString(),
+          makeDefault: true,
+        })
+      ),
+      params(saved.id)
+    )
+    expect(stale.status).toBe(409)
+    expect(database.uploadProfile.updateMany).not.toHaveBeenCalled()
+    expect(database.user.update).not.toHaveBeenCalled()
   })
 })

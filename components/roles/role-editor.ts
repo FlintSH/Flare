@@ -139,33 +139,23 @@ export function roleIdsWith(
 
 const MEMBERSHIP_FAILED = 'Please try again.'
 
-/** The roles the account holds now, found by its email, which only it has. */
-async function currentRoles(person: Pick<Person, 'id' | 'email'>) {
-  const found = await apiRequest<{ data?: Person[] }>(
-    `/api/users?${new URLSearchParams({ search: person.email, page: '1', limit: '100' })}`,
-    { whole: true, fallback: MEMBERSHIP_FAILED }
-  )
-  return found.data?.find((account) => account.id === person.id)?.roles
-}
-
 /**
- * Saves that the account holds the role, or no longer does. It starts from
- * the roles the account holds now, not the ones a list read earlier, so it
- * never undoes what someone else changed since. Answers null once saved, or
- * why it wasn't.
+ * Adds or removes one role on the account inside the server's role lock, so
+ * concurrent changes by another administrator are preserved. Answers null once
+ * saved, or why it wasn't.
  */
 export async function saveMembership(
-  person: Pick<Person, 'id' | 'email'>,
+  person: Pick<Person, 'id'>,
   roleId: string,
   member: boolean
 ): Promise<string | null> {
   try {
-    const held = await currentRoles(person)
-    // Deleted, or its email changed, since the list was read.
-    if (!held) return MEMBERSHIP_FAILED
     await apiRequest('/api/users', {
       method: 'PUT',
-      body: { id: person.id, roleIds: roleIdsWith(held, roleId, member) },
+      body: {
+        id: person.id,
+        ...(member ? { addRoleIds: [roleId] } : { removeRoleIds: [roleId] }),
+      },
       fallback: MEMBERSHIP_FAILED,
     })
     return null

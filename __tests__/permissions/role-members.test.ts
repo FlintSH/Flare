@@ -73,7 +73,12 @@ let accounts: Account[]
 /** What the lists answered when they were first read, which may be older. */
 let listed: Account[]
 /** Every roles save sent, in order. */
-let saves: { id: string; roleIds: string[] }[]
+let saves: {
+  id: string
+  roleIds?: string[]
+  addRoleIds?: string[]
+  removeRoleIds?: string[]
+}[]
 /** How the server answers a save, the members list and the lookup by email. */
 let answers: {
   save?: () => Response
@@ -114,14 +119,19 @@ beforeEach(() => {
         const body = JSON.parse(String(init.body))
         saves.push(body)
         if (answers.save) return answers.save()
-        const saved = accounts.find((found) => found.id === body.id)!
-        saved.roles = body.roleIds.map((id: string) => role(id))
+        const saved = accounts.find((found) => found.id === body.id)
+        if (!saved)
+          return Response.json({ error: 'User not found' }, { status: 404 })
+        if (body.roleIds) {
+          saved.roles = body.roleIds.map((id: string) => role(id))
+        } else {
+          const next = new Set(saved.roles.map((held) => held.id))
+          for (const id of body.addRoleIds ?? []) next.add(id)
+          for (const id of body.removeRoleIds ?? []) next.delete(id)
+          saved.roles = [...next].map((id) => role(id))
+        }
         return Response.json({ data: saved })
       }
-      const email = url.searchParams.get('search')
-      // The lookup right before a save: the account as it is now.
-      if (url.searchParams.get('limit') === '100')
-        return page(accounts.filter((found) => found.email === email))
       if (url.searchParams.get('roleId')) {
         if (answers.members) return answers.members()
         return page(
@@ -165,23 +175,28 @@ async function add(name: string) {
 }
 
 describe('role members', () => {
-  it('removes someone from the roles they hold now, not the ones listed earlier', async () => {
+  it('removes only this role so concurrent additions stay intact', async () => {
     const onChanged = await show()
     // Another administrator gave Bo a second role after this list was read.
     accounts[1].roles = [EDITORS, SUPPORT]
     fireEvent.click(remove('Bo')!)
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
-    expect(saves).toEqual([{ id: 'bo', roleIds: ['support'] }])
+    expect(saves).toEqual([{ id: 'bo', removeRoleIds: ['editors'] }])
+    expect(accounts[1].roles.map((held) => held.id)).toEqual(['support'])
     await waitFor(() => expect(remove('Bo')).toBeNull())
     expect(harness.toast).not.toHaveBeenCalled()
   })
 
-  it('adds someone to the roles they hold now', async () => {
+  it('adds only this role so existing memberships stay intact', async () => {
     const onChanged = await show()
     accounts[2].roles = [SUPPORT]
     await add('Cy')
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
-    expect(saves).toEqual([{ id: 'cy', roleIds: ['support', 'editors'] }])
+    expect(saves).toEqual([{ id: 'cy', addRoleIds: ['editors'] }])
+    expect(accounts[2].roles.map((held) => held.id)).toEqual([
+      'support',
+      'editors',
+    ])
     const members = screen.getByRole('list', {
       name: 'People with the Editors role',
     })
@@ -199,7 +214,7 @@ describe('role members', () => {
     expect(remove('Bo')).not.toBeNull()
   })
 
-  it('says why a save was refused, and saves nothing for an account that is gone', async () => {
+  it('says why a save was refused, including when the account is gone', async () => {
     await show()
     answers.save = () =>
       Response.json(
@@ -217,7 +232,7 @@ describe('role members', () => {
     expect(remove('Bo')).not.toBeNull()
 
     harness.toast.mockClear()
-    saves = []
+    answers.save = undefined
     accounts = accounts.filter((found) => found.id !== 'bo')
     await waitFor(() =>
       expect(remove('Bo')!.hasAttribute('disabled')).toBe(false)
@@ -227,11 +242,10 @@ describe('role members', () => {
       expect(harness.toast).toHaveBeenCalledWith(
         expect.objectContaining({
           title: 'Couldn’t remove Bo',
-          description: 'Please try again.',
+          description: 'User not found',
         })
       )
     )
-    expect(saves).toEqual([])
   })
 
   it('keeps a saved change when only the session could not be read again', async () => {
@@ -242,7 +256,7 @@ describe('role members', () => {
     const onChanged = await show()
     await add('Alex')
     await waitFor(() => expect(harness.refresh).toHaveBeenCalled())
-    expect(saves).toEqual([{ id: 'alex', roleIds: ['editors'] }])
+    expect(saves).toEqual([{ id: 'alex', addRoleIds: ['editors'] }])
     expect(onChanged).toHaveBeenCalled()
     expect(harness.toast).not.toHaveBeenCalled()
     quiet.mockRestore()
@@ -254,7 +268,7 @@ describe('role members', () => {
       Response.json({ error: 'Database unavailable' }, { status: 503 })
     fireEvent.click(remove('Bo')!)
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
-    expect(saves).toEqual([{ id: 'bo', roleIds: [] }])
+    expect(saves).toEqual([{ id: 'bo', removeRoleIds: ['editors'] }])
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Database unavailable')
     expect(
