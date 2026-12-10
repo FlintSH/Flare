@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import {
+  Activity,
   Edit2,
   FolderOpen,
   LogOut,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react'
 import { useSession } from 'next-auth/react'
 
+import { activityHref } from '@/components/audit/audit-filters'
 import { PageControls } from '@/components/dashboard/page-controls'
 import {
   useUserFiles,
@@ -26,13 +28,15 @@ import { UserContentDialog } from '@/components/dashboard/user-content-dialog'
 import { countOf } from '@/components/dashboard/user-list-utils'
 import { UserEmailControls } from '@/components/email/user-email-controls'
 import { PermissionGate } from '@/components/roles/permission-gate'
-import { RoleBadges, RoleChecklist } from '@/components/roles/role-badges'
+import { RoleBadges } from '@/components/roles/role-badges'
+import { RolePicker } from '@/components/roles/role-picker'
 import {
   destructiveActionClassName,
   formDialogBodyClassName,
   formDialogClassName,
   formDialogFooterClassName,
 } from '@/components/shared/form-styles'
+import { IntentLink } from '@/components/shared/intent-link'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -98,6 +102,7 @@ import {
 import { formatFileSize } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
+import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRoles } from '@/hooks/use-roles'
 import { useToast } from '@/hooks/use-toast'
@@ -216,6 +221,13 @@ export function UserList() {
     fetchUsers()
   }, [fetchUsers])
 
+  const startNewUser = () => {
+    setEditingUser(null)
+    setIsDialogOpen(true)
+  }
+  // Search and links elsewhere start an account with `?new=user`.
+  useNewIntent('user', startNewUser, can('users.create'))
+
   const handleViewFiles = (user: User) => {
     files.reset()
     urls.reset()
@@ -233,8 +245,9 @@ export function UserList() {
   const handleDeleteUser = async (userId: string) => {
     try {
       await management.deleteUser(userId)
-      setIsDeleteDialogOpen(false)
-      setUserToDelete(null)
+      // The confirmation closed when it was answered. One opened since, for
+      // someone else, stays as it is.
+      setUserToDelete((current) => (current?.id === userId ? null : current))
     } catch (error) {
       console.error('Error during user deletion process:', error)
     }
@@ -273,13 +286,7 @@ export function UserList() {
           </SelectContent>
         </Select>
         <PermissionGate permission="users.create">
-          <Button
-            onClick={() => {
-              setEditingUser(null)
-              setIsDialogOpen(true)
-            }}
-            className="ml-auto"
-          >
+          <Button onClick={startNewUser} className="ml-auto">
             <Plus className="h-4 w-4" aria-hidden="true" />
             New user
           </Button>
@@ -695,6 +702,17 @@ function UserRowMenu({
           <FolderOpen aria-hidden="true" />
           View content
         </DropdownMenuItem>
+        {can('audit.read') && (
+          <DropdownMenuItem asChild>
+            <IntentLink
+              href={activityHref(user.id)}
+              aria-label={`View activity for ${user.name}`}
+            >
+              <Activity aria-hidden="true" />
+              View activity
+            </IntentLink>
+          </DropdownMenuItem>
+        )}
         {can('users.sessions') && (
           <DropdownMenuItem
             disabled={!canManage}
@@ -842,7 +860,7 @@ function UserForm({
                 {roleLoadError}
               </p>
             )}
-            <RoleChecklist
+            <RolePicker
               roles={availableRoles.filter((role) => !isEveryoneRole(role))}
               selected={formData.roleIds ?? []}
               onChange={(roleIds) => edit({ roleIds })}

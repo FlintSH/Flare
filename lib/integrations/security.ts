@@ -93,13 +93,9 @@ export async function resolveWebhookTarget(value: string) {
   try {
     const addresses = await Promise.race([
       // A name that doesn't resolve is the destination's problem too.
-      lookup(hostname, { all: true, verbatim: true }).catch(
-        (error: unknown) => {
-          throw new WebhookTargetError(
-            error instanceof Error ? error.message : 'Invalid destination.'
-          )
-        }
-      ),
+      lookup(hostname, { all: true, verbatim: true }).catch(() => {
+        throw new WebhookTargetError('Flare could not reach that address.')
+      }),
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new WebhookTargetError('Webhook DNS lookup timed out.')),

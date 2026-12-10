@@ -1,0 +1,117 @@
+// @vitest-environment jsdom
+import { createElement } from 'react'
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { InviteManager } from '@/components/invites/invite-manager'
+
+import type { InvitePolicyView } from '@/lib/invites/policy'
+
+vi.mock('next-auth/react', () => ({
+  useSession: () => ({
+    status: 'authenticated',
+    data: {
+      user: {
+        id: 'robin',
+        sessionId: 'robin-browser',
+        permissions: ['invites.create'],
+        roles: [],
+      },
+    },
+  }),
+}))
+// The router follows the address, as Next.js does after `replaceState`.
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}))
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: () => {} }) }))
+
+const LIMITS = { activeInvites: 2, usesPerInvite: 1, lifetimeDays: 30 }
+/** What the server says the account may do, read with each list. */
+let policy: InvitePolicyView
+
+beforeEach(() => {
+  policy = {
+    canCreate: true,
+    canManage: false,
+    canGrantRoles: false,
+    limits: LIMITS,
+    activeCount: 0,
+  }
+  Element.prototype.scrollIntoView = () => {}
+  Element.prototype.hasPointerCapture = () => false
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  )
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        invites: [],
+        pagination: { total: 0, pageCount: 1, page: 1, limit: 20 },
+        policy,
+      })
+    )
+  )
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+async function show(address: string) {
+  window.history.replaceState(null, '', address)
+  render(
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(InviteManager, { context: 'profile' })
+    )
+  )
+  await screen.findByTestId('invite-limits')
+}
+const dialog = () => screen.queryByRole('dialog', { name: 'New invite' })
+
+describe('new invite', () => {
+  it('opens with "New invite" and submits with "Create invite"', async () => {
+    await show('/dashboard/profile?section=invites')
+    expect(dialog()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'New invite' }))
+    expect(dialog()).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Create invite' })).toBeTruthy()
+  })
+
+  it('opens from an address that asks for one, and takes the request out of it', async () => {
+    await show('/dashboard/profile?section=invites&new=invite')
+    await waitFor(() => expect(dialog()).not.toBeNull())
+    expect(window.location.search).toBe('?section=invites')
+  })
+
+  it('uses the request up at the invite limit, so nothing opens once there is room', async () => {
+    policy.activeCount = LIMITS.activeInvites
+    await show('/dashboard/profile?section=invites&new=invite')
+    await waitFor(() => expect(window.location.search).toBe('?section=invites'))
+    expect(dialog()).toBeNull()
+    const open = screen.getByRole('button', { name: 'New invite' })
+    expect(open.hasAttribute('disabled')).toBe(true)
+
+    // An invite ends: the list is read again and there is room.
+    policy = { ...policy, activeCount: 1 }
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh invites' }))
+    await waitFor(() => expect(open.hasAttribute('disabled')).toBe(false))
+    expect(dialog()).toBeNull()
+  })
+})

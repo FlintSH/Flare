@@ -14,7 +14,7 @@ Webhooks belong to individual accounts. A destination receives events for its ow
 ## Connect a receiver
 
 1. Make your receiver reachable at an HTTPS URL, such as `https://automation.example.com/flare`.
-2. Open **Profile → Integrations** in Flare and choose **Add webhook**. In the dialog, enter a recognizable connection name and the receiver URL, then choose **Connect webhook**. If saving fails, correct the error in the dialog and retry.
+2. Open **Profile → Integrations** in Flare and choose **New webhook** in the **Webhooks** card. In the dialog, enter a recognizable **Name** and the **Receiver URL**, then choose **Create webhook**. If saving fails, correct the error in the dialog and retry. A receiver name that doesn't resolve in DNS is refused with `Flare could not reach that address.`
 3. Save the one-time `whsec_…` signing secret in your receiver's secret store.
 4. Configure the receiver to verify signatures and timestamps before processing events.
 5. Send a test from Flare. Check both your receiver's logs and Flare's delivery history.
@@ -22,7 +22,23 @@ Webhooks belong to individual accounts. A destination receives events for its ow
 
 There can be **10 webhooks per account**. Names are 1–80 characters; URLs can be at most 2,048 characters and cannot contain embedded credentials or fragments. The webhook fields and the token name field in **Profile → Integrations** stop at these lengths. Destinations are checked when created and again on delivery.
 
-Webhook management uses your signed-in dashboard session. A named API token cannot create destinations, read secrets, send tests, or retry deliveries.
+Webhook management uses your signed-in dashboard session. A named API token cannot create, change, or rotate destinations, read secrets, send tests, or retry deliveries.
+
+## Change a webhook
+
+Select a webhook in the **Webhooks** card to open **Edit webhook**. Change its **Name** or **Receiver URL** and choose **Save**. A new URL is checked as it is when a webhook is added, and an HTTP URL is refused with `Webhooks require HTTPS. Local HTTP requires the operator private-network setting.` unless the operator allows [private destinations](#public-or-private-destinations). The signing secret stays the same, and deliveries still waiting, including retries, go to the new URL. Each delivery uses the address and secret the webhook has when it is sent.
+
+### Replace the signing secret {#rotate-the-signing-secret}
+
+In **Edit webhook**, choose **Replace secret**, then **Replace secret** again to confirm. Flare shows the new `whsec_…` secret once. The old one stops at once: every later delivery is signed with the new secret, including deliveries already waiting and retries of earlier events, so the receiver rejects them until it has the new one. To replace it without losing events:
+
+1. Replace the secret and copy the new value.
+2. Store it in the receiver's secret store and reload the receiver.
+3. In the delivery history, retry the deliveries that failed in between. A receiver's `401` is not retried automatically, and a failed delivery can be retried after one minute.
+
+Don't pause the webhook for the switch: pausing cancels its pending deliveries, and they can't be replayed.
+
+Over the API these are the `update-webhook` (`id` with `name`, `url`, or both) and `rotate-webhook-secret` (`id`) commands of `POST /api/integrations`, which need a browser session and `webhooks.manage`. `rotate-webhook-secret` answers `{webhook, secret, secretKind: "webhook"}`. A change with neither `name` nor `url` answers `400` with `Check the integration settings and try again.`, and an unknown ID `400` with `Webhook not found.`
 
 ## The file-ready event
 
@@ -141,7 +157,7 @@ There are **five total attempts**, with delays after failures of **1 minute, 5 m
 | `failed`     | A permanent failure or the attempt limit was reached.                                           |
 | `cancelled`  | Paused destination or an invalidated source-file event.                                         |
 
-In **Profile → Integrations**, **Delivery history** shows the **latest 50 deliveries**: each one's webhook, event (**Test event** or **File ready**), status, attempts out of five, creation time, and sanitized last error. Failed deliveries offer **Retry**. The list reloads every five seconds while **Integrations** is the open Profile section and the browser tab is visible; **Refresh** in the card's header reloads it immediately. Terminal history (`delivered`, `failed`, `cancelled`) is removed after **30 days**, with cleanup checked hourly by the worker.
+In **Profile → Integrations**, **Delivery history** shows the **latest 50 deliveries**: each one's webhook, event (**Test event** or **File ready**), status, attempts out of five, creation time, and sanitized last error. Failed deliveries offer **Retry** while their webhook is enabled; paused webhooks hide **Retry**. The list reloads every five seconds while **Integrations** is the open Profile section and the browser tab is visible; **Refresh** in the card's header reloads it immediately. Terminal history (`delivered`, `failed`, `cancelled`) is removed after **30 days**, with cleanup checked hourly by the worker.
 
 ### Retry, pause, or remove a destination
 
@@ -189,15 +205,16 @@ The durable queue lives in PostgreSQL and the worker runs inside the application
 
 ## Diagnose a failing receiver
 
-| Symptom                                     | Next check                                                                                               |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| URL rejected during creation                | HTTPS, no credentials/fragment, DNS resolves entirely to allowed public addresses.                       |
-| Test stays pending                          | Application worker is running, database reachable, webhook enabled, retry time reached.                  |
-| Immediate failure with 301/302/307/308      | Use the receiver's final URL directly.                                                                   |
-| HTTP 401 from receiver                      | Correct one-time secret, unmodified raw body, current clock, correct HMAC prefix.                        |
-| Generic connection/network/encryption error | DNS/firewall/TLS reachability from Flare, response size/time limits, stable encryption key.              |
-| Duplicate notification                      | Deduplicate by event ID in durable receiver storage.                                                     |
-| Event cancelled                             | Source file removed or changed visibility/password protection, or webhook paused.                        |
-| Some uploads have no delivery record        | Check enabled state at upload time and queue capacity; `file.ready` only covers newly finalized uploads. |
+| Symptom                                     | Next check                                                                                                                                                          |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| URL rejected during creation                | HTTPS, no credentials/fragment, DNS resolves entirely to allowed public addresses. A name that doesn't resolve at all answers `Flare could not reach that address.` |
+| Test stays pending                          | Application worker is running, database reachable, webhook enabled, retry time reached.                                                                             |
+| Immediate failure with 301/302/307/308      | Use the receiver's final URL directly.                                                                                                                              |
+| HTTP 401 from receiver                      | Correct one-time secret, unmodified raw body, current clock, correct HMAC prefix.                                                                                   |
+| HTTP 401 right after **Replace secret**     | The receiver still has the old secret. Store the new one, then retry the failed deliveries.                                                                         |
+| Generic connection/network/encryption error | DNS/firewall/TLS reachability from Flare, response size/time limits, stable encryption key.                                                                         |
+| Duplicate notification                      | Deduplicate by event ID in durable receiver storage.                                                                                                                |
+| Event cancelled                             | Source file removed or changed visibility/password protection, or webhook paused.                                                                                   |
+| Some uploads have no delivery record        | Check enabled state at upload time and queue capacity; `file.ready` only covers newly finalized uploads.                                                            |
 
 Flare offers HTTP APIs and outbound events. There is no server plugin loader or stable in-process extension SDK implied by these integrations.

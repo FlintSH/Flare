@@ -18,7 +18,7 @@ Creation and extraction remain **owner-only library operations**: you do them si
 | Create an archive from owned files       | `files.read` and `files.upload`; also `folders.manage` when saving into a folder |
 | Extract into a new folder                | `files.read`, `files.upload`, and `folders.manage`                               |
 
-Existing files and links stay unchanged. **Private (no profile)** is the default for extraction and creation: new files are private, with no file password or expiration. Your account's default upload profile is not selected automatically. You can explicitly choose an owned **Upload profile** to apply its sharing, tags, expiration, naming, and share-page settings. Review the summary before confirming: a public profile can make new outputs public. Original files' Flare passwords and visibility are not copied into the result.
+Existing files and links stay unchanged. Private output with no profile (**Private** in **Create archive**, **Private (no profile)** in **Extract archive**) is the default: new files are private, with no file password or expiration. Your account's default upload profile is not selected automatically. You can explicitly choose an owned upload profile to apply its sharing, tags, expiration, naming, and share-page settings. Review the summary before confirming: a public profile can make new outputs public. Original files' Flare passwords and visibility are not copied into the result.
 
 Archive activity can appear in the administrator's [audit log](../admin/audit), including archive filenames, opened member paths, outcomes, and the acting account when available. File passwords and entry contents are not recorded as audit metadata. Making an archive private or deleting it does not remove its existing audit history.
 
@@ -128,7 +128,7 @@ If you arrived through a [shared folder](./folders#share-a-folder), that folder'
 ## Extract into your library
 
 1. In your own **Files** library, open **Browse archive** and choose **Extract all**. Share-page browsers do not offer extraction.
-2. Under **Save to**, choose an existing folder or **Unfiled** for the top level.
+2. Under **Save to**, choose an existing folder or **Unfiled** for the top level. To save into a folder that doesn't exist yet, choose **New folder**, enter its name and choose **Create**; it is made inside the folder selected in the list (**Back to archive** and closing the dialog stay disabled while the new folder is saving).
 3. Set **New folder name** for the wrapper that will contain the extracted items.
 4. Keep **Private (no profile)**, or explicitly choose an **Upload profile** and review its visibility and expiration.
 5. Choose **Extract files** and wait for the result.
@@ -153,21 +153,23 @@ Extracted files add to your storage usage while the original archive remains sto
 ## Create an archive from selected files
 
 1. In **Files**, choose **Select** and select the files to include.
-2. Choose **Create archive**.
-3. Set **Archive name**, choose **ZIP** or **TAR.GZ** under **Format**, and choose **Save to**.
-4. Keep **Private (no profile)**, or explicitly choose an **Upload profile**. Check its visibility, expiration, and other settings before continuing.
+2. Choose **Create archive**. The **Create archive** dialog shows a collapsible **Selected files (N)** summary with the combined size on the right.
+3. Set **Archive name** and choose **ZIP** or **TAR.GZ** under **Format**.
+4. Use the Upload-style option chips below them:
+   - With `uploadProfiles.manage`, the profile chip starts on **Private**. Keep **Private**, or open it to pick an upload profile (or **Manage profiles** to open **Upload profiles** over the dialog). Choosing a profile that makes the archive public shows a warning: **This profile makes the archive public. Anyone with the link can open its contents, including private or password-protected files.**
+   - With `folders.manage`, the folder chip shows **Folder** (or the folder you opened **Create archive** from). Open it to choose **Unfiled** or an existing folder, search your folders, or choose **New folder**.
 5. Choose **Create archive** and wait for completion.
 6. Use **Open archive** to inspect the result, or **Open folder** to see its destination.
 
-<Screenshot src="/screenshots/archives/create.webp" alt="Create archive dialog for two selected files, ZIP format, Campaigns destination, and Private no profile default" caption="Package selected files into ZIP or TAR.GZ without moving or changing the originals." />
+<Screenshot src="/screenshots/archives/create.webp" alt="Create archive dialog with collapsible Selected files (2), Archive name, ZIP format, and Private and Campaigns chips" caption="Package selected files into ZIP or TAR.GZ without moving or changing the originals." />
 
 **Select visible files** includes loaded cards currently on screen, not all matching results. Scroll to add files from another part of the library; selected files remain included when their cards leave the screen. Opening **Create archive** reloads the current names and sizes for the full selection. If the refresh fails, retry the action. If a selected file is no longer available, clear the selection with **Done** and choose the remaining files again.
 
-Changing filters, folders, sorting, or grouping clears the selection, as does closing the archive dialog.
+Changing filters, folders, sorting, or grouping clears the selection. Closing the archive dialog keeps it, whether the archive was created or you chose **Cancel**, and focus returns to **Create archive** in the selection bar.
 
 You can include up to **100 files** from your account. The result is one new library file; the selected originals keep their locations, links, permissions, and contents. Creating an archive does not reclaim storage or create an instance backup.
 
-<Screenshot src="/screenshots/timeline/library-archive.webp" alt="Create archive dialog listing two selected files after their cards have scrolled out of the library view, with ZIP and Private no profile defaults" caption="The archive dialog keeps the full selection, including files whose cards are no longer visible." />
+<Screenshot src="/screenshots/timeline/library-archive.webp" alt="Create archive dialog with collapsible Selected files (2) after those cards have scrolled out of the library view, ZIP format, and the Private default chip" caption="The archive dialog keeps the full selection, including files whose cards are no longer visible." />
 
 Selected files are placed at the archive's root rather than recreating their library folders. Names are normalized for portable archive paths: path-like names are flattened and unsafe separators or punctuation are cleaned. Conflicting filenames receive a suffix such as `report (2).pdf` so each selected file remains represented. The output receives the chosen `.zip` or `.tar.gz` extension.
 
@@ -181,11 +183,11 @@ Archive creation does not encrypt the result or carry over each source file's Fl
 
 ## Choose an upload profile deliberately
 
-An explicitly selected profile applies to every new extracted file, or to the single generated archive. Its destination remains controlled by **Save to**; the profile does not choose a folder. A public profile can expose all packaged contents through the new archive's public download, even when its source files were private.
+An explicitly selected profile applies to every new extracted file, or to the single generated archive. Its destination remains controlled by the **Folder** chip in **Create archive** or **Save to** in **Extract archive**, even when the profile names a folder. **Manage profiles** (in the profile chip's menu in **Create archive**, or beside **Upload profile** in **Extract archive**) opens **Upload profiles** over the dialog, so you can check or change a profile without losing what you filled in; choose **Done** to return. A public profile can expose all packaged contents through the new archive's public download, even when its source files were private.
 
 <Screenshot src="/screenshots/archives/create-profile.webp" alt="Public handoff selected in Create archive with public visibility, one-week expiration, randomized filenames, Delivery share page, and one tag" caption="This explicit profile replaces the private default. Review the public-content notice and effective settings before confirming." />
 
-The normal [upload-profile permission rules](./upload-profiles) still apply. Without `files.share`, outputs stay private. Applying profile tags needs `tags.manage`; an expiration that deletes files needs `files.delete`, and an expiration that makes them private needs `files.share`. A profile contains no file password. Flare checks that the profile and its inherited account/instance defaults still match the settings shown in the dialog. A profile edit, deletion, or relevant inherited-default or sharing-permission change before submission or during processing stops publication without adding outputs. The dialog refreshes the settings while retaining your choices; review them and submit again. **Private (no profile)** keeps its fixed defaults regardless of account changes.
+The normal [upload-profile permission rules](./upload-profiles) still apply. Without `files.share`, outputs stay private. Applying profile tags needs `tags.manage`; an expiration that deletes files needs `files.delete`, and an expiration that makes them private needs `files.share`. A profile contains no file password. Flare checks that the profile and its inherited account/instance defaults still match the settings shown in the dialog. A profile edit, deletion, or relevant inherited-default or sharing-permission change before submission or during processing stops publication without adding outputs. The dialog refreshes the settings while retaining your choices; review them and submit again. Choosing **Private** (**Private (no profile)** when extracting) keeps its fixed defaults regardless of account changes.
 
 ## Use archives on a phone
 

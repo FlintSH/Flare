@@ -95,6 +95,29 @@ describe('named bearer authentication', () => {
     // The token owner's access, not an empty one for an unknown account.
     expect(user?.roles.map((role) => role.id)).toEqual(['everyone'])
   })
+  it("carries the token's own upload settings as stored, empty ones included", async () => {
+    // No settings: the token uploads freely.
+    const free = await getAuthenticatedUser(request('/api/files'))
+    expect(free?.apiToken?.uploadOptions).toBeUndefined()
+    for (const uploadOptions of [
+      null,
+      {},
+      { visibility: 'PRIVATE', folderId: 'folder-1' },
+    ]) {
+      mocks.token.mockResolvedValueOnce({
+        ...token,
+        profileId: null,
+        uploadOptions,
+      })
+      const user = await getAuthenticatedUser(request('/api/files'))
+      expect(user?.apiToken).toStrictEqual({
+        id: 'token-1',
+        scopes: ['files:upload'],
+        profileId: null,
+        uploadOptions,
+      })
+    }
+  })
   it.each(['Bearer', 'bearer', 'BEARER', 'bEaReR', 'Bearer  '])(
     'accepts the %s scheme without changing the named token value',
     async (scheme) => {

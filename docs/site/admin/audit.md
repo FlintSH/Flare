@@ -5,7 +5,7 @@ description: Investigate file activity, processing failures, account actions, ro
 
 # Investigate activity in the audit log
 
-Choose **Admin → Audit log** in the dashboard bar, or visit `/dashboard/audit`. You need `audit.read`; Administrator includes it. If `audit.read` is your only administration permission, **Audit log** sits in the bar by itself instead of in the **Admin** menu. The log brings recorded application activity into one view, with the time, actor, action, outcome, target, and available request or change details. It is useful for answering “who deleted this file?”, “why did processing fail?”, or “which account changed that role?”.
+Choose **Admin → Audit log** in the dashboard bar, or visit `/dashboard/audit`. You need `audit.read`; Administrator includes it. If `audit.read` is your only administration permission, **Audit log** sits in the bar by itself instead of in the **Admin** menu. The log brings recorded application activity into one view, with the time, actor, action, outcome, target, and available request or change details. It is useful for answering “who deleted this file?”, “why did processing fail?”, or “which account changed that role?”. The header says **Shows private filenames and past account names. Events stay after an account or file is deleted, and history starts when audit logging was installed.** Events are kept until the server operator sets a [retention period](#retention-and-operational-limits).
 
 <Screenshot src="/screenshots/audit/audit-desktop.webp" alt="Flare Audit log on desktop showing investigation presets, search, filters, and compact recorded HTTP request events" caption="Choose Requests to focus on recorded HTTP activity, or another preset to investigate account and instance activity." />
 
@@ -16,9 +16,23 @@ The viewer resets its filters and displayed events when you switch accounts or s
 1. Open **Admin → Audit log**. The newest events appear first.
 2. Start with an investigation preset, or search for an actor name, action, filename, target ID, or request ID. Presets apply immediately; **All activity** is the starting view and still includes request events.
 3. Choose **Category**, **Action**, and **Outcome** as needed. **Time range** defaults to **All time**, with **Last 24 hours**, **Last 7 days**, **Last 30 days**, and **Custom range** options. Custom **From** and **To** use your browser’s local time; event details also show **Timestamp (UTC)**.
-4. Expand **Filter by actor, target, or request ID** when you know an exact identifier. Choose **Apply filters**, then **Previous** / **Next** for older matches. Each page shows up to 50 events. **Refresh** reloads the currently applied filters.
+4. With `users.read`, use **Person** to see what one account did: it starts at **Anyone**; search under **Find a person**, or choose **Filter by this account ID** when the search finds nobody, such as for a deleted account. <kbd>Enter</kbd> picks the highlighted person only once the results for what you typed have loaded. **Clear person** removes it. Expand **Filter by target or request ID** when you know an exact identifier; without `users.read` there is no **Person**, and **Filter by actor, target, or request ID** also has **Actor ID**. Choose **Apply filters**, then **Previous** / **Next** for older matches. Each page shows up to 50 events. **Refresh** reloads the currently applied filters.
 5. Select an event row to expand **Details**, available request context, and **Actor ID**, **Target ID**, and **Request ID**. Select one of those IDs to apply its exact filter immediately; the other applied filters remain in place.
 6. Choose **Clear filters** to return to all instance activity. Manual filter edits remain drafts until **Apply filters** or a preset is chosen; refreshing uses the applied choices. A message marks unapplied edits, and the activity panel lists the filters it is actually displaying.
+
+**View activity** in a user's **More actions** menu under [Users](./users) opens the log with **Person** set to that account.
+
+### Link to a filtered view
+
+The applied filters are kept in the page's address, so a filtered log can be bookmarked or sent to another reviewer with `audit.read`. Applying filters replaces the address rather than adding a browser history entry. The parameters are:
+
+| Parameter                                                                | Value                                                                                                          |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `q`, `category`, `action`, `outcome`, `actorId`, `targetId`, `requestId` | The same values as the filters, at most 200 characters each. `actorId` is the **Person** or **Actor ID**.      |
+| `range`                                                                  | `1`, `7`, or `30` for the last 24 hours, 7 days, or 30 days, or `custom`. Left out, the range is **All time**. |
+| `from`, `to`                                                             | With `range=custom` only: local date and time as `YYYY-MM-DDTHH:MM`, read in the viewer's own time zone.       |
+
+For example, `/dashboard/audit?actorId=ACCOUNT_ID&range=7` shows what one account did in the last week. Opening such a link, or going **Back** to one, shows the filters in its address; **Audit log** in the dashboard bar opens the log with none. The applied filters, edits you haven't applied yet, the page you reached, and an expanded event stay put when the page updates for another reason, such as an upload finishing. A value the viewer doesn't recognize is left out, and the page opens on the rest. Because `from` and `to` are read in each viewer's time zone, send a UTC time range as a written note instead when reviewers are in different zones.
 
 ### Start an investigation
 
@@ -65,6 +79,8 @@ Flare records the changes it writes to these records as events named after the r
 Some operations produce several events: a request result and individual changes made while handling it can both be relevant. Bulk and background operations may provide counts or IDs instead of a separate readable filename for every affected object. Anonymous or unresolvable activity cannot always name an account; background jobs can be attributed to the system. The audit viewer is not a complete HTTP access log or a replacement for application error logs.
 
 A password or sign-in address change records one `user.update` event for the account, whether the person changes it, an administrator edits it, or a reset or confirmation link applies it.
+
+A person signing out their own sessions records `auth.session.revoked` for one session, with its ID as the target, or `auth.sessions.revoked` for several, in the `authentication` category with target type `session`. The details of `auth.sessions.revoked` give `count`, the number of sessions signed out, and `includesCurrent`: `false` for **Sign out everywhere else**, which keeps the person's own session, and `true` when every session ended.
 
 View, download, and short-link click counters are not change events. Each counted request already has its own request event: a share-page visit is `file.view`, a raw or `/api/files/{path}` read is `file.read`, a download is `file.download` (including `/api/files/{path}?download=true`), and a short-link redirect is an `http.get` event whose target is the link, named by its short code. The totals remain on the file and link records. An update that changes another field together with a counter is still a change event, and its snapshots include the counter. Logs from earlier versions still contain `file.update` and `link.update` events whose `changedFields` list only `views`, `downloads`, or `clicks`; upgrading does not remove or rewrite them. In those earlier logs, short-link `http.get` events have no link target and `?download=true` reads appear as `file.read`.
 

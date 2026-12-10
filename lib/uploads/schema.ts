@@ -17,6 +17,7 @@ export const PROFILE_NAME_MAX_LENGTH = 80
 export const PROFILE_TAG_LIMIT = 20
 
 /**
+ * The settings an upload profile saves, and a token that carries its own.
  * Fields this version doesn't know, such as the retired copy format, are left
  * out; a known field with a bad value is not.
  */
@@ -27,9 +28,25 @@ export const uploadProfileOptionsSchema = z.object({
   randomizeFileUrls: z.boolean().optional(),
   shareStyle: z.enum(['minimal', 'framed', 'delivery']).optional(),
   tagIds: z.array(z.string().min(1).max(100)).max(PROFILE_TAG_LIMIT).optional(),
+  /** The folder uploads go in. Null is no folder, whatever a lower layer saves. */
+  folderId: z.string().min(1).max(128).nullable().optional(),
 })
 
 export type UploadProfileOptions = z.infer<typeof uploadProfileOptionsSchema>
+
+/**
+ * The settings a request may not state differently once a token fixes its
+ * uploads. The folder is apart: it is fixed only when the saved settings
+ * name one.
+ */
+export const UPLOAD_SETTING_KEYS = (
+  Object.keys(
+    uploadProfileOptionsSchema.shape
+  ) as (keyof UploadProfileOptions)[]
+).filter(
+  (key): key is Exclude<keyof UploadProfileOptions, 'folderId'> =>
+    key !== 'folderId'
+)
 
 /**
  * Any other field is refused, except the retired copy format: older clients
@@ -47,9 +64,14 @@ export function requestFields<Shape extends z.ZodRawShape>(shape: Shape) {
     })
 }
 
+/** Saved settings as a request sends them: a profile's, or a token's own. */
+export const savedUploadOptionsSchema = requestFields(
+  uploadProfileOptionsSchema.shape
+)
+
 export const uploadProfileInputSchema = z.strictObject({
   name: z.string().trim().min(1).max(PROFILE_NAME_MAX_LENGTH),
-  options: requestFields(uploadProfileOptionsSchema.shape),
+  options: savedUploadOptionsSchema,
 })
 export type UploadProfileInput = z.infer<typeof uploadProfileInputSchema>
 
@@ -74,25 +96,37 @@ export function uploadRecipe({
   }
 }
 
-export function newProfileSchema(body: unknown): z.ZodType<UploadProfileInput> {
+/**
+ * A new profile as the browser sends it, or a recipe. Only the browser's form
+ * can also ask for the profile to become the default in the same request.
+ */
+export function newProfileSchema(
+  body: unknown
+): z.ZodType<UploadProfileInput & { makeDefault?: boolean }> {
   const recipe =
     typeof body === 'object' && body !== null && 'format' in body && body.format
   return recipe
     ? uploadRecipeSchema.transform((recipe) => recipe.profile)
     : uploadProfileInputSchema
+        .extend({ makeDefault: z.boolean().optional() })
+        .strict()
 }
+
+/** A live token bound to a profile. */
+export type UploadProfileUse = { id: string; name: string }
 
 export type UploadProfileView = {
   id: string
   name: string
   options: UploadProfileOptions
   updatedAt: string
+  /** The live tokens bound to the profile; only the profile list carries it. */
+  usedBy?: UploadProfileUse[]
 }
 
 export const uploadRequestOptionFields = {
   ...uploadProfileOptionsSchema.shape,
   profileId: z.string().min(1).max(100).nullable().optional(),
-  folderId: z.string().min(1).max(128).nullable().optional(),
   password: newFilePasswordSchema.nullable().optional(),
   expiresAt: isoDateTimeWithOffset.nullable().optional(),
 }
@@ -102,9 +136,11 @@ export const uploadRequestOptionsSchema = requestFields(
 )
 
 export type UploadRequestOptions = z.infer<typeof uploadRequestOptionsSchema>
-export type ResolvedUploadOptions = Required<UploadProfileOptions> & {
+export type ResolvedUploadOptions = Required<
+  Omit<UploadProfileOptions, 'folderId'>
+> & {
   profileId: string | null
-  /** Request-only destination; older in-flight uploads may omit it. */
+  /** The destination; older in-flight uploads may omit it. */
   folderId?: string | null
   profileRevision: string | null
   /** Internal snapshot of reviewed effective settings, including inherited defaults. */
@@ -120,6 +156,7 @@ export const UPLOAD_DEFAULTS: Required<UploadProfileOptions> = {
   randomizeFileUrls: false,
   shareStyle: 'framed',
   tagIds: [],
+  folderId: null,
 }
 
 export function expirationDate(
@@ -159,7 +196,7 @@ export function mergeUploadOptions(
   return {
     ...merged,
     profileId: request.profileId ?? null,
-    folderId: request.folderId ?? null,
+    folderId: merged.folderId ?? null,
     profileRevision: null,
     password: request.password || null,
     expiresAt,

@@ -1,5 +1,6 @@
 'use client'
 
+import { apiRequest } from '@/lib/client/request'
 import { LIBRARY_LISTS } from '@/lib/library/changes'
 import type { TagView } from '@/lib/tags/schema'
 
@@ -14,4 +15,16 @@ export function useTags() {
     '/api/tags'
   )
   return { tags: items, ...list }
+}
+
+/**
+ * Makes a tag with this name. The lists show it once `add()` or `changed()`
+ * runs.
+ */
+export function createTag(name: string, signal?: AbortSignal) {
+  return apiRequest<TagView>('/api/tags', {
+    body: { name },
+    signal,
+    fallback: TAG_REQUEST_FAILED,
+  })
 }

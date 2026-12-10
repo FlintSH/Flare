@@ -3,88 +3,111 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { TOOL_COPY } from '@/components/profile/tools/tool-catalog'
+import { ToolOptions } from '@/components/profile/tools/tool-options'
 import {
-  ProfileToolDownloads,
-  ProfileTools,
-} from '@/components/profile/tools/profile-tools'
+  DEFAULT_TOOL_SWITCHES,
+  type ToolSwitches,
+  hasSwitches,
+  switchesFor,
+} from '@/components/profile/tools/tool-switches'
 
 import { saveResponseAsFile } from '@/lib/client/save-file'
 import {
   SPECTACLE_CAPTURE_MODES,
   SPECTACLE_RECORDING_MODES,
   UPLOADER_CLIENT_IDS,
+  type UploaderClientId,
   uploaderClients,
 } from '@/lib/uploads/uploader-clients'
 
-const session = vi.hoisted(() => ({ permissions: [] as string[] }))
-vi.mock('next-auth/react', () => ({
-  useSession: () => ({
-    data: { user: { id: 'owner', permissions: session.permissions } },
-    status: 'authenticated',
-  }),
-}))
+vi.mock('next/image', () => ({ default: () => null }))
 
-const buttons = (html: string) =>
-  [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1])
-
-describe('uploader tools in the profile editor', () => {
-  const render = (permissions: string[]) => {
-    session.permissions = permissions
-    return renderToStaticMarkup(
-      React.createElement(ProfileToolDownloads, {
-        profileId: 'screenshots',
-        profileName: 'Screenshots',
+describe('the screenshot tools a connection can be made for', () => {
+  const recording: ToolSwitches = {
+    ...DEFAULT_TOOL_SWITCHES,
+    spectacle: { ...DEFAULT_TOOL_SWITCHES.spectacle, scriptType: 'recording' },
+  }
+  const form = (tool: UploaderClientId, switches = DEFAULT_TOOL_SWITCHES) =>
+    renderToStaticMarkup(
+      React.createElement(ToolOptions, {
+        tool,
+        name: 'Work laptop',
+        switches,
+        onSwitchesChange: () => {},
       })
     )
-  }
 
-  it.each([
-    [['uploadProfiles.manage']],
-    [['uploadProfiles.manage', 'tokens.manage']],
-    [['uploadProfiles.manage', 'files.upload']],
-  ])('are hidden from roles that cannot use them: %j', (permissions) => {
-    expect(render(permissions)).toBe('')
-  })
-
-  it('offer every client, like the Screenshot tools card', () => {
-    const html = render([
-      'uploadProfiles.manage',
-      'files.upload',
-      'tokens.manage',
-    ])
-    expect(html).toContain('Use this profile in your tools')
-    expect(buttons(html)).toEqual([
-      'ShareX',
-      'Bash',
-      'Flameshot',
-      'Spectacle',
-      'iTake',
-    ])
-    expect(buttons(html).toSorted()).toEqual(
-      UPLOADER_CLIENT_IDS.map((id) => uploaderClients[id].label).toSorted()
-    )
-  })
-
-  it('the Screenshot tools card lists the clients in registry order', () => {
-    session.permissions = ['files.upload', 'tokens.manage']
-    const html = renderToStaticMarkup(React.createElement(ProfileTools))
-    const titles = [...html.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map(
-      (match) => match[1]
-    )
-    expect(titles).toEqual([
+  it('have a name and a download for every client, in registry order', () => {
+    expect(Object.keys(TOOL_COPY)).toEqual(UPLOADER_CLIENT_IDS)
+    expect(UPLOADER_CLIENT_IDS.map((id) => TOOL_COPY[id].name)).toEqual([
       'ShareX',
       'iTake',
       'Flameshot',
       'Spectacle',
       'Bash script',
     ])
-    expect(buttons(html).slice(0, 5)).toEqual([
+    expect(
+      UPLOADER_CLIENT_IDS.map((id) =>
+        TOOL_COPY[id].download(DEFAULT_TOOL_SWITCHES)
+      )
+    ).toEqual([
       'Download config',
-      'Set up iTake',
+      'Download config',
       'Download script',
-      'Download script',
+      'Download screenshot script',
       'Download script',
     ])
+    expect(TOOL_COPY.spectacle.download(recording)).toBe(
+      'Download recording script'
+    )
+  })
+
+  it('send only the switches a tool has, as the tool ships them', () => {
+    expect(UPLOADER_CLIENT_IDS.filter(hasSwitches)).toEqual([
+      'flameshot',
+      'spectacle',
+    ])
+    for (const id of UPLOADER_CLIENT_IDS)
+      expect(switchesFor(id, DEFAULT_TOOL_SWITCHES), id).toEqual(
+        hasSwitches(id) ? uploaderClients[id].defaults : undefined
+      )
+    // What the form holds is what the server's schema for the tool accepts.
+    expect(
+      uploaderClients.spectacle.options.safeParse(
+        switchesFor('spectacle', recording)
+      ).success
+    ).toBe(true)
+  })
+
+  it('show a form only for the tools with something to choose or do', () => {
+    expect(form('sharex')).toBe('')
+    expect(form('bash')).toBe('')
+
+    const flameshot = form('flameshot')
+    expect(flameshot).toContain('Wayland clipboard support')
+    expect(flameshot).toContain('Hyprland compatibility')
+    for (const command of uploaderClients.flameshot.dependencies(
+      DEFAULT_TOOL_SWITCHES.flameshot
+    ))
+      expect(flameshot, command).toContain(`>${command}<`)
+
+    // iTake lists the uploader under the connection's name.
+    expect(form('itake')).toContain('Flare — Work laptop')
+  })
+
+  it('offer Spectacle the modes of the script type chosen', () => {
+    const labels = (modes: Record<string, { label: string }>) =>
+      Object.values(modes).map(({ label }) => label)
+    const screenshot = form('spectacle')
+    for (const label of labels(SPECTACLE_CAPTURE_MODES))
+      expect(screenshot, label).toContain(label)
+    expect(screenshot).not.toContain('Recording mode')
+
+    const video = form('spectacle', recording)
+    for (const label of labels(SPECTACLE_RECORDING_MODES))
+      expect(video, label).toContain(label)
+    expect(video).not.toContain('Capture mode')
   })
 })
 

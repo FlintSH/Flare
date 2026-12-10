@@ -1,6 +1,6 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 
 import { Plus } from 'lucide-react'
 
@@ -35,14 +35,18 @@ export function ActionCardHeader({
 /** The outline button that opens the card's dialog to add something. */
 export function AddTrigger({
   disabled,
+  buttonRef,
   children,
 }: {
   disabled?: boolean
+  /** The button, for a card that sends focus back to it. */
+  buttonRef?: Ref<HTMLButtonElement>
   children: ReactNode
 }) {
   return (
     <DialogTrigger asChild>
       <Button
+        ref={buttonRef}
         variant="outline"
         className="shrink-0 self-start"
         disabled={disabled}

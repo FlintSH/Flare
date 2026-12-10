@@ -19,16 +19,19 @@ import {
   LibraryToolbar,
   SelectionBar,
 } from '@/components/dashboard/file-grid/library-parts'
+import { returnToSelectionBar } from '@/components/dashboard/file-grid/selection-focus'
 import { VirtualFiles } from '@/components/dashboard/file-grid/virtual-files'
 import {
   ArchiveBrowserDialog,
   CreateArchiveDialog,
   DeleteFilesDialog,
   FileTagsDialog,
+  FilesSheet,
   ImageLightbox,
   MoveFilesDialog,
   TagManager,
 } from '@/components/dashboard/library-dialogs'
+import { useFindHost } from '@/components/find/find-host'
 import { FolderBrowser } from '@/components/folders/folder-browser'
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
 
@@ -69,6 +72,7 @@ import { useFreshFileSelection } from '@/hooks/use-fresh-file-selection'
 import { useHydrated } from '@/hooks/use-hydrated'
 import { useImageGallery } from '@/hooks/use-image-gallery'
 import { useMatchCount } from '@/hooks/use-match-count'
+import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import {
   RequestLifetimeProvider,
@@ -190,6 +194,8 @@ function useOpenSelection(
           () => dialogs.setDeletingFiles(fresh),
           stillSelected
         )
+      if (action === 'access')
+        FilesSheet.show(() => dialogs.setEditingFiles(fresh), stillSelected)
     } catch (error) {
       if (signal.aborted) return
       toast({
@@ -265,6 +271,7 @@ function useLibraryDialogs() {
     null
   )
   const [deletingFiles, setDeletingFiles] = useState<FileType[] | null>(null)
+  const [editingFiles, setEditingFiles] = useState<FileType[] | null>(null)
   return {
     managingTags,
     setManagingTags,
@@ -278,6 +285,8 @@ function useLibraryDialogs() {
     setCreatingArchive,
     deletingFiles,
     setDeletingFiles,
+    editingFiles,
+    setEditingFiles,
   }
 }
 
@@ -334,7 +343,10 @@ function FileLibrary({ scope }: { scope: string }) {
   const hydrated = useHydrated()
   const lifetime = useRequestLifetime()
   const client = useQueryClient()
-  const { user } = usePermissions()
+  const { user, can } = usePermissions()
+  // Search and links elsewhere can ask for a new tag: `?new=tag`.
+  const { manageTags } = useFindHost()
+  useNewIntent('tag', () => manageTags('new'), can('tags.manage'))
   const libraryHeading = useRef<HTMLHeadingElement>(null)
   const selectionBar = useRef<HTMLDivElement>(null)
   const searchBox = useRef<HTMLDivElement>(null)
@@ -600,7 +612,11 @@ function FileLibrary({ scope }: { scope: string }) {
         onTagDeleted={(id) => {
           if (filters.tag === id) setTag(null)
         }}
-        onDone={clearSelection}
+        // The selection stays for the next action; the keys go back to
+        // the bar, not to the page.
+        onClosed={(action) =>
+          returnToSelectionBar(selectionBar.current, action)
+        }
         onSelectedFilesChange={setSelectedFiles}
         sameLibrary={sameLibrary}
       />

@@ -7,6 +7,7 @@ import { Loader2 } from 'lucide-react'
 
 import {
   FILE_ACTIONS,
+  type FileActionDescriptor,
   type FileActionId,
   fileActionAllowed,
 } from '@/components/dashboard/file-card/actions'
@@ -21,9 +22,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { useLinkFormat } from '@/components/upload/link-format'
 
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import { fileUrls } from '@/lib/files/urls'
+import { formatLink } from '@/lib/uploads/link-formats'
 
 import { useOcr } from '@/hooks/use-ocr'
 import { usePermissions } from '@/hooks/use-permissions'
@@ -69,12 +72,20 @@ export function useFileActions(
   const urls = fileUrls(file)
   const ocr = useOcr(urls.ocr)
 
+  // What Copy gives, as chosen under “Copy as” in the file sheet or after
+  // an upload: the card copies in that format too.
+  const [linkFormat] = useLinkFormat()
+
   const handleCopyLink = async () => {
     const { signal } = lifetime.current
     if (signal.aborted) return
     try {
       await navigator.clipboard.writeText(
-        fileUrls(file, { origin: window.location.origin }).page
+        formatLink(linkFormat, {
+          link: fileUrls(file, { origin: window.location.origin }).page,
+          name: file.name,
+          type: file.mimeType,
+        })
       )
       if (signal.aborted) return
       toast({ title: 'Link copied' })
@@ -139,12 +150,13 @@ export function useFileActions(
   }
 
   const menuLabel = (id: FileActionId) => {
-    const { menu } = FILE_ACTIONS[id] as {
-      menu?:
-        string | ((state: { hasPassword: boolean; busy: boolean }) => string)
-    }
+    const { menu }: FileActionDescriptor = FILE_ACTIONS[id]
     return typeof menu === 'function'
-      ? menu({ hasPassword: file.hasPassword, busy: ocr.loading })
+      ? menu({
+          hasPassword: file.hasPassword,
+          busy: ocr.loading,
+          format: linkFormat,
+        })
       : (menu ?? '')
   }
 

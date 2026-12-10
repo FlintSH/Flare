@@ -1,974 +1,665 @@
 'use client'
 
-import {
-  type Dispatch,
-  type RefObject,
-  type SetStateAction,
-  useRef,
-  useState,
-} from 'react'
+import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 
 import { useRouter } from 'next/navigation'
 
-import {
-  AlertCircle,
-  ChevronDown,
-  Download,
-  Plus,
-  Star,
-  Trash2,
-  Upload,
-} from 'lucide-react'
+import { AlertCircle, MoreHorizontal, Plus } from 'lucide-react'
 
-import { ProfileToolDownloads } from '@/components/profile/tools/profile-tools'
 import { MetaLine } from '@/components/shared/meta-line'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { useSaveDefaults } from '@/components/upload/save-defaults'
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+  useUploadAbilities,
+  withoutMissingFolder,
+} from '@/components/upload/use-upload-options'
 
-import { defaultsWritten, setDefaultProfile } from '@/lib/client/profile'
-import { apiRequest } from '@/lib/client/request'
-import type { TagView as Tag } from '@/lib/tags/schema'
 import {
-  PROFILE_NAME_MAX_LENGTH,
-  PROFILE_TAG_LIMIT,
-  RECIPE_MAX_BYTES,
-  type UploadProfileOptions,
-  type UploadProfileView,
-  uploadRecipeSchema,
-} from '@/lib/uploads/schema'
-import { cn } from '@/lib/utils'
-import { scrollFadeRef } from '@/lib/utils/scroll-fade'
+  defaultsWritten,
+  setDefaultProfile,
+  updateProfile,
+} from '@/lib/client/profile'
+import {
+  DEFAULT_NAME_TAKEN,
+  DEFAULT_PROFILE_NAME,
+  createUploadProfile,
+  deleteUploadProfile,
+  isDefaultName,
+  saveDefaultUploadSettings,
+  saveUploadProfile,
+} from '@/lib/client/upload-settings'
+import {
+  type EffectiveUploadSettings,
+  accountSettings,
+  effectiveSettings,
+  uploadSettingsParts,
+} from '@/lib/uploads/choices'
 
 import { useAccountRefresh } from '@/hooks/use-account-query'
+import { useFolders } from '@/hooks/use-folders'
+import { useNewIntent } from '@/hooks/use-new-intent'
+import { usePermissions } from '@/hooks/use-permissions'
 import { useTags } from '@/hooks/use-tags'
 import { useToast } from '@/hooks/use-toast'
 
 import {
-  type ProfilesData,
-  UPLOAD_PROFILES,
-  useUploadProfiles,
-} from './profile-picker'
+  type EditorDraft,
+  type EditorTarget,
+  ProfileEditor,
+} from './profile-editor'
+import { UPLOAD_PROFILES, useUploadProfiles } from './profile-picker'
+import {
+  type AccountDefaults,
+  DEFAULT_ROW,
+  type SettingsRow,
+  accountDefaultsBase,
+  accountDefaultsOptions,
+  accountDefaultsPatch,
+  deleteConsequences,
+  isPlainDefault,
+  settingsRows,
+} from './settings-list'
 
-// Profiles and recipes are insets inside their cards; both lists share it.
-const listItemClassName =
-  'w-full rounded-xl border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
-// Drawn like SelectTrigger, so the tag picker lines up with the selects.
-const tagTriggerClassName =
-  'flex h-9 w-full items-center justify-between gap-2 whitespace-nowrap rounded-md border border-control bg-transparent px-3 py-2 text-left text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 md:text-sm'
+const SAVE_FAILED = 'Could not save your changes.'
 
-const controls: {
-  key: Exclude<keyof UploadProfileOptions, 'tagIds'>
-  label: string
-  choices: [string, string][]
-}[] = [
-  {
-    key: 'visibility',
-    label: 'Visibility',
-    choices: [
-      ['PUBLIC', 'Public'],
-      ['PRIVATE', 'Private (only me)'],
-    ],
-  },
-  {
-    key: 'expiration',
-    label: 'Expiration',
-    choices: [
-      ['DISABLED', 'No expiration'],
-      ['HOUR', 'After one hour'],
-      ['DAY', 'After one day'],
-      ['WEEK', 'After one week'],
-      ['MONTH', 'After one month'],
-    ],
-  },
-  {
-    key: 'expiryAction',
-    label: 'When it expires',
-    choices: [
-      ['DELETE', 'Delete file'],
-      ['SET_PRIVATE', 'Make private'],
-    ],
-  },
-  {
-    key: 'randomizeFileUrls',
-    label: 'File naming',
-    choices: [
-      ['false', 'Keep original name'],
-      ['true', 'Random name'],
-    ],
-  },
-  {
-    key: 'shareStyle',
-    label: 'Share page',
-    choices: [
-      ['minimal', 'Minimal'],
-      ['framed', 'Framed'],
-      ['delivery', 'Delivery'],
-    ],
-  },
-]
-// Descriptions stay short enough for one line in the narrow desktop column,
-// so the three recipes keep one height.
-const starters: {
-  name: string
-  description: string
-  options: UploadProfileOptions
-}[] = [
-  {
-    name: 'Public screenshots',
-    description: 'Minimal share page and random filenames.',
-    options: {
-      visibility: 'PUBLIC',
-      randomizeFileUrls: true,
-      shareStyle: 'minimal',
-    },
-  },
-  {
-    name: 'Private work',
-    description: 'Private files that expire after 24 hours.',
-    options: {
-      visibility: 'PRIVATE',
-      expiration: 'DAY',
-      expiryAction: 'DELETE',
-      shareStyle: 'delivery',
-    },
-  },
-  {
-    name: 'Temporary clips',
-    description: 'Public links that go private after an hour.',
-    options: {
-      visibility: 'PUBLIC',
-      expiration: 'HOUR',
-      expiryAction: 'SET_PRIVATE',
-      shareStyle: 'framed',
-    },
-  },
-]
-
-/** Whether two option sets save the same choices (tag order aside). */
-function sameOptions(a: UploadProfileOptions, b: UploadProfileOptions) {
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<
-    keyof UploadProfileOptions
-  >
-  return [...keys].every((key) => {
-    if (key === 'tagIds') {
-      const left = a.tagIds ?? []
-      const right = new Set(b.tagIds)
-      return (
-        left.length === (b.tagIds ?? []).length &&
-        left.every((id) => right.has(id))
-      )
-    }
-    return a[key] === b[key]
-  })
+/**
+ * Upload settings as one list: the Default first, then the saved profiles.
+ * Every row says what uploads get in one line and opens the same editor.
+ *
+ * A role without upload profiles has the Default alone, which is then the
+ * account's own settings: `account`, where the page has them.
+ */
+export function ProfileManager({
+  account,
+  onAccountSaved,
+}: {
+  /** The account's own upload defaults, on Profile. */
+  account?: AccountDefaults
+  /** They were saved: read the page's data again. */
+  onAccountSaved?: () => void
+}) {
+  const { can } = usePermissions()
+  if (can('uploadProfiles.manage')) return <Profiles />
+  if (account && can('profile.update'))
+    return <AccountDefault account={account} onSaved={onAccountSaved} />
+  return null
 }
 
-function request<T>(url: string, method: string, body?: unknown) {
-  return apiRequest<T>(url, {
-    method,
-    body,
-    fallback: 'Could not save your changes.',
-  })
-}
-
-/** Reads an imported recipe file, or throws why it can't be used. */
-async function readRecipe(file: File) {
-  if (file.size > RECIPE_MAX_BYTES)
-    throw new Error(
-      `Recipes must be smaller than ${RECIPE_MAX_BYTES / 1024} KB.`
-    )
-  return uploadRecipeSchema.parse(JSON.parse(await file.text()))
-}
-
-export function ProfileManager({ embedded = false }: { embedded?: boolean }) {
-  const { data, error } = useUploadProfiles()
-  const { toast } = useToast()
-  const {
-    tags,
-    loading: tagsLoading,
-    error: tagsError,
-    reload: reloadTags,
-  } = useTags()
-  const [editorOpen, setEditorOpen] = useState(false)
-  const [editing, setEditing] = useState<UploadProfileView | null>(null)
-  const [name, setName] = useState('')
-  const [options, setOptions] = useState<UploadProfileOptions>({})
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
-  const [tagSearch, setTagSearch] = useState('')
-  const editorTrigger = useRef<HTMLElement | null>(null)
-  const newProfileTrigger = useRef<HTMLButtonElement | null>(null)
-  const importInput = useRef<HTMLInputElement>(null)
-  const refresh = useAccountRefresh(UPLOAD_PROFILES)
-  const choose = (profile: UploadProfileView | null) => {
-    if (!editorOpen)
-      editorTrigger.current = document.activeElement as HTMLElement
-    setEditorOpen(true)
-    setEditing(profile)
-    setName(profile?.name || '')
-    setOptions(profile?.options || {})
-    setMessage('')
-    setTagSearch('')
+/** The editor's state: what it is open on, and where the focus goes after. */
+function useEditor() {
+  const [target, setTarget] = useState<EditorTarget | null>(null)
+  const [open, setOpen] = useState(false)
+  const returnTo = useRef<HTMLElement | null>(null)
+  return {
+    target,
+    open,
+    setOpen,
+    show(next: EditorTarget, from: HTMLElement | null) {
+      returnTo.current = from
+      setTarget(next)
+      setOpen(true)
+    },
+    onCloseAutoFocus(event: Event) {
+      if (!returnTo.current?.isConnected) return
+      event.preventDefault()
+      returnTo.current.focus()
+    },
   }
+}
 
-  const router = useRouter()
-  async function perform(action: () => Promise<void>) {
-    setBusy(true)
-    setMessage('')
-    try {
-      await action()
-      void refresh()
-      // The dashboard's paste card and drop overlay show the saved settings
-      // from the layout, which this brings up to date.
-      router.refresh()
-    } catch (failure) {
-      setMessage(
-        failure instanceof Error ? failure.message : 'Please try again.'
-      )
-    }
+/** What a row's editor opens on. */
+function editorTarget(row: SettingsRow): EditorTarget {
+  return !row.profile || isPlainDefault(row)
+    ? { kind: 'default', profile: row.profile }
+    : { kind: 'profile', profile: row.profile, isDefault: row.isDefault }
+}
+
+const failureMessage = (failure: unknown) =>
+  failure instanceof Error ? failure.message : SAVE_FAILED
+
+/** Runs `work` with the busy flag up, and takes it down however that ends. */
+async function whileBusy(
+  setBusy: (busy: boolean) => void,
+  work: () => Promise<void>
+) {
+  setBusy(true)
+  try {
+    await work()
+  } finally {
     setBusy(false)
   }
+}
 
-  async function save() {
-    await perform(async () => {
-      const profile = await request<UploadProfileView>(
-        editing ? `/api/upload-profiles/${editing.id}` : '/api/upload-profiles',
-        editing ? 'PUT' : 'POST',
-        { name, options, ...(editing ? { revision: editing.updatedAt } : {}) }
-      )
-      choose(profile)
-      toast({ title: 'Upload profile saved' })
+/** The first row's button, where the focus returns from the Default's editor. */
+const firstRow = (list: HTMLElement | null) =>
+  list?.querySelector<HTMLElement>('li > button') ?? null
+
+/** A profile's menu button in the list, if its row is there. */
+const menuButtonIn = (list: HTMLElement | null, profileId: string) =>
+  [...(list?.querySelectorAll<HTMLElement>('[data-profile]') ?? [])].find(
+    (button) => button.dataset.profile === profileId
+  )
+
+/** Whether a rename gives a profile the name only the Default goes by. */
+const takesDefaultName = (target: EditorTarget, draft: EditorDraft) =>
+  target.kind === 'profile' &&
+  !target.isDefault &&
+  draft.name !== target.profile.name &&
+  isDefaultName(draft.name)
+
+function Profiles() {
+  const { data, error } = useUploadProfiles()
+  const folders = useFolders()
+  const { tags } = useTags()
+  const { toast } = useToast()
+  const router = useRouter()
+  const refreshProfiles = useAccountRefresh(UPLOAD_PROFILES)
+  const defaults = useSaveDefaults()
+  const editor = useEditor()
+  // The row asked about stays while its dialog closes.
+  const [deleting, setDeleting] = useState<SettingsRow | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+  // A change made from a row's menu is on its way.
+  const [busy, setBusy] = useState(false)
+  const newProfile = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+
+  const rows = data ? settingsRows(data) : []
+  // The Default by that name alone is only edited: another profile's
+  // settings are copied into it. A named default profile is swapped.
+  const plain = rows.length > 0 && isPlainDefault(rows[0])
+
+  useNewIntent('profile', () =>
+    editor.show({ kind: 'new' }, newProfile.current)
+  )
+  useNewIntent(
+    'default',
+    () => editor.show(editorTarget(rows[0]), firstRow(list.current)),
+    rows.length > 0
+  )
+
+  /** A profile's menu button, or New profile once the profile is gone. */
+  const menuButton = (profileId: string) =>
+    menuButtonIn(list.current, profileId) ?? newProfile.current
+
+  // The profile whose menu button takes the focus back once a change from
+  // its menu has settled: the buttons are off meanwhile, and in a swap the
+  // row moves.
+  const focusNext = useRef<string | null>(null)
+  useEffect(() => {
+    if (busy || !focusNext.current) return
+    ;(
+      menuButtonIn(list.current, focusNext.current) ?? newProfile.current
+    )?.focus()
+    focusNext.current = null
+  }, [busy])
+
+  // Shown everywhere once saved: this list, then the dashboard's paste card
+  // and drop overlay, which have the saved settings from the layout.
+  const settle = async () => {
+    await refreshProfiles().catch(() => {})
+    router.refresh()
+  }
+
+  const save = async (target: EditorTarget, draft: EditorDraft) => {
+    if (takesDefaultName(target, draft)) throw new Error(DEFAULT_NAME_TAKEN)
+    try {
+      if (target.kind === 'new') {
+        const made = await createUploadProfile(draft)
+        toast({ title: `${made.name} saved` })
+      } else if (target.kind === 'profile') {
+        // An Undo offered for the Default before this stands down.
+        if (target.isDefault) defaultsWritten.profile += 1
+        const saved = await saveUploadProfile(
+          target.profile,
+          draft.options,
+          draft.name
+        )
+        toast({ title: `${saved.name} saved` })
+      } else if (target.kind === 'default') {
+        await saveDefaultUploadSettings(
+          // The profile as the editor opened it, so a change made elsewhere
+          // since then is refused instead of written over.
+          target.profile
+            ? {
+                profiles: [target.profile],
+                defaultProfileId: target.profile.id,
+              }
+            : { profiles: data?.profiles ?? [], defaultProfileId: null },
+          draft.options
+        )
+        toast({ title: 'Default saved' })
+      }
+    } catch (failure) {
+      // What is saved may not be what the list shows any more.
+      void refreshProfiles().catch(() => {})
+      throw failure
+    }
+    await settle()
+    editor.setOpen(false)
+  }
+
+  /**
+   * Makes a profile's settings what uploads use. Into the plain Default
+   * they are copied, which Undo takes back; a default profile with a name
+   * of its own hands over to the profile, or to none when unticked.
+   */
+  const makeDefault = async (row: SettingsRow, on: boolean) => {
+    const profile = row.profile
+    if (!profile || !data || busy) return
+    focusNext.current = profile.id
+    await whileBusy(setBusy, async () => {
+      if (plain) {
+        const saved = await defaults.saveDefault(
+          data,
+          profile.options,
+          () => {},
+          { title: `Default now matches ${profile.name}` }
+        )
+        // What is saved may not be what the list shows any more.
+        if (!saved) await refreshProfiles().catch(() => {})
+        return
+      }
+      try {
+        await setDefaultProfile(on ? profile.id : null, SAVE_FAILED)
+        toast({
+          title: on
+            ? `${profile.name} is now the default`
+            : `${profile.name} is no longer the default`,
+        })
+      } catch (failure) {
+        toast({
+          title: 'Couldn’t change the default',
+          description: failureMessage(failure),
+          variant: 'destructive',
+        })
+      }
+      await settle()
     })
   }
 
-  // Card headings sit one level below the section heading.
-  const CardHeading = embedded ? 'h4' : 'h2'
-  // Save waits for something to save: a name for a new profile, and a
-  // change for a saved one.
-  const unchanged =
-    !!editing &&
-    name.trim() === editing.name &&
-    sameOptions(options, editing.options)
+  const remove = () => {
+    const profile = deleting?.profile
+    if (!profile || busy) return
+    setDeleteError('')
+    void whileBusy(setBusy, async () => {
+      try {
+        // Deleting the default clears it: an Undo offered for it before must
+        // not bring the profile back (counted as it starts, like every write).
+        if (deleting.isDefault) defaultsWritten.profile += 1
+        await deleteUploadProfile(profile.id)
+        toast({ title: `${profile.name} deleted` })
+        await settle()
+        setConfirming(false)
+      } catch (failure) {
+        setDeleteError(failureMessage(failure))
+      }
+    })
+  }
+
+  const summary = (settings: EffectiveUploadSettings) => {
+    const shown = withoutMissingFolder(settings, folders)
+    return uploadSettingsParts(shown, {
+      canShare: data?.canShare,
+      folderName: folders.folders.find(({ id }) => id === shown.folderId)?.name,
+      tagName: (id) => tags.find((tag) => tag.id === id)?.name,
+    })
+  }
 
   return (
-    <div
-      id={embedded ? 'upload-profiles' : undefined}
-      className="scroll-mt-28 space-y-6"
-    >
-      <ProfilesHeader
-        embedded={embedded}
-        busy={busy}
-        newProfileTrigger={newProfileTrigger}
-        onImport={() => importInput.current?.click()}
-        onNew={() => choose(null)}
-      />
-      <input
-        ref={importInput}
-        type="file"
-        accept="application/json,.json"
-        className="hidden"
-        aria-label="Import upload profile recipe"
-        onChange={(event) => {
-          const file = event.target.files?.[0]
-          event.target.value = ''
-          if (!file) return
-          void perform(async () => {
-            const recipe = await readRecipe(file)
-            choose(
-              await request<UploadProfileView>(
-                '/api/upload-profiles',
-                'POST',
-                recipe
-              )
-            )
-            toast({
-              title: 'Recipe imported',
-              description: 'Review it before making it your default.',
-            })
-          })
-        }}
-      />
-      <ProfilesStatus
-        failure={(message && !editorOpen) || error ? message || error : ''}
-        loading={!data && !error}
-      />
-      <div className="space-y-6">
-        <div className="grid min-w-0 gap-6 md:grid-cols-2">
-          <ProfileList
-            CardHeading={CardHeading}
-            data={data}
-            editingId={editing?.id}
-            busy={busy}
-            onChoose={choose}
-            onClearDefault={() =>
-              void perform(async () => {
-                await setDefaultProfile(null, 'Could not save your changes.')
-              })
-            }
-          />
-          <RecipeList
-            CardHeading={CardHeading}
-            onPick={(starter) => {
-              editorTrigger.current = document.activeElement as HTMLElement
-              setEditorOpen(true)
-              setEditing(null)
-              setName(starter.name)
-              setOptions(starter.options)
-              setMessage('')
-            }}
-          />
-        </div>
-        <Dialog
-          open={editorOpen}
-          onOpenChange={(open) => {
-            if (!busy) {
-              setEditorOpen(open)
-              setMessage('')
-            }
-          }}
+    <div className="space-y-4">
+      <ListHeading
+        title="Upload profiles"
+        description="Uploads use the Default unless they pick a profile."
+      >
+        <Button
+          ref={newProfile}
+          variant="outline"
+          className="shrink-0 self-start"
+          onClick={(event) => editor.show({ kind: 'new' }, event.currentTarget)}
         >
-          <DialogContent
-            showCloseButton={!busy}
-            className="max-w-2xl"
-            onCloseAutoFocus={(event) => {
-              if (editorTrigger.current?.isConnected) {
-                event.preventDefault()
-                editorTrigger.current.focus()
-              }
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>
-                {editing ? 'Edit profile' : 'Create a profile'}
-              </DialogTitle>
-              <DialogDescription>
-                “Inherit” follows your account or instance settings. Changes
-                apply to future uploads.
-              </DialogDescription>
-            </DialogHeader>
-            {message && (
-              <p role="alert" className="text-sm text-destructive">
-                {message}
-              </p>
-            )}
-            <div className="space-y-6">
-              <ProfileFields
-                name={name}
-                onNameChange={setName}
-                options={options}
-                onOptionsChange={setOptions}
-                tags={tags}
-                tagsLoading={tagsLoading}
-                tagsError={!!tagsError}
-                onReloadTags={() => void reloadTags()}
-                tagSearch={tagSearch}
-                onTagSearchChange={setTagSearch}
-              />
-              {/* Form actions: the primary at the end on wider screens; full
-                width and on top on phones, like dialog footers. */}
-              <div className="flex flex-col-reverse gap-2 border-t pt-5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
-                {editing && (
-                  <EditingActions
-                    editing={editing}
-                    isDefault={data?.defaultProfileId === editing.id}
-                    busy={busy}
-                    onDelete={() =>
-                      void perform(async () => {
-                        // Deleting the default clears it: an older Undo
-                        // must not bring back the profile before it
-                        // (counted as it starts, like every write).
-                        if (data?.defaultProfileId === editing.id)
-                          defaultsWritten.profile += 1
-                        await request(
-                          `/api/upload-profiles/${editing.id}`,
-                          'DELETE'
-                        )
-                        editorTrigger.current = newProfileTrigger.current
-                        setEditorOpen(false)
-                        setEditing(null)
-                        toast({
-                          title: 'Profile deleted',
-                          description: 'Existing files are unchanged.',
-                        })
-                      })
-                    }
-                    onMakeDefault={() =>
-                      void perform(async () => {
-                        await setDefaultProfile(
-                          editing.id,
-                          'Could not save your changes.'
-                        )
-                        toast({ title: 'Default profile updated' })
-                      })
-                    }
-                  />
-                )}
-                <SaveAndClose
-                  busy={busy}
-                  canSave={!!name.trim() && !unchanged}
-                  onSave={() => void save()}
-                  onClose={() => setEditorOpen(false)}
-                />
-              </div>
-              {editing && (
-                <ProfileToolDownloads
-                  profileId={editing.id}
-                  profileName={editing.name}
-                  disabled={busy}
-                />
-              )}
-            </div>
-          </DialogContent>
-        </Dialog>
-      </div>
-    </div>
-  )
-}
-
-type Control = (typeof controls)[number]
-type Starter = (typeof starters)[number]
-type SetOptions = Dispatch<SetStateAction<UploadProfileOptions>>
-
-function visibilityLabel(visibility: UploadProfileOptions['visibility']) {
-  if (visibility === 'PRIVATE') return 'Private'
-  if (visibility === 'PUBLIC') return 'Public'
-  return 'Inherited visibility'
-}
-
-function ProfilesHeader({
-  embedded,
-  busy,
-  newProfileTrigger,
-  onImport,
-  onNew,
-}: {
-  embedded: boolean
-  busy: boolean
-  newProfileTrigger: RefObject<HTMLButtonElement | null>
-  onImport: () => void
-  onNew: () => void
-}) {
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-4">
-      <div>
-        {embedded ? (
-          <h3 className="font-semibold">Upload profiles</h3>
-        ) : (
-          <h1 className="text-3xl font-bold tracking-tight">Upload profiles</h1>
-        )}
-        <p className="mt-1.5 max-w-2xl text-pretty text-sm text-muted-foreground">
-          Saved upload settings you can pick in the browser, screenshot tools
-          and the API.
-        </p>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={busy} onClick={onImport}>
-          <Upload />
-          Import recipe
-        </Button>
-        <Button ref={newProfileTrigger} onClick={onNew}>
           <Plus />
           New profile
         </Button>
-      </div>
-    </div>
-  )
-}
-
-function ProfileList({
-  CardHeading,
-  data,
-  editingId,
-  busy,
-  onChoose,
-  onClearDefault,
-}: {
-  CardHeading: 'h2' | 'h4'
-  data: ProfilesData | null
-  editingId: string | undefined
-  busy: boolean
-  onChoose: (profile: UploadProfileView) => void
-  onClearDefault: () => void
-}) {
-  return (
-    <Card>
-      <CardHeader className="flex-row items-center justify-between gap-3 space-y-0">
-        <CardHeading className="font-semibold leading-none tracking-tight">
-          Your profiles
-        </CardHeading>
-        {!!data?.profiles.length && (
-          <span className="text-xs text-muted-foreground">
-            {data.profiles.length} saved
-          </span>
-        )}
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {data?.profiles.map((profile) => (
-          <button
-            type="button"
-            key={profile.id}
-            onClick={() => onChoose(profile)}
-            aria-current={editingId === profile.id ? 'true' : undefined}
-            className={cn(
-              listItemClassName,
-              editingId === profile.id
-                ? 'border-primary bg-primary/5'
-                : 'bg-muted/30 hover:bg-muted/60'
-            )}
-          >
-            <span className="flex items-center gap-2 break-words text-sm font-medium">
-              {profile.name}
-              {data.defaultProfileId === profile.id && (
-                <Star
-                  className="h-3.5 w-3.5 shrink-0 fill-primary text-primary"
-                  aria-label="Default profile"
-                />
-              )}
-            </span>
-            <MetaLine
-              className="mt-1 text-xs text-muted-foreground"
-              items={[
-                {
-                  key: 'visibility',
-                  text: visibilityLabel(profile.options.visibility),
-                },
-                {
-                  key: 'choices',
-                  text: `${Object.keys(profile.options).length} saved choices`,
-                },
-              ]}
-            />
-          </button>
-        ))}
-        {data?.profiles.length === 0 && (
-          <p className="text-sm text-muted-foreground">No profiles yet.</p>
-        )}
-        {data?.defaultProfileId && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="w-full"
-            disabled={busy}
-            onClick={onClearDefault}
-          >
-            Use account settings as default
-          </Button>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
-function RecipeList({
-  CardHeading,
-  onPick,
-}: {
-  CardHeading: 'h2' | 'h4'
-  onPick: (starter: Starter) => void
-}) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardHeading className="font-semibold leading-none tracking-tight">
-          Start with a recipe
-        </CardHeading>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {starters.map((starter) => (
-          <button
-            type="button"
-            key={starter.name}
-            className={cn(listItemClassName, 'bg-muted/30 hover:bg-muted/60')}
-            onClick={() => onPick(starter)}
-          >
-            <span className="block text-sm font-medium">{starter.name}</span>
-            <span className="mt-1 block text-balance text-xs text-muted-foreground">
-              {starter.description}
-            </span>
-          </button>
-        ))}
-      </CardContent>
-    </Card>
-  )
-}
-
-function ControlSelect({
-  control,
-  options,
-  onOptionsChange,
-}: {
-  control: Control
-  options: UploadProfileOptions
-  onOptionsChange: SetOptions
-}) {
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={`profile-${control.key}`}>{control.label}</Label>
-      <Select
-        value={
-          options[control.key] === undefined
-            ? 'inherit'
-            : String(options[control.key])
-        }
-        onValueChange={(value) =>
-          onOptionsChange((current) => {
-            const next = { ...current }
-            if (value === 'inherit') delete next[control.key]
-            else
-              Object.assign(next, {
-                [control.key]:
-                  control.key === 'randomizeFileUrls'
-                    ? value === 'true'
-                    : value,
-              })
-            return next
-          })
-        }
-      >
-        <SelectTrigger id={`profile-${control.key}`}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="inherit">Inherit</SelectItem>
-          {control.choices.map(([value, label]) => (
-            <SelectItem value={value} key={value}>
-              {label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  )
-}
-
-function TagPicker({
-  tags,
-  tagsLoading,
-  tagsError,
-  onReloadTags,
-  tagSearch,
-  onTagSearchChange,
-  options,
-  onOptionsChange,
-}: {
-  tags: Tag[]
-  tagsLoading: boolean
-  tagsError: boolean
-  onReloadTags: () => void
-  tagSearch: string
-  onTagSearchChange: (search: string) => void
-  options: UploadProfileOptions
-  onOptionsChange: SetOptions
-}) {
-  const selectedIds = new Set(options.tagIds)
-  const chosenCount = options.tagIds?.length ?? 0
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button type="button" id="profile-tags" className={tagTriggerClassName}>
-          <span className="truncate">
-            {chosenCount
-              ? tags
-                  .filter((tag) => selectedIds.has(tag.id))
-                  .map((tag) => tag.name)
-                  .join(', ') || `${chosenCount} selected`
-              : 'No tags'}
-          </span>
-          <ChevronDown
-            className="h-4 w-4 shrink-0 opacity-50"
-            aria-hidden="true"
-          />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 p-2">
-        <Input
-          aria-label="Find a tag"
-          placeholder="Find a tag…"
-          value={tagSearch}
-          onChange={(event) => onTagSearchChange(event.target.value)}
-          className="mb-2"
-        />
-        <div
-          ref={scrollFadeRef}
-          className="scroll-fade max-h-52 overflow-y-auto"
-        >
-          <TagOptions
-            tags={tags}
-            tagsLoading={tagsLoading}
-            tagsError={tagsError}
-            onReloadTags={onReloadTags}
-            tagSearch={tagSearch}
-            selectedIds={selectedIds}
-            atLimit={chosenCount >= PROFILE_TAG_LIMIT}
-            onOptionsChange={onOptionsChange}
-          />
-        </div>
-        {chosenCount > 0 && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="mt-2 w-full border-t"
-            onClick={() =>
-              onOptionsChange((current) => ({
-                ...current,
-                tagIds: [],
-              }))
-            }
-          >
-            Clear tags
-          </Button>
-        )}
-      </PopoverContent>
-    </Popover>
-  )
-}
-
-function TagOptions({
-  tags,
-  tagsLoading,
-  tagsError,
-  onReloadTags,
-  tagSearch,
-  selectedIds,
-  atLimit,
-  onOptionsChange,
-}: {
-  tags: Tag[]
-  tagsLoading: boolean
-  tagsError: boolean
-  onReloadTags: () => void
-  tagSearch: string
-  selectedIds: ReadonlySet<string>
-  atLimit: boolean
-  onOptionsChange: SetOptions
-}) {
-  if (tagsLoading)
-    return (
-      <p className="p-2 text-sm text-muted-foreground" role="status">
-        Loading tags…
-      </p>
-    )
-  if (tagsError)
-    return (
-      <div className="p-2 text-sm">
-        <p role="alert">Couldn’t load tags.</p>
-        <Button size="sm" variant="ghost" onClick={onReloadTags}>
-          Try again
-        </Button>
-      </div>
-    )
-  if (tags.length === 0)
-    return <p className="p-2 text-sm text-muted-foreground">No tags yet.</p>
-  const search = tagSearch.toLowerCase()
-  const matches = tags.filter((tag) => tag.name.toLowerCase().includes(search))
-  if (matches.length === 0)
-    return <p className="p-2 text-sm text-muted-foreground">No tags found.</p>
-  return matches.map((tag) => {
-    const selected = selectedIds.has(tag.id)
-    return (
-      <label
-        key={tag.id}
-        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-muted/60"
-      >
-        <input
-          type="checkbox"
-          checked={selected}
-          disabled={!selected && atLimit}
-          onChange={() =>
-            onOptionsChange((current) => ({
-              ...current,
-              tagIds: selected
-                ? current.tagIds?.filter((id) => id !== tag.id)
-                : [...(current.tagIds ?? []), tag.id],
-            }))
-          }
-        />
-        <span className="min-w-0 break-words">{tag.name}</span>
-      </label>
-    )
-  })
-}
-
-function EditingActions({
-  editing,
-  isDefault,
-  busy,
-  onDelete,
-  onMakeDefault,
-}: {
-  editing: UploadProfileView
-  isDefault: boolean
-  busy: boolean
-  onDelete: () => void
-  onMakeDefault: () => void
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      <Button
-        variant="outline"
-        size="icon"
-        className="text-destructive hover:bg-danger/10 hover:text-destructive"
-        aria-label="Delete profile"
-        disabled={busy}
-        onClick={onDelete}
-      >
-        <Trash2 />
-      </Button>
-      <Button variant="outline" className="flex-auto sm:flex-none" asChild>
-        <a href={`/api/upload-profiles/${editing.id}/export`}>
-          <Download />
-          Export
-        </a>
-      </Button>
-      <Button
-        variant="outline"
-        className="flex-auto sm:flex-none"
-        disabled={busy || isDefault}
-        onClick={onMakeDefault}
-      >
-        <Star />
-        {isDefault ? 'Default profile' : 'Make default'}
-      </Button>
-    </div>
-  )
-}
-
-function ProfileFields({
-  name,
-  onNameChange,
-  options,
-  onOptionsChange,
-  tags,
-  tagsLoading,
-  tagsError,
-  onReloadTags,
-  tagSearch,
-  onTagSearchChange,
-}: {
-  name: string
-  onNameChange: (name: string) => void
-  options: UploadProfileOptions
-  onOptionsChange: SetOptions
-  tags: Tag[]
-  tagsLoading: boolean
-  tagsError: boolean
-  onReloadTags: () => void
-  tagSearch: string
-  onTagSearchChange: (search: string) => void
-}) {
-  return (
-    <>
-      <div className="space-y-2">
-        <Label htmlFor="profile-name">Profile name</Label>
-        <Input
-          id="profile-name"
-          value={name}
-          onChange={(event) => onNameChange(event.target.value)}
-          placeholder="My screenshots"
-          maxLength={PROFILE_NAME_MAX_LENGTH}
-        />
-      </div>
-      <div className="grid gap-5 sm:grid-cols-2">
-        {controls.map((control) => (
-          <ControlSelect
-            key={control.key}
-            control={control}
-            options={options}
-            onOptionsChange={onOptionsChange}
-          />
-        ))}
-        <div className="space-y-2">
-          <Label htmlFor="profile-tags">Tags</Label>
-          <TagPicker
-            tags={tags}
-            tagsLoading={tagsLoading}
-            tagsError={tagsError}
-            onReloadTags={onReloadTags}
-            tagSearch={tagSearch}
-            onTagSearchChange={onTagSearchChange}
-            options={options}
-            onOptionsChange={onOptionsChange}
-          />
-          <p className="text-pretty text-xs text-muted-foreground">
-            Add these tags to every file uploaded with this profile.
-          </p>
-        </div>
-      </div>
-      <p className="text-pretty text-xs text-muted-foreground">
-        Passwords are set on individual uploads.
-      </p>
-    </>
-  )
-}
-
-function ProfilesStatus({
-  failure,
-  loading,
-}: {
-  failure: string
-  loading: boolean
-}) {
-  return (
-    <>
-      {failure && (
+      </ListHeading>
+      {error && (
         <Alert variant="destructive">
           <AlertCircle aria-hidden="true" />
-          <AlertDescription>{failure}</AlertDescription>
+          <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-      {loading && (
+      {!data && !error && (
         <p role="status" className="text-sm text-muted-foreground">
           Loading upload profiles…
         </p>
       )}
-    </>
+      {data && (
+        <SettingsList
+          listRef={list}
+          rows={rows}
+          summary={summary}
+          onOpen={(row, from) => editor.show(editorTarget(row), from)}
+          menu={(row) =>
+            // The plain Default is only edited: nothing to export or delete.
+            row.profile &&
+            !isPlainDefault(row) && (
+              <RowMenu
+                row={row}
+                profileId={row.profile.id}
+                disabled={busy}
+                swaps={!plain}
+                onDefault={(on) => void makeDefault(row, on)}
+                onDelete={() => {
+                  setDeleteError('')
+                  setDeleting(row)
+                  setConfirming(true)
+                }}
+              />
+            )
+          }
+        />
+      )}
+      <ProfileEditor
+        open={editor.open}
+        target={editor.target}
+        onOpenChange={editor.setOpen}
+        onSave={save}
+        onCloseAutoFocus={editor.onCloseAutoFocus}
+      />
+      <DeleteDialog
+        open={confirming}
+        name={deleting?.profile?.name ?? ''}
+        lines={
+          deleting?.profile && data
+            ? deleteConsequences({
+                usedBy: deleting.profile.usedBy ?? [],
+                isDefault: deleting.isDefault,
+                account: accountSettings(data),
+                canShare: data.canShare,
+              })
+            : []
+        }
+        busy={busy}
+        error={deleteError}
+        onCancel={() => setConfirming(false)}
+        onDelete={remove}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          if (deleting?.profile) menuButton(deleting.profile.id)?.focus()
+        }}
+      />
+    </div>
   )
 }
 
-function SaveAndClose({
-  busy,
-  canSave,
-  onSave,
-  onClose,
+/**
+ * The Default for a role that can edit its account but has no upload
+ * profiles: the account's own settings, in the same row and editor.
+ */
+function AccountDefault({
+  account,
+  onSaved,
 }: {
-  busy: boolean
-  canSave: boolean
-  onSave: () => void
-  onClose: () => void
+  account: AccountDefaults
+  onSaved?: () => void
+}) {
+  const can = useUploadAbilities()
+  const { toast } = useToast()
+  const editor = useEditor()
+  const list = useRef<HTMLUListElement>(null)
+  useNewIntent('default', () =>
+    editor.show({ kind: 'account', account }, firstRow(list.current))
+  )
+  const row: SettingsRow = {
+    key: DEFAULT_ROW,
+    profile: null,
+    isDefault: true,
+    name: DEFAULT_PROFILE_NAME,
+    settings: effectiveSettings(
+      accountDefaultsBase(account),
+      accountDefaultsOptions(account)
+    ),
+  }
+  return (
+    <div className="space-y-4">
+      <ListHeading title="Default upload settings" />
+      <SettingsList
+        listRef={list}
+        rows={[row]}
+        summary={(settings) =>
+          uploadSettingsParts(settings, { canShare: can.share })
+        }
+        onOpen={(_row, from) => editor.show({ kind: 'account', account }, from)}
+      />
+      <ProfileEditor
+        open={editor.open}
+        target={editor.target}
+        onOpenChange={editor.setOpen}
+        onSave={async (_target, draft) => {
+          const patch = accountDefaultsPatch(account, draft.options)
+          if (patch) await updateProfile(patch, SAVE_FAILED)
+          toast({ title: 'Default saved' })
+          onSaved?.()
+          editor.setOpen(false)
+        }}
+        onCloseAutoFocus={editor.onCloseAutoFocus}
+      />
+    </div>
+  )
+}
+
+/** The list's title, with its action at the top right (below on phones). */
+function ListHeading({
+  title,
+  description,
+  children,
+}: {
+  title: string
+  description?: string
+  children?: ReactNode
 }) {
   return (
-    <>
-      <Button
-        className="w-full sm:w-auto"
-        onClick={onSave}
-        disabled={busy || !canSave}
-      >
-        {busy ? 'Saving…' : 'Save profile'}
-      </Button>
-      <Button variant="ghost" disabled={busy} onClick={onClose}>
-        Close
-      </Button>
-    </>
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0 space-y-1.5">
+        <h3 className="font-semibold leading-none tracking-tight">{title}</h3>
+        {description && (
+          <p className="text-pretty text-sm text-muted-foreground">
+            {description}
+          </p>
+        )}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/**
+ * The rows. Each is a button that opens the editor and says, under the
+ * name, what uploads with these settings get; `menu` adds what else can be
+ * done with a row.
+ */
+function SettingsList({
+  listRef,
+  rows,
+  summary,
+  onOpen,
+  menu,
+}: {
+  listRef?: Ref<HTMLUListElement>
+  rows: readonly SettingsRow[]
+  summary: (settings: EffectiveUploadSettings) => string[]
+  onOpen: (row: SettingsRow, from: HTMLElement) => void
+  menu?: (row: SettingsRow) => ReactNode
+}) {
+  return (
+    <ul
+      ref={listRef}
+      className="divide-y overflow-hidden rounded-xl border bg-muted/30"
+    >
+      {rows.map((row) => (
+        <li
+          key={row.key}
+          className="flex items-center transition-colors hover:bg-muted/60"
+        >
+          <button
+            type="button"
+            onClick={(event) => onOpen(row, event.currentTarget)}
+            className="min-w-0 flex-1 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <span className="flex items-center gap-2 text-sm font-medium">
+              <span className="min-w-0 break-words">{row.name}</span>
+              {row.isDefault && row.name !== DEFAULT_PROFILE_NAME && (
+                <Badge variant="outline" className="shrink-0">
+                  Default
+                </Badge>
+              )}
+            </span>
+            <MetaLine
+              className="mt-1 text-sm text-muted-foreground"
+              items={summary(row.settings).map((text) => ({ key: text, text }))}
+            />
+          </button>
+          {menu?.(row)}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** What else a profile's row offers: being the default, a file, deleting. */
+function RowMenu({
+  row,
+  profileId,
+  disabled,
+  swaps,
+  onDefault,
+  onDelete,
+}: {
+  row: SettingsRow
+  profileId: string
+  disabled: boolean
+  /**
+   * The default is a profile with a name of its own, so one profile is
+   * ticked as it and another can take its place. Otherwise using a profile
+   * as the default copies it, and nothing stays ticked.
+   */
+  swaps: boolean
+  onDefault: (on: boolean) => void
+  onDelete: () => void
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="mr-2 shrink-0"
+          aria-label={`More for ${row.name}`}
+          data-profile={profileId}
+          disabled={disabled}
+        >
+          <MoreHorizontal />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {swaps ? (
+          <DropdownMenuCheckboxItem
+            checked={row.isDefault}
+            onCheckedChange={onDefault}
+          >
+            Use as default
+          </DropdownMenuCheckboxItem>
+        ) : (
+          <DropdownMenuItem onSelect={() => onDefault(true)}>
+            Use as default
+          </DropdownMenuItem>
+        )}
+        {/* Inset only beside a tick, so the labels line up. */}
+        <DropdownMenuItem inset={swaps} asChild>
+          <a
+            href={`/api/upload-profiles/${encodeURIComponent(profileId)}/export`}
+            download
+          >
+            Export to file
+          </a>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          inset={swaps}
+          className="text-destructive focus:bg-danger/10 focus:text-destructive"
+          onSelect={onDelete}
+        >
+          Delete
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** Asks before a profile is deleted, and says what that changes. */
+function DeleteDialog({
+  open,
+  name,
+  lines,
+  busy,
+  error,
+  onCancel,
+  onDelete,
+  onCloseAutoFocus,
+}: {
+  open: boolean
+  name: string
+  lines: readonly string[]
+  busy: boolean
+  error: string
+  onCancel: () => void
+  onDelete: () => void
+  onCloseAutoFocus: (event: Event) => void
+}) {
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => !next && !busy && onCancel()}
+    >
+      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="break-words">
+            Delete {name}?
+          </AlertDialogTitle>
+          <AlertDialogDescription>{lines.join(' ')}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+          <Button variant="destructive" disabled={busy} onClick={onDelete}>
+            {busy ? 'Deleting…' : 'Delete'}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }

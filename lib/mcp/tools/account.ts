@@ -4,6 +4,7 @@ import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 import { getBuildInfo } from '@/lib/releases'
 import { storageQuotaBytes, uploadCapacity } from '@/lib/uploads/capacity'
+import { tokenFixesUploads } from '@/lib/uploads/options'
 import { profileView } from '@/lib/uploads/profiles'
 import { mbToBytes } from '@/lib/utils/size'
 
@@ -12,6 +13,7 @@ import { compact } from '../results'
 import { defineTool } from '../tool'
 import { accountSettingsSchema, readAccountSettings } from './profile'
 import {
+  profileFolderPaths,
   profileTagNames,
   uploadProfileRow,
   uploadProfileSchema,
@@ -29,9 +31,12 @@ async function managedProfiles(
       select: { id: true, name: true, options: true, updatedAt: true },
     })
   ).map(profileView)
-  const tagNames = await profileTagNames(userId, profiles)
+  const [tagNames, folderPaths] = await Promise.all([
+    profileTagNames(userId, profiles),
+    profileFolderPaths(userId, profiles),
+  ])
   return profiles.map((profile) =>
-    uploadProfileRow(profile, defaultId, tagNames)
+    uploadProfileRow(profile, defaultId, tagNames, folderPaths)
   )
 }
 
@@ -66,6 +71,12 @@ const getAccount = defineTool({
         .optional()
         .describe(
           'Set when this token is bound to one upload profile: every upload uses it, and no other profile or setting it fixes can be chosen'
+        ),
+      upload_settings_fixed: z
+        .boolean()
+        .optional()
+        .describe(
+          'true when this token uploads with settings its owner saved, on the token or in the profile it is bound to: an upload cannot state an option differently, and the token cannot change upload profiles or the default upload settings'
         ),
     }),
     storage: z
@@ -121,14 +132,16 @@ const getAccount = defineTool({
         principal.scopes.includes(scope) && principal.can(permission)
     )
     const bound = user.apiToken?.profileId ?? null
+    const fixed = tokenFixesUploads(user.apiToken)
     const defaultId = account?.defaultUploadProfileId
     const manages = allows('manage_upload_profiles')
     // A connection that may change profiles sees every one as
     // save_upload_profile answers it. Any other only names one to upload
-    // with. A token bound to a profile uploads with that one alone and may
-    // change none, so whatever its scopes, that one is all it is shown.
+    // with. A token whose upload settings are fixed may change none, so
+    // whatever its scopes it is shown names alone; one bound to a profile
+    // uploads with that one, so that one is all it is shown.
     const profiles =
-      manages && !bound
+      manages && !fixed
         ? await managedProfiles(user.id, defaultId)
         : manages || allows('upload_profiles')
           ? (
@@ -169,6 +182,7 @@ const getAccount = defineTool({
                 name: profiles?.find((profile) => profile.id === bound)?.name,
               })
             : undefined,
+          upload_settings_fixed: fixed || undefined,
         }),
         storage: seesStorage
           ? compact({

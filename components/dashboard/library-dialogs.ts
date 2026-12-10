@@ -34,9 +34,10 @@ export const FileTagsDialog = onDemand(() =>
   )
 )
 
-export const FolderDialog = onDemand(() =>
-  import('@/components/folders/folder-dialog').then(
-    (module) => module.FolderDialog
+/** The file sheet for the selected files together. */
+export const FilesSheet = onDemand(() =>
+  import('@/components/file/sheet/files-sheet').then(
+    (module) => module.FilesSheet
   )
 )
 

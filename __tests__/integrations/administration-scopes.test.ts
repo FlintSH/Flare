@@ -13,12 +13,12 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ConnectForm } from '@/components/auth/connect-form'
-import { ConnectAgentDialog } from '@/components/integrations/connect-agent-dialog'
 import {
   type AgentConnection,
-  ConnectedAgents,
+  AgentRow,
 } from '@/components/integrations/connected-agents'
 import { IntegrationsPanel } from '@/components/integrations/integrations-panel'
+import { NewConnectionDialog } from '@/components/integrations/new-connection-dialog'
 import {
   ADMINISTRATION_NOTE,
   SIGN_IN_ONLY_REASON,
@@ -31,8 +31,6 @@ import {
   lifetimeAllowed,
 } from '@/components/integrations/shared'
 import { TokenLifetime } from '@/components/integrations/token-lifetime'
-import { Button } from '@/components/ui/button'
-import { DialogTrigger } from '@/components/ui/dialog'
 
 import { ADMIN_SCOPES, API_SCOPES } from '@/lib/integrations/bearer-routes'
 
@@ -52,6 +50,10 @@ vi.mock('next-auth/react', () => ({
   }),
 }))
 vi.mock('next/image', () => ({ default: () => null }))
+// The panel asks the address whether to open a form; no router runs here.
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
+}))
 
 const ADMIN_LABELS = [
   'View administration',
@@ -232,7 +234,7 @@ describe('the 90-day rule for tokens with an administration scope', () => {
 
   it('rules out a year and never, says why, and moves a longer choice to 90 days', () => {
     lifetime('365', ['mcp', 'admin:read'])
-    expect(unavailable()).toEqual(['1 year', 'Never'])
+    expect(unavailable()).toEqual(['In 1 year', 'Never'])
     expect(select().value).toBe('90')
     const reason = screen.getByText(ADMIN_LIFETIME_REASON)
     expect(select().getAttribute('aria-describedby')).toBe(reason.id)
@@ -252,37 +254,49 @@ describe('the 90-day rule for tokens with an administration scope', () => {
     expect(lifetimeAllowed('365', true)).toBe(false)
   })
 
-  it('creates the token from the connect dialog with an expiry the server accepts', async () => {
+  it('creates the token for an agent with an expiry the server accepts', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(Response.json({ data: { secret: 'flr_secret' } }))
     vi.stubGlobal('fetch', fetchMock)
+    // No trigger: the dialog starts open.
+    const dialog: Parameters<typeof NewConnectionDialog>[0] = {
+      open: true,
+      start: 'agent',
+      onOpenChange: () => {},
+      env: {
+        can: () => true,
+        mcpOn: true,
+        administration: true,
+        agentUrl: 'http://localhost:3000/api/mcp',
+        tools: false,
+        profiles: [],
+        refresh: async () => {},
+      },
+      children: null,
+    }
     render(
       createElement(
-        ConnectAgentDialog,
-        // The trigger is the child below.
-        {
-          url: 'http://localhost:3000/api/mcp',
-          administration: true,
-          onCreated: () => {},
-        } as Parameters<typeof ConnectAgentDialog>[0],
-        createElement(
-          DialogTrigger,
-          { asChild: true },
-          createElement(Button, null, 'Connect an agent')
-        )
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(NewConnectionDialog, dialog)
       )
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Connect an agent' }))
+    // The dialog opens on the agent, beside the other kinds of connection.
+    expect(
+      screen
+        .getByRole('radio', { name: 'AI agent' })
+        .getAttribute('aria-checked')
+    ).toBe('true')
     fireEvent.click(screen.getByRole('radio', { name: 'Claude Code' }))
     fireEvent.click(screen.getByRole('button', { name: 'Use a token instead' }))
-    fireEvent.change(screen.getByLabelText('Expires after'), {
+    fireEvent.change(screen.getByLabelText('Token expires'), {
       target: { value: '0' },
     })
     pickCustom()
     fireEvent.click(checkbox('Manage users and roles'))
     expect(
-      (screen.getByLabelText('Expires after') as HTMLSelectElement).value
+      (screen.getByLabelText('Token expires') as HTMLSelectElement).value
     ).toBe('90')
     const before = Date.now()
     await act(async () => {
@@ -307,29 +321,41 @@ describe('connected agents with administration permissions', () => {
   })
   const list = (
     connections: AgentConnection[],
-    { administration = true, onSaved = () => {} } = {}
+    { administration = true, onChanged = () => {} } = {}
   ) =>
     render(
-      createElement(ConnectedAgents, {
-        connections,
-        administration,
-        onDisconnect: () => {},
-        onSaved,
-      })
+      createElement(
+        'ul',
+        null,
+        connections.map((agent) =>
+          createElement(AgentRow, {
+            key: agent.id,
+            connection: agent,
+            administration,
+            onChanged,
+            onDisconnected: () => {},
+          })
+        )
+      )
+    )
+  /** A row opens its agent's permissions. */
+  const openRow = () =>
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Claude Code \(flare\)/ })
     )
 
   it('shows when a connection that holds one ends, and nothing for one that does not', () => {
     list([connection(['files:read', 'admin:read']), connection(['files:read'])])
     // In the short form the line's other dates use.
     expect(
-      screen.getAllByText('Ends 12/17/2026', { exact: false })
+      screen.getAllByText('Ends Dec 17, 2026', { exact: false })
     ).toHaveLength(1)
     // The same day as the consent screen names for the same moment.
     expect(adminConnectionEnd('2026-11-17T10:00:00.000Z')).toBe(
       'December 17, 2026'
     )
     expect(adminConnectionEnd('2026-11-17T10:00:00.000Z', 'list')).toBe(
-      '12/17/2026'
+      'Dec 17, 2026'
     )
   })
 
@@ -337,7 +363,10 @@ describe('connected agents with administration permissions', () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ ok: true }))
     vi.stubGlobal('fetch', fetchMock)
     list([connection(['files:read', 'admin:read'])])
-    fireEvent.click(screen.getByRole('button', { name: 'Edit permissions' }))
+    openRow()
+    expect(
+      screen.getByRole('heading', { name: 'Edit permissions' })
+    ).toBeTruthy()
     const held = checkbox('View administration') as HTMLInputElement
     expect(held.checked).toBe(true)
     expect(held.disabled).toBe(false)
@@ -370,7 +399,7 @@ describe('connected agents with administration permissions', () => {
 
   it('locks all four on a connection that holds none', () => {
     list([connection(['files:read', 'files:content', 'urls:read'])])
-    fireEvent.click(screen.getByRole('button', { name: 'Edit permissions' }))
+    openRow()
     pickCustom()
     for (const label of ADMIN_LABELS)
       expect((checkbox(label) as HTMLInputElement).disabled, label).toBe(true)
@@ -379,9 +408,30 @@ describe('connected agents with administration permissions', () => {
 
   it('offers none while administration through MCP is off', () => {
     list([connection(['files:read'])], { administration: false })
-    fireEvent.click(screen.getByRole('button', { name: 'Edit permissions' }))
+    openRow()
     pickCustom()
     expect(group('Administration')).toBeNull()
+  })
+
+  it('asks before it disconnects an agent', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    const onChanged = vi.fn()
+    list([connection(['files:read'])], { onChanged })
+    openRow()
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
+    expect(fetchMock).not.toHaveBeenCalled()
+    const ask = screen.getByRole('alertdialog', {
+      name: 'Disconnect Claude Code (flare)?',
+    })
+    await act(async () => {
+      fireEvent.click(within(ask).getByRole('button', { name: 'Disconnect' }))
+    })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      action: 'disconnect-agent',
+      id: 'connection-1',
+    })
+    expect(onChanged).toHaveBeenCalled()
   })
 })
 
@@ -391,22 +441,28 @@ describe('the Integrations panel passes on whether administration is on', () => 
     name: 'Admin agent',
     scopes: ['mcp', 'files:read', 'admin:read'],
     profileId: null,
+    uploadOptions: null,
+    tool: null,
     expiresAt: '2027-01-01T00:00:00.000Z',
     revokedAt: null,
     lastUsedAt: null,
+    createdAt: '2026-11-01T00:00:00.000Z',
   }
   const panel = async (administration: boolean) => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(
-        Response.json({
-          tokens: [token],
-          webhooks: [],
-          deliveries: [],
-          profiles: [],
-          mcp: { enabled: true, url: null, administration },
-          connections: [],
-        })
+      // The panel also reads the folders and upload profiles its rows name.
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).includes('/api/integrations')
+          ? Response.json({
+              tokens: [token],
+              webhooks: [],
+              deliveries: [],
+              profiles: [],
+              mcp: { enabled: true, url: null, administration },
+              connections: [],
+            })
+          : Response.json({ data: [] })
       )
     )
     const client = new QueryClient()
@@ -420,18 +476,21 @@ describe('the Integrations panel passes on whether administration is on', () => 
     await screen.findByText('Admin agent')
   }
 
-  it('to the token list and the token form', async () => {
+  it('to the connections list and the token form', async () => {
     await panel(true)
-    expect(screen.getByText('View administration')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'New token' }))
+    // The row says what the token is, then what it may do.
+    expect(screen.getByText('Agent token')).toBeTruthy()
+    expect(screen.getByText('Read files, View administration')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'New connection' }))
     fireEvent.click(checkbox('Agent access'))
     expect(group('Administration')).toBeTruthy()
   })
 
   it('and leaves them out while it is off', async () => {
     await panel(false)
-    expect(screen.queryByText('View administration')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'New token' }))
+    expect(screen.getByText('Read files')).toBeTruthy()
+    expect(screen.queryByText(/View administration/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'New connection' }))
     fireEvent.click(checkbox('Agent access'))
     expect(group('Administration')).toBeNull()
   })

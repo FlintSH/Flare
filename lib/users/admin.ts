@@ -234,16 +234,26 @@ export interface UserEdit {
   vanityId?: string | null
   /** The complete set of roles; the same set as now changes nothing. */
   roleIds?: string[]
+  /** Roles to add inside the role lock, leaving other memberships intact. */
+  addRoleIds?: string[]
+  /** Roles to remove inside the role lock, leaving other memberships intact. */
+  removeRoleIds?: string[]
 }
+
+const ROLE_ONLY_FIELDS = new Set([
+  'id',
+  'roleIds',
+  'addRoleIds',
+  'removeRoleIds',
+])
 
 /**
  * What a user edit needs: `users.update` when it names any field besides
- * `id` and `roleIds`, otherwise `users.roles`.
+ * `id` and role membership changes, otherwise `users.roles`.
  */
 export function userUpdatePermission(fields: Iterable<string>): Permission {
   for (const field of fields)
-    if (field !== 'id' && field !== 'roleIds')
-      return ADMIN_PERMISSIONS.updateUser[0]
+    if (!ROLE_ONLY_FIELDS.has(field)) return ADMIN_PERMISSIONS.updateUser[0]
   return ADMIN_PERMISSIONS.assignUserRoles[0]
 }
 
@@ -253,6 +263,15 @@ export async function updateUser(
   input: UserEdit,
   check?: UserAdminCheck
 ): Promise<UserResponse> {
+  if (
+    input.roleIds !== undefined &&
+    (input.addRoleIds !== undefined || input.removeRoleIds !== undefined)
+  ) {
+    throw new HttpError(
+      400,
+      'Send either roleIds or addRoleIds/removeRoleIds, not both'
+    )
+  }
   const requiredPermission = userUpdatePermission(
     Object.entries(input)
       .filter(([, value]) => value !== undefined)
@@ -276,7 +295,11 @@ export async function updateUser(
     await assertCanManageUser(tx, actorId, existingUser.id)
     await check?.(tx)
     const latestConfig = await getEmailConfigForUpdate(tx)
-    const { roleIds } = input
+    const { roleIds, addRoleIds, removeRoleIds } = input
+    const hasRoleMutation =
+      roleIds !== undefined ||
+      addRoleIds !== undefined ||
+      removeRoleIds !== undefined
     const updated = await updateAccount(
       tx,
       existingUser,
@@ -293,20 +316,30 @@ export async function updateUser(
         emailEnabled: latestConfig.enabled,
         // Full user forms carry the roles unchanged. Keep a concurrent role
         // change unless this request actually edits them.
-        roles: roleIds
+        roles: hasRoleMutation
           ? async (account) => {
               const current = await tx.user.findUniqueOrThrow({
                 where: { id: account.id },
                 select: { roles: { select: { id: true } } },
               })
+              const currentIds = current.roles.map((r) => r.id)
+              let nextIds: string[]
+              if (roleIds !== undefined) {
+                nextIds = [...new Set(roleIds)]
+              } else {
+                const updatedSet = new Set(currentIds)
+                for (const id of addRoleIds ?? []) updatedSet.add(id)
+                for (const id of removeRoleIds ?? []) updatedSet.delete(id)
+                nextIds = [...updatedSet]
+              }
               if (
-                JSON.stringify(current.roles.map((r) => r.id).sort()) ===
-                JSON.stringify([...new Set(roleIds)].sort())
+                JSON.stringify([...currentIds].sort()) ===
+                JSON.stringify([...nextIds].sort())
               )
                 return undefined
               await requireActorPermission(tx, actorId, 'users.roles')
-              await validateRoleAssignment(tx, actorId, account.id, roleIds)
-              return { set: roleIds.map((id) => ({ id })) }
+              await validateRoleAssignment(tx, actorId, account.id, nextIds)
+              return { set: nextIds.map((id) => ({ id })) }
             }
           : undefined,
       },

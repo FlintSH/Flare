@@ -9,23 +9,24 @@ Changing personal appearance requires `appearance.personal`. Instance branding i
 
 Every account can choose how the signed-in workspace looks. Administrators can also change the instance's identity, colors, typography, surfaces, and public share pages. Those are separate settings with different scopes.
 
-<Screenshot src="/screenshots/preferences-grouping/profile-account-desktop.png" alt="Account settings with personal workspace theme choices below identity and password controls" caption="Your personal workspace theme lives in Profile → Account and follows your account across devices." />
+<Screenshot src="/screenshots/navigation/account-menu.webp" alt="Account menu open below the avatar, showing the account's name and email address, Search, Profile, the theme row with System, Light and Dark, and Sign out" caption="Your personal workspace theme is in the avatar menu and follows your account across devices." />
 
 ## Choose your workspace theme
 
-1. Open **Profile → Account**. On a phone, choose **Account** from the section menu at the top.
-2. Choose the **Appearance** shortcut to reach the **Appearance** card.
-3. Choose a mode.
-4. Select **Save preference**. It becomes available once you choose a mode other than your saved one.
+1. Select your avatar at the right of the dashboard bar. On a phone, the avatar is at the top right too.
+2. In the row under **Profile**, choose a mode. It applies at once and is saved to your account; there is nothing else to confirm.
 
-| Mode              | What happens                                                  |
-| ----------------- | ------------------------------------------------------------- |
-| **From instance** | Use the operator's selected theme behavior.                   |
-| **System**        | Follow the light/dark preference on the device you are using. |
-| **Light**         | Keep your dashboard in light mode.                            |
-| **Dark**          | Keep your dashboard in dark mode.                             |
+| Mode       | What happens                                                  |
+| ---------- | ------------------------------------------------------------- |
+| **System** | Follow the light/dark preference on the device you are using. |
+| **Light**  | Keep your dashboard in light mode.                            |
+| **Dark**   | Keep your dashboard in dark mode.                             |
 
-The preference is stored with your account, so it follows you when you sign in on another device. With System selected, two devices can show different modes if their operating-system preferences differ.
+Until you choose, your dashboard follows the mode the operator chose for the instance, and the row highlights that mode. Once you choose, the mode is your own; the row has no way back to following the instance.
+
+Search switches it too: type `dark mode` or `light theme` and choose **Switch to dark theme** or **Switch to light theme**.
+
+The preference is stored with your account, so it follows you when you sign in on another device. With System selected, two devices can show different modes if their operating-system preferences differ. If saving fails, Flare puts the previous theme back at once and says **Couldn’t switch theme** with the reason, such as **Your theme couldn’t be saved.**; you can choose again.
 
 Your personal setting changes the dashboard. Public share pages retain the instance's brand and public appearance behavior.
 
@@ -49,12 +50,13 @@ A personal mode choice does not select a completely separate color palette or ov
 
 ## Pick the style of new share pages
 
-An [upload profile](./upload-profiles) can set the share-page style for its new uploads:
+Your Default, an [upload profile](./upload-profiles) or a connection can set the share-page style for its new uploads, under **More → Share page**:
 
 - **Minimal:** set the file's header and preview on the page itself, without a card.
 - **Framed:** show the file in a card in the middle of the page.
 - **Delivery:** use a full-width card that opens with **A file for you** and names the uploader inside it.
-- **Inherit:** use the instance's starting style when the upload's settings are resolved.
+
+Leave it alone, or choose **Use inherited setting**, and new uploads get the instance's starting style.
 
 <Screenshot src="/screenshots/customization/share-framed.png" alt="Framed share-page layout" caption="Framed is one of three presentation choices available for sharing files." />
 
@@ -72,6 +74,6 @@ These choices affect what a page presents. Hiding a name does not remove it from
 
 ## If the appearance is unexpected
 
-First check your selected personal mode and whether you saved it. If System is selected, check the device's own appearance setting. If public pages look different from your dashboard, that can be expected: public pages use instance appearance.
+First check the mode selected in your avatar menu. If System is selected, check the device's own appearance setting. If public pages look different from your dashboard, that can be expected: public pages use instance appearance.
 
 For problems caused by instance customization, contact the administrator. An administrator can open the appearance recovery page to repair custom styling and restore a usable design; see [appearance administration](../admin/appearance).

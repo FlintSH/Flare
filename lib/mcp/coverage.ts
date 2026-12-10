@@ -169,7 +169,7 @@ export const API_COVERAGE: Record<
   // The account
   '/api/profile': {
     PUT: noted(
-      'update_profile changes the name, the vanity ID and the upload defaults; the email address and the password change only in the browser.',
+      'update_profile changes the name, vanity ID and default upload settings; the email address and the password change only in the browser.',
       'update_profile'
     ),
     // Deleting the account an agent acts as is how its owner would lose it.

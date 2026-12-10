@@ -66,7 +66,7 @@ To start over, choose **Reset to Flare defaults** at the bottom of the **Theme**
 
 <Screenshot src="/screenshots/customization/appearance-theme.png" alt="Appearance studio theme controls and a live preview" caption="Theme presets are starting points; paired palettes let both modes stay intentional." />
 
-Every account can separately choose **Inherit**, **System**, **Light**, or **Dark** under **Profile → Account → Workspace appearance**. That preference follows the account in the workspace. Public share pages use the instance appearance rather than the uploader's personal preference.
+Every account whose role has `appearance.personal` can separately choose **System**, **Light**, or **Dark** under **Theme** in the avatar menu at the top right. An account that has never chosen follows the instance's mode, and the row highlights the choice that mode is; picking any choice makes it the account's own, and the row has no way back to following the instance. The choice saves at once and follows the account, not the device. If saving fails, the previous theme comes back at once with **Couldn’t switch theme**. Public share pages use the instance appearance rather than the uploader's personal preference.
 
 ## Sharing
 

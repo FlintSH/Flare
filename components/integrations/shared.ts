@@ -16,6 +16,21 @@ export const cardHeaderRow =
   'flex flex-col gap-3 space-y-0 sm:flex-row sm:items-start sm:justify-between'
 
 /**
+ * A day as the lists show it: in the viewer's locale, in the form the
+ * Security tab dates its sessions with ("Dec 9, 2026"). Everything dated
+ * here is fetched in the browser, so it never renders on the server.
+ */
+export const shortDate = (value: Date | string) =>
+  new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' })
+
+/** A moment in the same form, with its time ("Dec 9, 2026, 3:04 PM"). */
+export const shortDateTime = (value: Date | string) =>
+  new Date(value).toLocaleString(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  })
+
+/**
  * When a connection authorized at `start` with an administration scope
  * ends, in the viewer's locale. The consent screen and the connected agents
  * list both take the day from here, so they cannot disagree. A sentence
@@ -29,7 +44,7 @@ export function adminConnectionEnd(
     new Date(start).getTime() + ADMIN_CONNECTION_DAYS * 24 * 60 * 60_000
   )
   return form === 'list'
-    ? end.toLocaleDateString()
+    ? shortDate(end)
     : end.toLocaleDateString(undefined, {
         day: 'numeric',
         month: 'long',
@@ -37,17 +52,24 @@ export function adminConnectionEnd(
       })
 }
 
-/** How long a new token lasts, in days; 0 never expires. */
+/**
+ * How long a token lasts from now, in days; 0 never expires. Worded to
+ * follow "Expires", beside the date an existing token already has.
+ */
 export const TOKEN_LIFETIMES = [
-  ['30', '30 days'],
-  ['90', '90 days'],
-  ['365', '1 year'],
+  ['30', 'In 30 days'],
+  ['90', 'In 90 days'],
+  ['365', 'In 1 year'],
   ['0', 'Never'],
 ] as const
 export const DEFAULT_TOKEN_LIFETIME = '90'
 
 /** Why the longer lifetimes are unavailable while an administration scope is ticked. */
 export const ADMIN_LIFETIME_REASON = `Tokens with administration permissions must expire within ${ADMIN_TOKEN_MAX_DAYS} days.`
+
+/** Why an existing token with administration permissions has no later expiry to pick. */
+export const ADMIN_EXPIRY_REASON =
+  'A token with administration permissions cannot expire later than it does now.'
 
 /** Whether a token with administration permissions may have this lifetime. */
 export const lifetimeAllowed = (days: string, admin: boolean): boolean =>
@@ -66,7 +88,7 @@ export function allowedLifetime(days: string, admin: boolean): string {
   )
 }
 
-/** When a token made now with this lifetime expires, as the command takes it. */
-export function tokenExpiry(days: number): string | null {
-  return days ? new Date(Date.now() + days * 86_400_000).toISOString() : null
+/** When a token given this lifetime now expires, as the command takes it. */
+export function tokenExpiry(days: number, now = Date.now()): string | null {
+  return days ? new Date(now + days * 86_400_000).toISOString() : null
 }

@@ -12,7 +12,7 @@ export default async function CustomizePage({
   const session = await getPageSession()
   if (!session?.user) redirect(SIGN_IN_PATH)
   if (!hasPermission(session.user, 'appearance.manage'))
-    redirect('/dashboard/profile?section=account#workspace-appearance')
+    redirect('/dashboard/profile?section=account')
 
   const { recovery } = await searchParams
   redirect(

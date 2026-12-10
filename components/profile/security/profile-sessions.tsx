@@ -1,21 +1,11 @@
 'use client'
 
-import { useState } from 'react'
+import { type RefObject, useRef, useState } from 'react'
 
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Laptop, RefreshCw } from 'lucide-react'
 
 import { MetaLine } from '@/components/shared/meta-line'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -72,6 +62,10 @@ type LoginAttempt = {
 type HistoryPage = { attempts: LoginAttempt[]; nextCursor: string | null }
 
 const activityFailed = 'Unable to load account activity. Please try again.'
+/** Sign-in attempts the history shows before it is asked for more. */
+const RECENT_ATTEMPTS = 5
+/** How many more each press shows: one page of the history. */
+const ATTEMPTS_PER_LOAD = 25
 
 function methodName(method: string) {
   return (
@@ -130,95 +124,102 @@ type Sessions = ReturnType<
   typeof useAccountQuery<{ sessions: BrowserSession[] }>
 >
 
+/** Which sessions an action ends: one of the others, or all of the others. */
+type SignOutTarget = BrowserSession | 'others'
+
 function AccountSessions({ scope }: { scope: SessionScope }) {
   const { toast } = useToast()
   const lifetime = useRequestLifetime()
-  const [pending, setPending] = useState<BrowserSession | 'all' | null>(null)
-  const [revoking, setRevoking] = useState(false)
+  const card = useRef<HTMLDivElement>(null)
+  const [signingOut, setSigningOut] = useState(false)
   const [outcome, setOutcome] = useState('all')
   const sessions = useAccountQuery<{ sessions: BrowserSession[] }>(
     'profile-sessions',
     '/api/profile/sessions',
     { fallback: activityFailed, refetchOnWindowFocus: true }
   )
-  const revokeFailed = (error: unknown) => {
+  const signOutFailed = (error: unknown) => {
     if (lifetime.current.signal.aborted) return
     toast({
-      title: 'Couldn’t revoke session',
+      title: 'Couldn’t sign out',
       description: error instanceof Error ? error.message : 'Please try again.',
       variant: 'destructive',
     })
     void sessions.refetch()
   }
-  const signOut = useSignOut({ onError: revokeFailed })
-  async function revokePending(
-    target: BrowserSession | 'all',
-    signal: AbortSignal
-  ) {
+  const signOutHere = useSignOut({ onError: signOutFailed })
+  async function end(target: SignOutTarget, signal: AbortSignal) {
     const result = await apiRequest<{
       signedOut: boolean
       revokedCount: number
     }>(
-      target === 'all'
-        ? '/api/profile/sessions'
+      target === 'others'
+        ? '/api/profile/sessions?except=current'
         : `/api/profile/sessions/${encodeURIComponent(target.id)}`,
       { method: 'DELETE', signal, fallback: 'Please try again.' }
     )
-    setPending(null)
-    if (result.signedOut) {
-      await signOut()
-      return
-    }
+    // Only this browser's own session answers so, and its row has no button.
+    if (result.signedOut) return signOutHere()
     await sessions.refetch()
     if (signal.aborted) return
+    // The button that was pressed is gone with its session.
+    card.current?.focus({ preventScroll: true })
     toast({
-      title: 'Session revoked',
+      title:
+        target === 'others'
+          ? result.revokedCount === 1
+            ? 'Signed out 1 other session'
+            : `Signed out ${result.revokedCount} other sessions`
+          : `Signed out ${deviceName(target.userAgent)}`,
     })
   }
-  async function revoke() {
+  async function signOut(target: SignOutTarget) {
     const { signal } = lifetime.current
-    if (!pending || revoking || signal.aborted) return
-    setRevoking(true)
+    if (signingOut || signal.aborted) return
+    setSigningOut(true)
     try {
-      await revokePending(pending, signal)
+      await end(target, signal)
     } catch (error) {
-      revokeFailed(error)
+      signOutFailed(error)
     }
-    if (!signal.aborted) setRevoking(false)
+    if (!signal.aborted) setSigningOut(false)
   }
   return (
     <>
       <SessionsCard
+        card={card}
         sessions={sessions}
-        revoking={revoking}
-        onRevoke={setPending}
+        signingOut={signingOut}
+        onSignOut={(target) => void signOut(target)}
       />
       <LoginHistoryCard
         scope={scope}
         outcome={outcome}
         onOutcomeChange={setOutcome}
       />
-      <RevokeDialog
-        pending={pending}
-        revoking={revoking}
-        onCancel={() => setPending(null)}
-        onConfirm={() => void revoke()}
-      />
     </>
   )
 }
 
 function SessionsCard({
+  card,
   sessions,
-  revoking,
-  onRevoke,
+  signingOut,
+  onSignOut,
 }: {
+  card: RefObject<HTMLDivElement | null>
   sessions: Sessions
-  revoking: boolean
-  onRevoke: (target: BrowserSession | 'all') => void
+  signingOut: boolean
+  onSignOut: (target: SignOutTarget) => void
 }) {
+  const others = sessions.data?.sessions.some((session) => !session.current)
   return (
-    <Card id="active-sessions" className="scroll-mt-28 outline-none">
+    <Card
+      ref={card}
+      id="active-sessions"
+      tabIndex={-1}
+      className="scroll-mt-28 outline-none"
+    >
       <CardHeader>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5">
@@ -303,31 +304,36 @@ function SessionsCard({
                 </details>
               )}
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              className="shrink-0 self-start text-destructive hover:bg-danger/10 hover:text-destructive"
-              onClick={() => onRevoke(session)}
-              disabled={revoking}
-            >
-              Revoke session
-            </Button>
+            {/* This browser signs out with the page's own Sign out button. */}
+            {!session.current && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0 self-start"
+                onClick={() => onSignOut(session)}
+                disabled={signingOut}
+              >
+                Sign out
+              </Button>
+            )}
           </div>
         ))}
         <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="max-w-lg text-xs text-muted-foreground">
-            Sessions expire {BROWSER_SESSION_DAYS} days after sign-in. Revoking
-            sessions doesn’t affect API tokens. Browser and IP details may be
+            Sessions expire {BROWSER_SESSION_DAYS} days after sign-in. Signing
+            one out doesn’t affect API tokens. Browser and IP details may be
             inaccurate.
           </p>
-          <Button
-            variant="destructive"
-            className="w-full shrink-0 sm:w-auto"
-            onClick={() => onRevoke('all')}
-            disabled={revoking || !sessions.data?.sessions.length}
-          >
-            Revoke all sessions
-          </Button>
+          {others && (
+            <Button
+              variant="outline"
+              className="w-full shrink-0 sm:w-auto"
+              onClick={() => onSignOut('others')}
+              disabled={signingOut}
+            >
+              Sign out everywhere else
+            </Button>
+          )}
         </div>
       </CardContent>
     </Card>
@@ -355,6 +361,15 @@ function LoginHistoryCard({
     getNextPageParam: (last) => last.nextCursor || undefined,
   })
   const attempts = history.data?.pages.flatMap((page) => page.attempts) || []
+  // The newest few answer "was that me?"; the rest are one press away.
+  const [shown, setShown] = useState(RECENT_ATTEMPTS)
+  const more = attempts.length > shown || history.hasNextPage
+  const showMore = () => {
+    // Everything read so far is on screen, so read the next page.
+    if (attempts.length <= shown && history.hasNextPage)
+      void history.fetchNextPage()
+    setShown(shown + ATTEMPTS_PER_LOAD)
+  }
   return (
     <Card id="login-history" className="scroll-mt-28 outline-none">
       <CardHeader>
@@ -369,7 +384,13 @@ function LoginHistoryCard({
             <Label htmlFor="login-outcome" className="sr-only">
               Login outcome
             </Label>
-            <Select value={outcome} onValueChange={onOutcomeChange}>
+            <Select
+              value={outcome}
+              onValueChange={(value) => {
+                setShown(RECENT_ATTEMPTS)
+                onOutcomeChange(value)
+              }}
+            >
               <SelectTrigger id="login-outcome">
                 <SelectValue />
               </SelectTrigger>
@@ -408,7 +429,7 @@ function LoginHistoryCard({
             No sign-in attempts match this filter.
           </p>
         )}
-        {attempts.map((attempt) => (
+        {attempts.slice(0, shown).map((attempt) => (
           <div
             key={attempt.id}
             className="space-y-1 rounded-xl border bg-muted/30 px-4 py-3"
@@ -438,10 +459,10 @@ function LoginHistoryCard({
             />
           </div>
         ))}
-        {history.hasNextPage && (
+        {more && (
           <Button
             variant="outline"
-            onClick={() => void history.fetchNextPage()}
+            onClick={showMore}
             disabled={history.isFetchingNextPage}
           >
             {history.isFetchingNextPage ? 'Loading…' : 'Load more attempts'}
@@ -453,61 +474,5 @@ function LoginHistoryCard({
         </p>
       </CardContent>
     </Card>
-  )
-}
-
-function RevokeDialog({
-  pending,
-  revoking,
-  onCancel,
-  onConfirm,
-}: {
-  pending: BrowserSession | 'all' | null
-  revoking: boolean
-  onCancel: () => void
-  onConfirm: () => void
-}) {
-  return (
-    <AlertDialog
-      open={pending !== null}
-      onOpenChange={(open) => {
-        if (!open && !revoking) onCancel()
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            {pending === 'all'
-              ? 'Revoke all sessions?'
-              : 'Revoke this session?'}
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            {pending === 'all'
-              ? 'Every browser, including this one, will be signed out. You will need to sign in again. Your API tokens and upload tools will keep working.'
-              : pending?.current
-                ? 'This is your current browser. You will be signed out and need to sign in again.'
-                : 'This browser will lose access on its next request and must sign in again. Requests already in progress may finish.'}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={revoking}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={revoking}
-            onClick={(event) => {
-              event.preventDefault()
-              onConfirm()
-            }}
-          >
-            {revoking
-              ? 'Revoking…'
-              : pending === 'all'
-                ? 'Revoke all and sign out'
-                : pending?.current
-                  ? 'Revoke and sign out'
-                  : 'Revoke session'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }

@@ -353,6 +353,51 @@ suite('vault tags against disposable PostgreSQL', () => {
     ).toEqual(untouched)
   })
 
+  it('takes a deleted tag out of the tokens that select it, and out of no other account’s', async () => {
+    const saved = await newTag({ name: 'Work' })
+    const retained = await newTag({ name: 'Other' })
+    const token = (
+      name: string,
+      uploadOptions?: object,
+      userId = 'tag-owner'
+    ) =>
+      prisma.apiToken.create({
+        data: {
+          userId,
+          name,
+          hash: `${userId}-${name}`,
+          scopes: ['files:upload'],
+          ...(uploadOptions && { uploadOptions }),
+        },
+      })
+    const both = await token('Both', {
+      tagIds: [saved.id, retained.id],
+      visibility: 'PRIVATE',
+    })
+    const only = await token('Only', { tagIds: [saved.id] })
+    const other = await token('Other', { tagIds: [retained.id] })
+    const plain = await token('Plain')
+    const foreign = await token('Foreign', { tagIds: [saved.id] }, 'tag-other')
+    expect(
+      (
+        await tag.DELETE(request(`/api/tags/${saved.id}`, 'DELETE'), {
+          params: Promise.resolve({ id: saved.id }),
+        })
+      ).status
+    ).toBe(200)
+    const options = async (id: string) =>
+      (await prisma.apiToken.findUniqueOrThrow({ where: { id } })).uploadOptions
+    expect(await options(both.id)).toEqual({
+      tagIds: [retained.id],
+      visibility: 'PRIVATE',
+    })
+    // Still settings of its own, so its uploads stay fixed.
+    expect(await options(only.id)).toEqual({ tagIds: [] })
+    expect(await options(other.id)).toEqual({ tagIds: [retained.id] })
+    expect(await options(plain.id)).toBeNull()
+    expect(await options(foreign.id)).toEqual({ tagIds: [saved.id] })
+  })
+
   it('rejects foreign profile tags before applying any association', async () => {
     const saved = await newTag({ name: 'Work' })
     const foreignFile = await file('tag-other')

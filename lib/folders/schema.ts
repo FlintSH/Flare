@@ -31,10 +31,15 @@ export const folderUpdateSchema = z
   .strictObject({
     name: folderNameSchema.optional(),
     sharing: z.boolean().optional(),
+    /** The folder to move it into; null moves it to the top level. */
+    parentId: folderIdSchema.nullable().optional(),
   })
   .refine(
-    (input) => input.name !== undefined || input.sharing !== undefined,
-    'Choose a name or sharing setting to update.'
+    (input) =>
+      input.name !== undefined ||
+      input.sharing !== undefined ||
+      input.parentId !== undefined,
+    'Choose a name, a parent folder or a sharing setting to update.'
   )
 
 export const fileFoldersInputSchema = z.strictObject({

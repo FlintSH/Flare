@@ -20,6 +20,15 @@ export const ADMINISTRATION_NOTE: Record<ScopeCredential, string> = {
 /** Why a scope the connection does not hold cannot be ticked in Edit permissions. */
 export const SIGN_IN_ONLY_REASON = 'Connect the agent again to grant this.'
 
+/** Why a scope a token does not hold cannot be ticked when it is edited. */
+export const NEW_TOKEN_ONLY_REASON = 'Create a new token to grant this.'
+
+/** Why a locked scope cannot be ticked, by what holds the scopes. */
+export const LOCKED_REASON: Record<ScopeCredential, string> = {
+  token: NEW_TOKEN_ONLY_REASON,
+  connection: SIGN_IN_ONLY_REASON,
+}
+
 /**
  * The scopes a token can hold besides Agent access, for an account that
  * `can`. `administration` says whether administration through MCP is on.

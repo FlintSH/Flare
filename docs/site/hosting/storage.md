@@ -86,7 +86,7 @@ Switching storage between local and S3 doesn't move finished exports. They stay 
 
 ## User quotas
 
-Quotas are **disabled by default**. Enabling them applies a shared per-user allowance; its starting value is **10 GB**. Each account's recorded storage usage is checked against that allowance unless its roles grant `quotas.bypass` or Administrator. Grant quota bypass independently of administration when appropriate.
+Quotas are **disabled by default**. Turn on **User quotas** in **Settings → Storage** to apply a shared per-user allowance; its starting value is **10 GB**. The **Data quota per user** field and its MB/GB unit can be edited only while **User quotas** is on. Under it, the card says **Everyone gets this quota unless one of their roles has “Bypass storage quota”.**, with **Manage roles** for someone who has `roles.manage`. Each account's recorded storage usage is checked against that allowance unless its roles grant `quotas.bypass` or Administrator. Grant quota bypass independently of administration when appropriate.
 
 This is one default quota for accounts without bypass. Flare does not currently expose separate per-account or per-role numeric quota values, shared group quotas, or reserved disk capacity. If you lower the allowance below a user's existing usage, their files remain, but further uploads are blocked until enough space is freed or the limit is raised.
 
@@ -119,6 +119,8 @@ Archive requests and published file/folder changes can appear in the [instance a
 ## Changing backend or bucket
 
 ::: warning A settings change does not move your files
+While a different provider is selected but not yet saved, **Settings → Storage** says **Files already uploaded are not moved. Copy them to the new storage first, or they stop opening.** Its **How to move files** link opens this section.
+
 There is one active storage provider for ordinary file reads and individual file deletion. New file records also retain the actual upload-time target for account cleanup; that metadata does not automatically serve files across multiple backends. Switching from local to S3, between buckets, or back again requires migrating the bytes and reconciling their storage metadata.
 :::
 

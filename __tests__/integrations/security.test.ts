@@ -302,7 +302,8 @@ describe('webhook destination and signing contracts', () => {
     await expect(
       resolveWebhookTarget('https://example.com/hook')
     ).rejects.toMatchObject({ status: 400 })
-    // A name that doesn't resolve keeps the lookup's own explanation.
+    // A name that doesn't resolve is said plainly, without the lookup's own
+    // error text.
     dns.lookup.mockRejectedValue(
       Object.assign(new Error('getaddrinfo ENOTFOUND hooks.invalid'), {
         code: 'ENOTFOUND',
@@ -314,7 +315,7 @@ describe('webhook destination and signing contracts', () => {
     expect(missing).toBeInstanceOf(WebhookTargetError)
     expect(missing).toMatchObject({
       status: 400,
-      message: 'getaddrinfo ENOTFOUND hooks.invalid',
+      message: 'Flare could not reach that address.',
     })
   })
 })

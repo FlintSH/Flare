@@ -17,7 +17,8 @@ import {
 } from 'lucide-react'
 
 import { useAppearance } from '@/components/providers/appearance-context'
-import { RoleBadges, RoleChecklist } from '@/components/roles/role-badges'
+import { RoleBadges } from '@/components/roles/role-badges'
+import { RolePicker } from '@/components/roles/role-picker'
 import {
   destructiveActionClassName,
   formDialogBodyClassName,
@@ -73,6 +74,7 @@ import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
+import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import { type ListedRole, useRoles } from '@/hooks/use-roles'
 import { useToast } from '@/hooks/use-toast'
@@ -179,6 +181,16 @@ function InviteWorkspace({
   const limits = policy?.limits ?? null
   const atLimit = Boolean(
     limits && policy && policy.activeCount >= limits.activeInvites
+  )
+  // Search and links elsewhere start an invite with `?new=invite`. Once the
+  // policy is known the request is answered, opened or not, so nothing opens
+  // on its own later, when an invite ends and there is room again.
+  useNewIntent(
+    'invite',
+    () => {
+      if (policy?.canCreate && !atLimit) setCreating(true)
+    },
+    !!policy
   )
 
   function revoke() {
@@ -472,7 +484,7 @@ function InviteHeader({
         {canCreate && (
           <Button onClick={onCreate} disabled={atLimit}>
             <Plus aria-hidden="true" />
-            Create invite
+            New invite
           </Button>
         )}
         <Button
@@ -960,7 +972,7 @@ function InviteForm({
   return (
     <>
       <DialogHeader className="shrink-0">
-        <DialogTitle>Create an invite link</DialogTitle>
+        <DialogTitle>New invite</DialogTitle>
       </DialogHeader>
       <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
         <div ref={scrollFadeRef} className={formDialogBodyClassName}>
@@ -1049,7 +1061,7 @@ function InviteForm({
                   No additional roles you can grant.
                 </p>
               )}
-              <RoleChecklist
+              <RolePicker
                 roles={grantable}
                 selected={roleIds}
                 onChange={onRoleIdsChange}
@@ -1083,7 +1095,7 @@ function InviteForm({
             Cancel
           </Button>
           <Button type="submit" disabled={saving}>
-            {saving ? 'Creating…' : 'Create invite link'}
+            {saving ? 'Creating…' : 'Create invite'}
           </Button>
         </DialogFooter>
       </form>

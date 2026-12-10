@@ -4,6 +4,13 @@ import { useState } from 'react'
 
 import { ArrowRight, Loader2, Plus, Sparkles, Tag } from 'lucide-react'
 
+import {
+  type RuleSource,
+  deleteTagQuestion,
+  ruleAppliedToast,
+  ruleOfferLine,
+  savesNewRule,
+} from '@/components/tags/tag-rules'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -31,10 +38,10 @@ import type { TagView } from '@/lib/tags/schema'
 
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
+import { useUsedBy } from '@/hooks/use-saved-uses'
 import { TAG_REQUEST_FAILED, useTags } from '@/hooks/use-tags'
 import { useToast } from '@/hooks/use-toast'
 
-type RuleSource = 'filename' | 'ocr'
 type RequestLifetime = ReturnType<typeof useRequestLifetime>
 
 function draftFor(tag: TagView | null) {
@@ -73,96 +80,302 @@ function saveTag(
   draft: ReturnType<typeof draftFor>,
   signal: AbortSignal
 ) {
-  return apiRequest(existing ? `/api/tags/${existing.id}` : '/api/tags', {
-    method: existing ? 'PATCH' : 'POST',
-    body: {
-      name: draft.name.trim(),
-      ruleSource: draft.automatic ? draft.source : null,
-      ruleText: draft.automatic ? draft.phrase.trim() : null,
-    },
+  return apiRequest<TagView>(
+    existing ? `/api/tags/${existing.id}` : '/api/tags',
+    {
+      method: existing ? 'PATCH' : 'POST',
+      body: {
+        name: draft.name.trim(),
+        ruleSource: draft.automatic ? draft.source : null,
+        ruleText: draft.automatic ? draft.phrase.trim() : null,
+      },
+      signal,
+      fallback: TAG_REQUEST_FAILED,
+    }
+  )
+}
+
+/** Tags the files already uploaded that match the tag's rule. */
+function applyRule(tag: TagView, signal: AbortSignal) {
+  return apiRequest<{ count: number }>(`/api/tags/${tag.id}/apply`, {
+    method: 'POST',
     signal,
     fallback: TAG_REQUEST_FAILED,
   })
 }
 
+/** A tag whose rule was just saved, offered to the files already uploaded. */
+type RuleOffer = { tag: TagView; created: boolean }
+
+/** The tag in the form: one that exists, or `new`. Null shows the list. */
+type Editing = TagView | 'new' | null
+
 export function TagManager({
   open,
   onOpenChange,
   onDeleted,
+  startNew = false,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onDeleted: (id: string) => void
+  /**
+   * Opens on the new-tag form rather than the list, as search's New tag
+   * does. It is then a dialog for that one tag: saving or cancelling closes
+   * it.
+   */
+  startNew?: boolean
 }) {
+  // Outlives the form and the offer, which take turns in the dialog.
   const lifetime = useRequestLifetime()
-  const { user } = usePermissions()
-  const { tags, loading, error: loadError, reload, changed } = useTags()
-  const [editing, setEditing] = useState<TagView | 'new' | null>(null)
+  const { changed } = useTags()
+  const [editing, setEditing] = useState<Editing>(startNew ? 'new' : null)
+  const [offer, setOffer] = useState<RuleOffer | null>(null)
   const [busy, setBusy] = useState(false)
   const [search, setSearch] = useState('')
-  const existing = editing && editing !== 'new' ? editing : null
-  const close = (next: boolean) => {
-    if (busy) return
-    onOpenChange(next)
-    if (!next) {
-      setEditing(null)
+  // Each time it opens it starts over: on the list, or on the form. What it
+  // showed stays until then, so nothing changes under a dialog on its way out.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (wasOpen !== open) {
+    setWasOpen(open)
+    if (open) {
+      setEditing(startNew ? 'new' : null)
+      setOffer(null)
       setSearch('')
     }
   }
+  /** The form or the offer is finished with: back to the list, or closed. */
+  const leave = () => {
+    if (startNew) return onOpenChange(false)
+    setEditing(null)
+    setOffer(null)
+  }
   return (
-    <Dialog open={open} onOpenChange={close}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!busy) onOpenChange(next)
+      }}
+    >
       <DialogContent
         className="max-w-lg"
-        // The tag form's fields say what they do; only the list has a line
-        // under its title.
-        {...(editing ? { 'aria-describedby': undefined } : {})}
+        // The tag form's fields say what they do; the list and the offer
+        // have a line under their title.
+        {...(editing && !offer ? { 'aria-describedby': undefined } : {})}
       >
-        <DialogHeader>
-          <DialogTitle>
-            {editing ? (existing ? 'Edit tag' : 'New tag') : 'Tags'}
-          </DialogTitle>
-          {!editing && (
-            <DialogDescription>
-              Tags group related files across folders. A file can have several.
-            </DialogDescription>
-          )}
-        </DialogHeader>
-        {editing ? (
-          <TagEditor
-            key={existing?.id ?? 'new'}
-            existing={existing}
-            lifetime={lifetime}
-            busy={busy}
-            setBusy={setBusy}
-            canApply={allows(user, 'applyTagRule')}
-            changed={changed}
-            onDeleted={onDeleted}
-            onDone={() => setEditing(null)}
-          />
-        ) : (
-          <>
-            <TagList
-              tags={tags}
-              loading={loading}
-              loadError={!!loadError}
-              onRetry={() => void reload()}
-              search={search}
-              onSearchChange={setSearch}
-              onSelect={setEditing}
-            />
-            <DialogFooter>
-              <Button variant="ghost" onClick={() => close(false)}>
-                Done
-              </Button>
-              <Button onClick={() => setEditing('new')}>
-                <Plus className="mr-2 h-4 w-4" />
-                Create tag
-              </Button>
-            </DialogFooter>
-          </>
-        )}
+        <ManagerHeading offer={offer} editing={editing} />
+        <ManagerBody
+          offer={offer}
+          editing={editing}
+          lifetime={lifetime}
+          busy={busy}
+          setBusy={setBusy}
+          changed={changed}
+          search={search}
+          onSearchChange={setSearch}
+          onSelect={setEditing}
+          onDeleted={onDeleted}
+          onOffer={setOffer}
+          leaveLabel={startNew ? 'Cancel' : 'Back'}
+          onLeave={leave}
+          onDone={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** The active step inside the dialog: the rule offer, the tag form, or the list. */
+function ManagerBody({
+  offer,
+  editing,
+  lifetime,
+  busy,
+  setBusy,
+  changed,
+  search,
+  onSearchChange,
+  onSelect,
+  onDeleted,
+  onOffer,
+  leaveLabel,
+  onLeave,
+  onDone,
+}: {
+  offer: RuleOffer | null
+  editing: Editing
+  lifetime: RequestLifetime
+  busy: boolean
+  setBusy: (busy: boolean) => void
+  changed: () => unknown
+  search: string
+  onSearchChange: (search: string) => void
+  onSelect: (tag: TagView | 'new') => void
+  onDeleted: (id: string) => void
+  onOffer: (offer: RuleOffer) => void
+  leaveLabel: string
+  onLeave: () => void
+  onDone: () => void
+}) {
+  if (offer)
+    return (
+      <RuleOfferActions
+        offer={offer}
+        lifetime={lifetime}
+        busy={busy}
+        setBusy={setBusy}
+        changed={changed}
+        onDone={onLeave}
+      />
+    )
+  if (editing)
+    return (
+      <TagEditor
+        key={editing === 'new' ? 'new' : editing.id}
+        existing={editing === 'new' ? null : editing}
+        lifetime={lifetime}
+        busy={busy}
+        setBusy={setBusy}
+        changed={changed}
+        onDeleted={onDeleted}
+        onOffer={onOffer}
+        leaveLabel={leaveLabel}
+        onLeave={onLeave}
+      />
+    )
+  return (
+    <TagListView
+      search={search}
+      onSearchChange={onSearchChange}
+      onSelect={onSelect}
+      onDone={onDone}
+    />
+  )
+}
+
+/** The dialog's title, and the line under it where it has one. */
+function ManagerHeading({
+  offer,
+  editing,
+}: {
+  offer: RuleOffer | null
+  editing: Editing
+}) {
+  if (offer)
+    return (
+      <DialogHeader>
+        <DialogTitle>Apply rule to existing files?</DialogTitle>
+        <DialogDescription className="break-words">
+          {ruleOfferLine(offer.tag)}
+        </DialogDescription>
+      </DialogHeader>
+    )
+  if (editing)
+    return (
+      <DialogHeader>
+        <DialogTitle>{editing === 'new' ? 'New tag' : 'Edit tag'}</DialogTitle>
+      </DialogHeader>
+    )
+  return (
+    <DialogHeader>
+      <DialogTitle>Tags</DialogTitle>
+      <DialogDescription>
+        Tags group related files across folders. A file can have several.
+      </DialogDescription>
+    </DialogHeader>
+  )
+}
+
+/** The tags, to pick one to edit, and the way to a new one. */
+function TagListView({
+  search,
+  onSearchChange,
+  onSelect,
+  onDone,
+}: {
+  search: string
+  onSearchChange: (search: string) => void
+  onSelect: (tag: TagView | 'new') => void
+  onDone: () => void
+}) {
+  const { tags, loading, error, reload } = useTags()
+  return (
+    <>
+      <TagList
+        tags={tags}
+        loading={loading}
+        loadError={error}
+        onRetry={() => void reload()}
+        search={search}
+        onSearchChange={onSearchChange}
+        onSelect={onSelect}
+      />
+      <DialogFooter>
+        <Button variant="ghost" onClick={onDone}>
+          Done
+        </Button>
+        <Button onClick={() => onSelect('new')}>
+          <Plus className="mr-2 h-4 w-4" />
+          Create tag
+        </Button>
+      </DialogFooter>
+    </>
+  )
+}
+
+/**
+ * Right after a rule is saved: whether the files already uploaded get it
+ * too. Either answer finishes with the tag.
+ */
+function RuleOfferActions({
+  offer,
+  lifetime,
+  busy,
+  setBusy,
+  changed,
+  onDone,
+}: {
+  offer: RuleOffer
+  lifetime: RequestLifetime
+  busy: boolean
+  setBusy: (busy: boolean) => void
+  changed: () => unknown
+  onDone: () => void
+}) {
+  const { toast } = useToast()
+  const [error, setError] = useState('')
+  const apply = () =>
+    runTagRequest(
+      lifetime,
+      setBusy,
+      setError,
+      'Couldn’t apply this rule.',
+      async (signal) => {
+        const result = await applyRule(offer.tag, signal)
+        if (signal.aborted) return
+        void changed()
+        toast(ruleAppliedToast(result.count, offer.created))
+        onDone()
+      }
+    )
+  return (
+    <>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <DialogFooter>
+        <Button variant="ghost" disabled={busy} onClick={onDone}>
+          Not now
+        </Button>
+        {/* The form's button went with the form; this one takes the keys. */}
+        <Button autoFocus disabled={busy} onClick={() => void apply()}>
+          {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          Apply to existing files
+        </Button>
+      </DialogFooter>
+    </>
   )
 }
 
@@ -172,21 +385,30 @@ function TagEditor({
   lifetime,
   busy,
   setBusy,
-  canApply,
   changed,
   onDeleted,
-  onDone,
+  onOffer,
+  leaveLabel,
+  onLeave,
 }: {
   existing: TagView | null
   lifetime: RequestLifetime
   busy: boolean
   setBusy: (busy: boolean) => void
-  canApply: boolean
   changed: () => unknown
   onDeleted: (id: string) => void
-  onDone: () => void
+  /** The tag was saved with a rule it didn't have, which can be applied. */
+  onOffer: (offer: RuleOffer) => void
+  /** What the button that leaves without saving says. */
+  leaveLabel: string
+  /** Saved, deleted or given up: the form is finished with. */
+  onLeave: () => void
 }) {
   const { toast } = useToast()
+  const { user } = usePermissions()
+  const canApply = allows(user, 'applyTagRule')
+  // Asked for as the form opens, so the confirm is whole when it shows.
+  const usedBy = useUsedBy(existing && { tagId: existing.id })
   const [initial] = useState(() => draftFor(existing))
   const [name, setName] = useState(initial.name)
   const [automatic, setAutomatic] = useState(initial.automatic)
@@ -201,10 +423,15 @@ function TagEditor({
   ) => runTagRequest(lifetime, setBusy, setError, fallback, work)
   const save = () =>
     run('Couldn’t save this tag.', async (signal) => {
-      await saveTag(existing, { name, automatic, source, phrase }, signal)
+      const draft = { name, automatic, source, phrase }
+      const saved = await saveTag(existing, draft, signal)
       if (signal.aborted) return
       void changed()
-      onDone()
+      // Offered once, as the rule is saved. It stays in the tag's form
+      // afterwards.
+      if (canApply && savesNewRule(existing, draft))
+        onOffer({ tag: saved, created: !existing })
+      else onLeave()
       toast({ title: existing ? 'Tag saved' : 'Tag created' })
     })
   const remove = (tag: TagView) =>
@@ -217,22 +444,16 @@ function TagEditor({
       if (signal.aborted) return
       void changed()
       onDeleted(tag.id)
-      onDone()
+      onLeave()
       toast({ title: 'Tag deleted' })
     })
   const apply = (tag: TagView) =>
     run('Couldn’t apply this rule.', async (signal) => {
-      const result = await apiRequest<{ count: number }>(
-        `/api/tags/${tag.id}/apply`,
-        { method: 'POST', signal, fallback: TAG_REQUEST_FAILED }
-      )
+      const result = await applyRule(tag, signal)
       if (signal.aborted) return
       void changed()
       setConfirmApply(false)
-      toast({
-        title: 'Rule applied',
-        description: `${result.count} ${result.count === 1 ? 'file tagged' : 'files tagged'}. Tags you removed were left alone.`,
-      })
+      toast(ruleAppliedToast(result.count))
     })
   return (
     <form
@@ -301,13 +522,12 @@ function TagEditor({
           {error}
         </p>
       )}
-      {confirmDelete && (
+      {confirmDelete && existing && (
         <DeleteTagConfirm
-          name={existing?.name}
+          tag={existing}
+          usedBy={usedBy}
           busy={busy}
-          onDelete={() => {
-            if (existing) void remove(existing)
-          }}
+          onDelete={() => void remove(existing)}
           onCancel={() => setConfirmDelete(false)}
         />
       )}
@@ -323,8 +543,8 @@ function TagEditor({
             Delete tag…
           </Button>
         )}
-        <Button type="button" variant="ghost" onClick={onDone} disabled={busy}>
-          Back
+        <Button type="button" variant="ghost" onClick={onLeave} disabled={busy}>
+          {leaveLabel}
         </Button>
         <Button
           type="submit"
@@ -424,7 +644,7 @@ function TagRuleFields({
       />
       <p className="text-xs leading-5 text-muted-foreground">
         {source === 'ocr'
-          ? 'Looks for this phrase in text read from an image: automatically when your instance reads text in images, or after you choose Extract text in a file’s menu.'
+          ? 'Looks for this phrase in text read from an image: automatically when your instance reads text in images, or after you open an image and choose Extract text.'
           : 'Looks for this phrase anywhere in the uploaded file’s name.'}{' '}
         Capitalization doesn’t matter.
       </p>
@@ -482,19 +702,23 @@ function ApplyRuleControl({
 }
 
 function DeleteTagConfirm({
-  name,
+  tag,
+  usedBy,
   busy,
   onDelete,
   onCancel,
 }: {
-  name: string | undefined
+  tag: TagView
+  /** What saves the tag in its upload settings, once that is known. */
+  usedBy: string | null
   busy: boolean
   onDelete: () => void
   onCancel: () => void
 }) {
   return (
     <div className="rounded-lg border border-destructive/30 p-3 text-sm">
-      <p>Delete “{name}” and its rule? Files with this tag aren’t deleted.</p>
+      <p>{deleteTagQuestion(tag)}</p>
+      {usedBy && <p className="mt-1">{usedBy}</p>}
       <div className="mt-3 flex gap-2">
         <Button
           type="button"

@@ -13,12 +13,12 @@ export type UploadTipsShown = {
 }
 
 const linkClassName =
-  'rounded-sm underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  'rounded-sm underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:py-1'
 
 /**
- * What makes uploading automatic, at the foot of an empty Upload page: the
- * screenshot tools and saving choices as a profile. Hiding it is for good.
- * Not on phones, where the tools don't run.
+ * What makes uploading automatic, at the foot of an empty Upload page, in
+ * one sentence: the screenshot tools and saving choices as a profile.
+ * Hiding it is for good.
  */
 export function UploadTips({
   shown,
@@ -30,33 +30,27 @@ export function UploadTips({
   return (
     <aside
       aria-label="Upload tips"
-      className="mt-8 flex max-w-xl items-center gap-1 text-pretty text-xs text-muted-foreground max-sm:hidden"
+      className="mt-8 flex max-w-xl items-center gap-1 text-pretty text-xs text-muted-foreground max-sm:mt-6"
     >
       <p>
         {shown.tools && (
-          <>
-            Upload from ShareX, Flameshot and other tools:{' '}
-            <Link
-              href="/dashboard/profile?section=uploads#upload-tools"
-              className={linkClassName}
-            >
-              set one up
-            </Link>
-            {shown.createProfile ? '. ' : '.'}
-          </>
+          <Link
+            href="/dashboard/profile?section=integrations#connections"
+            className={linkClassName}
+          >
+            Set up a screenshot tool
+          </Link>
         )}
+        {shown.tools && shown.createProfile && ' or '}
         {shown.createProfile && (
-          <>
-            Save settings you reuse{' '}
-            <Link
-              href="/dashboard/profile?section=uploads#upload-profiles"
-              className={linkClassName}
-            >
-              as a profile
-            </Link>
-            .
-          </>
+          <Link
+            href="/dashboard/profile?section=uploads#upload-profiles"
+            className={linkClassName}
+          >
+            {shown.tools ? 'save' : 'Save'} settings as a profile
+          </Link>
         )}
+        .
       </p>
       <Button
         variant="ghost"

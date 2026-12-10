@@ -57,7 +57,10 @@ export function ArchiveBrowserDialog({
           <ArchiveExtractForm
             file={file}
             manifest={extracting}
-            onBack={() => setExtracting(null)}
+            onBack={() => {
+              setExtracting(null)
+              setBusy(false)
+            }}
             onClose={onClose}
             onBusyChange={setBusy}
           />

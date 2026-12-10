@@ -29,7 +29,7 @@ const steps = [
     title: 'Upload profiles',
     label: 'Profiles',
     src: '/screenshots/handbook/upload-profiles.webp',
-    text: 'Start from a recipe, review what it inherits, and save a profile for your browser or capture tool. Export its preferences to reuse them; selected tags belong to the original account.',
+    text: 'Set your Default once, then keep named profiles for the uploads that differ, such as public screenshots. Pick one on Upload, or give one to a tool connection. Export a profile to reuse it; tags stay with the original account.',
     link: '/guide/upload-profiles',
   },
   {
@@ -50,14 +50,14 @@ const steps = [
     title: 'Two-factor and passkeys',
     label: 'Sign-in',
     src: '/screenshots/security/security-overview.webp',
-    text: 'Add an authenticator or passkey in Profile → Account. Optionally require passkey sign-in to block password and SSO fallback, with dedicated emergency recovery codes.',
+    text: 'Add an authenticator or passkey in Profile → Security. Optionally require passkey sign-in to block password and SSO fallback, with dedicated emergency recovery codes.',
     link: '/guide/security',
   },
   {
     title: 'Sessions and login history',
     label: 'Sessions',
     src: '/screenshots/audit/sessions-desktop.webp',
-    text: 'Review active browser sessions and login history in Profile → Account. Revoke an unfamiliar session, or sign out every browser including this one.',
+    text: 'Review active browser sessions and login history in Profile → Security. Sign out an unfamiliar browser, or sign out everywhere except this one.',
     link: '/guide/account',
   },
   {
@@ -71,7 +71,7 @@ const steps = [
     title: 'API tokens and webhooks',
     label: 'API',
     src: '/screenshots/handbook/integrations.webp',
-    text: 'Create a named API token for a custom uploader or add a signed webhook receiver. Each connection belongs to your account.',
+    text: 'Create an API token for a custom uploader under New connection, or send signed events to your own receiver with New webhook. Each connection belongs to your account.',
     link: '/api/',
   },
   {

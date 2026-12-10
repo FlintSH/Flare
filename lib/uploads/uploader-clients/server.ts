@@ -20,9 +20,8 @@ interface UploaderTarget {
   /** The public `/api/files` URL, selecting the profile when there is one. */
   uploadUrl: URL
   token: string
-  profile: { id: string; name: string } | null
-  /** The download's name starts with the account name, made header-safe. */
-  filenameStem: string
+  /** What iTake names this uploader after. */
+  label: string
 }
 
 /**
@@ -41,27 +40,9 @@ function publicUploadUrl() {
   return url
 }
 
-async function resolveUploaderTarget(
-  userId: string,
-  selectedProfileId: string | null | undefined
-): Promise<UploaderTarget> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { uploadToken: true, name: true },
-  })
-  if (!user) throw new HttpError(404, 'User not found')
-  const profile = await generatorProfile(userId, selectedProfileId)
-  const uploadUrl = publicUploadUrl()
-  if (profile) uploadUrl.searchParams.set('profileId', profile.id)
-  return {
-    uploadUrl,
-    token: user.uploadToken,
-    profile,
-    filenameStem: (user.name || 'user')
-      .toLowerCase()
-      .replace(/[^a-z0-9-]/g, '-'),
-  }
-}
+/** The download's name starts with the account name, made header-safe. */
+const filenameStem = (accountName: string | null) =>
+  (accountName || 'user').toLowerCase().replace(/[^a-z0-9-]/g, '-')
 
 const json = (value: unknown) => JSON.stringify(value, null, 2)
 
@@ -87,9 +68,9 @@ const renderers: {
       ErrorMessage: '{json:error}',
     }),
   // iTake's .itup format reads the share link with a JSON dot path.
-  itake: ({ uploadUrl, token, profile }) =>
+  itake: ({ uploadUrl, token, label }) =>
     json({
-      name: `Flare — ${profile?.name ?? 'Account defaults'}`,
+      name: `Flare — ${label}`,
       request: {
         url: uploadUrl.toString(),
         method: 'POST',
@@ -103,18 +84,54 @@ const renderers: {
   bash: bashScript,
 }
 
-/** Every client file is a credential: saved as a file and never cached. */
-function uploaderDownload(
-  body: string,
-  { filename, contentType }: { filename: string; contentType: string }
-) {
-  return new Response(body, {
-    headers: {
-      'Content-Type': contentType,
-      'Content-Disposition': `attachment; filename="${filename}"`,
-      'Cache-Control': 'private, no-store',
-    },
-  })
+/** A tool's ready-to-use file. It holds a credential: never cache or log it. */
+export interface UploaderFile {
+  filename: string
+  contentType: string
+  content: string
+}
+
+/**
+ * A tool's own switches as a request sent them, with the tool's defaults for
+ * the ones left out. Null when a switch has a value the tool does not take.
+ */
+export function uploaderToolOptions<Id extends UploaderClientId>(
+  id: Id,
+  given: Record<string, unknown> = {}
+): UploaderOptions<Id> | null {
+  const client = uploaderClients[id]
+  const parsed = client.options.safeParse({ ...client.defaults, ...given })
+  return parsed.success ? parsed.data : null
+}
+
+/**
+ * A tool's file for one credential. A named token made for the tool carries
+ * its upload settings itself, so its file selects no profile: pass
+ * `profileId` only for the account's upload token, which has none.
+ */
+export function uploaderFile<Id extends UploaderClientId>(
+  id: Id,
+  options: UploaderOptions<Id>,
+  credential: {
+    /** The secret the tool sends as its bearer token. */
+    token: string
+    label: string
+    accountName: string | null
+    profileId?: string
+  }
+): UploaderFile {
+  const client = uploaderClients[id]
+  const uploadUrl = publicUploadUrl()
+  if (credential.profileId)
+    uploadUrl.searchParams.set('profileId', credential.profileId)
+  return {
+    filename: `${filenameStem(credential.accountName)}-${client.fileName(options)}`,
+    contentType: client.contentType,
+    content: renderers[id](
+      { uploadUrl, token: credential.token, label: credential.label },
+      options
+    ),
+  }
 }
 
 /**
@@ -123,6 +140,11 @@ function uploaderDownload(
  */
 const postedProfile = z.object({ profileId: z.string().max(100).optional() })
 
+/**
+ * The download routes under `/api/profile`, which hand out the account's
+ * upload token. Every client file is a credential: saved as a file and never
+ * cached.
+ */
 export async function uploaderClientResponse<Id extends UploaderClientId>(
   id: Id,
   request: Request
@@ -132,12 +154,26 @@ export async function uploaderClientResponse<Id extends UploaderClientId>(
   const body = client.method === 'POST' ? await readJson(request) : {}
   const { profileId } = parseInput(postedProfile, body)
   const options = parseInput(client.options, body)
-  const target = await resolveUploaderTarget(
+  const account = await prisma.user.findUnique({
+    where: { id: user.id },
+    select: { uploadToken: true, name: true },
+  })
+  if (!account) throw new HttpError(404, 'User not found')
+  const profile = await generatorProfile(
     user.id,
     profileId ?? new URL(request.url).searchParams.get('profileId')
   )
-  return uploaderDownload(renderers[id](target, options), {
-    filename: `${target.filenameStem}-${client.fileName(options)}`,
-    contentType: client.contentType,
+  const file = uploaderFile(id, options, {
+    token: account.uploadToken,
+    label: profile?.name ?? 'Account defaults',
+    accountName: account.name,
+    profileId: profile?.id,
+  })
+  return new Response(file.content, {
+    headers: {
+      'Content-Type': file.contentType,
+      'Content-Disposition': `attachment; filename="${file.filename}"`,
+      'Cache-Control': 'private, no-store',
+    },
   })
 }

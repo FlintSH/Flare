@@ -688,7 +688,57 @@ describe('user administration for other callers', () => {
   it('chooses the permission by the fields an edit names', () => {
     expect(userUpdatePermission([])).toBe('users.roles')
     expect(userUpdatePermission(['id', 'roleIds'])).toBe('users.roles')
+    expect(userUpdatePermission(['id', 'addRoleIds'])).toBe('users.roles')
+    expect(userUpdatePermission(['id', 'removeRoleIds'])).toBe('users.roles')
     expect(userUpdatePermission(['id', 'vanityId'])).toBe('users.update')
+  })
+
+  it('adds and removes single roles atomically inside the role lock', async () => {
+    mocks.tx.user.findUniqueOrThrow.mockResolvedValueOnce({
+      roles: [{ id: 'role-a' }],
+    })
+    await updateUser('operator', {
+      id: target.id,
+      addRoleIds: ['role-b'],
+    })
+    expect(mocks.lockRoleChanges).toHaveBeenCalledWith(mocks.tx)
+    expect(mocks.validateRoleAssignment).toHaveBeenCalledWith(
+      mocks.tx,
+      'operator',
+      target.id,
+      ['role-a', 'role-b']
+    )
+    expect(mocks.tx.user.update.mock.calls[0][0].data.roles).toEqual({
+      set: [{ id: 'role-a' }, { id: 'role-b' }],
+    })
+
+    mocks.tx.user.update.mockClear()
+    mocks.validateRoleAssignment.mockClear()
+    mocks.tx.user.findUniqueOrThrow.mockResolvedValueOnce({
+      roles: [{ id: 'role-a' }, { id: 'role-b' }],
+    })
+    await updateUser('operator', {
+      id: target.id,
+      removeRoleIds: ['role-a'],
+    })
+    expect(mocks.validateRoleAssignment).toHaveBeenCalledWith(
+      mocks.tx,
+      'operator',
+      target.id,
+      ['role-b']
+    )
+    expect(mocks.tx.user.update.mock.calls[0][0].data.roles).toEqual({
+      set: [{ id: 'role-b' }],
+    })
+
+    signIn(['users.roles'])
+    const conflict = await PUT(
+      json(
+        { id: target.id, roleIds: ['role-a'], addRoleIds: ['role-b'] },
+        'PUT'
+      )
+    )
+    expect(conflict.status).toBe(400)
   })
 
   it('changes only the roles, counting fields left undefined as absent', async () => {

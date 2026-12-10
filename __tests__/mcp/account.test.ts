@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   user: vi.fn(),
   profiles: vi.fn(),
   tagNames: vi.fn(),
+  folders: vi.fn(),
 }))
 vi.mock('@/lib/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/config')>()),
@@ -26,6 +27,10 @@ vi.mock('@/lib/database/prisma', () => ({
     uploadProfile: { findMany: mocks.profiles },
     vaultTag: { findMany: mocks.tagNames },
   },
+}))
+vi.mock('@/lib/folders/service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/folders/service')>()),
+  listFolders: mocks.folders,
 }))
 
 const MB = 1024 * 1024
@@ -139,6 +144,7 @@ type Account = {
     tools: string[]
     moderator_only?: string[]
     upload_profile?: { id: string; name?: string }
+    upload_settings_fixed?: boolean
   }
   storage?: { used_bytes: number; quota_bytes?: number }
   uploads?: { max_file_bytes: number; remaining_bytes?: number }
@@ -237,6 +243,10 @@ beforeEach(() => {
       ].filter((profile) => !where.id || profile.id === where.id)
   )
   mocks.tagNames.mockResolvedValue([{ id: 'tag-work', name: 'Work' }])
+  mocks.folders.mockResolvedValue([
+    { id: 'folder-work', name: 'Work', parentId: null },
+    { id: 'folder-shots', name: 'Shots', parentId: 'folder-work' },
+  ])
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -618,6 +628,38 @@ describe('get_account', () => {
       expect(mocks.profiles).toHaveBeenCalledOnce()
     })
 
+    it('name the folder a profile puts files in by its path, and no folder that is gone', async () => {
+      const rows = [
+        { id: 'p-shots', name: 'Shots', folderId: 'folder-shots' },
+        { id: 'p-stale', name: 'Stale', folderId: 'folder-deleted' },
+        { id: 'p-plain', name: 'Plain' },
+      ]
+      mocks.profiles.mockResolvedValue(
+        rows.map(({ id, name, folderId }) => ({
+          id,
+          name,
+          options: folderId ? { folderId } : {},
+          updatedAt: new Date('2026-11-20T10:00:00.000Z'),
+        }))
+      )
+      const answer = await getAccount(principal(['account:write']))
+      const revision = '2026-11-20T10:00:00.000Z'
+      expect(answer.upload_profiles).toEqual([
+        { id: 'p-shots', name: 'Shots', revision, folder: 'Work/Shots' },
+        // Uploads ignore a folder that was deleted, so it is not named.
+        { id: 'p-stale', name: 'Stale', revision },
+        { id: 'p-plain', name: 'Plain', revision },
+      ])
+      // The account's folders are read once, however many profiles name one.
+      expect(mocks.folders).toHaveBeenCalledExactlyOnceWith('user-1')
+    })
+
+    it('read no folders when no profile names one, or when only names are listed', async () => {
+      await getAccount(principal(['account:write']))
+      await getAccount(principal(['files:upload']))
+      expect(mocks.folders).not.toHaveBeenCalled()
+    })
+
     it('are only the bound one, by name, for a bound token, whatever it may change', async () => {
       // A bound token may change no profile, so it is shown what it
       // uploads with and nothing it could not use.
@@ -917,6 +959,83 @@ describe('get_account', () => {
       expect(Object.keys(answer.connection).sort()).toEqual(['scopes', 'tools'])
       expect(mocks.profiles).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ where: { userId: 'user-1' } })
+      )
+    })
+  })
+
+  describe('a token with upload settings of its own', () => {
+    const own = (
+      scopes: string[],
+      uploadOptions: Record<string, string> = { visibility: 'PRIVATE' }
+    ) => {
+      const who = principal(scopes)
+      who.user.apiToken = { ...who.user.apiToken!, uploadOptions }
+      return who
+    }
+    const names = [
+      { id: 'profile-private', name: 'Private' },
+      { id: 'profile-screens', name: 'Screenshots', default: true },
+    ]
+
+    it('says its upload settings are fixed, and is bound to no profile', async () => {
+      const answer = await getAccount(own(['files:upload']))
+      expect(answer.connection.upload_settings_fixed).toBe(true)
+      expect(answer.connection).not.toHaveProperty('upload_profile')
+      // The settings themselves are the owner's to read, not the token's.
+      expect(JSON.stringify(answer)).not.toContain('PRIVATE')
+    })
+
+    it('says so for empty settings too, which a deleted profile leaves its tokens', async () => {
+      const answer = await getAccount(own(['files:upload'], {}))
+      expect(answer.connection.upload_settings_fixed).toBe(true)
+    })
+
+    it('is shown every profile by name alone, whatever it may change', async () => {
+      // It may change no profile, and uploads over the default one.
+      for (const scopes of [
+        ['files:upload', 'account:write'],
+        ['account:write'],
+        EVERY_SCOPE,
+      ]) {
+        mocks.profiles.mockClear()
+        const answer = await getAccount(own(scopes))
+        expect(answer.upload_profiles, scopes.join(' ')).toEqual(names)
+        expect(mocks.profiles).toHaveBeenCalledExactlyOnceWith({
+          where: { userId: 'user-1' },
+          orderBy: { name: 'asc' },
+          select: { id: true, name: true },
+        })
+        expect(JSON.stringify(answer.upload_profiles)).not.toContain('revision')
+      }
+      expect(mocks.tagNames).not.toHaveBeenCalled()
+      expect(mocks.folders).not.toHaveBeenCalled()
+    })
+
+    it('says so for a token bound to a profile as well', async () => {
+      const who = principal(['files:upload'])
+      who.user.apiToken = {
+        ...who.user.apiToken!,
+        profileId: 'profile-private',
+      }
+      const answer = await getAccount(who)
+      expect(answer.connection).toMatchObject({
+        upload_profile: { id: 'profile-private', name: 'Private' },
+        upload_settings_fixed: true,
+      })
+    })
+
+    it('is not mentioned for a token whose uploads are free, or for no token', async () => {
+      for (const uploadOptions of [null, undefined]) {
+        const who = principal(EVERY_SCOPE)
+        who.user.apiToken = { ...who.user.apiToken!, uploadOptions }
+        expect((await getAccount(who)).connection).not.toHaveProperty(
+          'upload_settings_fixed'
+        )
+      }
+      const session = principal(EVERY_SCOPE)
+      delete session.user.apiToken
+      expect((await getAccount(session)).connection).not.toHaveProperty(
+        'upload_settings_fixed'
       )
     })
   })

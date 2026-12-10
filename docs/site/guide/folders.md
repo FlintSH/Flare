@@ -17,7 +17,7 @@ Everyone initially includes folder permissions; an administrator can restrict th
 
 ## Create and browse folders
 
-1. Open **Files**. On a phone with existing folders, expand **Folders** (or **Subfolders**) first, then choose **New folder**. Otherwise choose **New folder** beside the scope controls.
+1. Open **Files** and choose **New folder** beside the scope controls. On a phone, at the top of a library that has folders, it is an icon of a folder with a plus. Search starts it too: type `new folder`.
 2. Give it a name and save.
 3. Choose **Folders** and its count, then open the folder to see its direct files. Choose **Subfolders** to browse its children. Expanded folder cards sit below the dropdown with space between them.
 4. Choose **New folder** inside it to create a subfolder, or **Upload here** to add files.
@@ -26,7 +26,7 @@ Folder names can be up to 80 characters. Use a plain-text name without `/` or `\
 
 The folder directory starts collapsed so it does not push files down the page. **Folders** or **Subfolders** expands it; choose the same control again to close it. Your choice is remembered on this device for your account and each library scope. If browser storage is unavailable, the control still works for the current visit. A long directory scrolls inside a bounded area; at its edge, scrolling continues through the page.
 
-The current folder path, **All files**, **Unfiled**, and permitted sharing controls remain available with the directory closed. On phones with folders, the labeled **New folder** action lives inside the expanded directory. With no folders to browse, it stays beside the scope controls. Existing folders, share links, and saved folder bookmarks need no migration.
+The current folder path, **All files**, **Unfiled**, **New folder**, and permitted sharing controls remain available with the directory closed. Existing folders, share links, and saved folder bookmarks need no migration.
 
 **All files** includes files from every folder. **Unfiled** includes files that do not belong to a folder. Opening a specific folder shows its direct files; open a subfolder to see the files inside that subfolder.
 
@@ -36,9 +36,11 @@ Search, tag filters, sorting, dates, and image browsing stay within the folder y
 
 ## Move files
 
-For one file, open its [sheet](./moving-around#a-sheet-for-every-file-and-link), choose **Move** beside **Folder**, and choose the folder. For several files, choose **Select**, select individual files or **Select visible files**, and choose **Move**. Pick a destination and confirm.
+For one file, open its [sheet](./moving-around#a-sheet-for-every-file-and-link), choose **Move** beside **Folder**, and choose the folder; the file moves at once and **Moved to …** says where. For several files, choose **Select**, select individual files or **Select visible files**, and choose **Move**. Pick a **Destination folder** and choose **Move here**.
 
-A selection can include up to 100 files and stays selected as you scroll. **Select visible files** adds only loaded files currently on screen, not every file in the folder. Changing the folder or filters clears the selection; finish the move first.
+Both lists start with **Unfiled** and offer **Find a folder…** once you have six or more folders. If the folder doesn't exist yet, choose **New folder**, type its **Folder name**, and press <kbd>Enter</kbd> or choose **Create**. In the sheet the new folder is made at the top level and the file moves into it. In **Move here**'s list it is made inside the folder selected there, as **Inside …** under the name says, and becomes the destination. A name that is already a folder in that place selects that folder instead of making another. When **Find a folder…** matches nothing, the list offers **Create “…”** with what you typed, and <kbd>Enter</kbd> or a click makes that folder at the top level and chooses it. In **Move here**'s list with a folder selected, <kbd>Enter</kbd> instead opens **New folder** with the name filled in, inside that folder. <kbd>Esc</kbd> takes back the name, or what you typed in **Find a folder…**, and keeps the list open; the next <kbd>Esc</kbd> closes it.
+
+A selection can include up to 100 files and stays selected as you scroll, and after **Move** closes, whether you moved them or cancelled. **Select visible files** adds only loaded files currently on screen, not every file in the folder. Changing the folder or filters clears the selection; finish the move first.
 
 Choose **Unfiled** to remove files from their current folder. Moving a file preserves its share link, tags, password, visibility, and expiration.
 
@@ -51,13 +53,14 @@ When a folder has a share link, moving a public file into it adds that file to t
 ## Upload into the right place
 
 - **Upload here**, beside the folder's path and in an empty folder, opens the upload page with the current folder selected. It appears only when your role has both `files.upload` and `folders.manage`, because Flare saves uploads into a folder only for roles that can manage folders. Earlier versions showed it with `files.upload` alone, and the upload then failed.
-- The folder button on **Upload** and **Paste** (**Folder**, with a dashed outline, until you choose one) puts the new file in one of your folders. **New folder…** at the end of its menu creates a top-level folder and selects it. It appears with `folders.manage`, even before you have a folder; without the permission, uploads are unfiled, even from a link that opens the upload page with a folder selected. Earlier versions called it **Save to**, offered no folder on **Paste**, showed it to roles without the permission, whose uploads then failed, and until this version hid it until you had a folder.
+- The folder button on **Upload** and **Paste** (**Folder**, with a dashed outline, until you choose one) puts the new file in one of your folders. **New folder** in its list creates a folder and selects it. It appears with `folders.manage`, even before you have a folder; without the permission, uploads are unfiled, even from a link that opens the upload page with a folder selected. Earlier versions called it **Save to**, offered no folder on **Paste**, showed it to roles without the permission, whose uploads then failed, and until this version hid it until you had a folder.
+- Your [Default](./upload-profiles#account-upload-defaults), an upload profile, or a [screenshot tool's connection](./screenshot-tools#what-a-connections-settings-do) can name a folder, so files that pick nothing else go there.
 - Dropping files onto the library uploads them into the folder currently open when your role has `folders.manage`, and leaves them unfiled otherwise. Earlier versions tried the open folder, and the upload then failed. See [quick drag-and-drop](./uploading#quick-drag-and-drop).
-- Dropping or [pasting files](./moving-around#paste-anywhere) elsewhere in the dashboard leaves them unfiled. A file pasted while a folder is open in **Files** goes into it, as a drop does.
+- Dropping or [pasting files](./moving-around#paste-anywhere) elsewhere in the dashboard puts them where your Default says: its folder, or unfiled when it names none. A file pasted while a folder is open in **Files** goes into it, as a drop does.
 
-An empty folder's message suggests only what your role allows: uploading here, or moving existing files in, which needs `files.update` and `folders.manage`. With neither, it says your role can't add files to folders.
+An empty folder's message suggests only what your role allows, such as **Upload here, or move files here from All files: open one and choose Move, or select several.** Moving existing files in needs `files.update` and `folders.manage`. With neither, it says your role can't add files to folders.
 
-The destination is chosen for the upload; it is not saved inside an upload profile. If a folder is removed while an upload is running, finalization can fail instead of quietly putting the file somewhere else. Choose a valid destination and retry.
+A folder chosen for an upload must still exist when the upload finishes. If it is removed while an upload is running, finalization can fail instead of quietly putting the file somewhere else. Choose a valid destination and retry. A folder saved in your Default, a profile or a connection is different: once it is removed, uploads that start afterwards go to **Unfiled** until you choose another. The same happens when your role can't use folders (`folders.manage`): a saved folder is ignored and uploads are unfiled.
 
 [Archive extraction](./archives#extract-into-your-library) creates a new wrapper folder inside the chosen destination and preserves the archive's subfolders. It requires `files.read`, `files.upload`, and `folders.manage`. With **Private (no profile)**, extracted files stay private even in a shared destination. Explicitly selecting an upload profile can instead publish them with that profile’s visibility and expiration; check the summary before confirming. Choosing **Unfiled** in that flow creates a top-level wrapper rather than leaving the extracted files unfiled.
 
@@ -65,7 +68,7 @@ The destination is chosen for the upload; it is not saved inside an upload profi
 
 Folders start private. To publish a collection:
 
-1. Open the folder menu and choose **Share**.
+1. Open the folder, and choose **Share** beside its path or **Share folder** in its menu (**⋯**).
 2. Choose **Create share link**.
 3. Copy the generated URL and send it to your recipients.
 4. Review the page in a signed-out browser window to check what visitors see.
@@ -106,9 +109,19 @@ Choose **Share → Disable link**. This stops new requests to that folder share.
 
 Disabling the collection does not revoke the individual public file links that people may already have copied. To stop access to a file itself, change it to private or delete it.
 
+## Move a folder
+
+1. Open the folder's menu (**⋯**, beside its path or on its card) and choose **Move to…**.
+2. The **Move folder** dialog says the folder **moves with its files and subfolders**, and that its folder link keeps working when it has one.
+3. Under **Move to**, choose **Top level** or another folder. The folder moves as soon as you choose; the row with the check is where it is now. To move it into a folder that doesn't exist yet, choose **New folder**; the new folder is made inside the one selected in the list, and the folder moves into it (**Cancel** stays disabled while the new folder is saving).
+
+A notice says where it went, such as **Moved to Clients / Acme** or **Moved to the top level**. The folder itself and its subfolders aren't offered as destinations. Names must still be distinct within the new parent: if it already holds a folder with that name, the dialog says **A folder with that name already exists here.** Rename one of them first. Moving a folder doesn't change its files' links, tags or access. If the new parent is shared, only its own direct public files appear on that link: a moved folder's files stay out of it, as subfolders always do.
+
 ## Rename or remove a folder
 
-Use the folder menu to rename a folder. Renaming does not rename its files or alter their URLs.
+Open the folder's menu (**⋯**, beside its path or on its card) and choose **Rename folder**. Renaming does not rename its files or alter their URLs.
+
+To remove it, choose **Remove folder** in the same menu and confirm **Remove this folder?** with **Remove folder, keep files**. If your Default, another upload profile, or an active connection saves uploads into the folder (and your role can read them), the confirmation adds a **Used by …** line naming them, such as **Used by the Default and ShareX.**
 
 Removing a folder **keeps its contents**:
 

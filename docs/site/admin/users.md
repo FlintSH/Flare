@@ -6,7 +6,7 @@ description: Manage registration, invite links, accounts, administrator roles, c
 
 Choose **Admin → Users** in the dashboard bar to find accounts by name or email, filter by role, and inspect file counts, storage use, and shortened links. The list is paginated so you can manage a larger instance without loading every account at once.
 
-Each row keeps **Edit** in view. Open its **More actions** menu for **View content**, **Revoke sessions**, **Remove avatar** when the account has one, and **Delete user**, separated at the bottom. The same arrangement works on phones and desktops. Your permissions and authority over the target account still determine which actions are available.
+Each row keeps **Edit** in view. Open its **More actions** menu for **View content**, **View activity** (with `audit.read`, it opens the [audit log](./audit#find-an-event) filtered to what this person did), **Revoke sessions**, **Remove avatar** when the account has one, and **Delete user**, separated at the bottom. The same arrangement works on phones and desktops. Your permissions and authority over the target account still determine which actions are available.
 
 <Screenshot src="/screenshots/roles/users-overview.webp" alt="Users page with the account table showing accounts, roles, file counts, and actions" caption="Administrators can manage accounts and open each user's content from one list." />
 
@@ -45,10 +45,10 @@ An AI agent its owner allowed **Manage invites** can list, create, and revoke in
 
 Invites use two [permissions](./roles#permission-reference) in the **Invitations** group. Neither is part of the default Everyone role, so **only administrators can invite until you grant them**.
 
-| Permission                                | Allows                                                                                                                              |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **Create invites** (`invites.create`)     | Create invite links from **Profile → Invites** (or **Users → Invites** with `users.read`), copy your own links, and revoke them.    |
-| **Manage all invites** (`invites.manage`) | View every account's invites, including their notes and who joined, and revoke any invite. It does not reveal other people's links. |
+| Permission                                | Allows                                                                                                                                                                                  |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Create invites** (`invites.create`)     | Create invite links from **Profile → Invites**, copy your own links, and revoke them. With `users.read` they are under **Users → Invites** instead, and Profile has no Invites section. |
+| **Manage all invites** (`invites.manage`) | View every account's invites, including their notes and who joined, and revoke any invite. It does not reveal other people's links.                                                     |
 
 To let every account invite people, open **Settings → Access → Invites**, turn on **Let everyone create invites**, and choose **Save settings**. This switch grants Create invites to the Everyone role, and the Roles page shows the same change. Turning it off removes the grant again. Changing it requires `settings.security` and your own `invites.create`; administrators have both.
 
@@ -107,7 +107,7 @@ Deleting an account also deletes the invites it created, so they stop working. A
 1. With `users.create`, open Users and choose **New user**. Assigning additional roles also requires `users.roles`.
 2. Enter the person's name and email.
 3. Set a password of at least eight characters for an account that should sign in locally.
-4. Select any additional **Roles** the person needs. Everyone applies automatically; leave the additional roles empty to use only that baseline. Assign the Admin role only for full instance control.
+4. Select any additional **Roles** the person needs. Everyone applies automatically; leave the additional roles empty to use only that baseline. Assign the Admin role only for full instance control. With `roles.manage`, **New role** at the end of the list opens the role editor without leaving the form; the role you save is selected when it closes. **Edit user** and the invite form's **Roles for new accounts** offer the same.
 5. Save and communicate the sign-in details through your normal secure channel.
 
 The account form requires a name of at least one character and a valid email. A password needs at least eight characters and at most 72 UTF-8 bytes, because bcrypt ignores everything after 72 bytes. Registration, invites, **Profile**, and setup apply the same rules. Earlier versions applied the byte limit here and at registration only while account email was enabled, and required two characters for a name outside setup. A longer password set back then still signs in; a new one must fit. Do not treat a passwordless local account as an invitation or an SSO link: there is no email-based automatic account linking. To let a person choose their own password, send an [invite link](#invite-links) instead. [SSO provisioning](/admin/sso#account-creation-and-identity) explains how new SSO accounts are created.
@@ -150,7 +150,12 @@ An [AI agent](./agents#administration-through-mcp) with **Manage users and roles
 
 With `users.read` and `content.read`, open a user's **More actions** menu and choose **View content** to inspect their files and shortened URLs. Changing their file settings needs `content.update`; deleting content needs `content.delete`. Content permissions are instance-wide, including content owned by accounts above your role; they do not grant role assignment or instance settings access. The content dialog provides search, pagination, and file filters. Each file is marked **Public**, **Private** (in amber, since private files are usually the ones to check), or **Password** for a password-protected file. You can open files, adjust visibility, delete a file, inspect link destinations/clicks, and remove shortened links. To remove a user's avatar, open the row's **More actions** menu and choose **Remove avatar**. It clears the profile image immediately and queues the owned object for durable cleanup; stored bytes and cached copies can remain until cleanup or cache expiry.
 
-To change a file, choose **Settings** in its row's menu. **Visibility** starts at the file's own setting. The list doesn't say whether a password-protected file is public or private, so for those it starts at **Keep current visibility**. A password you type protects the file or replaces its password, and for a protected file, **Remove password** takes the password off; an empty password field changes nothing. Saving sends only what you changed, so **Save changes** stays off until you change something. Earlier versions opened a password-protected file with an empty **Visibility** and couldn't save any change to it (**Failed to update file settings**), and their password field said **Leave empty for no password** although an empty field kept the password.
+To change a file, choose **Settings** in its row's menu. **File settings** opens with two rows that save as soon as you change them:
+
+- **Access** switches the file between **Public** and **Private**. **Now public** or **Now private** confirms the change. The list doesn't say whether a password-protected file is public or private, so for those neither is selected and the row says **Not shown for a file with a password.** Choosing one sets it.
+- **Password** says **None** or **Required**. **Add** or **Change** opens a field for a new password of at least 8 characters, and **Remove** takes it off; **Password set** or **Password removed** confirms it. A private file shows **Private files don’t need a password.** instead.
+
+Choose **Done** to close the dialog; a password typed but not confirmed isn't saved. Earlier versions opened a password-protected file with an empty **Visibility** and couldn't save any change to it (**Failed to update file settings**), and their password field said **Leave empty for no password** although an empty field kept the password.
 
 Image previews in **View content** use your current browser session. With `content.read`, private and password-protected images load without signing in as the owner or entering the file password. Flare sends each preview as a small copy sized for the list, so reviewing an account of large photos no longer downloads every original. Animated GIFs and SVG images still load whole. Videos show a frame from the video in the same way, including private and password-protected ones; a video without a frame keeps its icon. Closing and opening **View content** again retries previews that failed to load.
 
@@ -168,7 +173,7 @@ The [archive workspace](/guide/archives) separates owner-library mutations from 
 
 Open the account's **More actions** menu and choose **Revoke sessions**, review **Sign out {name}?**, then confirm **Revoke sessions**. This requires `users.sessions` and authority above that account. On success, the confirmation closes and **Sessions revoked** appears; the person must sign in again. The server returns an empty `204 No Content`, which is a successful result. It invalidates browser sessions and disconnects every [AI agent the person signed in](./agents#decide-who-can-connect-agents) through the browser. It does not revoke named API tokens, including tokens agents use, or the legacy upload credential. Revoke or rotate those separately when retiring an integration.
 
-If the request fails, the confirmation stays open and shows an error so you can address the cause and retry. Owners can also review their own [active sessions and login history](/guide/account#login-history-and-active-sessions) and revoke one session at a time from Profile. Their self-service controls do not require `users.sessions`.
+If the request fails, the confirmation stays open and shows an error so you can address the cause and retry. Owners can also review their own [active sessions and login history](/guide/account#login-history-and-active-sessions) in **Profile → Security**, sign out one session at a time, or sign out every other one with **Sign out everywhere else**. Their self-service controls do not require `users.sessions`.
 
 The [audit log](./audit) records account/session, role, and moderation activity. Reading it requires the separate `audit.read` permission; account-management access alone does not expose the instance-wide history.
 
@@ -188,7 +193,7 @@ Deleting a user also removes their API tokens, webhook configurations, and conne
 
 ## Account sign-in security
 
-Users manage [authenticator apps, recovery codes, and passkeys](/guide/security) in **Profile → Account → Sign-in security**, including when their role cannot edit ordinary profile preferences. These features are opt-in per account; there is no instance-wide enforcement switch or administrator factor-reset button.
+Users manage [authenticator apps, recovery codes, and passkeys](/guide/security) in **Profile → Security → Sign-in security**, including when their role cannot edit ordinary profile preferences. These features are opt-in per account; there is no instance-wide enforcement switch or administrator factor-reset button.
 
 Owners confirm their own sign-in and security changes; administrators can't do it for them. Security changes, such as a new password or passkey, take the password and, when enrolled, an authenticator or recovery code, or instead a passkey or recovery-code sign-in from the last five minutes. While account email is enabled, verifying an address or starting an address change takes the password alone; without account email, an address change in the profile form counts as a security change. An account without a password signs in with SSO again, and one that requires passkeys always uses a passkey or its dedicated recovery code. A recent sign-in counts from the time the server that handled it recorded, so keep every replica's clock synchronized: a sign-in timed ahead of the clock of the server checking it doesn't count. Earlier versions accepted such a sign-in for SSO email changes.
 

@@ -3,14 +3,21 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import {
+  type PreferenceAnchorAliases,
   type PreferenceSectionAliases,
   resolvePreferenceUrl,
 } from '@/lib/preferences/navigation'
 
+/** How long a card's address follows it while the page loads around it. */
+const SETTLE_MS = 3000
+/** What a reader does to move the page themselves. */
+const READER_MOVES = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
+
 export function usePreferenceSection<T extends string>(
   sections: readonly T[],
   initialSection: T,
-  aliases?: PreferenceSectionAliases<T>
+  aliases?: PreferenceSectionAliases<T>,
+  anchors?: PreferenceAnchorAliases<T>
 ) {
   const [navigation, setNavigation] = useState({
     section: initialSection,
@@ -23,7 +30,8 @@ export function usePreferenceSection<T extends string>(
         new URL(window.location.href),
         sections,
         sections[0] ?? initialSection,
-        aliases
+        aliases,
+        anchors
       )
       // Native anchor links update the browser URL; also sync Next's router so
       // a later save/refresh keeps that anchor instead of restoring its old URL.
@@ -43,7 +51,7 @@ export function usePreferenceSection<T extends string>(
       window.removeEventListener('popstate', sync)
       window.removeEventListener('hashchange', sync)
     }
-  }, [aliases, initialSection, sections])
+  }, [aliases, anchors, initialSection, sections])
 
   useEffect(() => {
     if (!navigation.hash) return
@@ -53,8 +61,7 @@ export function usePreferenceSection<T extends string>(
     } catch {
       return
     }
-    // Wait until the selected panel has mounted before revealing its target.
-    const frame = window.requestAnimationFrame(() => {
+    const reveal = () => {
       const target = document.getElementById(anchor)
       if (!target || target.closest('[hidden]')) return
       let ancestor: HTMLElement | null = target
@@ -63,8 +70,25 @@ export function usePreferenceSection<T extends string>(
         ancestor = ancestor.parentElement
       }
       target.scrollIntoView({ block: 'start' })
-    })
-    return () => window.cancelAnimationFrame(frame)
+    }
+    // Wait until the selected panel has mounted before revealing its target.
+    const frame = window.requestAnimationFrame(reveal)
+    // Cards then load their data and push the target away, so it is put back
+    // until the page settles or the reader moves the page themselves.
+    const settling =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(reveal)
+    settling?.observe(document.body)
+    const settled = () => settling?.disconnect()
+    const timer = setTimeout(settled, SETTLE_MS)
+    for (const moved of READER_MOVES)
+      window.addEventListener(moved, settled, { passive: true })
+    return () => {
+      window.cancelAnimationFrame(frame)
+      clearTimeout(timer)
+      settled()
+      for (const moved of READER_MOVES)
+        window.removeEventListener(moved, settled)
+    }
   }, [navigation])
 
   const selectSection = useCallback(

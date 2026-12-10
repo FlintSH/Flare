@@ -10,6 +10,7 @@ import type {
 } from '@/lib/folders/schema'
 import { HttpError } from '@/lib/http/errors'
 import { nameKey } from '@/lib/library/names'
+import { removeFolderFromSavedSettings } from '@/lib/uploads/saved-references'
 
 export class FolderError extends HttpError {
   constructor(message: string, status = 400) {
@@ -102,6 +103,39 @@ export async function createFolder(userId: string, input: FolderInput) {
   })
 }
 
+/**
+ * Refuses a move that would put a folder inside itself: into itself, or into
+ * a folder below it. The caller holds the owner's row lock, so the tree it
+ * walks up is the tree the move changes.
+ */
+async function assertNotInside(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  id: string,
+  parentId: string
+) {
+  const folders = await tx.vaultFolder.findMany({
+    where: { userId },
+    select: { id: true, parentId: true },
+  })
+  const parents = new Map(folders.map((folder) => [folder.id, folder.parentId]))
+  // Bounded by the number of folders, should stored data ever hold a loop.
+  let current: string | null = parentId
+  for (let steps = 0; current && steps <= folders.length; steps++) {
+    if (current === id)
+      throw new FolderError(
+        'A folder cannot be moved into itself or one of its subfolders.'
+      )
+    current = parents.get(current) ?? null
+  }
+}
+
+/**
+ * Renames a folder, moves it under another parent (or to the top level, with
+ * a null `parentId`), or changes its public link. Its files, subfolders and
+ * link move with it. Two folders in one place cannot share a name; the
+ * database refuses that, and the folder routes word the refusal.
+ */
 export async function updateFolder(
   userId: string,
   id: string,
@@ -111,15 +145,22 @@ export async function updateFolder(
     await lockUserRow(tx, userId)
     const current = await tx.vaultFolder.findFirst({
       where: { id, userId },
-      select: { id: true, shareToken: true },
+      select: { id: true, shareToken: true, parentId: true },
     })
     if (!current) throw new FolderError('Folder not found.', 404)
+    const moves =
+      input.parentId !== undefined && input.parentId !== current.parentId
+    if (moves && input.parentId) {
+      await validateOwnedFolderId(userId, input.parentId, tx)
+      await assertNotInside(tx, userId, id, input.parentId)
+    }
     const folder = await tx.vaultFolder.update({
       where: { id, userId },
       data: {
         ...(input.name !== undefined
           ? { name: input.name, normalizedName: nameKey(input.name) }
           : {}),
+        ...(moves ? { parentId: input.parentId } : {}),
         ...(input.sharing !== undefined
           ? {
               shareToken: input.sharing
@@ -134,7 +175,10 @@ export async function updateFolder(
   })
 }
 
-/** Dissolve a folder, moving its direct contents up one level without deleting files. */
+/**
+ * Dissolve a folder, moving its direct contents up one level without deleting
+ * files, and take it out of the upload profiles and tokens that saved it.
+ */
 export async function deleteFolder(userId: string, id: string) {
   return prisma.$transaction(async (tx) => {
     await lockUserRow(tx, userId)
@@ -178,6 +222,8 @@ export async function deleteFolder(userId: string, id: string) {
       data: { folderId: folder.parentId },
     })
     await tx.vaultFolder.delete({ where: { id, userId } })
+    // Upload profiles and tokens that filed uploads here stop naming it.
+    await removeFolderFromSavedSettings(tx, userId, id)
   })
 }
 

@@ -8,6 +8,7 @@ import { LogOut, Search } from 'lucide-react'
 import { useSession } from 'next-auth/react'
 
 import { IntentLink } from '@/components/shared/intent-link'
+import { ThemeChoice } from '@/components/theme/theme-choice'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -21,6 +22,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 
 import { findShortcut, openFind } from '@/lib/client/find'
+import { hasPermission } from '@/lib/permissions/catalog'
 import { cn } from '@/lib/utils'
 
 import { useHydrated } from '@/hooks/use-hydrated'
@@ -29,7 +31,10 @@ import { useSignOut } from '@/hooks/use-sign-out'
 import { barMenuItemClassName, barMenuProps } from './bar-menu'
 import { PROFILE_ITEM, isCurrentPage } from './navigation'
 
-/** The account menu: who is signed in, search, their profile, and signing out. */
+/**
+ * The account menu: who is signed in, search, their profile, their theme,
+ * and signing out.
+ */
 export function UserNav() {
   const { data: session } = useSession()
   const pathname = usePathname()
@@ -128,6 +133,12 @@ export function UserNav() {
             {PROFILE_ITEM.label}
           </IntentLink>
         </DropdownMenuItem>
+        {hasPermission(user, 'appearance.personal') && (
+          <>
+            <DropdownMenuSeparator className="-mx-1.5" />
+            <ThemeChoice />
+          </>
+        )}
         <DropdownMenuSeparator className="-mx-1.5" />
         <DropdownMenuItem onSelect={signOut} className={barMenuItemClassName}>
           <LogOut className="text-muted-foreground" aria-hidden="true" />

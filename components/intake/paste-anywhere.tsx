@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { usePathname, useRouter } from 'next/navigation'
 
@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 
 import { dropFolder } from '@/components/dashboard/drop-folder'
-import { FolderName } from '@/components/dashboard/global-drop-zone'
+import { QuickUploadSummary } from '@/components/dashboard/global-drop-zone'
 import { Button } from '@/components/ui/button'
 import { ToastAction } from '@/components/ui/toast'
 
@@ -25,7 +25,7 @@ import { handOff } from '@/lib/client/handoff'
 import { isEditable, pasteClaimed } from '@/lib/client/paste-claim'
 import { detectLanguage, suggestPasteName } from '@/lib/files/detect-language'
 import { allows } from '@/lib/permissions/actions'
-import { savedOutcome } from '@/lib/uploads/choices'
+import { quickUploadOptions } from '@/lib/uploads/choices'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import { uploadTray } from '@/lib/uploads/tray'
 import { cn, formatBytes } from '@/lib/utils'
@@ -134,41 +134,6 @@ function textDetail(gift: Extract<Gift, { kind: 'text' }>, access: Access) {
   return access.privatePaste
     ? `Looks like ${gift.secret}. It opens in Paste as a private paste.`
     : `Looks like ${gift.secret}, so it isn’t shared from here.`
-}
-
-/** Where pasted files go, as far as the saved settings say. */
-function FilesDetail({
-  saved,
-  canShare,
-  folderId,
-}: {
-  saved: SavedUploadSettings | null
-  canShare: boolean
-  folderId: string | null
-}) {
-  const outcome = saved ? savedOutcome(saved.effective, canShare) : null
-  const parts = [
-    {
-      key: 'visibility',
-      // Unknown until the saved settings load: not claimed either way.
-      part: outcome && (outcome.visibility === 'PUBLIC' ? 'Public' : 'Private'),
-    },
-    { key: 'expires', part: outcome?.expires },
-    {
-      key: 'folder',
-      part: folderId ? <FolderName key="folder" id={folderId} /> : 'Unfiled',
-    },
-    {
-      key: 'profile',
-      part: saved?.profile ? `${saved.profile.name} profile` : null,
-    },
-  ].filter(({ part }) => Boolean(part))
-  return parts.map(({ key, part }, index) => (
-    <Fragment key={key}>
-      {index > 0 && ' · '}
-      {part}
-    </Fragment>
-  ))
 }
 
 function GiftIcon({ gift, warn }: { gift: Gift; warn: boolean }) {
@@ -316,7 +281,7 @@ export function PasteAnywhere({
 
   const upload = (files: File[]) => {
     const tooLarge = uploadTray().add(files, maxSize, {
-      options: { folderId },
+      options: quickUploadOptions(folderId),
     })
     if (tooLarge.length)
       toast({
@@ -394,7 +359,8 @@ export function PasteAnywhere({
       preview={preview}
       detail={
         gift.kind === 'files' ? (
-          <FilesDetail
+          // Where pasted files go, as far as the saved settings say.
+          <QuickUploadSummary
             saved={current}
             canShare={allows(user, 'shareFiles')}
             folderId={folderId}

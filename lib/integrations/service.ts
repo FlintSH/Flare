@@ -1,10 +1,11 @@
-import type { Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 
 import { readConfig } from '@/lib/config'
 import {
   lockIntegrationChanges,
   lockSettings,
+  lockUploadProfiles,
   lockWebhookQueue,
 } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
@@ -29,7 +30,21 @@ import {
 } from '@/lib/permissions/catalog'
 import { publicOrigin } from '@/lib/security/public-origin'
 import { encryptSecret } from '@/lib/security/secret-box'
-import { findOwnedProfile } from '@/lib/uploads/profiles'
+import { findOwnedProfile, withOwnedReferences } from '@/lib/uploads/profiles'
+import {
+  type UploadProfileOptions,
+  savedUploadOptionsSchema,
+  uploadProfileOptionsSchema,
+} from '@/lib/uploads/schema'
+import {
+  UPLOADER_CLIENT_IDS,
+  type UploaderClientId,
+} from '@/lib/uploads/uploader-clients'
+import {
+  type UploaderFile,
+  uploaderFile,
+  uploaderToolOptions,
+} from '@/lib/uploads/uploader-clients/server'
 
 import {
   API_SCOPES,
@@ -63,52 +78,97 @@ export class IntegrationError extends HttpError {
 }
 
 const name = z.string().trim().min(1).max(CONNECTION_NAME_MAX_LENGTH)
+const id = z.string().min(1)
+const scopes = z.array(z.enum(API_SCOPES)).min(1).max(API_SCOPES.length)
+const profileId = z.string().min(1).nullable().optional()
+/** Upload settings of the token's own, in the shape a profile saves; null clears them. */
+const uploadOptions = savedUploadOptionsSchema.nullable().optional()
+const expiresAt = z.string().datetime().nullable().optional()
+const webhookUrl = z.string().max(WEBHOOK_URL_MAX_LENGTH)
+/** A screenshot tool's own switches; the tool's schema reads them. */
+const toolOptions = z.record(z.string(), z.unknown()).optional()
+
 const createTokenCommand = z.strictObject({
   action: z.literal('create-token'),
   name,
-  scopes: z.array(z.enum(API_SCOPES)).min(1).max(API_SCOPES.length),
-  profileId: z.string().min(1).nullable().optional(),
-  expiresAt: z.string().datetime().nullable().optional(),
+  scopes,
+  profileId,
+  uploadOptions,
+  expiresAt,
+})
+const updateTokenCommand = z.strictObject({
+  action: z.literal('update-token'),
+  id,
+  name: name.optional(),
+  scopes: scopes.optional(),
+  profileId,
+  uploadOptions,
+  expiresAt,
+})
+const rotateTokenCommand = z.strictObject({
+  action: z.literal('rotate-token'),
+  id,
+  toolOptions,
+})
+const connectToolCommand = z.strictObject({
+  action: z.literal('connect-tool'),
+  tool: z.enum(
+    UPLOADER_CLIENT_IDS as [UploaderClientId, ...UploaderClientId[]]
+  ),
+  name,
+  toolOptions,
+  profileId,
+  uploadOptions,
 })
 const createWebhookCommand = z.strictObject({
   action: z.literal('create-webhook'),
   name,
-  url: z.string().max(WEBHOOK_URL_MAX_LENGTH),
+  url: webhookUrl,
+})
+const updateWebhookCommand = z.strictObject({
+  action: z.literal('update-webhook'),
+  id,
+  name: name.optional(),
+  url: webhookUrl.optional(),
 })
 const updateAgentCommand = z.strictObject({
   action: z.literal('update-agent'),
-  id: z.string().min(1),
-  scopes: z.array(z.enum(API_SCOPES)).min(1).max(API_SCOPES.length),
+  id,
+  scopes,
 })
 const integrationCommand = z.discriminatedUnion('action', [
   createTokenCommand,
-  z.strictObject({ action: z.literal('revoke-token'), id: z.string().min(1) }),
+  updateTokenCommand,
+  z.strictObject({ action: z.literal('revoke-token'), id }),
+  z.strictObject({ action: z.literal('delete-token'), id }),
+  rotateTokenCommand,
+  connectToolCommand,
   createWebhookCommand,
+  updateWebhookCommand,
+  z.strictObject({ action: z.literal('rotate-webhook-secret'), id }),
   z.strictObject({
     action: z.literal('toggle-webhook'),
-    id: z.string().min(1),
+    id,
     enabled: z.boolean(),
   }),
-  z.strictObject({
-    action: z.literal('delete-webhook'),
-    id: z.string().min(1),
-  }),
-  z.strictObject({ action: z.literal('test-webhook'), id: z.string().min(1) }),
-  z.strictObject({
-    action: z.literal('retry-delivery'),
-    id: z.string().min(1),
-  }),
-  z.strictObject({
-    action: z.literal('disconnect-agent'),
-    id: z.string().min(1),
-  }),
+  z.strictObject({ action: z.literal('delete-webhook'), id }),
+  z.strictObject({ action: z.literal('test-webhook'), id }),
+  z.strictObject({ action: z.literal('retry-delivery'), id }),
+  z.strictObject({ action: z.literal('disconnect-agent'), id }),
   updateAgentCommand,
 ])
 
 const commandPermission = {
   'create-token': 'tokens.manage',
+  'update-token': 'tokens.manage',
   'revoke-token': 'tokens.manage',
+  'delete-token': 'tokens.manage',
+  'rotate-token': 'tokens.manage',
+  // A tool's file carries a credential, as the older downloads do.
+  'connect-tool': 'tokens.manage',
   'create-webhook': 'webhooks.manage',
+  'update-webhook': 'webhooks.manage',
+  'rotate-webhook-secret': 'webhooks.manage',
   'toggle-webhook': 'webhooks.manage',
   'delete-webhook': 'webhooks.manage',
   'test-webhook': 'webhooks.manage',
@@ -123,6 +183,8 @@ const tokenSelect = {
   name: true,
   scopes: true,
   profileId: true,
+  uploadOptions: true,
+  tool: true,
   expiresAt: true,
   revokedAt: true,
   lastUsedAt: true,
@@ -138,6 +200,21 @@ const webhookSelect = {
 
 type Account = { id: string } & PermissionSubject
 type Transaction = Prisma.TransactionClient
+
+type StoredToken = Prisma.ApiTokenGetPayload<{ select: typeof tokenSelect }>
+
+/**
+ * A token as the screen lists it: never its secret or digest. Its own upload
+ * settings are read as uploads read them; a stored value this version cannot
+ * read shows as settings with nothing chosen, which still fix its uploads.
+ */
+function tokenRow(token: StoredToken) {
+  if (token.uploadOptions === null || token.uploadOptions === undefined)
+    return token
+  const settings = uploadProfileOptionsSchema.safeParse(token.uploadOptions)
+  const read: UploadProfileOptions = settings.success ? settings.data : {}
+  return { ...token, uploadOptions: read }
+}
 
 /**
  * Whether agents can connect, the address they connect to (the public
@@ -199,7 +276,7 @@ export async function listIntegrations(account: Account) {
     managesTokens ? agentScreen(userId) : undefined,
   ])
   return {
-    tokens: managesTokens ? tokens : [],
+    tokens: managesTokens ? tokens.map(tokenRow) : [],
     webhooks: managesWebhooks ? webhooks : [],
     deliveries: managesWebhooks ? deliveries : [],
     profiles: managesTokens ? profiles : [],
@@ -220,14 +297,35 @@ async function agentScreen(userId: string) {
   }
 }
 
+const invalidCommand = () =>
+  new HttpError(400, 'Check the integration settings and try again.')
+
+type Command = z.infer<typeof integrationCommand>
+
+/**
+ * Whether a command writes upload settings on a token: a profile or settings
+ * of its own, or, for a token that exists, taking either away.
+ */
+function writesUploadSettings(command: Command) {
+  if (command.action === 'update-token')
+    return (
+      command.profileId !== undefined || command.uploadOptions !== undefined
+    )
+  return (
+    (command.action === 'create-token' || command.action === 'connect-tool') &&
+    Boolean(command.profileId || command.uploadOptions)
+  )
+}
+
 /**
  * Run one command from the integrations screen. A created token or webhook
- * comes back with its secret, which is never shown again.
+ * comes back with its secret, as does one whose secret was replaced; a
+ * screenshot tool's connection comes back as the tool's file, which holds
+ * the secret. Neither is ever shown again.
  */
 export async function runIntegrationCommand(account: Account, body: unknown) {
   const parsed = integrationCommand.safeParse(body)
-  if (!parsed.success)
-    throw new HttpError(400, 'Check the integration settings and try again.')
+  if (!parsed.success) throw invalidCommand()
   const command = parsed.data
   if (!hasPermission(account, commandPermission[command.action]))
     throw new HttpError(
@@ -235,7 +333,11 @@ export async function runIntegrationCommand(account: Account, body: unknown) {
       'You do not have permission to perform this action.'
     )
   // Resolve DNS before taking the account's locks.
-  if (command.action === 'create-webhook')
+  if (
+    (command.action === 'create-webhook' ||
+      command.action === 'update-webhook') &&
+    command.url !== undefined
+  )
     await resolveWebhookTarget(command.url)
   const userId = account.id
   return prisma.$transaction(async (tx) => {
@@ -243,22 +345,43 @@ export async function runIntegrationCommand(account: Account, body: unknown) {
     // settings lock first, as `lib/database/locks.ts` orders it, so the
     // setting read below is the saved one and turning administration off
     // either commits before this, and is seen, or waits and strips what
-    // this grants.
+    // this grants. Editing a token never grants one, but it writes the
+    // scopes it keeps, which must not put back what the switch just took.
     if (
       (command.action === 'create-token' ||
+        command.action === 'update-token' ||
         command.action === 'update-agent') &&
+      command.scopes &&
       holdsAdminScope(command.scopes)
     )
       await lockSettings(tx)
+    // A token that saves a profile, tags or a folder takes the account's
+    // row, as deleting any of those does before it takes them out of every
+    // token: a token is never saved with one that is going away. Taking a
+    // token's profile or settings away takes the row too, so what such a
+    // deletion read of the token is never written back over it.
+    if (writesUploadSettings(command)) await lockUploadProfiles(tx, userId)
     // Bound management changes across replicas, including test/retry admission.
     await lockIntegrationChanges(tx, userId)
     switch (command.action) {
       case 'create-token':
         return createToken(tx, account, command)
+      case 'update-token':
+        return updateToken(tx, account, command)
       case 'revoke-token':
         return revokeToken(tx, userId, command.id)
+      case 'delete-token':
+        return deleteToken(tx, userId, command.id)
+      case 'rotate-token':
+        return rotateToken(tx, userId, command)
+      case 'connect-tool':
+        return connectTool(tx, userId, command)
       case 'create-webhook':
         return createWebhook(tx, userId, command)
+      case 'update-webhook':
+        return updateWebhook(tx, userId, command)
+      case 'rotate-webhook-secret':
+        return rotateWebhookSecret(tx, userId, command.id)
       case 'toggle-webhook':
         return toggleWebhook(tx, userId, command.id, command.enabled)
       case 'delete-webhook':
@@ -345,13 +468,8 @@ function assertRoleAllows(
     )
 }
 
-async function createToken(
-  tx: Transaction,
-  account: Account,
-  input: z.infer<typeof createTokenCommand>
-) {
-  const userId = account.id
-  await assertAgentScopes(tx, account, input.scopes)
+/** Refuses another live token once the account holds the most it may. */
+async function assertTokenRoom(tx: Transaction, userId: string) {
   const active = await tx.apiToken.count({
     where: {
       userId,
@@ -361,16 +479,74 @@ async function createToken(
   })
   if (active >= MAX_ACTIVE_TOKENS)
     throw new IntegrationError(
-      `Revoke an unused token before creating another (limit ${MAX_ACTIVE_TOKENS}).`
+      `Delete a connection you no longer use before creating another (limit ${MAX_ACTIVE_TOKENS}).`
     )
-  if (input.profileId) {
-    const unusable = () =>
-      new IntegrationError(
-        'Choose one of your upload profiles and enable the upload scope.'
-      )
-    if (!input.scopes.includes('files:upload')) throw unusable()
-    await findOwnedProfile(tx, userId, input.profileId, unusable)
+}
+
+const profileUnusable = () =>
+  new IntegrationError(
+    'Choose one of your upload profiles and enable the upload scope.'
+  )
+const settingsNeedUpload = () =>
+  new IntegrationError(
+    'Enable the upload scope to give this token upload settings.'
+  )
+
+/**
+ * Settings with nothing chosen are no settings: a token carries its own only
+ * when at least one is set, so a form that sends an empty set makes a token
+ * whose requests can still choose their options.
+ */
+const chosen = (options: UploadProfileOptions | null | undefined) =>
+  options && Object.keys(options).length ? options : null
+
+/**
+ * The upload settings a command asks a token to save, checked: the profile
+ * is one of the account's, the tags and the folder are the account's, and
+ * the token may upload at all. The caller holds `lockUploadProfiles`
+ * whenever the command names a profile or settings.
+ */
+async function ownedUploadSettings(
+  tx: Transaction,
+  userId: string,
+  uploads: boolean,
+  input: {
+    profileId?: string | null
+    uploadOptions?: UploadProfileOptions | null
   }
+) {
+  if (input.profileId) {
+    if (!uploads) throw profileUnusable()
+    await findOwnedProfile(tx, userId, input.profileId, profileUnusable)
+  }
+  const options = chosen(input.uploadOptions)
+  if (!options) return null
+  if (!uploads) throw settingsNeedUpload()
+  try {
+    return await withOwnedReferences(tx, userId, options)
+  } catch (error) {
+    // A tag or a folder that is not the account's, worded as those services
+    // word it, and never cached, like every refusal here.
+    if (error instanceof HttpError && error.status < 500)
+      throw new IntegrationError(error.message)
+    throw error
+  }
+}
+
+async function createToken(
+  tx: Transaction,
+  account: Account,
+  input: z.infer<typeof createTokenCommand>
+) {
+  const userId = account.id
+  await assertAgentScopes(tx, account, input.scopes)
+  await assertTokenRoom(tx, userId)
+  const options = await ownedUploadSettings(
+    tx,
+    userId,
+    input.scopes.includes('files:upload'),
+    input
+  )
   const expiresAt = input.expiresAt ? new Date(input.expiresAt) : null
   const now = new Date()
   if (expiresAt && expiresAt <= now)
@@ -397,11 +573,105 @@ async function createToken(
       hash: generated.hash,
       scopes: [...new Set(input.scopes)],
       profileId: input.profileId,
+      ...(options && { uploadOptions: options }),
       expiresAt,
     },
     select: tokenSelect,
   })
-  return { token, secret: generated.token, secretKind: 'token' }
+  return {
+    token: tokenRow(token),
+    secret: generated.token,
+    secretKind: 'token',
+  }
+}
+
+const TOKEN_GONE = 'Token not found or already revoked.'
+
+/**
+ * Changes a token without changing its secret. Whatever its owner could
+ * create they can edit, with two exceptions that keep an edit from widening
+ * a token that can administer the instance: no administration scope is ever
+ * added, and the expiration of a token that holds one never moves later.
+ * Both are granted only by creating a token, which dates it.
+ */
+async function updateToken(
+  tx: Transaction,
+  account: Account,
+  input: z.infer<typeof updateTokenCommand>
+) {
+  const userId = account.id
+  const { id: _id, action: _action, ...changes } = input
+  if (Object.values(changes).every((value) => value === undefined))
+    throw invalidCommand()
+  const current = await tx.apiToken.findFirst({
+    where: { id: input.id, userId, revokedAt: null },
+    select: tokenSelect,
+  })
+  if (!current) throw new IntegrationError(TOKEN_GONE)
+
+  const nextScopes = input.scopes ? [...new Set(input.scopes)] : null
+  if (nextScopes) {
+    if (
+      current.tool &&
+      !(nextScopes.length === 1 && nextScopes[0] === 'files:upload')
+    )
+      throw new IntegrationError(
+        'A screenshot tool connection only uploads files, so its permissions cannot change.'
+      )
+    const held = new Set(current.scopes)
+    const added = nextScopes.filter(
+      (scope) => isAdminScope(scope) && !held.has(scope)
+    )
+    if (added.length)
+      throw new IntegrationError(
+        `${scopeLabels(added)} can only be granted when a token is created. Remove ${added.length === 1 ? 'it' : 'them'}, or create a new token.`
+      )
+    // What it keeps and what it gains follow the rules of a new token.
+    await assertAgentScopes(tx, account, nextScopes)
+  }
+
+  const uploads = (nextScopes ?? current.scopes).includes('files:upload')
+  const options = await ownedUploadSettings(tx, userId, uploads, input)
+  // What the token keeps needs the upload scope as much as what it is given.
+  if (!uploads) {
+    if (input.profileId === undefined && current.profileId)
+      throw profileUnusable()
+    if (input.uploadOptions === undefined && current.uploadOptions !== null)
+      throw settingsNeedUpload()
+  }
+
+  const now = new Date()
+  let expiresAt: Date | null | undefined
+  if (input.expiresAt !== undefined) {
+    expiresAt = input.expiresAt ? new Date(input.expiresAt) : null
+    if (expiresAt && expiresAt <= now)
+      throw new IntegrationError('Token expiration must be in the future.')
+    const later =
+      current.expiresAt !== null &&
+      (expiresAt === null || expiresAt > current.expiresAt)
+    if (later && holdsAdminScope(current.scopes))
+      throw new IntegrationError(
+        'A token with administration permissions cannot have its expiration moved later. Choose an earlier date, or create a new token.'
+      )
+    // A token that had expired and works again counts as a new live token.
+    if (current.expiresAt && current.expiresAt <= now)
+      await assertTokenRoom(tx, userId)
+  }
+
+  const token = await tx.apiToken.update({
+    where: { id: current.id },
+    data: {
+      ...(input.name !== undefined && { name: input.name }),
+      ...(nextScopes && { scopes: nextScopes }),
+      ...(input.profileId !== undefined && { profileId: input.profileId }),
+      ...(input.uploadOptions !== undefined && {
+        uploadOptions: options ?? Prisma.DbNull,
+      }),
+      ...(expiresAt !== undefined && { expiresAt }),
+    },
+    select: tokenSelect,
+  })
+  return { token: tokenRow(token) }
 }
 
 async function revokeToken(tx: Transaction, userId: string, id: string) {
@@ -409,8 +679,148 @@ async function revokeToken(tx: Transaction, userId: string, id: string) {
     where: { id, userId, revokedAt: null },
     data: { revokedAt: new Date() },
   })
-  if (!count) throw new IntegrationError('Token not found or already revoked.')
+  if (!count) throw new IntegrationError(TOKEN_GONE)
   return { ok: true }
+}
+
+/**
+ * Deletes the transfer URLs an agent made with a token, so nothing made with
+ * a secret that was replaced, or with a token that is gone, opens anything.
+ * A URL another transaction holds at that moment is passed over, as when a
+ * connection ends: it is being deleted, or an upload is starting with it.
+ */
+async function endTokenTransfers(tx: Transaction, userId: string, id: string) {
+  await tx.$executeRaw`
+    WITH free AS MATERIALIZED (
+      SELECT "id" FROM "AgentTransfer"
+      WHERE "userId" = ${userId} AND "credential" = ${`token:${id}`}
+      ORDER BY "id" FOR UPDATE SKIP LOCKED
+    )
+    DELETE FROM "AgentTransfer" USING free
+    WHERE "AgentTransfer"."id" = free."id"
+  `
+}
+
+/** Removes a token's row, live or revoked. Whatever used it stops at once. */
+async function deleteToken(tx: Transaction, userId: string, id: string) {
+  const { count } = await tx.apiToken.deleteMany({ where: { id, userId } })
+  if (!count) throw new IntegrationError('Token not found.')
+  await endTokenTransfers(tx, userId, id)
+  return { ok: true }
+}
+
+const isUploaderClient = (tool: string | null): tool is UploaderClientId =>
+  tool !== null && (UPLOADER_CLIENT_IDS as string[]).includes(tool)
+
+/**
+ * A screenshot tool's file for a token's secret. The token carries its upload
+ * settings itself, so the file names no profile. The file is the only place
+ * the secret is ever written out.
+ */
+async function toolDownload(
+  tx: Transaction,
+  userId: string,
+  tool: UploaderClientId,
+  switches: Record<string, unknown> | undefined,
+  secret: string,
+  label: string
+): Promise<UploaderFile> {
+  const options = uploaderToolOptions(tool, switches)
+  if (!options) throw invalidCommand()
+  const account = await tx.user.findUnique({
+    where: { id: userId },
+    select: { name: true },
+  })
+  return uploaderFile(tool, options, {
+    token: secret,
+    label,
+    accountName: account?.name ?? null,
+  })
+}
+
+/**
+ * Gives a token a new secret. The old one stops working when this commits,
+ * and the transfer URLs an agent made with it go too. Nothing else about the
+ * token changes: not what it may do, and not when it expires. A plain token
+ * answers the new secret; a screenshot tool's connection answers the tool's
+ * file again, which is how a lost file is replaced.
+ */
+async function rotateToken(
+  tx: Transaction,
+  userId: string,
+  input: z.infer<typeof rotateTokenCommand>
+) {
+  const current = await tx.apiToken.findFirst({
+    where: { id: input.id, userId, revokedAt: null },
+    select: { id: true, name: true, tool: true },
+  })
+  if (!current) throw new IntegrationError(TOKEN_GONE)
+  const tool = isUploaderClient(current.tool) ? current.tool : null
+  // A tool's connection answers only as its file, never as a secret: one
+  // for a tool this version cannot write a file for keeps the secret it has.
+  if (current.tool && !tool)
+    throw new IntegrationError(
+      'This connection is for a screenshot tool this version of Flare does not know, so its file cannot be downloaded again. Delete it and connect the tool again.'
+    )
+  // Only a tool's connection has switches to read.
+  if (!tool && input.toolOptions) throw invalidCommand()
+  const generated = createRandomApiToken()
+  // Written out before the secret is replaced, so a refusal replaces nothing.
+  const download = tool
+    ? await toolDownload(
+        tx,
+        userId,
+        tool,
+        input.toolOptions,
+        generated.token,
+        current.name
+      )
+    : null
+  const token = await tx.apiToken.update({
+    where: { id: current.id },
+    data: { hash: generated.hash },
+    select: tokenSelect,
+  })
+  await endTokenTransfers(tx, userId, current.id)
+  return download
+    ? { token: tokenRow(token), download }
+    : { token: tokenRow(token), secret: generated.token, secretKind: 'token' }
+}
+
+/**
+ * Connects one screenshot tool: a named token of its own that only uploads,
+ * answered as the tool's ready-to-use file. Each tool can be revoked without
+ * stopping the others, which the account-wide upload token never allowed.
+ */
+async function connectTool(
+  tx: Transaction,
+  userId: string,
+  input: z.infer<typeof connectToolCommand>
+) {
+  await assertTokenRoom(tx, userId)
+  const options = await ownedUploadSettings(tx, userId, true, input)
+  const generated = createRandomApiToken()
+  const download = await toolDownload(
+    tx,
+    userId,
+    input.tool,
+    input.toolOptions,
+    generated.token,
+    input.name
+  )
+  const token = await tx.apiToken.create({
+    data: {
+      userId,
+      name: input.name,
+      hash: generated.hash,
+      scopes: ['files:upload'],
+      tool: input.tool,
+      profileId: input.profileId,
+      ...(options && { uploadOptions: options }),
+    },
+    select: tokenSelect,
+  })
+  return { token: tokenRow(token), download }
 }
 
 async function createWebhook(
@@ -467,6 +877,50 @@ async function deleteWebhook(tx: Transaction, userId: string, id: string) {
   const webhook = await ownedWebhook(tx, userId, id)
   await tx.webhook.delete({ where: { id: webhook.id } })
   return { ok: true }
+}
+
+/**
+ * Renames a webhook or changes where it sends. Its secret and its queue
+ * stay: deliveries still waiting go to the new address, which the caller has
+ * already resolved, as a new webhook's is.
+ */
+async function updateWebhook(
+  tx: Transaction,
+  userId: string,
+  input: z.infer<typeof updateWebhookCommand>
+) {
+  if (input.name === undefined && input.url === undefined)
+    throw invalidCommand()
+  const current = await ownedWebhook(tx, userId, input.id)
+  const webhook = await tx.webhook.update({
+    where: { id: current.id },
+    data: {
+      ...(input.name !== undefined && { name: input.name }),
+      ...(input.url !== undefined && { url: input.url }),
+    },
+    select: webhookSelect,
+  })
+  return { webhook }
+}
+
+/**
+ * Gives a webhook a new signing secret, answered once. Every delivery from
+ * then on is signed with it, those already waiting included, so the receiver
+ * needs it before it can verify another event.
+ */
+async function rotateWebhookSecret(
+  tx: Transaction,
+  userId: string,
+  id: string
+) {
+  const current = await ownedWebhook(tx, userId, id)
+  const secret = createWebhookSecret()
+  const webhook = await tx.webhook.update({
+    where: { id: current.id },
+    data: { secret: encryptSecret(secret, WEBHOOK_SECRET_PURPOSE) },
+    select: webhookSelect,
+  })
+  return { webhook, secret, secretKind: 'webhook' }
 }
 
 async function assertQueueRoom(

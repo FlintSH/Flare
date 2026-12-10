@@ -1,6 +1,6 @@
 'use client'
 
-import { type MouseEvent, useCallback } from 'react'
+import { useCallback } from 'react'
 
 import { useRouter } from 'next/navigation'
 
@@ -9,12 +9,12 @@ import {
   Database,
   MessageSquareShare,
   Plug,
+  ShieldCheck,
   Upload,
   UserPlus,
   UserRound,
 } from 'lucide-react'
 
-import { PersonalAppearanceSettings } from '@/components/customization/personal-appearance-settings'
 import { PersonalEmbedSettings } from '@/components/embeds/personal-embed-settings'
 import { IntegrationsPanel } from '@/components/integrations/integrations-panel'
 import { InviteManager } from '@/components/invites/invite-manager'
@@ -31,52 +31,59 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { ProfileManager } from '@/components/upload-profiles/profile-manager'
 
 import { allows } from '@/lib/permissions/actions'
 import {
+  PROFILE_ANCHOR_ALIASES,
   PROFILE_SECTIONS,
   PROFILE_SECTION_ALIASES,
 } from '@/lib/preferences/navigation'
+import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
 import { usePreferenceSection } from '@/hooks/use-preference-section'
 
 import { ProfileAccount } from './account'
+import { VanityUrl } from './account/vanity-url'
 import { ProfileExport } from './export'
 import { LogoutButton } from './logout-button'
 import { ProfileDeleteAccount } from './profile-delete-account'
-import { ProfileUploadDefaults } from './profile-upload-defaults'
 import { ProfileSecurity } from './security'
 import { ProfileSessions } from './security/profile-sessions'
 import { SignInSecurity } from './security/sign-in-security'
 import { ProfileStorage } from './storage'
-import { ProfileTools } from './tools'
+import { UploadsSection } from './uploads-section'
 
 const sections = [
   {
     id: 'account',
     title: 'Account',
-    description: 'Name, password, sessions, theme',
+    description: 'Name, photo, email',
     icon: UserRound,
+  },
+  {
+    id: 'security',
+    title: 'Security',
+    description: 'Password, two-factor, sessions',
+    icon: ShieldCheck,
   },
   {
     id: 'uploads',
     title: 'Uploads',
-    description: 'Screenshot tools, profiles, defaults',
+    description: 'Default settings and profiles',
     icon: Upload,
+  },
+  {
+    id: 'integrations',
+    title: 'Integrations',
+    description: 'Tools, tokens, webhooks',
+    icon: Plug,
   },
   {
     id: 'embeds',
     title: 'Embeds',
     description: 'Link previews in chat apps',
     icon: MessageSquareShare,
-  },
-  {
-    id: 'integrations',
-    title: 'Integrations',
-    description: 'API tokens and webhooks',
-    icon: Plug,
   },
   {
     id: 'invites',
@@ -99,60 +106,31 @@ export function ProfileClient({
   formattedUsed,
   usagePercentage,
   initialSection,
-  initialPreference,
   initialEmbed,
   appearance,
+  invitesInUsers,
+  uploadBase,
 }: ProfileClientProps) {
   const { can, user: sessionUser } = usePermissions()
   const router = useRouter()
   const [activeSection, setSection] = usePreferenceSection(
     PROFILE_SECTIONS,
     initialSection,
-    PROFILE_SECTION_ALIASES
+    PROFILE_SECTION_ALIASES,
+    PROFILE_ANCHOR_ALIASES
   )
   const handleRefresh = useCallback(() => router.refresh(), [router])
-  const accountShortcuts = [
-    ...(can('profile.update')
-      ? [{ title: 'Identity', anchor: 'profile-identity' }]
-      : []),
-    { title: 'Sign-in security', anchor: 'sign-in-security' },
-    { title: 'Active sessions', anchor: 'active-sessions' },
-    { title: 'Login history', anchor: 'login-history' },
-    ...(can('profile.update')
-      ? [{ title: 'Password', anchor: 'password' }]
-      : []),
-    ...(can('appearance.personal')
-      ? [{ title: 'Appearance', anchor: 'workspace-appearance' }]
-      : []),
-  ]
-
-  const focusAccountAnchor = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    )
-      return
-    // Native fragments keep bookmarkable URLs and Back/Forward behavior.
-    // A target card also receives keyboard focus, rather than leaving focus
-    // on a shortcut now several screens above the selected setting.
-    const target = document.getElementById(event.currentTarget.hash.slice(1))
-    if (!target) return
-    target.tabIndex = -1
-    target.focus({ preventScroll: true })
-  }
 
   const visibleSections = sections.filter((section) =>
     section.id === 'uploads'
-      ? can('files.upload') || can('uploadProfiles.manage')
+      ? can('uploadProfiles.manage') ||
+        (can('files.upload') && can('profile.update'))
       : section.id === 'embeds'
         ? can('files.share')
         : section.id === 'integrations'
           ? can('tokens.manage') || can('webhooks.manage')
           : section.id === 'invites'
-            ? can('invites.create')
+            ? can('invites.create') && !invitesInUsers
             : true
   )
   const displayedSection = visibleSections.some(
@@ -170,43 +148,43 @@ export function ProfileClient({
       actions={<LogoutButton />}
     >
       <PreferencesPanel active={displayedSection === 'account'}>
-        <nav aria-label="Account shortcuts" className="flex flex-wrap gap-2">
-          {accountShortcuts.map((shortcut) => (
-            <a
-              key={shortcut.anchor}
-              href={`#${shortcut.anchor}`}
-              onClick={focusAccountAnchor}
-              className="inline-flex min-h-11 items-center rounded-lg border border-border/70 px-3 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:min-h-9"
-            >
-              {shortcut.title}
-            </a>
-          ))}
-        </nav>
         <PermissionGate permission="profile.update">
-          <Card
-            id="profile-identity"
-            tabIndex={-1}
-            className="scroll-mt-28 outline-none"
-          >
+          <Card id="profile-identity" className="scroll-mt-28">
             <CardHeader>
               <CardTitle>Identity</CardTitle>
               <CardDescription>
                 The name and photo people see when you share.
               </CardDescription>
             </CardHeader>
-            <CardContent>
-              <ProfileAccount user={user} onUpdate={handleRefresh} />
+            <CardContent className="space-y-6">
+              <div>
+                <ProfileAccount user={user} onUpdate={handleRefresh} />
+              </div>
+              <div className="border-t pt-6">
+                <VanityUrl user={user} onUpdate={handleRefresh} />
+              </div>
             </CardContent>
           </Card>
         </PermissionGate>
+        <div
+          className={cn(
+            'space-y-2 text-sm text-muted-foreground',
+            can('profile.update') && 'border-t pt-4'
+          )}
+        >
+          <p>
+            Your roles.
+            {/* Whoever assigns roles knows where they change. */}
+            {!can('users.roles') && ' Ask an administrator to change them.'}
+          </p>
+          <RoleBadges roles={user.roles} />
+        </div>
+      </PreferencesPanel>
+
+      <PreferencesPanel active={displayedSection === 'security'}>
         <SignInSecurity />
-        <ProfileSessions />
         <PermissionGate permission="profile.update">
-          <Card
-            id="password"
-            tabIndex={-1}
-            className="scroll-mt-28 outline-none"
-          >
+          <Card id="password" className="scroll-mt-28">
             <CardHeader>
               <CardTitle>Password</CardTitle>
             </CardHeader>
@@ -215,59 +193,19 @@ export function ProfileClient({
             </CardContent>
           </Card>
         </PermissionGate>
-        <PermissionGate permission="appearance.personal">
-          <div
-            id="workspace-appearance"
-            tabIndex={-1}
-            className="scroll-mt-28 outline-none"
-          >
-            <PersonalAppearanceSettings initialPreference={initialPreference} />
-          </div>
-        </PermissionGate>
-        <div className="space-y-2 border-t pt-4 text-sm text-muted-foreground">
-          <p>Your roles. Ask an administrator to change them.</p>
-          <RoleBadges roles={user.roles} />
-        </div>
+        <ProfileSessions />
       </PreferencesPanel>
 
       <PreferencesPanel active={displayedSection === 'uploads'}>
-        <div className="space-y-8">
-          {allows(sessionUser, 'uploaderTools') && (
-            <Card id="upload-tools" className="scroll-mt-28">
-              <CardHeader>
-                <CardTitle>Screenshot tools</CardTitle>
-                <CardDescription className="text-pretty">
-                  Each download includes your upload token and uses your default
-                  upload profile. Keep it private.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <ProfileTools
-                  onOpenIntegrations={() =>
-                    setSection('integrations', { updateHistory: false })
-                  }
-                />
-              </CardContent>
-            </Card>
-          )}
-          <PermissionGate permission="uploadProfiles.manage">
-            <ProfileManager embedded />
-          </PermissionGate>
-          <PermissionGate permission="profile.update">
-            <Card id="upload-defaults" className="scroll-mt-28">
-              <CardHeader>
-                <CardTitle>Upload defaults</CardTitle>
-                <CardDescription>
-                  Every upload starts from these. A profile or a single upload
-                  can override them.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <ProfileUploadDefaults user={user} onUpdate={handleRefresh} />
-              </CardContent>
-            </Card>
-          </PermissionGate>
-        </div>
+        <UploadsSection user={user} onUpdate={handleRefresh} />
+      </PreferencesPanel>
+
+      <PreferencesPanel active={displayedSection === 'integrations'}>
+        <IntegrationsPanel
+          embedded
+          active={displayedSection === 'integrations'}
+          uploadBase={uploadBase}
+        />
       </PreferencesPanel>
 
       <PreferencesPanel active={displayedSection === 'embeds'}>
@@ -276,14 +214,6 @@ export function ProfileClient({
           appearance={appearance}
           // The name crawlers are given for an account without one.
           uploader={user.name || 'Anonymous'}
-        />
-      </PreferencesPanel>
-
-      <PreferencesPanel active={displayedSection === 'integrations'}>
-        <IntegrationsPanel
-          embedded
-          active={displayedSection === 'integrations'}
-          onSetupTool={() => setSection('uploads', { updateHistory: false })}
         />
       </PreferencesPanel>
 

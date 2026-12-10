@@ -185,7 +185,7 @@ This TAR.GZ is a disposable generated fixture of 80 alternating log and random-d
 4. Choose **Create archive**. **Archive created** confirms the new file without changing the originals.
 5. Choose **Open archive**. The generated ZIP contains **Field notes.txt** and **Launch checklist.csv** at its root.
 
-This is a real stored ZIP generated from two private fixture files. The explicit profile makes the result public, applies the **Approved** tag, and sets expiration to make it private after one week. The server checks the displayed profile and effective settings before publication, including inherited defaults. The same browser suite separately exercises private TAR.GZ creation and profile-based extraction. [Review profile and privacy choices](./guide/archives#choose-an-upload-profile-deliberately) before packaging your own files.
+Today **Create archive** shows a collapsible **Selected files** summary and uses Upload-style **Private** and **Folder** chips instead of a **Save to** list and **Upload profile** select. This is a real stored ZIP generated from two private fixture files. The explicit profile makes the result public, applies the **Approved** tag, and sets expiration to make it private after one week. The server checks the displayed profile and effective settings before publication, including inherited defaults. The same browser suite separately exercises private TAR.GZ creation and profile-based extraction. [Review profile and privacy choices](./guide/archives#choose-an-upload-profile-deliberately) before packaging your own files.
 
 </details>
 
@@ -221,7 +221,7 @@ This recording uses an anonymous visitor and a real unprotected public archive. 
 5. Choose **Create invite link**. **Your invite link is ready** shows the link, blurred in this recording. Choose **Copy link**; the button changes to **Copied**. The summary reads **Single use**, the expiry date, and **Grants Moderator**.
 6. Choose **Done**. **For Sam Rivera** appears as **Active** with **0 of 1 use** and the **Moderator** role.
 
-This recording performs real settings and invite operations on an isolated instance whose registration is closed. Turning on the switch grants Create invites to the Everyone role. [Read the administrator guide](./admin/users#invite-links).
+Today the button in step 3 is **New invite**, and the dialog's button in step 5 is **Create invite**. This recording performs real settings and invite operations on an isolated instance whose registration is closed. Turning on the switch grants Create invites to the Everyone role. [Read the administrator guide](./admin/users#invite-links).
 
 </details>
 
@@ -254,7 +254,7 @@ Afterward the single-use link is spent: opening it again shows **Invite unavaila
 4. Choose **Create invite link**, then **Copy link**. The link is blurred in this recording.
 5. Choose **Done**. **For Priya** appears as **Active** with **Copy link** and **Revoke** buttons.
 
-The member has no role picker because they cannot assign roles. [Read about member limits](./guide/invites#limits-for-members).
+Today the button in step 2 is **New invite**, and the dialog's button in step 4 is **Create invite**. The member has no role picker because they cannot assign roles. [Read about member limits](./guide/invites#limits-for-members).
 
 </details>
 
@@ -273,7 +273,7 @@ The member has no role picker because they cannot assign roles. [Read about memb
 6. Open **Admin → Users**, edit the demonstration account **Taylor Reed**, select **Content reviewer**, and choose **Save changes**.
 7. Return to **Roles**, select **Content reviewer**, and confirm it shows **1 member** and the selected moderation permissions.
 
-This recording makes real role and account changes in an isolated instance. Everyone remains the shared baseline; the new role adds review/edit capabilities without granting deletion of other users' content or settings administration. [Read the role guide](./admin/roles) for hierarchy and permission details. The separate [roles lab](#roles-and-permissions-lab) below is a local simulation.
+Today the button in step 1 is **New role**, and a role that is not saved yet is saved with **Create role**. This recording makes real role and account changes in an isolated instance. Everyone remains the shared baseline; the new role adds review/edit capabilities without granting deletion of other users' content or settings administration. [Read the role guide](./admin/roles) for hierarchy and permission details. The separate [roles lab](#roles-and-permissions-lab) below is a local simulation.
 
 </details>
 
@@ -296,7 +296,7 @@ This recording makes real role and account changes in an isolated instance. Ever
 8. Return to **Sign-in security**. Choose **Replace recovery codes**. The recent recovery-code sign-in supplies identity proof, so no second code is needed. Save the replacement set and sign in again.
 9. Sign in with a replacement recovery code. Choose **Turn off** and finish **Turn off two-factor authentication** using the recent recovery-code sign-in as identity proof. After signing in again, the password alone opens the dashboard.
 
-These are real enrollment, login, recovery, and removal operations against a disposable database. The authenticator code is generated by the test's TOTP client; no personal authenticator account is involved. QR/setup secrets, passwords, and recovery values are concealed throughout the capture. The recording stays at desktop width; the guide also shows real mobile captures, and the browser verification separately exercises recovery at 390px wide. [Follow the account security guide](./guide/security) for your own account, and [reproduce the checks](./contributing#security-browser-checks-and-demos) locally.
+This recording shows an earlier Profile layout, where **Sign-in security** sat under **Account**; today it is under **Profile → Security**, and the steps are otherwise the same. These are real enrollment, login, recovery, and removal operations against a disposable database. The authenticator code is generated by the test's TOTP client; no personal authenticator account is involved. QR/setup secrets, passwords, and recovery values are concealed throughout the capture. The recording stays at desktop width; the guide also shows real mobile captures, and the browser verification separately exercises recovery at 390px wide. [Follow the account security guide](./guide/security) for your own account, and [reproduce the checks](./contributing#security-browser-checks-and-demos) locally.
 
 </details>
 
@@ -352,7 +352,7 @@ This is a real local account workflow; Chromium's virtual authenticator replaces
 4. Choose **Revoke session** on another browser and confirm **Revoke session**. The list reloads without that session; the browser check separately verifies its next authenticated request is rejected.
 5. Choose **Revoke all sessions** and confirm **Revoke all and sign out**. The current browser returns to sign-in too.
 
-The recording uses real browser sign-ins and server revocations against a disposable database. Revocation applies to subsequent protected requests; API credentials and previously issued storage URLs have separate lifetimes. [Follow the account guide](./guide/account#login-history-and-active-sessions). The recording stays at desktop width. Separate screenshots and browser checks in that guide cover the mobile controls.
+This recording shows an earlier Profile layout. Today **Active sessions** and **Login history** are under **Profile → Security**; each other browser has **Sign out**, which ends it without a confirmation, and **Sign out everywhere else** ends every session except the one you are using, so you stay signed in. [The account guide](./guide/account#sign-out-other-browsers) has the current steps. The recording uses real browser sign-ins and server revocations against a disposable database. Signing out applies to subsequent protected requests; API credentials and previously issued storage URLs have separate lifetimes. [Follow the account guide](./guide/account#login-history-and-active-sessions). The recording stays at desktop width. Separate screenshots and browser checks in that guide cover the mobile controls.
 
 </details>
 
@@ -393,7 +393,7 @@ The audit guide also includes a [separate real-server archive investigation capt
 7. Choose **Edit permissions** on Codex. The dialog shows **Read only** selected and the note that a removed permission applies on the agent's next call and an added one once the client reloads its tools. Choose **Read and upload**, then **Save**. **Permissions saved.** appears, and Codex gains the **Upload files** chip.
 8. Choose **Disconnect** on Codex. **Agent disconnected.** appears and Codex is gone from the list; **Claude Code (flare)** stays.
 
-This recording is a real sign-in of Codex CLI 0.174.0 on a disposable instance: the registration, the consent, the tokens, the edit, and the disconnect all happened as shown. The terminal that ran Codex is not in the picture, and no token appears at any point, because signing in puts none on screen. [Follow the agents guide](./guide/agents).
+This recording shows an earlier **Profile → Integrations** layout. Today agents are listed with your tools and tokens under **Connections**, and you start with **New connection** and choose **AI agent**; its steps fill in your instance's address, and **Disconnect** asks you to confirm. The sign-in and consent screens are unchanged. This recording is a real sign-in of Codex CLI 0.174.0 on a disposable instance: the registration, the consent, the tokens, the edit, and the disconnect all happened as shown. The terminal that ran Codex is not in the picture, and no token appears at any point, because signing in puts none on screen. [Follow the agents guide](./guide/agents).
 
 </details>
 
@@ -405,7 +405,7 @@ Removing a permission from one role does not deny a grant from another, and a na
 
 ## Upload options lab
 
-See which setting wins: account defaults, saved profiles or per-upload choices. [Upload profiles](./guide/upload-profiles) has the full rules.
+See which setting wins: Flare's starting values, your Default or another saved profile, or what one upload chooses, and what changes when a token or tool connection is set to a profile. [The order of settings](./guide/upload-profiles#understand-the-order-of-settings) has the full rules, including a connection's own settings.
 
 <UploadLab />
 

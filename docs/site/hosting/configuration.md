@@ -8,12 +8,12 @@ Flare separates server connection details from instance preferences. Configure P
 
 ## How changes take effect
 
-| Configuration source        | Used for                                                          | How to apply                                                                 |
-| --------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Deployment environment      | Database, public origin, secrets, logging, webhook network policy | Recreate/redeploy the app process                                            |
-| Settings in PostgreSQL      | Instance behavior, storage credentials, access, design, email     | Save in the appropriate Settings section                                     |
-| Profile in PostgreSQL       | Personal appearance, upload defaults, recipes, tokens, webhooks   | Save in Profile                                                              |
-| Email environment overrides | Any operator-facing email setting                                 | Recreate/redeploy; overridden controls are marked **Managed by environment** |
+| Configuration source        | Used for                                                                    | How to apply                                                                 |
+| --------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Deployment environment      | Database, public origin, secrets, logging, webhook network policy           | Recreate/redeploy the app process                                            |
+| Settings in PostgreSQL      | Instance behavior, storage credentials, access, design, email               | Save in the appropriate Settings section                                     |
+| Profile in PostgreSQL       | Personal theme, default upload settings and profiles, connections, webhooks | Save in Profile; the personal theme from the avatar menu's **Theme**         |
+| Email environment overrides | Any operator-facing email setting                                           | Recreate/redeploy; overridden controls are marked **Managed by environment** |
 
 For email, precedence is **environment or secret file → saved value → default**. Removing an override reveals the saved fallback; the override is not copied into the database. Other settings do not have an equivalent generic environment mapping.
 
@@ -340,7 +340,7 @@ The studio uses the same field names for `theme.light` and `theme.dark`. The leg
 | `input`                 | `#cbd5e1`    | `#1e293b`   | `217.2 32.6% 17.5%` |
 | `ring`                  | `#64748b`    | `#cbd5e1`   | `212.7 26.8% 83.9%` |
 
-Account-specific settings are stored separately from the instance configuration: personal theme preference, upload defaults and profiles, tool options, scoped tokens, webhook destinations, authenticator enrollment, passkey public credentials, and the passkey requirement are managed in **Profile**. Both recovery-code sets are stored as account-bound hashes. Their values do not override operator limits or grant administrator permissions. See [the user handbook](/guide/) and [API authentication](/api/authentication).
+Account-specific settings are stored separately from the instance configuration: personal theme preference, default upload settings and profiles, tool options, scoped tokens, webhook destinations, authenticator enrollment, passkey public credentials, and the passkey requirement are managed in **Profile**. Both recovery-code sets are stored as account-bound hashes. Their values do not override operator limits or grant administrator permissions. See [the user handbook](/guide/) and [API authentication](/api/authentication).
 
 ## Test-only database variables
 

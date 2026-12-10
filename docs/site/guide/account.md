@@ -5,50 +5,62 @@ description: Manage your identity and sign-in details, verify or change email, c
 
 # Account, email, and data
 
-Your [roles](/admin/roles) determine which profile actions are available. Editing identity/avatar or upload defaults uses `profile.update`, downloading account data requires `profile.export`, `files.read`, and `links.read` together, managing tokens uses `tokens.manage`, and managing webhooks uses `webhooks.manage`. Personal appearance uses `appearance.personal`, and choosing how your links preview under **Profile → Embeds** uses `files.share`. Missing controls can reflect your permissions; contact the person managing roles for your instance.
+Your [roles](/admin/roles) determine which profile actions are available. Editing identity/avatar or default upload settings uses `profile.update`, downloading account data requires `profile.export`, `files.read`, and `links.read` together, managing tokens uses `tokens.manage`, and managing webhooks uses `webhooks.manage`. Personal appearance uses `appearance.personal`, and choosing how your links preview under **Profile → Embeds** uses `files.share`. Missing controls can reflect your permissions; contact the person managing roles for your instance.
 
-Select your avatar at the right of the dashboard bar and choose **Profile** to manage settings that belong to you. **Settings**, in the **Admin** menu, is the administrators' separate area for instance-wide behavior.
+Select your avatar at the right of the dashboard bar and choose **Profile** to manage settings that belong to you. The same menu switches your [theme](./appearance#choose-your-workspace-theme) and signs you out. **Settings**, in the **Admin** menu, is the administrators' separate area for instance-wide behavior.
 
-On a phone or narrow window, open the section menu at the top to see all your available Profile sections. On a wider screen, use the section list at the left; it stays within reach while you scroll. **Account** starts with shortcuts to **Identity**, **Sign-in security**, **Active sessions**, **Login history**, **Password**, and **Appearance**, where your permissions allow them. Choose a shortcut to move directly to that card. The section and card address can be bookmarked, and browser Back and Forward return to earlier choices.
+On a phone or narrow window, open the section menu at the top to see all your available Profile sections. On a wider screen, use the section list at the left; it stays within reach while you scroll. Each section shows only what your permissions allow:
+
+| Section          | What it holds                                                                                                 |
+| ---------------- | ------------------------------------------------------------------------------------------------------------- |
+| **Account**      | **Identity**: your name, avatar, email address and [vanity URL](#choose-a-vanity-url), then your roles        |
+| **Security**     | **Sign-in security**, **Password**, **Active sessions** and **Login history**                                 |
+| **Uploads**      | Your Default and your [upload profiles](./upload-profiles)                                                    |
+| **Integrations** | [Connections](./screenshot-tools) (screenshot tools, API tokens, [agents](./agents)), webhooks and deliveries |
+| **Embeds**       | How your links [preview in chat apps](./embeds)                                                               |
+| **Invites**      | Your [invite links](./invites), unless you manage invites in **Users**                                        |
+| **Your data**    | Storage, export, and deleting your account                                                                    |
+
+The section and card address can be bookmarked, and browser Back and Forward return to earlier choices. Older addresses still work: `?section=appearance` opens **Account**, and links to the security cards under **Account** open them under **Security**.
 
 Switching sections keeps unfinished edits available in the same page, but does not save them. Use each card's save action before leaving or reloading Profile.
 
-<Screenshot src="/screenshots/preferences-grouping/profile-account-desktop.png" alt="Profile Account section showing identity, email address, sign-in security, sessions and personal preferences, with the demonstration account's Admin and Everyone roles listed at the end" caption="Your roles are listed at the end of Account, after identity and personal preferences." />
+<Screenshot src="/screenshots/preferences-grouping/profile-account-desktop.png" alt="Profile Account section showing Identity with the username, avatar, email address and vanity URL, followed by the demonstration account's Admin and Everyone roles" caption="Account holds your identity, then your roles." />
 
 Verification, recovery-address enrollment, password recovery, and confirmed email-change flows remain available under their own identity and email-policy checks, even without `profile.update`. Role restrictions on application preferences do not remove those account-security paths.
 
 ## Protect your sign-in
 
-**Profile → Account → Sign-in security** contains authenticator setup, recovery codes, and passkeys. [Follow the complete security guide](./security) to enable two-factor authentication, save a recovery method, and test passkey sign-in. These controls remain available without `profile.update` and require their own identity confirmation. Adding/removing sign-in methods and replacing recovery codes end existing browser sessions, so save any newly displayed recovery codes before signing in again.
+**Profile → Security → Sign-in security** contains authenticator setup, recovery codes, and passkeys. [Follow the complete security guide](./security) to enable two-factor authentication, save a recovery method, and test passkey sign-in. These controls remain available without `profile.update` and require their own identity confirmation. Adding/removing sign-in methods and replacing recovery codes end existing browser sessions, so save any newly displayed recovery codes before signing in again.
 
 **Require passkey to sign in** is a separate opt-in setting, off by default. It blocks password and SSO sign-in and gives you ten dedicated emergency codes, each capable of signing in with only your account email. Save these separately from authenticator recovery codes. Registration alone does not enable the requirement. [Enable it and prepare recovery](./security#require-a-passkey-for-sign-in).
 
 ## Login history and active sessions
 
-Open **Profile → Account** and choose the **Active sessions** or **Login history** shortcut. These account-security controls are available independently of `profile.update`; you do not need permission to manage other users. A session belongs to one completed browser sign-in, so several tabs in the same browser can share a session while another browser or private window has its own.
+Open **Profile → Security** and scroll to **Active sessions** or **Login history**. These account-security controls are available independently of `profile.update`; you do not need permission to manage other users. A session belongs to one completed browser sign-in, so several tabs in the same browser can share a session while another browser or private window has its own.
 
-<Screenshot src="/screenshots/audit/sessions-desktop.webp" alt="Profile Account section showing active browser sessions, a This browser marker, individual Revoke session actions, and Revoke all sessions" caption="Review the sign-in time, last activity, method, and recorded client details before revoking a session." />
+<Screenshot src="/screenshots/audit/sessions-desktop.webp" alt="Profile Security section showing active browser sessions, a This browser marker, Sign out on each other session, and Sign out everywhere else below the list" caption="Review the sign-in time, last activity, method, and recorded client details before signing a session out." />
 
-### Revoke one session or all sessions
+### Sign out other browsers
 
-1. In **Active sessions**, find the browser sign-in you want to end. The current session is marked **This browser**.
-2. Choose **Revoke session** and confirm **Revoke session**. A different browser loses access on its next authenticated request. For **This browser**, confirm **Revoke and sign out**; this ends your current session.
-3. To end every browser sign-in, choose **Revoke all sessions**, review the confirmation, and choose **Revoke all and sign out**. This includes the current session; sign in again with an allowed method to continue.
-4. Use **Refresh** to reload the list after activity in another browser. If a revocation fails, read the error and retry after resolving it; an error does not confirm the session ended.
+1. In **Active sessions**, find the browser sign-in you want to end. Each shows the device, sign-in method, IP address, **Signed in**, **Last active** and **Expires**, with **Browser details** for the full browser description. The one you are using is marked **This browser**.
+2. Choose **Sign out** on that session. It ends at once, without a confirmation, and **Signed out …** names the device. That browser loses access on its next request.
+3. To end every session except this one, choose **Sign out everywhere else**, below the list. It also ends at once, and **Signed out 2 other sessions** says how many. You stay signed in here.
+4. Use **Refresh** to reload the list after activity in another browser. If signing out fails, **Couldn’t sign out** gives the reason; an error does not confirm the session ended.
 
-To end only this browser's session, select your avatar and choose **Sign out**. The same action is under **Account** in the navigation sheet on a phone and at the top of **Profile**. Other browsers stay signed in. Every sign-out, including **Revoke and sign out** and **Revoke all and sign out**, opens the local sign-in form (`/auth/login?local=1`), even if your instance normally redirects sign-in to SSO, so your provider doesn't sign you straight back in.
+**This browser** has no **Sign out** button in the list. To end it, select your avatar and choose **Sign out**, or use **Sign out** at the top of **Profile** or under **Account** in the navigation sheet on a phone. Other browsers stay signed in. Every sign-out opens the local sign-in form (`/auth/login?local=1`), even if your instance normally redirects sign-in to SSO, so your provider doesn't sign you straight back in.
 
-<Screenshot src="/screenshots/audit/revoke-session.webp" alt="Revoke this session confirmation explains that the other browser loses access on its next request" caption="Ending another session preserves the browser you are using." />
+<Screenshot src="/screenshots/audit/revoke-session.webp" alt="Active sessions after Sign out on another browser: the toast Signed out names that browser's device, and its session is gone from the list" caption="Signing out another session keeps the browser you are using." />
 
-<Screenshot src="/screenshots/audit/revoke-all.webp" alt="Revoke all sessions confirmation warns that every browser including this one will be signed out, with a Revoke all and sign out button" caption="The all-session confirmation includes the current browser explicitly." />
+<Screenshot src="/screenshots/audit/revoke-all.webp" alt="Active sessions after Sign out everywhere else: the toast Signed out 2 other sessions, and only the session marked This browser left in the list" caption="Sign out everywhere else keeps only this browser." />
 
-Sessions expire after 30 days. **Last active** reflects authenticated server activity and is refreshed at most once per minute; it is not a precise timeline of every click. Browser/user-agent information and IP addresses describe the reported client, not a verified physical device or location. Several devices can share an IP, and an address can change. [Proxy configuration](/hosting/reverse-proxy#client-addresses-in-session-history) determines whether those addresses are trustworthy.
+Sessions expire 30 days after sign-in. **Last active** reflects authenticated server activity and is refreshed at most once per minute; it is not a precise timeline of every click. Browser/user-agent information and IP addresses describe the reported client, not a verified physical device or location. Several devices can share an IP, and an address can change. [Proxy configuration](/hosting/reverse-proxy#client-addresses-in-session-history) determines whether those addresses are trustworthy.
 
-Revocation affects subsequent authorization checks. It cannot recall a downloaded file, stop an already authorized response, or revoke an existing signed storage URL. Named API tokens and the legacy upload credential are separate: [revoke or rotate them](/api/authentication) as well when responding to a suspected compromise. [AI agents that signed in](./agents#what-else-disconnects-agents) through the browser are not separate: **Revoke all sessions** disconnects every one of them, and revoking a single session disconnects none. Changing a password or sign-in security method can also invalidate sessions, and disconnect those agents, as described above and in the [security guide](./security).
+Signing a session out affects later authorization checks. It cannot recall a downloaded file, stop an already authorized response, or revoke an existing signed storage URL. It doesn't affect API tokens, screenshot tool connections, the account upload token, or [AI agents that signed in](./agents#what-else-disconnects-agents) through the browser: neither **Sign out** nor **Sign out everywhere else** disconnects them. When responding to a suspected compromise, also delete those [connections](./screenshot-tools#download-again-rename-or-remove) or replace their tokens and change your password, which ends every session and disconnects those agents, as described in the [security guide](./security).
 
 ### Switch accounts in the same tab
 
-These lists show the currently signed-in account’s activity. Signing in as another account, or signing in again with a new browser session, reloads the lists and resets the history filter and open revocation confirmations. The **This browser** marker is determined again for the new sign-in. Switching accounts cannot undo a revocation already accepted by the server; check the original account’s sessions before retrying.
+These lists show the currently signed-in account’s activity. Signing in as another account, or signing in again with a new browser session, reloads the lists and resets the history filter. The **This browser** marker is determined again for the new sign-in. Switching accounts cannot undo a sign-out already accepted by the server; check the original account’s sessions before retrying.
 
 An open [file library](./library#change-accounts-or-sign-in-again) also reloads for the new account or session and clears its selections and dialogs, including when it detects a sign-in change made in another tab. Filters saved in the page address remain, so check them if the new account appears empty.
 
@@ -56,25 +68,25 @@ An open [file library](./library#change-accounts-or-sign-in-again) also reloads 
 
 ### Review successful and failed sign-ins
 
-**Login history** shows completed sign-in successes and recorded failures attributed to your account, with time, sign-in method, and available client details. Choose **All attempts**, **Successful**, or **Failed**, then **Load more attempts** for older entries. The list covers the last 90 days in pages of 25. History starts when this feature is installed; earlier logins cannot be reconstructed. Some failed sign-ins cannot be associated with an account and therefore do not appear in a personal history. The intermediate authenticator prompt is not a failed login. Rate-limited attempts and failures handled only by an external SSO provider may not appear. A failed attempt is not an active session.
+**Login history** shows completed sign-in successes and recorded failures attributed to your account, with time, sign-in method, and available client details. Choose **All attempts**, **Successful**, or **Failed**. The card shows the latest five; **Load more attempts** adds 25 at a time. The list covers the last 90 days. History starts when this feature is installed; earlier logins cannot be reconstructed. Some failed sign-ins cannot be associated with an account and therefore do not appear in a personal history. The intermediate authenticator prompt is not a failed login. Rate-limited attempts and failures handled only by an external SSO provider may not appear. A failed attempt is not an active session.
 
 <Screenshot src="/screenshots/audit/login-history.webp" alt="Login history showing successful and failed password attempts with timestamps, browser details, IP addresses, and an All attempts filter" caption="A failed attempt stays in history without becoming an active session." />
 
-If you see an unfamiliar successful sign-in, revoke it or all sessions, change the affected sign-in credential, review your registered passkeys and integration tokens, and contact your administrator. Repeated failures alone do not prove someone accessed your files; an administrator can investigate the [audit log](/admin/audit).
+If you see an unfamiliar successful sign-in, sign that session out or choose **Sign out everywhere else**, change the affected sign-in credential, review your registered passkeys and your connections under **Profile → Integrations**, and contact your administrator. Repeated failures alone do not prove someone accessed your files; an administrator can investigate the [audit log](/admin/audit).
 
 <div style="max-width: 390px; margin-inline: auto">
-<Screenshot src="/screenshots/audit/sessions-mobile.webp" alt="Mobile Profile view showing the active-session list, the current-browser marker, and revocation controls" caption="The same session review and revocation controls work on a phone." />
+<Screenshot src="/screenshots/audit/sessions-mobile.webp" alt="Mobile Profile Security view showing the active-session list, the This browser marker, and Sign out controls" caption="The same session review and sign-out controls work on a phone." />
 </div>
 
 [Watch the session-management demonstration](/demos#review-and-revoke-browser-sessions). Existing installations require everyone to sign in again after the [session-tracking migration](/hosting/maintenance#sessions-and-audit-log-migration).
 
 ## See your roles
 
-**Profile → Account** shows your current role badges beneath the account settings, after appearance preferences. Everyone applies automatically. Additional roles add permissions; a role name or color alone does not describe its authority. Ask the instance administrator to review a missing capability in [Roles](/admin/roles).
+**Profile → Account** ends with **Your roles. Ask an administrator to change them.** and your current role badges. If your roles let you change people's roles (`users.roles`), it says **Your roles.** alone. Everyone applies automatically. Additional roles add permissions; a role name or color alone does not describe its authority. Ask the instance administrator to review a missing capability in [Roles](/admin/roles).
 
 ## Update your name and avatar
 
-Under **Profile → Account**, choose **Identity**, update **Username** and choose **Save changes**, which becomes available once you edit a field. A username needs at least one character, the same rule as registration, setup, and **Users**. Earlier versions asked for two characters here, so a one-character name given during setup couldn't be saved again. The name can appear as uploader attribution on share pages when the administrator enables it.
+In **Profile → Account**, under **Identity**, update **Username** and choose **Save changes**, which becomes available once you edit a field. A username needs at least one character, the same rule as registration, setup, and **Users**. Earlier versions asked for two characters here, so a one-character name given during setup couldn't be saved again. The name can appear as uploader attribution on share pages when the administrator enables it.
 
 Choose **Change avatar** and select a PNG, JPEG, GIF, or WebP image of at most 2 MB to update your photo. A larger file shows **File too large** and another format, such as SVG, HEIC, or AVIF, shows **Invalid file type**; nothing is uploaded, so resize or convert the image and try again. The server checks the same rules again and also checks that the content really is a PNG, JPEG, GIF, or WebP image, though not necessarily the one its name says: a JPEG saved as `photo.png` works. Earlier versions accepted an image of any type and size, but refused one whose content was another format than its name said. When your instance enforces [storage quotas](#check-storage-and-usage), the image must fit in your remaining space, although it isn't added to your used space. An avatar may appear wherever the instance presents your identity, so use an image you are comfortable associating with your account.
 
@@ -84,11 +96,23 @@ Wait for the avatar save to finish. Your existing photo stays in place if public
 
 An [AI agent you connected](./agents#before-you-allow-change-account-settings) with **Change account settings** can change your name and pick an avatar from your files. It can never change your email address, password, or sign-in security.
 
-Changing your username does not automatically change file URL paths. For a memorable upload path, use **Vanity URL** under [account upload defaults](./upload-profiles#account-upload-defaults). The field keeps capital letters as you type them, because links use the vanity URL exactly as written; earlier versions turned everything into lowercase. Flare refuses a vanity URL that another account already uses as its vanity URL or URL ID, or that is your own URL ID, and says which.
+Changing your username does not automatically change file URL paths. For a memorable path, choose a [vanity URL](#choose-a-vanity-url).
+
+## Choose a vanity URL
+
+File links use your account's URL ID, as in `/{id}/filename`. A vanity URL puts a name of your choosing in its place.
+
+1. Open **Profile → Account**. **Vanity URL** is at the bottom of **Identity**.
+2. Enter the name you want and choose **Save**. **Vanity URL saved** confirms it.
+3. To stop using it, choose **Clear**. **Vanity URL removed** confirms it.
+
+The field keeps capital letters as you type them, because links use the vanity URL exactly as written; earlier versions turned everything into lowercase. Flare refuses a vanity URL that another account already uses as its vanity URL or URL ID, or that is your own URL ID, and says which.
+
+Changing or clearing it can stop older vanity links from resolving. Links under your account's URL ID keep working. The links shown after an upload use the vanity URL. **Copy link** in the library and on a file's page copies the URL ID path, which keeps working when you change or clear the vanity URL.
 
 ## Change your password
 
-In **Profile → Account**, choose the **Password** shortcut. Under **Password**, enter your current password, choose a new password of at least eight characters and at most 72 UTF-8 bytes, and confirm it. If two-factor authentication is enabled, complete **Authenticator or recovery code** with a fresh code unless the form confirms a recent passkey or recovery-code sign-in already supplies that proof. **Update password** becomes available once you start filling in the form. Choose it, then sign in again; registered factors remain in place. The new password also cancels an email address change you haven't finished, and links Flare already emailed you, such as verification links, stop working.
+Open **Profile → Security**. Under **Password**, enter your current password, choose a new password of at least eight characters and at most 72 UTF-8 bytes, and confirm it. If two-factor authentication is enabled, complete **Authenticator or recovery code** with a fresh code unless the form confirms a recent passkey or recovery-code sign-in already supplies that proof. **Update password** becomes available once you start filling in the form. Choose it, then sign in again; registered factors remain in place. The new password also cancels an email address change you haven't finished, and links Flare already emailed you, such as verification links, stop working.
 
 If you require passkeys, confirm with a passkey or dedicated passkey-recovery sign-in within five minutes before changing the password; the current password is still needed to replace it. Updating or resetting the password preserves the requirement, so the new password alone still cannot sign you in.
 
@@ -183,7 +207,7 @@ The export includes files uploaded up to the moment you chose **Export all data*
 
 Two files with the same name from the same day both appear. The older one keeps the plain name and the others get a number before the extension: `report.pdf`, `report (2).pdf`, `report (3).pdf`. Names that differ only in capitals, such as `Report.PDF` and `report.pdf`, count as the same name, because Windows and macOS would otherwise overwrite one with the other when extracting. Photos, video, audio and other already compressed files are stored in the ZIP as they are, which keeps large exports fast; text and JSON are compressed.
 
-This is a personal content export. It is not a full instance backup or a one-click restore package. It does not include upload profiles, appearance preferences, API credentials, webhook configuration, authenticator setup secrets, either recovery-code set, passkeys, the passkey requirement, active-session records, login history, or instance audit events. Export profile recipes separately if you want to keep those settings.
+This is a personal content export. It is not a full instance backup or a one-click restore package. It does not include upload profiles, appearance preferences, API credentials, webhook configuration, authenticator setup secrets, either recovery-code set, passkeys, the passkey requirement, active-session records, login history, or instance audit events. To keep an upload profile, choose **Export to file** in its menu under [**Profile → Uploads**](./upload-profiles#export-to-file-and-import).
 
 ### If an export fails or is missing files
 
@@ -206,17 +230,24 @@ An [AI agent you connected](./agents#export-your-account) can download the same 
 
 ## Integrations and connected tools
 
-**Profile → Uploads** contains capture tools and the account upload token. Replacing that token disconnects generated configurations using it; re-download them afterward.
+**Profile → Uploads** holds your Default and your [upload profiles](./upload-profiles).
 
 **Profile → Embeds** chooses what chat apps and social networks show when you paste one of your links: the image or video on its own, or a card you write. See [embeds and link previews](./embeds).
 
-**Profile → Integrations** opens **New token** and **Add webhook** forms in modal dialogs, keeping the connection lists in place. Cancel or close a dialog to discard an unfinished connection; errors stay in the dialog so you can correct them. After creating a connection, copy its one-time secret from the message on the integrations page.
+**Profile → Integrations** has two cards:
 
-This section contains [named API tokens](../api/authentication), [webhooks](../api/webhooks), and delivery history. While your instance's MCP server is on, it also has an **Agents** card for [connecting an AI agent](./agents), which lists the agents you signed in with **Edit permissions** and **Disconnect** for each. Use separate named tokens when different custom tools need independent permissions or revocation. While **Integrations** is the open section of Profile and its browser tab is visible, the page reloads its lists every five seconds, so delivery statuses update on their own. An error from a failed reload clears when a later one succeeds. Earlier versions kept reloading every five seconds after you switched to another section of Profile, and kept showing an error after the next reload succeeded. Tokens and webhooks belong to your account, including when the account has Administrator. Removing `tokens.manage` blocks credential management, and hides the **Agents** card, but does not revoke existing tokens or disconnect agents; their current operation permissions still decide what they can do.
+- **Connections** lists everything that uploads or acts for you: [screenshot tools](./screenshot-tools), [API tokens](./screenshot-tools#api-tokens-for-your-own-scripts), and [AI agents](./agents) while your instance's MCP server is on. **New connection** starts any of them. Choose a row to rename it, change what it may do and its upload settings, **Replace token** (**Download again** for a screenshot tool), or **Delete** it; choose an agent's row to edit its permissions or **Disconnect** it. **Older setups**, at the bottom, holds the account upload token that older tool setups use.
+- **Webhooks** lists the services Flare notifies when an upload is ready, with **New webhook** and the **Delivery history** below. Each row has **Send test** and **Pause** (or **Enable**). Choose a webhook's row to open **Edit webhook**, where you can rename it, change its **Receiver URL**, **Replace secret**, or **Delete** it. The signing secret stays the same when you save. After **Replace secret**, events are signed with the new secret at once, so your receiver rejects them until you give it the new one. See [webhooks](../api/webhooks).
+
+Forms open in dialogs, keeping the lists in place. Once you edit a form, <kbd>Esc</kbd> and clicking outside leave it open so you don't lose unsaved changes (while confirming **Replace token**, **Download again**, or **Replace secret**, <kbd>Esc</kbd> steps back to the form); use **Cancel** or the close button to discard it. Errors stay in the dialog so you can correct them. A new token or webhook secret is shown once, in the dialog, which closes only when you choose **Done**.
+
+Give each tool, script and agent its own connection, so you can change or delete one without touching the others. While **Integrations** is the open section of Profile and its browser tab is visible, the page reloads its lists every five seconds, so delivery statuses update on their own. An error from a failed reload clears when a later one succeeds. Connections and webhooks belong to your account, including when the account has Administrator. Removing `tokens.manage` hides **Connections** and blocks managing them, but does not remove existing tokens or disconnect agents; their current operation permissions still decide what they can do.
 
 ## Invite people
 
 When your roles include **Create invites**, **Profile → Invites** lets you create invite links so people can make their own account, even while registration is closed. You choose how many people each link admits and when it expires, then copy, track, and revoke your links in the same place. [Read the invite guide](./invites).
+
+If you can also open **Users** (`users.read`), your invites are under **Users → Invites** instead, with everyone else's you may see, and Profile has no **Invites** section. Links to **Profile → Invites** take you there.
 
 ## Delete your account
 

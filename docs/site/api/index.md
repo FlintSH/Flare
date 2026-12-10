@@ -12,7 +12,7 @@ You need a running Flare instance and an account. Every example uses `https://fi
 ## Your first upload
 
 1. Open **Profile → Integrations** on your Flare instance.
-2. Create a named API token with **`files:upload`**. Give it a recognizable name, such as “Build artifacts,” and choose an expiration if appropriate.
+2. Choose **New connection** and keep **API token**. **Upload files** is already ticked under **Allowed actions**. Give it a recognizable name, such as “Build artifacts,” and choose when the token expires.
 3. Copy the secret when it appears. Flare cannot show it again.
 4. Set `FLARE_URL` to your instance's HTTPS origin and provide `FLARE_TOKEN` through your shell environment or secret manager.
 5. Send one file:
@@ -26,7 +26,7 @@ curl --fail-with-body \
 
 The response includes `data.pageUrl`, the share page to send to someone, alongside raw and download URLs. Let your HTTP client generate the multipart `Content-Type` boundary; do not set that header yourself.
 
-<Screenshot src="/screenshots/handbook/integrations.webp" alt="The Flare profile integrations screen with API tokens and webhooks" caption="Each account manages its own tokens, webhook destinations, and delivery history in Profile → Integrations." />
+<Screenshot src="/screenshots/handbook/integrations.webp" alt="Profile Integrations with the Connections card listing an API token and a screenshot tool with New connection, and the Webhooks card with New webhook and Delivery history" caption="Each account manages its own connections, webhook destinations, and delivery history in Profile → Integrations." />
 
 ## Explore a request
 
@@ -51,7 +51,7 @@ Use the builder to see how your choices change a request. It generates a command
 | Build browser session history or audit views                       | [Sessions and audit contracts](./activity)                                |
 | Understand the rest of the application's routes                    | [Endpoint inventory](./endpoint-inventory)                                |
 
-For ShareX, iTake, Flameshot, Spectacle, and Bash, Flare can generate the uploader configuration for you in **Profile → Uploads → Screenshot tools**. Those downloads already contain your account upload credential. Named tokens are useful when building a custom connection, restricting permissions, or revoking one tool independently.
+For ShareX, iTake, Flameshot, Spectacle, and Bash, choose the tool in **New connection** instead: Flare creates a named token for that tool alone and downloads its configuration with the token inside, so you can rotate or remove one tool without touching the others. An API token is for a custom connection: you choose its permissions and, for uploads, optional [upload settings](./authentication#upload-settings-on-a-token).
 
 ## Machine-readable references
 

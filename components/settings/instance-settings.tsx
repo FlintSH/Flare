@@ -2,6 +2,7 @@
 
 import {
   type Dispatch,
+  type ReactNode,
   type SetStateAction,
   useCallback,
   useEffect,
@@ -143,10 +144,38 @@ const isSafeUrl = (url: string | null): url is string => {
 }
 
 /** The handbook page on connecting agents, in this build's version of the docs. */
-function agentsGuideUrl(build: BuildInfo) {
+/** A handbook page for this build. */
+function handbookUrl(build: BuildInfo, page: string) {
   const handbook = getDocumentationUrl(build)
   // A build without a handbook of its own gets the version list instead.
-  return handbook.endsWith('/') ? `${handbook}guide/agents.html` : handbook
+  return handbook.endsWith('/') ? `${handbook}${page}` : handbook
+}
+
+const textLinkClassName =
+  'rounded-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+
+function HandbookLink({
+  href,
+  children,
+}: {
+  href: string
+  children: ReactNode
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={cn(
+        'inline-flex items-center gap-1 text-sm',
+        textLinkClassName
+      )}
+    >
+      {children}
+      <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+      <span className="sr-only"> (opens in a new tab)</span>
+    </a>
+  )
 }
 
 /** The parts of `next` that differ from `previous`, or undefined for none. */
@@ -614,7 +643,7 @@ export function InstanceSettings({
         active={activeSection === 'storage'}
         editable={can('settings.storage')}
       >
-        <FileStorageCard form={form} />
+        <FileStorageCard form={form} buildInfo={buildInfo} />
         <StorageQuotasCard form={form} />
       </EditablePanel>
       <PreferencesPanel active={activeSection === 'appearance'}>
@@ -1584,28 +1613,39 @@ function McpServerCard({
             )}
           </div>
         )}
-        <a
-          href={agentsGuideUrl(buildInfo)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 rounded-sm text-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-        >
-          Read the agents guide
-          <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-          <span className="sr-only"> (opens in a new tab)</span>
-        </a>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          {/* Connections live in Integrations, which needs its own permission. */}
+          {savedConfig.settings.general.mcp.enabled && can('tokens.manage') && (
+            <Link
+              href="/dashboard/profile?section=integrations#connections"
+              className={cn('text-sm', textLinkClassName)}
+            >
+              Connect an agent
+            </Link>
+          )}
+          <HandbookLink href={handbookUrl(buildInfo, 'guide/agents.html')}>
+            Read the agents guide
+          </HandbookLink>
+        </div>
       </CardContent>
     </Card>
   )
 }
 
-function FileStorageCard({ form }: { form: SettingsForm }) {
+function FileStorageCard({
+  form,
+  buildInfo,
+}: {
+  form: SettingsForm
+  buildInfo: BuildInfo
+}) {
   const {
     getFieldClasses,
     handleSettingChange,
     isFieldChanged,
     workingConfig,
   } = form
+  const providerChanged = isFieldChanged('general', ['storage', 'provider'])
   return (
     <Card id="file-storage" className="scroll-mt-28">
       <CardHeader>
@@ -1628,6 +1668,9 @@ function FileStorageCard({ form }: { form: SettingsForm }) {
             >
               <SelectTrigger
                 aria-label="Storage provider"
+                aria-describedby={
+                  providerChanged ? 'storage-provider-change' : undefined
+                }
                 className={getFieldClasses('general', ['storage', 'provider'])}
               >
                 <SelectValue />
@@ -1637,10 +1680,25 @@ function FileStorageCard({ form }: { form: SettingsForm }) {
                 <SelectItem value="s3">S3 storage</SelectItem>
               </SelectContent>
             </Select>
-            {isFieldChanged('general', ['storage', 'provider']) && (
-              <ChangeIndicator />
-            )}
+            {providerChanged && <ChangeIndicator />}
           </div>
+          {providerChanged && (
+            <p
+              id="storage-provider-change"
+              className="text-pretty text-sm text-muted-foreground"
+            >
+              Files already uploaded are not moved. Copy them to the new storage
+              first, or they stop opening.{' '}
+              <HandbookLink
+                href={handbookUrl(
+                  buildInfo,
+                  'hosting/storage.html#changing-backend-or-bucket'
+                )}
+              >
+                How to move files
+              </HandbookLink>
+            </p>
+          )}
         </div>
         {workingConfig.settings.general.storage.provider === 's3' && (
           <S3Settings form={form} />
@@ -1996,11 +2054,13 @@ function ExportLifetime({ form }: { form: SettingsForm }) {
 
 function StorageQuotasCard({ form }: { form: SettingsForm }) {
   const {
+    can,
     getFieldClasses,
     handleSettingChange,
     isFieldChanged,
     workingConfig,
   } = form
+  const quotasOn = workingConfig.settings.general.storage.quotas.enabled
   const handleStorageQuotaChange = (value: string) => {
     if (!workingConfig?.settings?.general?.storage) return
     const numValue = Number.parseInt(value)
@@ -2036,7 +2096,7 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
             )}
             <Switch
               aria-label="User quotas"
-              checked={workingConfig.settings.general.storage.quotas.enabled}
+              checked={quotasOn}
               onCheckedChange={(checked) =>
                 handleSettingChange('general', {
                   storage: {
@@ -2057,13 +2117,16 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
           </div>
         </div>
         <div className="space-y-2">
-          <Label>Data quota per user</Label>
+          <Label className={cn(!quotasOn && 'opacity-50')}>
+            Data quota per user
+          </Label>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <div className="flex items-center gap-2">
               <Input
                 aria-label="Data quota per user"
                 type="number"
                 inputMode="numeric"
+                disabled={!quotasOn}
                 value={
                   workingConfig.settings.general.storage.quotas.default.value
                 }
@@ -2088,6 +2151,7 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <Select
+                disabled={!quotasOn}
                 value={
                   workingConfig.settings.general.storage.quotas.default.unit
                 }
@@ -2134,6 +2198,18 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
               ]) && <ChangeIndicator />}
             </div>
           </div>
+          <p className="text-pretty text-sm text-muted-foreground">
+            Everyone gets this quota unless one of their roles has “Bypass
+            storage quota”.
+            {can('roles.manage') && (
+              <>
+                {' '}
+                <Link href="/dashboard/roles" className={textLinkClassName}>
+                  Manage roles
+                </Link>
+              </>
+            )}
+          </p>
         </div>
       </CardContent>
     </Card>

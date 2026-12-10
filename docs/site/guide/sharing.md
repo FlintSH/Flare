@@ -31,7 +31,7 @@ Flare records [instance audit events](/admin/audit) for application activity, in
 ## Share a public file
 
 1. Set its visibility to **Public** while uploading, or choose **Public** under **Access** in its [sheet](./moving-around#a-sheet-for-every-file-and-link).
-2. Choose **Copy link**.
+2. Choose **Copy link** after the upload, or **Copy** beside the link in its sheet. The button next to **Copy** picks what it copies: **Link** (the share page), **Direct link** (the file itself) or **Markdown**.
 3. Send the copied URL to your recipient.
 4. If you added a password, send that separately.
 
@@ -213,7 +213,7 @@ While an expiration is scheduled, the file's share page tells recipients how lon
 
 A previously scheduled expiration keeps running if a role grant is later revoked; cancel the schedule explicitly to stop it. Expiry work runs through the server's scheduled worker. A link can remain available until that worker processes the action. Downloaded copies and external caches cannot be recalled by expiration or deletion.
 
-Changing account or profile defaults affects future uploads. To change the lifetime of a file already in the library, update that file's expiration directly. If the file is deleted while you save its expiration, for example from another tab, **Couldn’t update expiration** says **File not found**. Earlier versions said **Failed to schedule file expiry**, or reported a removed expiration as **Expiration removed**.
+Changing your [Default](./upload-profiles#account-upload-defaults) or a profile affects future uploads. To change the lifetime of a file already in the library, update that file's expiration directly, or select several files in **Files** and choose [**Access and expiration**](./library#change-access-and-expiration-for-several-files) to change them together. If the file is deleted while you save its expiration, for example from another tab, **Couldn’t update expiration** says **File not found**. Earlier versions said **Failed to schedule file expiry**, or reported a removed expiration as **Expiration removed**.
 
 ## Control presentation
 

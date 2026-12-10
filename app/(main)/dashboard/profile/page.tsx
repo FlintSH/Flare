@@ -1,18 +1,20 @@
 import { redirect } from 'next/navigation'
 
+import { canOpen, canSeeInvites } from '@/components/dashboard/navigation'
 import { ProfileClient } from '@/components/profile'
 
 import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { getConfig } from '@/lib/config'
-import { readPersonalAppearance } from '@/lib/customization/schema'
 import { prisma } from '@/lib/database/prisma'
 import { readPersonalEmbed } from '@/lib/embeds/schema'
+import { hasPermission } from '@/lib/permissions/catalog'
 import {
   PROFILE_SECTIONS,
   PROFILE_SECTION_ALIASES,
   readPreferenceSection,
 } from '@/lib/preferences/navigation'
 import { storageQuotaBytes } from '@/lib/uploads/capacity'
+import { savedUploadSettings } from '@/lib/uploads/saved-settings'
 import { bytesToMB, formatFileSize } from '@/lib/utils'
 
 import { requireDashboardPage } from '../page-access'
@@ -20,7 +22,10 @@ import { requireDashboardPage } from '../page-access'
 export default async function ProfilePage({
   searchParams,
 }: {
-  searchParams: Promise<{ section?: string | string[] }>
+  searchParams: Promise<{
+    section?: string | string[]
+    new?: string | string[]
+  }>
 }) {
   const params = await searchParams
   const initialSection = readPreferenceSection(
@@ -30,6 +35,14 @@ export default async function ProfilePage({
     PROFILE_SECTION_ALIASES
   )
   const session = await requireDashboardPage('/dashboard/profile')
+  // Whoever can open Users › Invites manages invites there, their own
+  // included, so Profile shows no second copy and its address leads there.
+  const invitesInUsers =
+    canOpen(session.user, '/dashboard/users') && canSeeInvites(session.user)
+  if (invitesInUsers && initialSection === 'invites')
+    redirect(
+      `/dashboard/users?tab=invites${params.new === 'invite' ? '&new=invite' : ''}`
+    )
 
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
@@ -56,6 +69,11 @@ export default async function ProfilePage({
   }
 
   const config = await getConfig()
+  // Integrations says what a connection's uploads get. A role that lists its
+  // upload profiles reads that from the list; the rest get it from here.
+  const saved = hasPermission(session.user, 'uploadProfiles.manage')
+    ? null
+    : await savedUploadSettings(session.user.id)
   const { brand, sharing } = config.settings.customization.published
   const quota = storageQuotaBytes(config, session.user)
   const quotasEnabled = quota !== null
@@ -88,8 +106,9 @@ export default async function ProfilePage({
       formattedUsed={formattedUsed}
       usagePercentage={usagePercentage}
       initialSection={initialSection}
-      initialPreference={readPersonalAppearance(user.preferences)}
       initialEmbed={readPersonalEmbed(user.preferences)}
+      invitesInUsers={invitesInUsers}
+      uploadBase={saved?.effective}
       // The embed preview names the instance. Its logos, which the layout
       // already sends, stay out of this page.
       appearance={{

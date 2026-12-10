@@ -1,88 +1,72 @@
 'use client'
 
-import { useState } from 'react'
+import { Inbox } from 'lucide-react'
 
-import { Folder, Inbox } from 'lucide-react'
-
+import { FolderOption } from '@/components/folders/folder-option'
 import {
-  FolderOption,
-  folderListClassName,
-} from '@/components/folders/folder-option'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-
-import { folderPath } from '@/lib/folders/navigation'
-import { cn } from '@/lib/utils'
-import { scrollFadeRef } from '@/lib/utils/scroll-fade'
+  FolderPicker,
+  type FolderPickerProps,
+} from '@/components/folders/folder-picker'
 
 import { useFolders } from '@/hooks/use-folders'
 
+/**
+ * Where an archive or what is extracted from it is saved: the folder list
+ * the Move dialog uses, so a folder that doesn't exist yet can be made here.
+ */
 export function ArchiveDestination({
   value,
   onChange,
   disabled,
   allowFolders,
+  onCreating,
 }: {
   value: string | null
   onChange: (id: string | null) => void
   disabled: boolean
   allowFolders: boolean
+  /** What the list is doing with a new folder, which saving waits for. */
+  onCreating?: FolderPickerProps['onCreating']
 }) {
-  const { folders, loading, error, reload } = useFolders()
-  const [search, setSearch] = useState('')
-  const matching = folders
-    .map((folder) => ({ ...folder, path: folderPath(folders, folder.id) }))
-    .filter((folder) =>
-      folder.path.toLowerCase().includes(search.toLowerCase())
-    )
-    .sort((a, b) => a.path.localeCompare(b.path))
+  const { folders, loading, error } = useFolders()
 
   return (
     <fieldset className="min-w-0 space-y-3" disabled={disabled}>
       <legend className="text-sm font-medium">Save to</legend>
-      {allowFolders && folders.length > 4 && (
-        <Input
-          aria-label="Find a destination folder"
-          placeholder="Find a folder…"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
+      {allowFolders ? (
+        <FolderPicker
+          label="Destination folder"
+          // Extract has a “New folder name” of its own, for what it unpacks.
+          newFolderLabel="New destination folder name"
+          framed
+          // A new folder goes inside the one chosen, so a path can be built.
+          nest
+          value={value}
+          onChange={onChange}
+          disabled={disabled}
+          onCreating={onCreating}
+          // Short enough to leave half a row showing when it scrolls.
+          listClassName="max-h-36"
         />
-      )}
-      {/* The same list as the Move dialog; its height leaves half a row
-          showing when it scrolls. */}
-      <div className="rounded-xl border p-1">
-        <div
-          role="group"
-          aria-label="Destination folder"
-          ref={scrollFadeRef}
-          className={cn(folderListClassName, 'max-h-36')}
-          aria-busy={loading}
-        >
-          <FolderOption
-            icon={<Inbox aria-hidden="true" />}
-            label="Unfiled"
-            selected={value === null}
-            onSelect={() => onChange(null)}
-          />
-          {allowFolders && (
-            <DestinationFolders
-              loading={loading}
-              error={!!error}
-              onRetry={() => void reload()}
-              disabled={disabled}
-              matching={matching}
-              searching={!!search}
-              value={value}
-              onChange={onChange}
+      ) : (
+        <>
+          <div
+            role="group"
+            aria-label="Destination folder"
+            className="rounded-xl border p-1"
+          >
+            <FolderOption
+              icon={<Inbox aria-hidden="true" />}
+              label="Unfiled"
+              selected={value === null}
+              onSelect={() => onChange(null)}
             />
-          )}
-        </div>
-      </div>
-      {!allowFolders && (
-        <p className="text-xs text-muted-foreground">
-          You can save to Unfiled. Saving inside a folder requires permission to
-          manage folders.
-        </p>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            You can save to Unfiled. Saving inside a folder requires permission
+            to manage folders.
+          </p>
+        </>
       )}
       {value && !loading && !error && (
         <MissingFolderAlert
@@ -90,64 +74,6 @@ export function ArchiveDestination({
         />
       )}
     </fieldset>
-  )
-}
-
-function DestinationFolders({
-  loading,
-  error,
-  onRetry,
-  disabled,
-  matching,
-  searching,
-  value,
-  onChange,
-}: {
-  loading: boolean
-  error: boolean
-  onRetry: () => void
-  disabled: boolean
-  matching: { id: string; path: string }[]
-  searching: boolean
-  value: string | null
-  onChange: (id: string | null) => void
-}) {
-  if (loading) {
-    return (
-      <p role="status" className="p-3 text-sm text-muted-foreground">
-        Loading folders…
-      </p>
-    )
-  }
-  if (error) {
-    return (
-      <Button
-        type="button"
-        variant="ghost"
-        disabled={disabled}
-        onClick={onRetry}
-      >
-        Retry loading folders
-      </Button>
-    )
-  }
-  return (
-    <>
-      {matching.map((folder) => (
-        <FolderOption
-          key={folder.id}
-          icon={<Folder aria-hidden="true" />}
-          label={folder.path}
-          selected={value === folder.id}
-          onSelect={() => onChange(folder.id)}
-        />
-      ))}
-      {searching && !matching.length && (
-        <p className="p-3 text-sm text-muted-foreground">
-          No matching folders.
-        </p>
-      )}
-    </>
   )
 }
 

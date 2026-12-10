@@ -2211,6 +2211,188 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         )
       })
 
+      it('holds a token to the upload settings it carries or is bound to, the folder included', async () => {
+        const objects = useStorage()
+        const newFolder = (name: string) =>
+          prisma.vaultFolder.create({
+            data: {
+              userId: 'mcp-alex',
+              name,
+              normalizedName: name.toLowerCase(),
+            },
+          })
+        const [captures, other] = [
+          await newFolder('Captures'),
+          await newFolder('Other'),
+        ]
+        objects.set('uploads/mcp-alex/src-a/src-a.txt', Buffer.from('alpha'))
+        await prisma.file.create({
+          data: {
+            id: 'src-a',
+            userId: 'mcp-alex',
+            name: 'src-a.txt',
+            urlPath: '/mcp-alex/src-a.txt',
+            mimeType: 'text/plain',
+            size: 5 / 1024 ** 2,
+            path: 'uploads/mcp-alex/src-a/src-a.txt',
+          },
+        })
+        const zip = await zipOf([{ path: 'inner.txt', data: 'inside' }])
+        objects.set('uploads/mcp-alex/src-zip/in.zip', zip)
+        await prisma.file.create({
+          data: {
+            id: 'src-zip',
+            userId: 'mcp-alex',
+            name: 'in.zip',
+            urlPath: '/mcp-alex/in.zip',
+            mimeType: 'application/zip',
+            size: zip.length / 1024 ** 2,
+            path: 'uploads/mcp-alex/src-zip/in.zip',
+          },
+        })
+        const made = (id: string) =>
+          prisma.file.findUniqueOrThrow({ where: { id } })
+        const refusedIn = async (
+          name: string,
+          args: Record<string, unknown>
+        ) => {
+          const before = await prisma.file.count()
+          const answer = await callTool(name, args)
+          expect(answer.body.result.isError, JSON.stringify(answer.body)).toBe(
+            true
+          )
+          expect(await prisma.file.count()).toBe(before)
+          return answer.body.result.content[0].text as string
+        }
+        const pack = { files: ['src-a'], format: 'zip' }
+        const unpack = { file: 'src-zip' }
+
+        const saved = {
+          visibility: 'PUBLIC',
+          shareStyle: 'minimal',
+          expiration: 'DAY',
+          expiryAction: 'SET_PRIVATE',
+          folderId: captures.id,
+        }
+        const filed = await prisma.uploadProfile.create({
+          data: { userId: 'mcp-alex', name: 'Filed', options: saved },
+        })
+        for (const [held, bind, words] of [
+          [
+            'bound',
+            { profileId: filed.id },
+            'This token cannot override its upload profile. Nothing was created.',
+          ],
+          [
+            'own',
+            { profileId: null, uploadOptions: saved },
+            'This token cannot override its upload settings. Nothing was created.',
+          ],
+        ] as const) {
+          await prisma.apiToken.update({
+            where: { id: 'token-agent' },
+            data: bind,
+          })
+          // What it packs gets its settings, and goes where its uploads go.
+          const packed = await structured('create_archive', {
+            ...pack,
+            name: `${held}-held`,
+          })
+          const archive = await made(packed.file.id)
+          expect(archive, held).toMatchObject({
+            visibility: 'PUBLIC',
+            folderId: captures.id,
+            uploadOptions: {
+              visibility: 'PUBLIC',
+              shareStyle: 'minimal',
+              expiration: 'DAY',
+              expiryAction: 'SET_PRIVATE',
+            },
+          })
+          expect(
+            (archive.uploadOptions as { expiresAt?: string }).expiresAt,
+            held
+          ).toEqual(expect.any(String))
+          // Naming that folder changes nothing; naming another is refused.
+          await structured('create_archive', {
+            ...pack,
+            name: `${held}-named`,
+            folder: 'Captures',
+          })
+          expect(
+            await refusedIn('create_archive', {
+              ...pack,
+              name: `${held}-elsewhere`,
+              folder: 'Other',
+            }),
+            held
+          ).toBe(words)
+
+          // What it unpacks lands inside that folder, held the same way.
+          const unpacked = await structured('extract_archive', {
+            ...unpack,
+            folder_name: `${held} unpacked`,
+          })
+          expect(unpacked.folder.path).toBe(`Captures/${held} unpacked`)
+          expect(
+            await prisma.file.findFirstOrThrow({
+              where: { name: 'inner.txt', folderId: unpacked.folder.id },
+            }),
+            held
+          ).toMatchObject({
+            visibility: 'PUBLIC',
+            uploadOptions: { shareStyle: 'minimal', expiration: 'DAY' },
+          })
+          expect(
+            await refusedIn('extract_archive', {
+              ...unpack,
+              folder_name: `${held} elsewhere`,
+              parent_folder: 'Other',
+            }),
+            held
+          ).toBe(words)
+          expect(
+            await prisma.vaultFolder.count({ where: { parentId: other.id } })
+          ).toBe(0)
+        }
+
+        // Settings of its own that name no folder leave the folder to the call.
+        await prisma.apiToken.update({
+          where: { id: 'token-agent' },
+          data: { profileId: null, uploadOptions: { visibility: 'PRIVATE' } },
+        })
+        const top = await structured('create_archive', {
+          ...pack,
+          name: 'unfiled',
+        })
+        expect(await made(top.file.id)).toMatchObject({
+          visibility: 'PRIVATE',
+          folderId: null,
+        })
+        const chosen = await structured('create_archive', {
+          ...pack,
+          name: 'chosen',
+          folder: 'Other',
+        })
+        expect(await made(chosen.file.id)).toMatchObject({
+          visibility: 'PRIVATE',
+          folderId: other.id,
+        })
+        // It follows the default profile and no other, as its uploads do.
+        await prisma.uploadProfile.create({
+          data: { userId: 'mcp-alex', name: 'Loose', options: {} },
+        })
+        expect(
+          await refusedIn('create_archive', {
+            ...pack,
+            name: 'loose',
+            profile: 'Loose',
+          })
+        ).toBe(
+          'This token cannot override its upload settings. Nothing was created.'
+        )
+      })
+
       it('says a second archive operation of the account has to wait, and lets it through afterwards', async () => {
         const objects = useStorage()
         const zip = await zipOf([{ path: 'a.txt', data: 'alpha' }])
@@ -6030,6 +6212,88 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         expect(await prisma.uploadProfile.count()).toBe(1)
         await run('delete_upload_profile', { profile: 'Private' })
         expect(await prisma.uploadProfile.count()).toBe(0)
+      })
+
+      it('deletes a private profile tokens are bound to without Change sharing: they keep its settings', async () => {
+        await prisma.uploadProfile.createMany({
+          data: [
+            {
+              id: 'p-private',
+              userId: 'mcp-alex',
+              name: 'Private',
+              options: { visibility: 'PRIVATE' },
+            },
+            // Unbound, a token would follow this: public, deleted in a day.
+            {
+              id: 'p-default',
+              userId: 'mcp-alex',
+              name: 'Default',
+              options: {
+                visibility: 'PUBLIC',
+                expiration: 'DAY',
+                expiryAction: 'DELETE',
+              },
+            },
+          ],
+        })
+        await prisma.user.update({
+          where: { id: 'mcp-alex' },
+          data: { defaultUploadProfileId: 'p-default' },
+        })
+        await prisma.apiToken.update({
+          where: { id: 'token-script' },
+          data: { profileId: 'p-private' },
+        })
+        await audit.auditSettled()
+        events.length = 0
+
+        // Nothing its uploads become changes, so the call needs no effect.
+        await run('delete_upload_profile', { profile: 'Private' }, PLAIN_TOKEN)
+        expect(
+          await prisma.apiToken.findUniqueOrThrow({
+            where: { id: 'token-script' },
+            select: { profileId: true, uploadOptions: true },
+          })
+        ).toEqual({
+          profileId: null,
+          uploadOptions: {
+            visibility: 'PRIVATE',
+            expiration: 'DISABLED',
+            expiryAction: 'SET_PRIVATE',
+          },
+        })
+        // The default stays, and the log says what was written.
+        expect(
+          await prisma.user.findUniqueOrThrow({
+            where: { id: 'mcp-alex' },
+            select: { defaultUploadProfileId: true },
+          })
+        ).toEqual({ defaultUploadProfileId: 'p-default' })
+        await audit.auditSettled()
+        expect(
+          events
+            .filter(({ action }) => /^(token|upload_profile)\./.test(action))
+            .map(({ action, targetId, targetName, details }) => ({
+              action,
+              targetId,
+              targetName,
+              changedFields: (details as { changedFields?: string[] })
+                ?.changedFields,
+            }))
+        ).toEqual([
+          {
+            action: 'upload_profile.deleteMany',
+            targetId: 'p-private',
+            targetName: 'Private',
+            changedFields: [],
+          },
+          {
+            action: 'token.update',
+            targetId: 'token-script',
+            targetName: 'Script',
+            changedFields: ['profileId', 'uploadOptions'],
+          },
+        ])
       })
 
       describe('a profile saved and made the default, or no longer, in one call', () => {

@@ -1,11 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import Link from 'next/link'
 
 import {
-  AlertCircle,
   ArrowLeft,
   CheckCircle2,
   FolderOpen,
@@ -23,7 +22,6 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { ProfilePicker } from '@/components/upload-profiles/profile-picker'
 
 import { type ArchiveManifest, archiveBasename } from '@/lib/archives/shared'
 import { apiRequest } from '@/lib/client/request'
@@ -44,6 +42,7 @@ import {
   archiveProfileReady,
   isStaleArchiveProfile,
 } from './archive-form-state'
+import { ArchiveProfile, useProfileManager } from './archive-profile'
 import {
   ARCHIVE_REQUEST_FAILED,
   type ArchiveFileRef,
@@ -89,6 +88,12 @@ export function ArchiveExtractForm({
     useState<ArchiveProfileSnapshot | null>(null)
   const [profileRefreshKey, setProfileRefreshKey] = useState(0)
   const profileReady = archiveProfileReady(profileId, profileSnapshot)
+  const profiles = useProfileManager()
+  // What the destination list is doing with a new folder, which Extract
+  // files waits for.
+  const [newFolder, setNewFolder] = useState<'idle' | 'naming' | 'saving'>(
+    'idle'
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<ExtractResult | null>(null)
@@ -99,13 +104,27 @@ export function ArchiveExtractForm({
   })
   const allowed = allows(user, 'extractArchive')
 
-  const ready = !busy && allowed && profileReady && !destinationUnavailable
+  const ready =
+    !busy &&
+    allowed &&
+    profileReady &&
+    !destinationUnavailable &&
+    newFolder === 'idle'
   const canSubmit = ready && !!name.trim() && !!manifest.entries.length
+  const locked = busy || newFolder === 'saving'
+
+  // Clear the dialog's busy lock if this form unmounts while extracting or
+  // while a new destination folder is saving.
+  const reportBusy = useRef(onBusyChange)
+  useEffect(() => {
+    reportBusy.current = onBusyChange
+  })
+  useEffect(() => () => reportBusy.current(false), [])
 
   async function extract(event: React.FormEvent) {
     event.preventDefault()
     const { signal } = lifetime.current
-    if (signal.aborted || !ready) return
+    if (signal.aborted || !canSubmit) return
     setBusy(true)
     onBusyChange(true)
     setError('')
@@ -176,6 +195,11 @@ export function ArchiveExtractForm({
             onChange={setFolderId}
             disabled={busy}
             allowFolders
+            onCreating={(state) => {
+              setNewFolder(state)
+              // The dialog stays until the folder is made.
+              onBusyChange(busy || state === 'saving')
+            }}
           />
           <div className="space-y-2">
             <Label htmlFor="archive-extract-name">New folder name</Label>
@@ -184,7 +208,6 @@ export function ArchiveExtractForm({
               value={name}
               onChange={(event) => setName(event.target.value)}
               maxLength={FOLDER_NAME_MAX_LENGTH}
-              required
               disabled={busy}
             />
             <p className="break-words text-xs text-muted-foreground">
@@ -194,7 +217,7 @@ export function ArchiveExtractForm({
               Existing folders and files will not be overwritten.
             </p>
           </div>
-          <ProfilePicker
+          <ArchiveProfile
             value={profileId}
             onChange={(value) => {
               setProfileId(value)
@@ -203,6 +226,7 @@ export function ArchiveExtractForm({
             refreshKey={profileRefreshKey}
             onSnapshotChange={setProfileSnapshot}
             disabled={busy}
+            onManage={profiles.manage}
           />
           <Alert variant="info" role="status">
             <Lock aria-hidden="true" />
@@ -222,7 +246,7 @@ export function ArchiveExtractForm({
           <Button
             type="button"
             variant="outline"
-            disabled={busy}
+            disabled={locked}
             onClick={onBack}
           >
             <ArrowLeft className="mr-2 h-4 w-4" aria-hidden="true" />
@@ -239,6 +263,7 @@ export function ArchiveExtractForm({
           </Button>
         </DialogFooter>
       </form>
+      {profiles.dialog}
     </>
   )
 }
@@ -293,10 +318,9 @@ function ExtractStatus({ error, busy }: { error: string; busy: boolean }) {
   return (
     <div className="mr-1 mt-4 shrink-0 space-y-3">
       {error && (
-        <Alert variant="destructive">
-          <AlertCircle aria-hidden="true" />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
       )}
       {busy && (
         <p role="status" className="text-sm text-muted-foreground">

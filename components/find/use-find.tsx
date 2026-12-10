@@ -26,6 +26,7 @@ import {
   Link as LinkIcon,
   Loader2,
   Moon,
+  Plus,
   Search,
   Settings2,
   Shapes,
@@ -75,10 +76,15 @@ import { shortLinkUrl } from '@/lib/links/schema'
 import {
   type InstanceFeatures,
   type Place,
-  matchPlaces,
-  normalizeQuery,
   placesFor,
 } from '@/lib/navigation/places'
+import {
+  type Listed,
+  type Start,
+  listPlaces,
+  startHref,
+  startsFor,
+} from '@/lib/navigation/starts'
 import { allows } from '@/lib/permissions/actions'
 import { FIND_LIMIT, type FindResults } from '@/lib/search/contract'
 import type { TagView } from '@/lib/tags/schema'
@@ -86,6 +92,7 @@ import { formatFileSize } from '@/lib/utils'
 
 import { useAccountQuery, useAccountRefresh } from '@/hooks/use-account-query'
 import { useMatchCount } from '@/hooks/use-match-count'
+import { newIntentHref } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 
@@ -152,11 +159,11 @@ export interface FindGroup {
   state?: ReactNode
 }
 
-/** The page each "do" row opens, so it isn't listed twice. */
-const DO_PAGES: Record<string, string> = {
-  'do:upload': '/dashboard/upload',
-  'do:paste': '/dashboard/paste',
-  'do:shorten': '/dashboard/urls',
+/** A start with its own picture; the rest make something new. */
+const START_ICONS: Record<string, ReactNode> = {
+  upload: <Upload className="h-4 w-4" />,
+  paste: <FileText className="h-4 w-4" />,
+  shorten: <LinkIcon className="h-4 w-4" />,
 }
 
 const FILTER_ICONS: Record<NarrowKind, ReactNode> = {
@@ -184,7 +191,7 @@ export interface FindOptions {
    * library's field puts back the search it had before these words.
    */
   leaving: () => void
-  onManageTags: () => void
+  onManageTags: (start?: 'new') => void
   /** The library's field: adds the filter the words named, in place. */
   narrow?: (changes: Narrowing) => void
   /** The library's field: what's narrowing the grid now. */
@@ -204,13 +211,15 @@ interface RowContext {
   reason: HoldReason
   inLibrary: boolean
   onFiles: boolean
+  pathname: string
   params: ReturnType<typeof useSearchParams>
   filters?: LibraryFilters
   narrow?: (changes: Narrowing) => void
-  go: (href: string) => void
+  /** `handsBack`: another address of this page returns the keys to the opener. */
+  go: (href: string, handsBack?: boolean) => void
   close: (restoreFocus?: boolean) => void
   leaving: () => void
-  onManageTags: () => void
+  onManageTags: (start?: 'new') => void
   openFile: (file: FileType) => void
 }
 
@@ -246,7 +255,7 @@ export function useFind({
   const { resolvedTheme } = useTheme()
   const inLibrary = place === 'library'
   const trimmed = query.trim()
-  const { go, openFile, onFiles, params } = useRowNavigation({
+  const { go, openFile, onFiles, pathname, params } = useRowNavigation({
     query,
     remember: !!trimmed && !inLibrary,
     close,
@@ -254,6 +263,10 @@ export function useFind({
   })
   const [busy, setBusy] = useState(false)
   const places = useMemo(() => placesFor(user, features), [user, features])
+  const starts = useMemo(
+    () => startsFor(user, places, features),
+    [user, places, features]
+  )
   // Once per change of words: a long paste is scanned once, not per render.
   const { reason, secret: heldTextSecret } = useMemo(
     () => searchHold(query),
@@ -292,6 +305,7 @@ export function useFind({
     reason,
     inLibrary,
     onFiles,
+    pathname,
     params,
     filters,
     narrow,
@@ -322,7 +336,11 @@ export function useFind({
             }),
         },
         places,
-        doRows: doRowsFor(ctx, resolvedTheme, saveTheme),
+        // The theme row names the theme it switches to, once that's known.
+        starts: resolvedTheme
+          ? starts
+          : starts.filter((start) => start.id !== 'theme'),
+        theme: { resolved: resolvedTheme, save: saveTheme },
       })
     : recentGroups(recentRows)
   const shown = lookup.state === 'loading' ? markStale(groups) : groups
@@ -456,7 +474,8 @@ function typedGroups(
     retry,
     held,
     places,
-    doRows,
+    starts,
+    theme,
   }: {
     lookup: Lookup
     canFiles: boolean
@@ -466,13 +485,14 @@ function typedGroups(
     retry: () => void
     held: Parameters<typeof heldGroups>[1]
     places: Place[]
-    doRows: FindRow[]
+    starts: Start[]
+    theme: ThemeSwitch
   }
 ): FindGroup[] {
   const groups = [
     ...heldGroups(ctx, held),
     ...filterGroups(ctx, canFiles, context),
-    ...placeGroups(ctx, places, doRows),
+    ...placeGroups(ctx, places, starts, theme),
   ]
   if (!ctx.reason) {
     const found = resultGroups(ctx, lookup, origin, retry)
@@ -484,7 +504,6 @@ function typedGroups(
   return groups
 }
 
-/** Saves the other theme as the account's own, then shows it. */
 /** Copies a link, and says whether it could. */
 function useCopyLink() {
   const { toast } = useToast()
@@ -518,13 +537,13 @@ function useRowNavigation({
   const params = useSearchParams()
   const onFiles = pathname === libraryHref()
 
-  const go = (href: string) => {
+  const go = (href: string, handsBack = onFiles) => {
     // The page you're on is already open, as it is: Files keeps its folder
     // and filters.
     if (href === pathname) return close()
-    // Another page takes the keys with it. Files showing another folder
-    // hands them back to what opened the list.
-    close(onFiles && href.startsWith(`${pathname}?`))
+    // Another page takes the keys with it. Files showing another folder, and
+    // this page asked to open a form, hand them back to what opened the list.
+    close(handsBack && href.startsWith(`${pathname}?`))
     // Typing narrowed Files as a preview; leaving for somewhere else puts
     // its search back first, so Back returns to the view it was.
     leaving()
@@ -545,9 +564,10 @@ function useRowNavigation({
     openFileSheet(file.id)
   }
 
-  return { go, openFile, onFiles, params }
+  return { go, openFile, onFiles, pathname, params }
 }
 
+/** Saves the other theme as the account's own, then shows it. */
 function useSaveTheme(
   setBusy: Dispatch<SetStateAction<boolean>>,
   close: () => void
@@ -573,6 +593,7 @@ function useSaveTheme(
       }
     })
 }
+
 /** The groups a search answers, whose rows go stale when new words come. */
 const RESULT_GROUPS = new Set(['Files', 'Folders', 'Links'])
 
@@ -793,6 +814,9 @@ function placeRow(ctx: RowContext, place: Place): FindRow {
     title: place.title,
     meta: place.off ? `Off · turn it on in ${place.off}` : place.where,
     run: () => {
+      // A row of a list opens as its form, as a start does.
+      if (place.intent)
+        return ctx.go(newIntentHref(place.href, place.intent), true)
       if (place.opens !== 'tags') return ctx.go(place.href)
       ctx.leaving()
       ctx.close(false)
@@ -801,66 +825,52 @@ function placeRow(ctx: RowContext, place: Place): FindRow {
   }
 }
 
-/** The things to do that this role may: matched against typed words. */
-function doRowsFor(
-  { user, can, go, leaving }: RowContext,
-  resolvedTheme: string | undefined,
-  saveTheme: (themeMode: 'light' | 'dark') => Promise<void>
-): FindRow[] {
-  return [
-    ...(allows(user, 'uploadFiles')
-      ? [
-          {
-            value: 'do:upload',
-            icon: <Upload className="h-4 w-4" />,
-            title: 'Upload files',
-            run: () => go('/dashboard/upload'),
-          },
-        ]
-      : []),
-    ...(allows(user, 'createPaste')
-      ? [
-          {
-            value: 'do:paste',
-            icon: <FileText className="h-4 w-4" />,
-            title: 'New paste',
-            run: () => go('/dashboard/paste'),
-          },
-        ]
-      : []),
-    // Links (the page) also needs its own view permission.
-    ...(can('links.create') && allows(user, 'viewLinks')
-      ? [
-          {
-            value: 'do:shorten',
-            icon: <LinkIcon className="h-4 w-4" />,
-            title: 'Shorten a link',
-            run: () => go('/dashboard/urls'),
-          },
-        ]
-      : []),
-    ...(can('appearance.personal') && resolvedTheme
-      ? [
-          {
-            value: 'do:theme',
-            icon:
-              resolvedTheme === 'dark' ? (
-                <Sun className="h-4 w-4" />
-              ) : (
-                <Moon className="h-4 w-4" />
-              ),
-            title:
-              resolvedTheme === 'dark'
-                ? 'Switch to light theme'
-                : 'Switch to dark theme',
-            run: () => {
-              leaving()
-              return saveTheme(resolvedTheme === 'dark' ? 'light' : 'dark')
-            },
-          },
-        ]
-      : []),
-  ]
+/** The theme showing now, and how Find saves the other one. */
+interface ThemeSwitch {
+  resolved: string | undefined
+  save: (themeMode: 'light' | 'dark') => Promise<void>
+}
+
+/**
+ * Something to start. Beneath its place, that row already says where it is;
+ * on its own, it says where its form opens.
+ */
+function startRow(
+  ctx: RowContext,
+  start: Start,
+  beneath: boolean,
+  theme: ThemeSwitch
+): FindRow {
+  if (start.id === 'theme') {
+    const dark = theme.resolved === 'dark'
+    return {
+      value: 'do:theme',
+      icon: dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />,
+      title: dark ? 'Switch to light theme' : 'Switch to dark theme',
+      run: () => {
+        ctx.leaving()
+        return theme.save(dark ? 'light' : 'dark')
+      },
+    }
+  }
+  return {
+    value: `do:${start.id}`,
+    icon: START_ICONS[start.id] ?? <Plus className="h-4 w-4" />,
+    title: start.title,
+    meta: beneath ? undefined : start.where,
+    run: () => {
+      if (start.opens === 'tags') {
+        ctx.leaving()
+        ctx.close(false)
+        return ctx.onManageTags('new')
+      }
+      const href = startHref(start, {
+        pathname: ctx.pathname,
+        search: ctx.params.toString(),
+      })
+      if (href) ctx.go(href, true)
+    },
+  }
 }
 
 /** What a link, a secret or long text can become, since it isn't searched. */
@@ -1006,38 +1016,27 @@ function filterGroups(
 }
 
 /**
- * Pages, settings and short links are the overlay's; the library's field
- * stays with the library.
+ * Pages, settings and what can be started are the overlay's; the library's
+ * field stays with the library.
  */
 function placeGroups(
   ctx: RowContext,
   places: Place[],
-  doRows: FindRow[]
+  starts: Start[],
+  theme: ThemeSwitch
 ): FindGroup[] {
   if (ctx.inLibrary) return []
-  const groups: FindGroup[] = []
-  const matched = matchPlaces(places, ctx.trimmed)
-  const pages = matched.filter((place) => place.group === 'Pages')
-  const settings = matched.filter((place) => place.group !== 'Pages')
-  const normalized = normalizeQuery(ctx.trimmed)
-  // Not a second row for a page already listed (upload, paste, shorten).
-  const listed = new Set(pages.map((place) => place.href))
-  const doMatched = doRows.filter(
-    (row) =>
-      normalizeQuery(row.title).includes(normalized) &&
-      !listed.has(DO_PAGES[row.value] ?? '')
-  )
-  if (pages.length || doMatched.length)
-    groups.push({
-      heading: 'Go to',
-      rows: [...pages.map((place) => placeRow(ctx, place)), ...doMatched],
-    })
-  if (settings.length)
-    groups.push({
-      heading: 'Settings',
-      rows: settings.map((place) => placeRow(ctx, place)),
-    })
-  return groups
+  const { goTo, settings } = listPlaces(places, starts, ctx.trimmed)
+  const row = (listed: Listed) =>
+    listed.start
+      ? startRow(ctx, listed.start, listed.beneath, theme)
+      : placeRow(ctx, listed.place)
+  return [
+    ...(goTo.length ? [{ heading: 'Go to', rows: goTo.map(row) }] : []),
+    ...(settings.length
+      ? [{ heading: 'Settings', rows: settings.map(row) }]
+      : []),
+  ]
 }
 
 /** The searched files, folders and links, and how the search is going. */

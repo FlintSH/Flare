@@ -174,7 +174,10 @@ function selectionHeaders(options: UploadOptions): Record<string, string> {
     ...(options.profileId !== undefined && {
       'X-Upload-Profile': options.profileId ?? 'none',
     }),
-    ...(options.folderId ? { 'X-Upload-Folder': options.folderId } : {}),
+    // Null says "no folder", over one the saved settings name.
+    ...(options.folderId !== undefined && {
+      'X-Upload-Folder': options.folderId ?? 'none',
+    }),
   }
 }
 
@@ -225,7 +228,7 @@ async function startChunkedUpload(
       mimeType: file.type || 'application/octet-stream',
       size: file.size,
       profileId: options.profileId,
-      folderId: options.folderId ?? null,
+      folderId: options.folderId,
       visibility: options.visibility,
       password: options.password || undefined,
       expiration: options.expiration,

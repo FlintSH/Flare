@@ -5,7 +5,7 @@ description: Protect password sign-in with an authenticator app, save recovery c
 
 # Two-factor authentication and passkeys
 
-Open **Profile → Account** and choose the **Sign-in security** shortcut to manage your account's sign-in methods. On a phone, choose **Account** from the section menu at the top first. Two-factor authentication (2FA) adds an authenticator code after your password. A passkey lets you sign in using your device's screen lock, biometric check, or security key instead of typing that password.
+Open **Profile → Security** to manage your account's sign-in methods under **Sign-in security**. On a phone, choose **Security** from the section menu at the top first. Two-factor authentication (2FA) adds an authenticator code after your password. A passkey lets you sign in using your device's screen lock, biometric check, or security key instead of typing that password.
 
 These controls belong to your account and remain available without the `profile.update` role permission. They do not change your role, make private files public, or replace the instance's email-verification policy. New accounts start with two-factor authentication off and no registered passkeys. **Require passkey to sign in** is off for new and existing accounts until you explicitly enable it; registering a passkey alone does not turn it on.
 
@@ -19,13 +19,13 @@ Security dialogs and the password/basic email forms check that confirmation wind
 
 For example, if recent recovery proof expires while **Add a passkey** is open, its name stays in the dialog while the required password/code fields return. No enrollment starts until you complete that proof. The [reproducible expiry check](/contributing#security-browser-checks-and-demos) exercises this with real server requests and controlled session time.
 
-<Screenshot src="/screenshots/security/security-overview.webp" alt="Sign-in security with authenticator setup and passkey registration controls, before either method is enabled" caption="Start in Profile → Account → Sign-in security. These screens use an isolated demonstration account." />
+<Screenshot src="/screenshots/security/security-overview.webp" alt="Sign-in security with authenticator setup and passkey registration controls, before either method is enabled" caption="Start in Profile → Security → Sign-in security. These screens use an isolated demonstration account." />
 
 [Watch the complete authenticator and recovery walkthrough](/demos#enable-use-and-recover-two-factor-authentication) or [the passkey walkthrough](/demos#create-use-and-remove-a-passkey). Both use the real application with disposable data; the passkey device is explicitly simulated.
 
 ## Check where your account is signed in
 
-Choose **Active sessions** in the **Profile → Account** shortcuts to revoke an unfamiliar browser or all browser sessions, including your own. **Login history** helps distinguish a completed sign-in from a failed attempt. [Review the controls and their limits](./account#login-history-and-active-sessions). Session revocation does not disable your passkeys, remove an authenticator, or revoke API credentials; review each compromised credential separately.
+**Active sessions**, further down **Profile → Security**, lets you sign out an unfamiliar browser with **Sign out**, or every browser except the one you are using with **Sign out everywhere else** (each ends the session at once, without a confirmation dialog). **Login history** helps distinguish a completed sign-in from a failed attempt. [Review the controls and their limits](./account#login-history-and-active-sessions). Signing sessions out does not disable your passkeys, remove an authenticator, remove API tokens or screenshot tool connections, or disconnect agents; review each compromised credential separately.
 
 ## Choose your sign-in method
 
@@ -44,7 +44,7 @@ Passkey sign-in requires the device to verify you; it is a separate sign-in meth
 
 For a local account that already has a password:
 
-1. Open **Profile → Account → Sign-in security**.
+1. Open **Profile → Security → Sign-in security**.
 2. Under **Authenticator app**, choose **Set up authenticator**, complete the requested identity confirmation, then choose **Continue**.
 3. Scan the displayed QR code with your authenticator app, or enter the setup key manually. Keep the key private: anyone who has it can generate your codes.
 4. Enter the six-digit code currently displayed by your authenticator, then choose **Enable two-factor authentication**.
@@ -101,7 +101,7 @@ Password recovery by email changes your password; it does not remove two-factor 
 
 You can save up to **10 passkeys**, each with a name of **1–64 characters**. Use the instance's normal HTTPS address in a browser that supports passkeys. Localhost is allowed for development; a plain HTTP address on another host does not support this workflow.
 
-1. Open **Profile → Account → Sign-in security → Passkeys**.
+1. Open **Profile → Security → Sign-in security → Passkeys**.
 2. Choose **Add a passkey**, give it a name that helps you identify the device, and complete the requested identity confirmation.
 3. Follow your browser or operating system's prompt to save the passkey. It may offer a password manager, this device, or a security key.
 4. Complete the device verification prompt. Cancelling it leaves no registered passkey in Flare.
@@ -125,7 +125,7 @@ Before enabling it:
 
 1. Register a passkey and test **Sign in with a passkey**. A passkey confirmation within the last **five minutes** is required to enable the setting; a password or any recovery code cannot activate it. If prompted in your account, choose **Confirm with a passkey** and complete its device check.
 2. Ensure your account has an email address. The emergency recovery flow uses that address to identify your account, including for SSO-only accounts.
-3. Return to **Profile → Account → Sign-in security → Passkeys**, choose **Require passkey to sign in**, review the change, and confirm **Require passkey**.
+3. Return to **Profile → Security → Sign-in security → Passkeys**, choose **Require passkey to sign in**, review the change, and confirm **Require passkey**.
 4. In **Save your passkey recovery codes**, save the ten codes shown once. Use **Copy codes** or **Download codes** (the file is `flare-passkey-recovery-codes.txt`), select **I have saved my recovery codes somewhere safe.**, then choose **Done**. These are a separate set from authenticator recovery codes.
 5. Sign in again with your passkey. Enabling the requirement ends existing browser sessions. Add a spare passkey while you still have access.
 

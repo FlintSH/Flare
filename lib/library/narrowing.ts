@@ -25,7 +25,7 @@ export type NarrowKind = 'type' | 'visibility' | 'tag' | 'date'
 /** What a kind of filter narrows by, as a suggestion says it. */
 export const NARROW_HINTS: Record<NarrowKind, string> = {
   type: 'File type',
-  visibility: 'Visibility',
+  visibility: 'Access',
   tag: 'Tag',
   date: 'Upload date',
 }

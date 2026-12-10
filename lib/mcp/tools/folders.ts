@@ -83,21 +83,24 @@ const listFolders = defineTool({
 const saveFolder = defineTool({
   name: 'save_folder',
   description:
-    'Create a folder, or rename one. To create, give `name` and, for a subfolder, its `parent`. To rename, give `folder` and the new `name`. A folder cannot be moved to another parent, and two folders in the same place cannot share a name, whatever the letter case. Put files in a folder with move_files; its public link is set_folder_sharing.',
+    'Create a folder, or rename or move one. To create, give `name` and, for a subfolder, its `parent`. To rename, give `folder` and the new `name`. To move, give `folder` and its new `parent`, or "none" for the top level: the folder keeps its files, its subfolders and its public link. Both can be given at once. A folder cannot be moved into itself or one of its subfolders, and two folders in the same place cannot share a name, whatever the letter case. Put files in a folder with move_files; its public link is set_folder_sharing.',
   input: z.object({
     name: z
       .string()
       .max(500)
-      .describe(`Up to ${FOLDER_NAME_MAX_LENGTH} characters, without slashes`),
+      .optional()
+      .describe(
+        `Up to ${FOLDER_NAME_MAX_LENGTH} characters, without slashes. Required for a new folder; leave out to move one without renaming it`
+      ),
     folder: folderReference
       .optional()
       .describe(
-        'The folder to rename: its path, name or ID. Leave out to create a folder'
+        'The folder to rename or move: its path, name or ID. Leave out to create a folder'
       ),
     parent: folderReference
       .optional()
       .describe(
-        'The folder to create it in: a path, name or ID. Leave out for the top level'
+        'The folder to create it in or move it into: a path, name or ID. "none" is the top level, which is also where a new folder goes when this is left out'
       ),
   }),
   output: z.object({ folder: folderRowSchema }),
@@ -108,15 +111,23 @@ const saveFolder = defineTool({
     const pathIn = (parentId: string | null, name: string) =>
       parentId && paths.has(parentId) ? `${paths.get(parentId)}/${name}` : name
 
+    const parent =
+      args.parent === undefined || args.parent.trim().toLowerCase() === NONE
+        ? null
+        : pickFolder(folders, args.parent)
+
     if (args.folder !== undefined) {
-      if (args.parent !== undefined)
+      if (args.name === undefined && args.parent === undefined)
         throw new ToolError(
-          'Flare cannot move a folder to another parent. Leave out `parent` to rename it, or create a folder in the new place and move the files there with move_files.'
+          'Nothing to change. Give a new `name`, a new `parent`, or both.'
         )
       const current = pickFolder(folders, args.folder)
       setAuditTarget({ type: 'folder', id: current.id, name: current.name })
-      // Only the name: sharing belongs to set_folder_sharing.
-      const input = folderUpdateSchema.parse({ name: args.name })
+      // The name and the place: sharing belongs to set_folder_sharing.
+      const input = folderUpdateSchema.parse({
+        name: args.name,
+        ...(args.parent !== undefined && { parentId: parent?.id ?? null }),
+      })
       const folder = await folderChange(() =>
         updateFolder(userId, current.id, input)
       )
@@ -131,10 +142,10 @@ const saveFolder = defineTool({
       }
     }
 
-    const parent =
-      args.parent === undefined || args.parent.trim().toLowerCase() === NONE
-        ? null
-        : pickFolder(folders, args.parent)
+    if (args.name === undefined)
+      throw new ToolError(
+        'Give the new folder a `name`, or say which `folder` to rename or move.'
+      )
     const input = folderInputSchema.parse({
       name: args.name,
       parentId: parent?.id ?? null,

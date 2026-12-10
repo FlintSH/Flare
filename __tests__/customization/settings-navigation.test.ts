@@ -27,6 +27,9 @@ vi.mock('@/lib/database/prisma', () => ({
   },
 }))
 vi.mock('@/lib/config', () => ({ getConfig: mocks.config }))
+vi.mock('@/lib/uploads/saved-settings', () => ({
+  savedUploadSettings: async () => null,
+}))
 vi.mock('@/lib/customization/recovery', () => ({
   isAppearanceRecovery: mocks.recovery,
 }))
@@ -74,9 +77,7 @@ describe('settings permission and legacy navigation', () => {
     })
     await expect(
       CustomizePage({ searchParams: Promise.resolve({ recovery: '1' }) })
-    ).rejects.toThrow(
-      'redirect:/dashboard/profile?section=account#workspace-appearance'
-    )
+    ).rejects.toThrow('redirect:/dashboard/profile?section=account')
     expect(mocks.config).not.toHaveBeenCalled()
   })
 
@@ -154,7 +155,7 @@ describe('profile section compatibility', () => {
   it.each([
     ['account', 'account'],
     ['appearance', 'account'],
-    ['security', 'account'],
+    ['security', 'security'],
     ['uploads', 'uploads'],
     ['embeds', 'embeds'],
     ['integrations', 'integrations'],
@@ -184,10 +185,74 @@ describe('profile section compatibility', () => {
     expect(page.props.initialSection).toBe(expected)
   })
 
+  describe('invites', () => {
+    const open = (
+      permissions: string[],
+      searchParams: Record<string, string>
+    ) => {
+      mocks.session.mockResolvedValue({
+        user: { id: 'inviter', permissions, roles: [] },
+      })
+      mocks.user.mockResolvedValue({
+        id: 'inviter',
+        storageUsed: 0,
+        preferences: {},
+        _count: { files: 0, shortenedUrls: 0 },
+      })
+      mocks.config.mockResolvedValue({
+        settings: {
+          customization: { published: DEFAULT_APPEARANCE },
+          general: {
+            storage: {
+              quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
+            },
+          },
+        },
+      })
+      return ProfilePage({ searchParams: Promise.resolve(searchParams) })
+    }
+
+    it.each([
+      [['administrator']],
+      [['users.read', 'invites.create']],
+      [['users.read', 'invites.manage']],
+    ])(
+      'sends people who can open Users › Invites there: %j',
+      async (permissions) => {
+        await expect(open(permissions, { section: 'invites' })).rejects.toThrow(
+          'redirect:/dashboard/users?tab=invites'
+        )
+        expect(mocks.user).not.toHaveBeenCalled()
+        // Starting a new invite carries over, and nothing else does.
+        await expect(
+          open(permissions, { section: 'invites', new: 'invite' })
+        ).rejects.toThrow('redirect:/dashboard/users?tab=invites&new=invite')
+        await expect(
+          open(permissions, { section: 'invites', new: 'token' })
+        ).rejects.toThrow(/^redirect:\/dashboard\/users\?tab=invites$/)
+        // Their Profile has no Invites section to show.
+        const page = await open(permissions, { section: 'account' })
+        expect(page.props.invitesInUsers).toBe(true)
+      }
+    )
+
+    it.each([
+      // Members who may invite but cannot open Users.
+      [['invites.create']],
+      [['invites.create', 'invites.manage']],
+      // Users has no Invites tab for someone who can do nothing with invites.
+      [['users.read']],
+    ])('keeps Profile › Invites for everyone else: %j', async (permissions) => {
+      const page = await open(permissions, { section: 'invites' })
+      expect(page.props.initialSection).toBe('invites')
+      expect(page.props.invitesInUsers).toBe(false)
+    })
+  })
+
   it('still requires sign-in before loading an aliased section', async () => {
     mocks.session.mockResolvedValue(null)
     await expect(
-      ProfilePage({ searchParams: Promise.resolve({ section: 'security' }) })
+      ProfilePage({ searchParams: Promise.resolve({ section: 'appearance' }) })
     ).rejects.toThrow('redirect:/auth/login')
     expect(mocks.user).not.toHaveBeenCalled()
     expect(mocks.config).not.toHaveBeenCalled()

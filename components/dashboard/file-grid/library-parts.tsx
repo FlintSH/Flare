@@ -25,7 +25,9 @@ import { type ArchiveFileRef } from '@/components/archives/archive-utils'
 import {
   BATCH_ACTIONS,
   type BatchAction,
+  COPY_ITEMS,
   FILE_ACTIONS,
+  type FileActionDescriptor,
   fileActionAllowed,
 } from '@/components/dashboard/file-card/actions'
 import { FileCardSkeleton } from '@/components/dashboard/file-grid/file-card-skeleton'
@@ -37,11 +39,13 @@ import {
   CreateArchiveDialog,
   DeleteFilesDialog,
   FileTagsDialog,
+  FilesSheet,
   ImageLightbox,
   MoveFilesDialog,
   TagManager,
 } from '@/components/dashboard/library-dialogs'
 import { Button } from '@/components/ui/button'
+import { useLinkFormat } from '@/components/upload/link-format'
 
 import { fileUrls } from '@/lib/files/urls'
 import {
@@ -55,6 +59,7 @@ import {
 import type { FilterToken, Narrowing } from '@/lib/library/narrowing'
 import { allows } from '@/lib/permissions/actions'
 import type { PermissionSubject } from '@/lib/permissions/catalog'
+import { formatLink } from '@/lib/uploads/link-formats'
 
 import type { useImageGallery } from '@/hooks/use-image-gallery'
 
@@ -65,17 +70,19 @@ const BATCH_DIALOGS: Record<BatchAction, { preload: () => void }> = {
   editTags: FileTagsDialog,
   move: MoveFilesDialog,
   createArchive: CreateArchiveDialog,
+  access: FilesSheet,
   delete: DeleteFilesDialog,
 }
 
+// A file's folder is changed in its sheet (Folder, Move), not from a menu.
 function emptyFolderHint(user: User) {
   const upload = allows(user, ['uploadFiles', 'fileIntoFolder'])
   const move = allows(user, 'moveFiles')
   if (upload && move)
-    return 'Upload here, or move existing files from their menu or a selection in All files.'
+    return 'Upload here, or move files here from All files: open one and choose Move, or select several.'
   if (upload) return 'Upload here to add files.'
   if (move)
-    return 'Move existing files here from their menu or a selection in All files.'
+    return 'Move files here from All files: open one and choose Move, or select several.'
   return 'Your role can’t add files to folders.'
 }
 
@@ -219,7 +226,11 @@ export function SelectionBar({
       <div className="grid w-full grid-cols-2 gap-2 sm:ml-auto sm:flex sm:w-auto sm:flex-wrap sm:items-center">
         {BATCH_ACTIONS.map((action) => {
           if (!fileActionAllowed(user, action)) return null
-          const { icon: Icon, batch } = FILE_ACTIONS[action]
+          const {
+            icon: Icon,
+            batch,
+            batchShort,
+          }: FileActionDescriptor = FILE_ACTIONS[action]
           return (
             <Button
               key={action}
@@ -231,13 +242,24 @@ export function SelectionBar({
                   : undefined
               }
               disabled={!selectedFiles.length || libraryLoading || refreshing}
+              // Where the keys go back to when its dialog closes.
+              data-action={action}
               onClick={() => onAction(action)}
               // Fetched while the pointer travels to the button.
               onPointerEnter={BATCH_DIALOGS[action].preload}
               onFocus={BATCH_DIALOGS[action].preload}
+              // Its whole name, where a phone shows the short one.
+              aria-label={batchShort ? batch : undefined}
             >
               <Icon className="mr-2 h-4 w-4" />
-              {batch}
+              {batchShort ? (
+                <>
+                  <span className="sm:hidden">{batchShort}</span>
+                  <span className="hidden sm:inline">{batch}</span>
+                </>
+              ) : (
+                batch
+              )}
             </Button>
           )
         })}
@@ -322,10 +344,13 @@ function emptyTitle(
  * some, to someone who can tag.
  */
 function emptyHint(filters: LibraryFilters, narrowed: boolean, user: User) {
-  if (onlyTag(filters))
+  if (onlyTag(filters)) {
+    // A file's tags are edited in its sheet (Tags), not from a menu. Tagging
+    // needs `tags.manage`, so whoever reads this has Manage tags.
     return filters.tag !== UNTAGGED && allows(user, 'tagFiles')
-      ? 'Add this tag from a file’s menu, select several files, or give it an automatic rule in Manage tags.'
+      ? 'Open a file and add this tag under Tags, select several files, or give it an automatic rule in Manage tags.'
       : null
+  }
   if (narrowed || filters.folder === UNFILED) return null
   if (filters.folder) return emptyFolderHint(user)
   return allows(user, 'uploadFiles')
@@ -463,6 +488,8 @@ export function LibraryLightbox({
   fallbackFocusRef: RefObject<HTMLHeadingElement | null>
   canCopyLink: boolean
 }) {
+  // Copy gives the format chosen under “Copy as”, as a card's menu does.
+  const [linkFormat] = useLinkFormat()
   return (
     <ImageLightbox
       images={gallery.files.map((file) => {
@@ -495,6 +522,12 @@ export function LibraryLightbox({
           : gallery.files[gallery.index].name
       }
       canCopyLink={canCopyLink}
+      copyAs={{
+        label: COPY_ITEMS[linkFormat],
+        text: (link, image) =>
+          // The viewer holds pictures only.
+          formatLink(linkFormat, { link, name: image.name, type: 'image/*' }),
+      }}
     />
   )
 }
@@ -512,22 +545,29 @@ interface LibraryDialogState {
   setCreatingArchive: (files: FileType[] | null) => void
   deletingFiles: FileType[] | null
   setDeletingFiles: (files: FileType[] | null) => void
+  /** The files whose sheet is open: the selection, changed together. */
+  editingFiles: FileType[] | null
+  setEditingFiles: (files: FileType[] | null) => void
 }
 
-/** The library's dialogs: tags, moving, archives, deleting. */
+/**
+ * The library's dialogs: tags, moving, archives, deleting, the files' sheet.
+ * Closing one keeps the selection for the next action: only Done in the bar
+ * clears it, and files that are deleted or gone leave it.
+ */
 export function LibraryDialogs({
   dialogs,
   filters,
   onTagDeleted,
-  onDone,
+  onClosed,
   onSelectedFilesChange,
   sameLibrary,
 }: {
   dialogs: LibraryDialogState
   filters: LibraryFilters
   onTagDeleted: (id: string) => void
-  /** A selection action finished: the selection clears. */
-  onDone: () => void
+  /** A selection action's dialog closed, finished or not. */
+  onClosed: (action: BatchAction) => void
   onSelectedFilesChange: Dispatch<SetStateAction<FileType[]>>
   /** Whether the library a click was made in is still on the page. */
   sameLibrary: () => () => boolean
@@ -544,7 +584,7 @@ export function LibraryDialogs({
           files={dialogs.movingFiles}
           onClose={() => {
             dialogs.setMovingFiles(null)
-            onDone()
+            onClosed('move')
           }}
         />
       )}
@@ -561,7 +601,7 @@ export function LibraryDialogs({
           initialFolderId={folderDestination(filters.folder)}
           onClose={() => {
             dialogs.setCreatingArchive(null)
-            onDone()
+            onClosed('createArchive')
           }}
           onOpenArchive={(archive) =>
             ArchiveBrowserDialog.show(
@@ -574,13 +614,14 @@ export function LibraryDialogs({
       {dialogs.deletingFiles && (
         <DeleteFilesDialog
           files={dialogs.deletingFiles}
+          // Deleted files leave the selection; the rest stay in it.
           onRemaining={(remaining) => {
             dialogs.setDeletingFiles(remaining)
             onSelectedFilesChange(remaining)
           }}
           onClose={() => {
             dialogs.setDeletingFiles(null)
-            onDone()
+            onClosed('delete')
           }}
         />
       )}
@@ -589,7 +630,7 @@ export function LibraryDialogs({
           files={dialogs.taggingFiles}
           onClose={() => {
             dialogs.setTaggingFiles(null)
-            onDone()
+            onClosed('editTags')
           }}
           onChanged={(updated) => {
             dialogs.setTaggingFiles(updated)
@@ -598,6 +639,21 @@ export function LibraryDialogs({
                 (file) => updated.find((entry) => entry.id === file.id) || file
               )
             )
+          }}
+        />
+      )}
+      {dialogs.editingFiles && (
+        <FilesSheet
+          files={dialogs.editingFiles}
+          onClose={() => {
+            dialogs.setEditingFiles(null)
+            onClosed('access')
+          }}
+          // The sheet holds the whole selection: what it changed, and
+          // without the files that turned out to be gone.
+          onChanged={(updated) => {
+            dialogs.setEditingFiles(updated)
+            onSelectedFilesChange(updated)
           }}
         />
       )}

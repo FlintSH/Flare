@@ -26,7 +26,7 @@ No. Files and subfolders move up a level; top-level files become unfiled. If the
 
 ## Why are screenshot uploads using unexpected settings?
 
-Account defaults are overlaid by a selected upload profile, then permitted request overrides. A generated tool configuration can select a specific profile, and a named token can be bound to one. Review **Profile → Uploads** and the configuration that your tool actually uses. [Upload profiles](./guide/upload-profiles).
+Each tool connection uploads with your Default unless you gave that connection its own settings, such as a profile, a folder or tags. Settings apply in order: your Default, then the connection's profile or settings, then anything the request may still choose. A connection with its own settings refuses an upload that asks for different ones. Check the connection under **Profile → Integrations → Connections**, your Default under **Profile → Uploads**, and the configuration file your tool actually uses. [Upload settings and their order](./guide/upload-profiles#understand-the-order-of-settings).
 
 ## Can one API token administer the entire instance?
 
@@ -58,4 +58,4 @@ Yes. [Create a role](./admin/roles) with the relevant account/content permission
 
 ## How do people join if registration is closed?
 
-Send them an [invite link](./guide/invites). Administrators can create invites from **Users → Invites** or **Profile → Invites**, and can let other people invite through **Settings → Access → Invites** or a role. Each link can be limited by uses and expiry, can grant roles, and can be revoked at any time. [Who can invite and member limits](./admin/users#invite-links).
+Send them an [invite link](./guide/invites). Administrators create them under **Users → Invites**, and can let other people invite through **Settings → Access → Invites** or a role. Each link can be limited by uses and expiry, can grant roles, and can be revoked at any time. [Who can invite and member limits](./admin/users#invite-links).

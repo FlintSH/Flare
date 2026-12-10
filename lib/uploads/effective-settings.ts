@@ -22,7 +22,11 @@ export function accountUploadOptions(
   }
 }
 
-/** Hash exactly the reviewable settings, excluding the clock-derived deadline. */
+/**
+ * Hash exactly the reviewable settings, excluding the clock-derived deadline.
+ * The folder is part of them only while one is saved, so a profile without a
+ * folder keeps the revision it had before profiles could save one.
+ */
 export function effectiveUploadRevision(
   userId: string,
   profileId: string,
@@ -43,6 +47,7 @@ export function effectiveUploadRevision(
         randomizeFileUrls: effective.randomizeFileUrls,
         shareStyle: effective.shareStyle,
         tagIds: [...new Set(effective.tagIds)].sort(),
+        ...(effective.folderId ? { folderId: effective.folderId } : {}),
       })
     )
     .digest('hex')

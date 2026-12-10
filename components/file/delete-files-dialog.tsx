@@ -16,51 +16,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
-import { RefusedRequest, apiRequest } from '@/lib/client/request'
+import { apiRequest } from '@/lib/client/request'
+import { eachFile } from '@/lib/files/bulk'
 import { libraryChanged } from '@/lib/library/changes'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 import { useToast } from '@/hooks/use-toast'
 
-/** Deletions in flight at once: quick for 100 files, light on the server. */
-const AT_ONCE = 4
-
 const TRY_AGAIN = 'Please try again.'
-
-type Outcome = { file: FileType; error?: string }
-
-/** Deletes each file with the single-file endpoint, a few at a time. */
-async function deleteEach(
-  files: FileType[],
-  signal: AbortSignal,
-  onProgress: (done: number) => void
-) {
-  const outcomes: Outcome[] = []
-  let next = 0
-  const worker = async () => {
-    while (next < files.length && !signal.aborted) {
-      const file = files[next++]
-      try {
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- a few workers share the queue so the account's storage total updates in turn
-        await apiRequest(`/api/files/${file.id}`, {
-          method: 'DELETE',
-          signal,
-          fallback: TRY_AGAIN,
-        })
-        outcomes.push({ file })
-      } catch (error) {
-        outcomes.push({
-          file,
-          error: error instanceof RefusedRequest ? error.message : TRY_AGAIN,
-        })
-      }
-      onProgress(outcomes.length)
-    }
-  }
-  await Promise.all(Array.from({ length: AT_ONCE }, worker))
-  return outcomes
-}
 
 /**
  * Confirms and deletes the selected files. Files that couldn't be deleted
@@ -72,7 +36,7 @@ export function DeleteFilesDialog({
   onClose,
 }: {
   files: FileType[]
-  /** The files still selected after an attempt: those that failed. */
+  /** The files still selected after an attempt: those that failed, if any. */
   onRemaining: (files: FileType[]) => void
   onClose: () => void
 }) {
@@ -90,21 +54,31 @@ export function DeleteFilesDialog({
     setBusy(true)
     setDone(0)
     setFailure('')
-    const outcomes = await deleteEach(files, signal, setDone).finally(() => {
+    // Each file through the single-file endpoint, a few at a time.
+    const outcomes = await eachFile(
+      files,
+      (file) =>
+        apiRequest(`/api/files/${file.id}`, {
+          method: 'DELETE',
+          signal,
+          fallback: TRY_AGAIN,
+        }),
+      { signal, onProgress: setDone }
+    ).finally(() => {
       if (!signal.aborted) setBusy(false)
     })
     if (signal.aborted) return
     const failed = outcomes.filter((outcome) => outcome.error)
     const deleted = outcomes.length - failed.length
     if (deleted) void libraryChanged(client)
+    // Keep the selection's order for the files left.
+    const left = new Set(failed.map((outcome) => outcome.file.id))
+    onRemaining(files.filter((file) => left.has(file.id)))
     if (!failed.length) {
       toast({ title: count === 1 ? 'File deleted' : `${count} files deleted` })
       onClose()
       return
     }
-    // Keep the selection's order for the files left.
-    const left = new Set(failed.map((outcome) => outcome.file.id))
-    onRemaining(files.filter((file) => left.has(file.id)))
     const reasons = [...new Set(failed.map((outcome) => outcome.error))]
     setFailure(
       `${deleted ? `Deleted ${deleted} of ${outcomes.length}. ` : ''}${

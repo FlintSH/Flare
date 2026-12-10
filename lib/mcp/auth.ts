@@ -73,6 +73,7 @@ async function tokenPrincipal(
       id: token.id,
       scopes,
       profileId: token.profileId,
+      uploadOptions: token.uploadOptions,
     },
   }
   return {

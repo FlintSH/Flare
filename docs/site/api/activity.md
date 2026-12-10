@@ -13,12 +13,13 @@ The [OpenAPI document](/openapi.json) continues to describe named-token operatio
 
 These routes operate only on the signed-in account, independently of `profile.update` and `users.sessions`. Responses are private and must not be shared-cached. Mutation requests must come from Flare's own pages, under the [browser-session write rule](./authentication#browser-session-writes); an `Authorization` header is rejected even when a session cookie is present. The existing restricted session used for email verification can still use these self-service security routes.
 
-| Method and path                     | Result                                                                                                                                          |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/profile/sessions`         | `{ "sessions": [...] }` containing active, unexpired sessions for the caller.                                                                   |
-| `DELETE /api/profile/sessions/{id}` | `{ "revokedCount": 1, "signedOut": false }` when revoking a different session; `signedOut` is true when the caller revokes the current session. |
-| `DELETE /api/profile/sessions`      | `{ "revokedCount": 2, "signedOut": true }`; revokes every session for the caller, including the current one.                                    |
-| `GET /api/profile/login-history`    | `{ "attempts": [...], "nextCursor": null }`; account-attributed successes/failures, newest first.                                               |
+| Method and path                               | Result                                                                                                                                                                                          |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/profile/sessions`                   | `{ "sessions": [...] }` containing active, unexpired sessions for the caller.                                                                                                                   |
+| `DELETE /api/profile/sessions/{id}`           | `{ "revokedCount": 1, "signedOut": false }` when revoking a different session; `signedOut` is true when the caller revokes the current session.                                                 |
+| `DELETE /api/profile/sessions`                | `{ "revokedCount": 2, "signedOut": true }`; revokes every session for the caller, including the current one.                                                                                    |
+| `DELETE /api/profile/sessions?except=current` | `{ "revokedCount": 2, "signedOut": false }`; revokes every other session and keeps the current one. Any other `except` value, or a repeated one, answers `400` with `Invalid security request.` |
+| `GET /api/profile/login-history`              | `{ "attempts": [...], "nextCursor": null }`; account-attributed successes/failures, newest first.                                                                                               |
 
 Counts above are examples, not fixed values. Session IDs are opaque record identifiers, not credentials. Use the server's `current` flag instead of matching user-agent strings to identify the current session.
 
@@ -45,7 +46,9 @@ History covers the last 90 days and returns at most 25 entries per page. Use `ou
 
 The security worker prunes login attempts older than 90 days and session rows whose fixed expiry is more than 90 days old, using bounded batches. This login-history retention is separate from audit retention, which keeps every event unless the operator sets [`FLARE_AUDIT_RETENTION_DAYS`](/admin/audit#retention-and-operational-limits).
 
-Sessions have a fixed 30-day lifetime. Last-seen updates are throttled to one minute. Session revocation is enforced at subsequent authenticated requests; it does not cancel an already authorized transfer, retract downloaded bytes, or invalidate issued object-storage URLs. Account session-version invalidation from password/security changes continues to invalidate all prior browser sessions. The same invalidation, and `DELETE /api/profile/sessions` for all sessions, ends every [agent connection made by signing in](./mcp#revocation); revoking one session by ID does not. Named tokens and legacy upload credentials retain their independent lifetime.
+Sessions have a fixed 30-day lifetime. Last-seen updates are throttled to one minute. Session revocation is enforced at subsequent authenticated requests; it does not cancel an already authorized transfer, retract downloaded bytes, or invalidate issued object-storage URLs. Account session-version invalidation from password/security changes continues to invalidate all prior browser sessions. The same invalidation, and `DELETE /api/profile/sessions` for all sessions, ends every [agent connection made by signing in](./mcp#revocation); revoking one session by ID, or every other session with `?except=current`, does not. **Sign out everywhere else** in **Profile → Security** uses `?except=current`.
+
+Revoking all sessions or every other session records one `auth.sessions.revoked` audit event (category `authentication`, target type `session`) whose `details` are `{ "count": 2, "includesCurrent": false }`: `count` is the number of sessions signed out, and `includesCurrent` is `true` only when the caller's own session was among them. Revoking one session records `auth.session.revoked` with the session's ID as the target. Named tokens and legacy upload credentials retain their independent lifetime.
 
 Do not confuse these JSON responses with `DELETE /api/users/{id}/sessions`, which requires delegated account-management authority and returns **204 No Content**. [Administrator session revocation](./roles#revoke-browser-sessions) keeps its existing response contract.
 
@@ -76,7 +79,17 @@ if (other) {
 }
 ```
 
-The other browser's next protected request should require sign-in. To exercise **all sessions**, including the console's own browser:
+The other browser's next protected request should require sign-in. To sign out every other browser and stay signed in here, as **Sign out everywhere else** does:
+
+```js
+const others = await activityRequest(
+  '/api/profile/sessions?except=current',
+  'DELETE'
+)
+console.log(others) // { revokedCount: …, signedOut: false }
+```
+
+To exercise **all sessions**, including the console's own browser:
 
 ```js
 await activityRequest('/api/profile/sessions', 'DELETE')

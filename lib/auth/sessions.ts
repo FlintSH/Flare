@@ -192,12 +192,12 @@ async function lockSessionOwner(
     },
   })
   if (!current) throw new SecurityError('Sign in again to continue.', 401)
-  return user
+  return { user, current }
 }
 
 export async function revokeBrowserSessions(session: Session, id?: string) {
   const result = await prisma.$transaction(async (tx) => {
-    const user = await lockSessionOwner(tx, session)
+    const { user } = await lockSessionOwner(tx, session)
     const now = new Date()
     const where = {
       userId: user.id,
@@ -225,6 +225,38 @@ export async function revokeBrowserSessions(session: Session, id?: string) {
     targetType: 'session',
     targetId: id,
     details: { count: result.revokedCount, includesCurrent: result.signedOut },
+  })
+  return result
+}
+
+/**
+ * Signs the account out of every browser but the caller's. Unlike revoking
+ * all sessions, the account's session version stays, so the caller keeps
+ * working and connected agents stay connected.
+ */
+export async function revokeOtherBrowserSessions(session: Session) {
+  const result = await prisma.$transaction(async (tx) => {
+    const { user, current } = await lockSessionOwner(tx, session)
+    const now = new Date()
+    const revoked = await tx.browserSession.updateMany({
+      where: {
+        userId: user.id,
+        sessionVersion: user.sessionVersion,
+        revokedAt: null,
+        expiresAt: { gt: now },
+        id: { not: current.id },
+      },
+      data: { revokedAt: now },
+    })
+    return { revokedCount: revoked.count, signedOut: false }
+  })
+  await recordAudit({
+    action: 'auth.sessions.revoked',
+    category: 'authentication',
+    actorId: session.user.id,
+    actorName: session.user.name || session.user.id,
+    targetType: 'session',
+    details: { count: result.revokedCount, includesCurrent: false },
   })
   return result
 }

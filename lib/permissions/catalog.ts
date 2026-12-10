@@ -86,7 +86,8 @@ export const PERMISSION_GROUPS = [
       {
         key: 'profile.update',
         label: 'Edit profile',
-        description: 'Change your profile, avatar, and upload defaults.',
+        description:
+          'Change your profile, avatar, and default upload settings.',
       },
       {
         key: 'profile.export',

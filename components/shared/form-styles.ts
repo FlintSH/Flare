@@ -14,7 +14,7 @@ export const colorSwatchClassName =
   '[&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0 [&::-moz-color-swatch]:rounded-sm [&::-moz-color-swatch]:border-0'
 
 /*
- * Long form dialogs (New user, Edit user, Create invite link): the title and
+ * Long form dialogs (New user, Edit user, New invite): the title and
  * the actions stay in view while the fields scroll between them.
  *
  * - formDialogClassName goes on DialogContent. The dialog may grow to 1rem

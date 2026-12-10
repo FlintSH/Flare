@@ -30,7 +30,19 @@ curl --fail-with-body --silent --show-error \
   "$FLARE_URL/api/files" | jq -r '.data.pageUrl'
 ```
 
-Use `X-Upload-Profile` to select a saved profile, or bind the token to that profile in the dashboard. A bound token keeps your script's policy on the Flare side; the script only needs to send the file.
+Use `X-Upload-Profile` to select a saved profile, or give the token [upload settings](./authentication#upload-settings-on-a-token) in the dashboard: a profile to follow, settings of its own, or both. A token with upload settings keeps your script's policy on the Flare side; the script only needs to send the file, and a request that asks for something else is refused with `403`.
+
+To file the upload in a folder, name it before the bytes are sent. `none` keeps it unfiled even when the token's settings or the account's default profile save a folder:
+
+```sh
+curl --fail-with-body \
+  -H "Authorization: Bearer $FLARE_TOKEN" \
+  -H "X-Upload-Folder: $FLARE_FOLDER_ID" \
+  -F 'file=@./screenshot.png' \
+  "$FLARE_URL/api/files"
+```
+
+Leave the header out to let saved settings decide: the token's own folder, then the profile's. Upload profiles can save a folder as `folderId`, and their exported recipe files carry it; importing a recipe into another account leaves out a folder that account doesn't have, as [Export to file and import](/guide/upload-profiles#export-to-file-and-import) describes. A token with upload settings that name a folder refuses a different `X-Upload-Folder`, including `none`.
 
 ## Upload from Node.js
 
@@ -269,15 +281,15 @@ The receiver's in-memory duplicate cache is intentionally simple. For durable ac
 
 ## Pick a token for the job
 
-| Connection                | Suggested permissions     | Optional profile                |
-| ------------------------- | ------------------------- | ------------------------------- |
-| Screenshot uploader       | `files:upload`            | Your screenshots sharing policy |
-| CI artifact publisher     | `files:upload`            | Expiring private artifacts      |
-| Library metadata reporter | `files:read`              | None                            |
-| Link creation bot         | `urls:write`              | None                            |
-| Link management tool      | `urls:read`, `urls:write` | None                            |
+| Connection                | Suggested permissions     | Optional upload settings                      |
+| ------------------------- | ------------------------- | --------------------------------------------- |
+| Screenshot uploader       | `files:upload`            | Your screenshots sharing policy and folder    |
+| CI artifact publisher     | `files:upload`            | Expiring private artifacts in a builds folder |
+| Library metadata reporter | `files:read`              | None                                          |
+| Link creation bot         | `urls:write`              | None                                          |
+| Link management tool      | `urls:read`, `urls:write` | None                                          |
 
-Bind a token when a tool should always follow one profile. Use separate tokens for unrelated jobs so revoking a retired machine does not interrupt active services.
+Give a token upload settings when a tool should always upload the same way: choose a profile to follow it as it changes, or settings of the token's own for this one tool. For ShareX, iTake, Flameshot, Spectacle, or a Bash script, **New connection** creates the token and downloads the tool's file in one step. Use separate tokens for unrelated jobs so revoking a retired machine does not interrupt active services.
 
 ## Exercise delegated administration
 

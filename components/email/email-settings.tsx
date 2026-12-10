@@ -1139,7 +1139,7 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
             kit={kit}
             path="recovery.rotateUploadToken"
             label="Rotate upload tokens after a password reset"
-            hint="People set up their upload tools again. Named API tokens keep working."
+            hint="Replaces the account upload token that older setups use. Connections keep working."
           />
         </section>
         <section className="space-y-4">

@@ -1,27 +1,16 @@
 'use client'
 
-import {
-  type Dispatch,
-  type RefObject,
-  type SetStateAction,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 
 import { useRouter } from 'next/navigation'
 
 import {
   AlertCircle,
-  ChevronDown,
   ChevronRight,
   Loader2,
   Lock,
   Plus,
   Save,
-  Search,
-  Shield,
   ShieldCheck,
   Trash2,
   Users,
@@ -29,11 +18,7 @@ import {
 import { useSession } from 'next-auth/react'
 
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
-import {
-  colorSwatchClassName,
-  destructiveActionClassName,
-  numberFieldClassName,
-} from '@/components/shared/form-styles'
+import { destructiveActionClassName } from '@/components/shared/form-styles'
 import { SaveBar } from '@/components/shared/save-bar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -47,36 +32,31 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
 
 import { apiRequest } from '@/lib/client/request'
-import { PERMISSION_GROUPS } from '@/lib/permissions/catalog'
 import {
-  ROLE_LIMITS,
   canGrantPermissions,
-  canManageRole,
   isEveryoneRole,
   roleCanHold,
 } from '@/lib/permissions/policy'
 import { cn } from '@/lib/utils'
 
+import { useNewIntent } from '@/hooks/use-new-intent'
 import { type ListedRole as Role, readRoles } from '@/hooks/use-roles'
 import { useToast } from '@/hooks/use-toast'
 
 import {
   type Draft,
   blank,
+  canCreateRole,
   canEditRole,
   maxRolePosition,
   rolePositionProblem,
+  saveRole,
+  withPermissions,
 } from './role-editor'
+import { PermissionsEditor, RoleFields } from './role-form'
+import { RoleMembers } from './role-members'
 
 /** The editable copy of a role, or a blank one for a new role. */
 function draftFor(role: Role | 'new'): Draft {
@@ -88,46 +68,6 @@ function draftFor(role: Role | 'new'): Draft {
     position: role.position,
     permissions: [...role.permissions],
   }
-}
-
-/** Saves the draft and answers with the saved role's id when it has one. */
-async function saveRole(
-  selectedId: string | null,
-  isEveryone: boolean,
-  draft: Draft
-) {
-  // Everyone keeps its name and position.
-  const body = isEveryone
-    ? {
-        description: draft.description,
-        color: draft.color,
-        permissions: draft.permissions,
-      }
-    : draft
-  const result = await apiRequest<{ id?: string; role?: { id: string } }>(
-    selectedId ? `/api/roles/${selectedId}` : '/api/roles',
-    {
-      method: selectedId ? 'PATCH' : 'POST',
-      body,
-      fallback: 'Could not save this role.',
-    }
-  )
-  return selectedId || result.role?.id || result.id
-}
-
-function permissionGroups(granted: ReadonlySet<string>, search: string) {
-  return PERMISSION_GROUPS.map((group) => ({
-    ...group,
-    total: group.permissions.length,
-    explicit: group.permissions.filter((permission) =>
-      granted.has(permission.key)
-    ).length,
-    permissions: group.permissions.filter((permission) =>
-      `${group.label} ${permission.label} ${permission.description}`
-        .toLowerCase()
-        .includes(search)
-    ),
-  })).filter((group) => group.permissions.length)
 }
 
 function revealEditor(
@@ -159,8 +99,8 @@ export function RoleManager() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [savedDraft, setSavedDraft] = useState('')
-  const [query, setQuery] = useState('')
-  const [expandedGroups, setExpandedGroups] = useState<string[]>([])
+  // A new number clears the permission search and closes its groups.
+  const [editorKey, setEditorKey] = useState(0)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -195,8 +135,7 @@ export function RoleManager() {
     setDraft(next)
     setSavedDraft(JSON.stringify(next))
     setError('')
-    setQuery('')
-    setExpandedGroups([])
+    setEditorKey((key) => key + 1)
   }, [])
   async function load() {
     const { roles } = await readRoles()
@@ -237,17 +176,14 @@ export function RoleManager() {
     revealEditor(target, editorRef.current, nameRef.current, headingRef.current)
   }, [draft])
   function toggle(keys: string[], enabled: boolean) {
-    const removed = new Set(keys)
-    setDraft(
-      (current) =>
-        current && {
-          ...current,
-          permissions: enabled
-            ? [...new Set([...current.permissions, ...keys])]
-            : current.permissions.filter((key) => !removed.has(key)),
-        }
-    )
+    setDraft((current) => current && withPermissions(current, keys, enabled))
   }
+  // Search and links elsewhere start a role with `?new=role`.
+  useNewIntent(
+    'role',
+    () => requestSelection('new'),
+    !loading && canCreateRole(actor)
+  )
   async function save() {
     if (!draft) return
     setBusy(true)
@@ -289,7 +225,9 @@ export function RoleManager() {
       toast({
         title: 'Role deleted',
         description:
-          'Members retain permissions from their remaining roles and Everyone.',
+          selected.memberCount > 0
+            ? 'Members retain permissions from their remaining roles and Everyone.'
+            : undefined,
       })
     } catch (error) {
       setError(
@@ -300,11 +238,6 @@ export function RoleManager() {
     setDeleting(false)
   }
 
-  const search = query.trim().toLowerCase()
-  const granted = new Set(draft?.permissions)
-  const administrator = granted.has('administrator')
-  const groups = permissionGroups(granted, search)
-
   return (
     <div className="mx-auto max-w-7xl space-y-7">
       <PageHeader
@@ -312,10 +245,10 @@ export function RoleManager() {
         actions={
           <Button
             onClick={() => requestSelection('new')}
-            disabled={busy || !canManageRole(actor, blank)}
+            disabled={busy || !canCreateRole(actor)}
           >
             <Plus className="h-4 w-4" />
-            Create role
+            New role
           </Button>
         }
       />
@@ -366,16 +299,25 @@ export function RoleManager() {
                   nameRef={nameRef}
                   headingRef={headingRef}
                 />
+                {/* Everyone's members are every account. */}
+                {!isEveryone && (
+                  <RoleMembers
+                    role={selected}
+                    // The member counts beside each role.
+                    onChanged={() =>
+                      void load().catch((error: unknown) =>
+                        setError(
+                          error instanceof Error
+                            ? error.message
+                            : 'Could not load roles.'
+                        )
+                      )
+                    }
+                  />
+                )}
                 <PermissionsEditor
-                  granted={granted}
-                  grantedCount={draft.permissions.length}
-                  administrator={administrator}
-                  query={query}
-                  onQueryChange={setQuery}
-                  search={search}
-                  groups={groups}
-                  expandedGroups={expandedGroups}
-                  onExpandedGroupsChange={setExpandedGroups}
+                  key={editorKey}
+                  permissions={draft.permissions}
                   editable={editable}
                   busy={busy}
                   canToggle={canToggle}
@@ -424,8 +366,6 @@ export function RoleManager() {
     </div>
   )
 }
-
-type PermissionGroupView = ReturnType<typeof permissionGroups>[number]
 
 function RoleList({
   roles,
@@ -541,12 +481,11 @@ function RoleDetails({
         <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
           {selected ? selected.name : 'New role'}
         </h2>
-        {selected && (
+        {/* Other roles list their members below. */}
+        {isEveryone && (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <Users className="h-4 w-4" aria-hidden="true" />
-            {isEveryone
-              ? 'Applies to every account'
-              : `${selected.memberCount} ${selected.memberCount === 1 ? 'member' : 'members'}`}
+            Applies to every account
           </span>
         )}
       </div>
@@ -559,282 +498,16 @@ function RoleDetails({
           </AlertDescription>
         </Alert>
       )}
-      <fieldset
+      <RoleFields
+        draft={draft}
+        onChange={onChange}
+        isEveryone={isEveryone}
         disabled={!editable || busy}
-        className="grid grid-cols-[minmax(0,1fr)_3.5rem] gap-x-3 gap-y-5 sm:grid-cols-[minmax(0,1fr)_110px] sm:gap-5"
-      >
-        <div className="space-y-2">
-          <Label htmlFor="role-name">Role name</Label>
-          <Input
-            id="role-name"
-            ref={nameRef}
-            required
-            maxLength={ROLE_LIMITS.name}
-            disabled={isEveryone}
-            placeholder="For example, Moderator"
-            value={draft.name}
-            onChange={(event) =>
-              onChange({ ...draft, name: event.target.value })
-            }
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="role-color">Color</Label>
-          <Input
-            id="role-color"
-            type="color"
-            className={cn('cursor-pointer p-1.5', colorSwatchClassName)}
-            value={draft.color}
-            onChange={(event) =>
-              onChange({ ...draft, color: event.target.value })
-            }
-          />
-        </div>
-        <div className="col-span-2 space-y-2">
-          <Label htmlFor="role-description">
-            Description{' '}
-            <span className="font-normal text-muted-foreground">
-              (optional)
-            </span>
-          </Label>
-          <Input
-            id="role-description"
-            maxLength={ROLE_LIMITS.description}
-            placeholder="What is this role for?"
-            value={draft.description}
-            onChange={(event) =>
-              onChange({
-                ...draft,
-                description: event.target.value,
-              })
-            }
-          />
-        </div>
-        {!isEveryone && (
-          <div className="col-span-2 space-y-2">
-            <Label htmlFor="role-position">Position</Label>
-            <Input
-              id="role-position"
-              className={numberFieldClassName}
-              type="number"
-              inputMode="numeric"
-              min={ROLE_LIMITS.position.min}
-              max={maxPosition}
-              required
-              value={draft.position}
-              onChange={(event) =>
-                onChange({
-                  ...draft,
-                  position: Number(event.target.value),
-                })
-              }
-              aria-invalid={Boolean(positionProblem)}
-              aria-describedby="role-position-hint"
-            />
-            <p
-              id="role-position-hint"
-              className={cn(
-                'text-xs',
-                positionProblem ? 'text-destructive' : 'text-muted-foreground'
-              )}
-            >
-              {positionProblem ??
-                'Higher numbers rank higher. Roles at the same position can’t manage one another.'}
-            </p>
-          </div>
-        )}
-      </fieldset>
+        maxPosition={maxPosition}
+        positionProblem={positionProblem}
+        nameRef={nameRef}
+      />
     </section>
-  )
-}
-
-function PermissionsHeader({
-  administrator,
-  grantedCount,
-  query,
-  onQueryChange,
-  noMatches,
-}: {
-  administrator: boolean
-  grantedCount: number
-  query: string
-  onQueryChange: (query: string) => void
-  noMatches: boolean
-}) {
-  return (
-    <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold">Permissions</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {administrator
-              ? 'All permissions, including permissions added in the future.'
-              : `${grantedCount} granted by this role`}
-          </p>
-        </div>
-        <div className="relative w-full sm:w-64">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            aria-label="Search permissions"
-            className="pl-9"
-            placeholder="Find a permission…"
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-          />
-        </div>
-      </div>
-      {/* The shared note surface rather than a primary tint,
-          which reads as a grey, disabled block in light themes. */}
-      {administrator && (
-        <Alert variant="info" role="status">
-          <Shield aria-hidden="true" />
-          <AlertDescription>
-            <strong className="font-medium">
-              Administrator grants complete access.
-            </strong>{' '}
-            Individual switches below do not restrict this role. Keep this
-            permission for people you trust to manage the whole instance.
-          </AlertDescription>
-        </Alert>
-      )}
-      {noMatches && (
-        <p className="py-8 text-center text-sm text-muted-foreground">
-          No permissions match your search.
-        </p>
-      )}
-    </>
-  )
-}
-
-function PermissionGroup({
-  group,
-  search,
-  expanded,
-  onExpandedChange,
-  administrator,
-  granted,
-  editable,
-  busy,
-  canToggle,
-  onToggle,
-}: {
-  group: PermissionGroupView
-  search: string
-  expanded: boolean
-  onExpandedChange: (open: boolean) => void
-  administrator: boolean
-  granted: ReadonlySet<string>
-  editable: boolean
-  busy: boolean
-  canToggle: (permission: string) => boolean
-  onToggle: (keys: string[], enabled: boolean) => void
-}) {
-  const grantable = group.permissions
-    .map((permission) => permission.key)
-    .filter(canToggle)
-  const allEnabled =
-    grantable.length > 0 && grantable.every((key) => granted.has(key))
-  return (
-    <Collapsible
-      key={group.id}
-      open={Boolean(search) || expanded}
-      onOpenChange={(open) => {
-        if (search) return
-        onExpandedChange(open)
-      }}
-      className="overflow-hidden rounded-2xl border border-border/60 bg-panel shadow-sm"
-    >
-      <h3>
-        <CollapsibleTrigger asChild>
-          <button
-            data-flare-control
-            type="button"
-            className="group flex w-full items-start justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-6"
-          >
-            <span className="min-w-0">
-              <span className="block text-sm font-semibold">{group.label}</span>
-              <span className="mt-1 block text-xs font-normal leading-relaxed text-muted-foreground">
-                {group.description}
-              </span>
-              <span className="mt-2 block text-xs font-normal tabular-nums text-muted-foreground">
-                {administrator
-                  ? `All ${group.total} via Administrator`
-                  : `${group.explicit} / ${group.total} explicitly granted`}
-              </span>
-            </span>
-            <ChevronDown
-              aria-hidden="true"
-              className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
-            />
-          </button>
-        </CollapsibleTrigger>
-      </h3>
-      <CollapsibleContent>
-        {editable && grantable.length > 1 && !administrator && (
-          <div className="flex justify-end border-t px-3 py-1.5 sm:px-6">
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => onToggle(grantable, !allEnabled)}
-            >
-              {search
-                ? allEnabled
-                  ? 'Clear matches'
-                  : 'Enable matches'
-                : allEnabled
-                  ? 'Clear group'
-                  : 'Enable group'}
-            </Button>
-          </div>
-        )}
-        <div className="divide-y border-t">
-          {group.permissions.map((permission) => {
-            const administratorOverride =
-              administrator && permission.key !== 'administrator'
-            const disabled =
-              !editable ||
-              busy ||
-              administratorOverride ||
-              !canToggle(permission.key)
-            return (
-              <div
-                key={permission.key}
-                className="flex items-center justify-between gap-5 px-6 py-4"
-              >
-                <div>
-                  <Label
-                    htmlFor={`permission-${permission.key}`}
-                    className="text-sm"
-                  >
-                    {permission.label}
-                  </Label>
-                  <p
-                    id={`description-${permission.key}`}
-                    className="mt-1 text-xs leading-relaxed text-muted-foreground"
-                  >
-                    {permission.description}
-                  </p>
-                </div>
-                <Switch
-                  id={`permission-${permission.key}`}
-                  aria-describedby={`description-${permission.key}`}
-                  checked={administratorOverride || granted.has(permission.key)}
-                  disabled={disabled}
-                  onCheckedChange={(enabled) =>
-                    onToggle([permission.key], enabled)
-                  }
-                />
-              </div>
-            )
-          })}
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
   )
 }
 
@@ -888,7 +561,7 @@ function RoleSaveBar({
         ) : (
           <Save aria-hidden="true" />
         )}
-        Save role
+        {selected ? 'Save role' : 'Create role'}
       </Button>
     </SaveBar>
   )
@@ -907,16 +580,16 @@ function DeleteRoleDialog({
   busy: boolean
   onConfirm: () => void
 }) {
+  const members = selected?.memberCount ?? 0
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {selected?.name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            This removes the role from {selected?.memberCount ?? 0}{' '}
-            {selected?.memberCount === 1 ? 'member' : 'members'}. They keep
-            permissions from Everyone and their other roles. This cannot be
-            undone.
+            {members > 0 &&
+              `This removes the role from ${members.toLocaleString()} ${members === 1 ? 'member' : 'members'}. They keep permissions from Everyone and their other roles. `}
+            This cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -970,69 +643,5 @@ function DiscardChangesDialog({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  )
-}
-
-function PermissionsEditor({
-  granted,
-  grantedCount,
-  administrator,
-  query,
-  onQueryChange,
-  search,
-  groups,
-  expandedGroups,
-  onExpandedGroupsChange,
-  editable,
-  busy,
-  canToggle,
-  onToggle,
-}: {
-  granted: ReadonlySet<string>
-  grantedCount: number
-  administrator: boolean
-  query: string
-  onQueryChange: (query: string) => void
-  search: string
-  groups: PermissionGroupView[]
-  expandedGroups: string[]
-  onExpandedGroupsChange: Dispatch<SetStateAction<string[]>>
-  editable: boolean
-  busy: boolean
-  canToggle: (permission: string) => boolean
-  onToggle: (keys: string[], enabled: boolean) => void
-}) {
-  const expanded = new Set(expandedGroups)
-  return (
-    <section className="space-y-4">
-      <PermissionsHeader
-        administrator={administrator}
-        grantedCount={grantedCount}
-        query={query}
-        onQueryChange={onQueryChange}
-        noMatches={groups.length === 0}
-      />
-      {groups.map((group) => (
-        <PermissionGroup
-          key={group.id}
-          group={group}
-          search={search}
-          expanded={expanded.has(group.id)}
-          onExpandedChange={(open) =>
-            onExpandedGroupsChange((previous) =>
-              open
-                ? [...previous, group.id]
-                : previous.filter((id) => id !== group.id)
-            )
-          }
-          administrator={administrator}
-          granted={granted}
-          editable={editable}
-          busy={busy}
-          canToggle={canToggle}
-          onToggle={onToggle}
-        />
-      ))}
-    </section>
   )
 }

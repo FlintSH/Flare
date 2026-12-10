@@ -14,15 +14,35 @@ import {
 
 import { type Action, allows } from '@/lib/permissions/actions'
 import type { PermissionSubject } from '@/lib/permissions/catalog'
+import type { LinkFormat } from '@/lib/uploads/link-formats'
+
+/** What a file menu's item can depend on. */
+export interface FileMenuState {
+  hasPassword: boolean
+  busy: boolean
+  /** What Copy gives: the format chosen under “Copy as”. */
+  format: LinkFormat
+}
 
 export interface FileActionDescriptor {
   icon: LucideIcon
   /** The permission-table action it needs; none when seeing the file is enough. */
   needs?: Action
+  /** Offered with any one of these: it holds a control for each. */
+  anyOf?: readonly Action[]
   /** The file menu's item. */
-  menu?: string | ((state: { hasPassword: boolean; busy: boolean }) => string)
+  menu?: string | ((state: FileMenuState) => string)
   /** The selection bar's button. */
   batch?: string
+  /** The button's words where there is less room: the bar on a phone. */
+  batchShort?: string
+}
+
+/** A file's Copy control names what it copies, on a card and over a picture. */
+export const COPY_ITEMS: Record<LinkFormat, string> = {
+  link: 'Copy link',
+  direct: 'Copy direct link',
+  markdown: 'Copy Markdown',
 }
 
 /** Every action the library offers on files, with what each needs. */
@@ -31,7 +51,7 @@ export const FILE_ACTIONS = {
   copyLink: {
     icon: LinkIcon,
     needs: 'shareFiles',
-    menu: 'Copy link',
+    menu: ({ format }) => COPY_ITEMS[format],
   },
   download: {
     icon: Download,
@@ -80,6 +100,17 @@ export const FILE_ACTIONS = {
     needs: 'createArchive',
     batch: 'Create archive',
   },
+  /**
+   * The file sheet for the selected files together: its Access and Expires
+   * rows, each under the permission it needs on one file.
+   */
+  access: {
+    icon: Eye,
+    anyOf: ['shareFiles', 'manageExpiration'],
+    // “Expiration”, as the file's own words have it (“Expiration set”).
+    batch: 'Access and expiration',
+    batchShort: 'Access',
+  },
 } satisfies Record<string, FileActionDescriptor>
 
 export type FileActionId = keyof typeof FILE_ACTIONS
@@ -88,8 +119,11 @@ export function fileActionAllowed(
   subject: PermissionSubject | null | undefined,
   id: FileActionId
 ): boolean {
-  const { needs } = FILE_ACTIONS[id] as FileActionDescriptor
-  return !needs || allows(subject, needs)
+  const { needs, anyOf } = FILE_ACTIONS[id] as FileActionDescriptor
+  return (
+    (!needs || allows(subject, needs)) &&
+    (!anyOf || anyOf.some((action) => allows(subject, action)))
+  )
 }
 
 /**
@@ -107,6 +141,7 @@ export const BATCH_ACTIONS = [
   'createArchive',
   'move',
   'editTags',
+  'access',
   'delete',
 ] as const satisfies readonly FileActionId[]
 export type BatchAction = (typeof BATCH_ACTIONS)[number]

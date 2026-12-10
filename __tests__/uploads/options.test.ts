@@ -1,10 +1,12 @@
 import { UpdateProfileSchema } from '@/types/dto/profile'
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { errorResponse } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
+import { effectiveUploadRevision } from '@/lib/uploads/effective-settings'
 import { uploadRoutes } from '@/lib/uploads/http'
 import { uploadLinks } from '@/lib/uploads/links'
 import {
@@ -12,9 +14,12 @@ import {
   parseUploadFields,
   requestUploadOptions,
   resolveUploadOptions,
+  tokenFixesUploads,
+  tokenUploadOptions,
 } from '@/lib/uploads/options'
 import { ProfileNotFoundError } from '@/lib/uploads/profiles'
 import {
+  type UploadRequestOptions,
   expirationDate,
   mergeUploadOptions,
   uploadProfileInputSchema,
@@ -80,7 +85,7 @@ afterEach(() => {
 })
 
 describe('portable profile and upload policy contracts', () => {
-  it('validates upload folders against the owner without adding folder destinations to profiles', async () => {
+  it('validates upload folders against the owner, and lets a profile name one', async () => {
     expect((await resolveUploadOptions(user)).folderId).toBeNull()
     expect(database.vaultFolder.findFirst).not.toHaveBeenCalled()
     const resolved = await resolveUploadOptions(user, { folderId: 'marketing' })
@@ -93,12 +98,21 @@ describe('portable profile and upload policy contracts', () => {
     await expect(
       resolveUploadOptions(user, { folderId: 'someone-elses-folder' })
     ).rejects.toMatchObject({ status: 404 })
-    expect(() =>
+    expect(
       uploadProfileInputSchema.parse({
         name: 'Marketing',
         options: { folderId: 'marketing' },
-      })
-    ).toThrow()
+      }).options
+    ).toEqual({ folderId: 'marketing' })
+    // A folder is an ID or none, never anything else.
+    for (const folderId of ['', 'x'.repeat(129), 7, ['marketing']])
+      expect(() =>
+        uploadProfileInputSchema.parse({ name: 'M', options: { folderId } })
+      ).toThrow()
+    expect(
+      uploadProfileInputSchema.parse({ name: 'M', options: { folderId: null } })
+        .options
+    ).toEqual({ folderId: null })
   })
 
   it('reads saved profile options without the fields this version dropped', () => {
@@ -108,7 +122,7 @@ describe('portable profile and upload policy contracts', () => {
         copyFormat: 'markdown',
         folderId: 'marketing',
       })
-    ).toEqual({ visibility: 'PRIVATE' })
+    ).toEqual({ visibility: 'PRIVATE', folderId: 'marketing' })
     expect(() =>
       uploadProfileOptionsSchema.parse({ visibility: 'HIDDEN' })
     ).toThrow()
@@ -158,9 +172,10 @@ describe('portable profile and upload policy contracts', () => {
     expect(
       applyUploadOverrides(user, resolved, { folderId: 'marketing' }).folderId
     ).toBe('marketing')
-    expect(() =>
-      applyUploadOverrides(user, resolved, { folderId: null })
-    ).toThrow('folder cannot change')
+    // No folder needs no check, so the form may still ask for it.
+    expect(
+      applyUploadOverrides(user, resolved, { folderId: null }).folderId
+    ).toBeNull()
     expect(() =>
       applyUploadOverrides(user, resolved, { folderId: 'other' })
     ).toThrow('folder cannot change')
@@ -494,6 +509,512 @@ describe('portable profile and upload policy contracts', () => {
     expect(() =>
       uploadRecipeSchema.parse({ ...recipe, script: 'alert(1)' })
     ).toThrow()
+  })
+})
+
+describe("a profile's folder", () => {
+  const withFolder = (folderId: string | null) =>
+    database.uploadProfile.findFirst.mockResolvedValue({
+      id: 'profile-one',
+      options: { visibility: 'PRIVATE', folderId },
+      updatedAt: now,
+    })
+
+  it('files uploads that name no folder, and gives way to one the request names', async () => {
+    withFolder('marketing')
+    expect((await resolveUploadOptions(user)).folderId).toBe('marketing')
+    database.vaultFolder.findFirst.mockResolvedValue({ id: 'receipts' })
+    expect(
+      (await resolveUploadOptions(user, { folderId: 'receipts' })).folderId
+    ).toBe('receipts')
+    // Naming none is a choice too: the upload is unfiled.
+    expect(
+      (await resolveUploadOptions(user, { folderId: null })).folderId
+    ).toBeNull()
+  })
+
+  it('is ignored once it is gone, while a folder the request names still fails', async () => {
+    withFolder('deleted-folder')
+    database.vaultFolder.findFirst.mockResolvedValue(null)
+    const resolved = await resolveUploadOptions(user)
+    expect(resolved.folderId).toBeNull()
+    expect(resolved.visibility).toBe('PRIVATE')
+    await expect(
+      resolveUploadOptions(user, { folderId: 'deleted-folder' })
+    ).rejects.toMatchObject({ status: 404, message: 'Folder not found.' })
+  })
+
+  it('is looked up among the uploader’s folders only', async () => {
+    withFolder('marketing')
+    await resolveUploadOptions(user)
+    expect(database.vaultFolder.findFirst).toHaveBeenCalledWith({
+      where: { id: 'marketing', userId: 'alice' },
+      select: { id: true },
+    })
+  })
+
+  it('reads a folder saved as none as no folder', async () => {
+    withFolder(null)
+    expect((await resolveUploadOptions(user)).folderId).toBeNull()
+    expect(database.vaultFolder.findFirst).not.toHaveBeenCalled()
+  })
+
+  it('stays where it was resolved for the rest of the upload, unless the form asks for no folder', async () => {
+    withFolder('marketing')
+    const resolved = await resolveUploadOptions(user)
+    expect(applyUploadOverrides(user, resolved, {}).folderId).toBe('marketing')
+    // What `folderId=` in the form means, as `X-Upload-Folder: none` does.
+    for (const fields of [{ folderId: '' }, { folderId: 'null' }])
+      expect(
+        applyUploadOverrides(user, resolved, parseUploadFields(fields)).folderId
+      ).toBeNull()
+    // A token that fixes nothing chooses as its owner would.
+    const plain: AuthenticatedUser = {
+      ...user,
+      credential: 'token',
+      apiToken: { id: 'token', scopes: ['files:upload'], profileId: null },
+    }
+    expect(
+      applyUploadOverrides(plain, resolved, { folderId: null }).folderId
+    ).toBeNull()
+    const failure = (() => {
+      try {
+        return applyUploadOverrides(user, resolved, { folderId: 'receipts' })
+      } catch (error) {
+        return error
+      }
+    })()
+    expect(failure).toMatchObject({
+      status: 400,
+      message:
+        'The upload folder cannot change after upload starts. Select it using X-Upload-Folder before uploading.',
+    })
+  })
+
+  it('is ignored for a role that cannot file uploads into folders', async () => {
+    withFolder('marketing')
+    const unfiling: AuthenticatedUser = {
+      ...user,
+      permissions: user.permissions.filter(
+        (permission) => permission !== 'folders.manage'
+      ),
+    }
+    const resolved = await resolveUploadOptions(unfiling)
+    expect(resolved.folderId).toBeNull()
+    // The rest of the profile still applies, and nothing looked the folder up.
+    expect(resolved.visibility).toBe('PRIVATE')
+    expect(database.vaultFolder.findFirst).not.toHaveBeenCalled()
+  })
+})
+
+describe('the revision of a profile’s effective settings', () => {
+  const account = {
+    shareStyle: 'delivery' as const,
+    randomizeFileUrls: true,
+    expiration: 'WEEK' as const,
+    expiryAction: 'SET_PRIVATE' as const,
+  }
+  /** What the revision hashed before a profile could name a folder. */
+  const before = createHash('sha256')
+    .update(
+      JSON.stringify({
+        version: 1,
+        userId: 'alice',
+        profileId: 'profile-one',
+        visibility: 'PRIVATE',
+        expiration: 'DAY',
+        expiryAction: 'SET_PRIVATE',
+        randomizeFileUrls: true,
+        shareStyle: 'delivery',
+        tagIds: ['receipts', 'work'],
+      })
+    )
+    .digest('hex')
+  const profile = {
+    visibility: 'PRIVATE' as const,
+    expiration: 'DAY' as const,
+    tagIds: ['work', 'receipts'],
+  }
+  const revision = (options: Parameters<typeof effectiveUploadRevision>[3]) =>
+    effectiveUploadRevision('alice', 'profile-one', account, options, true)
+
+  it('is what it always was for a profile without a folder', () => {
+    expect(revision(profile)).toBe(before)
+    expect(revision({ ...profile, folderId: null })).toBe(before)
+    expect(revision({ ...profile, folderId: undefined })).toBe(before)
+  })
+
+  it('changes with the folder a profile names', () => {
+    const marketing = revision({ ...profile, folderId: 'marketing' })
+    expect(marketing).not.toBe(before)
+    expect(revision({ ...profile, folderId: 'receipts' })).not.toBe(marketing)
+    expect(revision({ ...profile, folderId: 'marketing' })).toBe(marketing)
+  })
+
+  it('is the profile’s own, whatever settings the uploading token carries', async () => {
+    const plain = await resolveUploadOptions(user)
+    const withSettings = await resolveUploadOptions({
+      ...user,
+      apiToken: {
+        id: 'token',
+        scopes: ['files:upload'],
+        profileId: 'profile-one',
+        uploadOptions: { visibility: 'PUBLIC', tagIds: ['work'] },
+      },
+    })
+    expect(withSettings.visibility).toBe('PUBLIC')
+    expect(withSettings.profileEffectiveRevision).toBe(
+      plain.profileEffectiveRevision
+    )
+  })
+})
+
+describe('a token with upload settings of its own', () => {
+  const token = (
+    uploadOptions: unknown,
+    profileId: string | null = null
+  ): AuthenticatedUser => ({
+    ...user,
+    credential: 'token',
+    apiToken: {
+      id: 'token',
+      scopes: ['files:upload'],
+      profileId,
+      uploadOptions: uploadOptions as never,
+    },
+  })
+  const SETTINGS = 'This token cannot override its upload settings.'
+
+  it('says which tokens fix their uploads', () => {
+    const fixes = (profileId: string | null, uploadOptions?: unknown) =>
+      tokenFixesUploads({ profileId, uploadOptions: uploadOptions as never })
+    expect(tokenFixesUploads(undefined)).toBe(false)
+    expect(fixes(null)).toBe(false)
+    expect(fixes(null, null)).toBe(false)
+    expect(fixes('profile-one')).toBe(true)
+    expect(fixes(null, { visibility: 'PRIVATE' })).toBe(true)
+    // Settings with nothing chosen still fix the uploads: a token left with
+    // none by a deleted profile or folder must not become free to choose.
+    expect(fixes(null, {})).toBe(true)
+    expect(tokenUploadOptions(undefined)).toBeNull()
+    expect(tokenUploadOptions({ uploadOptions: null })).toBeNull()
+    expect(tokenUploadOptions({ uploadOptions: {} })).toEqual({})
+    expect(
+      tokenUploadOptions({
+        uploadOptions: { visibility: 'PRIVATE', copyFormat: 'html' },
+      })
+    ).toEqual({ visibility: 'PRIVATE' })
+  })
+
+  it('puts its settings over the profile’s and under nothing a request may state', async () => {
+    // Account: random names, a week, made private. Default profile: private,
+    // a day. Token: public, tagged.
+    const resolved = await resolveUploadOptions(
+      token({ visibility: 'PUBLIC', tagIds: ['work'] })
+    )
+    expect(resolved).toMatchObject({
+      profileId: 'profile-one',
+      visibility: 'PUBLIC',
+      expiration: 'DAY',
+      expiryAction: 'SET_PRIVATE',
+      randomizeFileUrls: true,
+      shareStyle: 'delivery',
+      tagIds: ['work'],
+    })
+  })
+
+  it('puts its settings over the profile it is bound to as well', async () => {
+    const resolved = await resolveUploadOptions(
+      token({ expiration: 'MONTH' }, 'profile-one')
+    )
+    expect(resolved).toMatchObject({
+      profileId: 'profile-one',
+      visibility: 'PRIVATE',
+      expiration: 'MONTH',
+      expiresAt: '2026-10-13T12:00:00.000Z',
+    })
+  })
+
+  it('refuses a request that states a setting differently, in its own words', async () => {
+    const fixed = token({ visibility: 'PRIVATE', expiration: 'HOUR' })
+    for (const request of [
+      { visibility: 'PUBLIC' },
+      { expiration: 'DISABLED' },
+      // Settings the token leaves to the profile and the account are fixed too.
+      { expiryAction: 'DELETE' },
+      { randomizeFileUrls: false },
+      { shareStyle: 'minimal' },
+      { tagIds: ['work'] },
+      // A date of its own is never allowed, even the one it would get.
+      { expiresAt: null },
+      { expiresAt: '2026-09-13T13:00:00.000Z' },
+    ] satisfies UploadRequestOptions[])
+      await expect(resolveUploadOptions(fixed, request)).rejects.toMatchObject({
+        status: 403,
+        message: SETTINGS,
+      })
+  })
+
+  it('takes a request that states what it would do anyway, and a password', async () => {
+    const fixed = token({ visibility: 'PRIVATE', expiration: 'HOUR' })
+    await expect(
+      resolveUploadOptions(fixed, {
+        visibility: 'PRIVATE',
+        expiration: 'HOUR',
+        expiryAction: 'SET_PRIVATE',
+        randomizeFileUrls: true,
+        shareStyle: 'delivery',
+        tagIds: [],
+        password: 'one-upload-only',
+      })
+    ).resolves.toMatchObject({
+      visibility: 'PRIVATE',
+      expiration: 'HOUR',
+      password: 'one-upload-only',
+    })
+  })
+
+  it('uploads over the account’s default profile and may name no other', async () => {
+    const fixed = token({ visibility: 'PUBLIC' })
+    await expect(
+      resolveUploadOptions(fixed, { profileId: 'profile-one' })
+    ).resolves.toMatchObject({ profileId: 'profile-one' })
+    for (const profileId of ['another-profile', null])
+      await expect(
+        resolveUploadOptions(fixed, { profileId })
+      ).rejects.toMatchObject({ status: 403, message: SETTINGS })
+    // Without a default profile, none is what it uploads with.
+    database.user.findUnique.mockResolvedValue({
+      randomizeFileUrls: true,
+      defaultFileExpiration: 'WEEK',
+      defaultFileExpirationAction: 'SET_PRIVATE',
+      defaultUploadProfileId: null,
+    })
+    await expect(
+      resolveUploadOptions(fixed, { profileId: null })
+    ).resolves.toMatchObject({ profileId: null, visibility: 'PUBLIC' })
+    await expect(
+      resolveUploadOptions(fixed, { profileId: 'profile-one' })
+    ).rejects.toMatchObject({ status: 403, message: SETTINGS })
+  })
+
+  it('stays fixed with nothing chosen: the default’s settings, and no others', async () => {
+    const left = token({})
+    await expect(resolveUploadOptions(left)).resolves.toMatchObject({
+      profileId: 'profile-one',
+      visibility: 'PRIVATE',
+      expiration: 'DAY',
+    })
+    await expect(
+      resolveUploadOptions(left, { visibility: 'PUBLIC' })
+    ).rejects.toMatchObject({ status: 403, message: SETTINGS })
+    await expect(
+      resolveUploadOptions(left, { profileId: null })
+    ).rejects.toMatchObject({ status: 403, message: SETTINGS })
+  })
+
+  it('keeps the words of a token bound to a profile, with or without settings of its own', async () => {
+    for (const bound of [
+      token(undefined, 'profile-one'),
+      token({ tagIds: ['work'] }, 'profile-one'),
+    ]) {
+      await expect(
+        resolveUploadOptions(bound, { visibility: 'PUBLIC' })
+      ).rejects.toMatchObject({
+        status: 403,
+        message: 'This token cannot override its upload profile.',
+      })
+      await expect(
+        resolveUploadOptions(bound, { expiresAt: null })
+      ).rejects.toMatchObject({
+        status: 403,
+        message: 'This token cannot override its profile expiration.',
+      })
+      await expect(
+        resolveUploadOptions(bound, { profileId: null })
+      ).rejects.toMatchObject({
+        status: 403,
+        message: 'This token is restricted to its upload profile.',
+      })
+    }
+  })
+
+  it('leaves a token with neither free to choose', async () => {
+    await expect(
+      resolveUploadOptions(token(null), {
+        visibility: 'PUBLIC',
+        expiration: 'DISABLED',
+        profileId: null,
+      })
+    ).resolves.toMatchObject({
+      profileId: null,
+      visibility: 'PUBLIC',
+      expiration: 'DISABLED',
+    })
+  })
+
+  it('fixes the folder only while its settings name one that exists', async () => {
+    const filed = token({ folderId: 'marketing' })
+    expect((await resolveUploadOptions(filed)).folderId).toBe('marketing')
+    expect(
+      (await resolveUploadOptions(filed, { folderId: 'marketing' })).folderId
+    ).toBe('marketing')
+    for (const folderId of ['receipts', null])
+      await expect(
+        resolveUploadOptions(filed, { folderId })
+      ).rejects.toMatchObject({ status: 403, message: SETTINGS })
+
+    // Gone: the upload is unfiled, and a request may file it again.
+    database.vaultFolder.findFirst.mockResolvedValueOnce(null)
+    expect((await resolveUploadOptions(filed)).folderId).toBeNull()
+    database.vaultFolder.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'receipts' })
+    expect(
+      (await resolveUploadOptions(filed, { folderId: 'receipts' })).folderId
+    ).toBe('receipts')
+  })
+
+  it('lets a token whose settings name no folder choose one, as a bound token always could', async () => {
+    for (const unfiled of [
+      token({ visibility: 'PRIVATE' }),
+      token(undefined, 'profile-one'),
+      token({}),
+    ])
+      expect(
+        (await resolveUploadOptions(unfiled, { folderId: 'marketing' }))
+          .folderId
+      ).toBe('marketing')
+  })
+
+  it('files into its own folder over the profile’s, and words the refusal as a bound token', async () => {
+    database.uploadProfile.findFirst.mockResolvedValue({
+      id: 'profile-one',
+      options: { folderId: 'marketing' },
+      updatedAt: now,
+    })
+    database.vaultFolder.findFirst.mockImplementation(
+      async ({ where }: { where: { id: string } }) => ({ id: where.id })
+    )
+    expect(
+      (await resolveUploadOptions(token({ folderId: 'receipts' }))).folderId
+    ).toBe('receipts')
+    await expect(
+      resolveUploadOptions(token(undefined, 'profile-one'), {
+        folderId: 'receipts',
+      })
+    ).rejects.toMatchObject({
+      status: 403,
+      message: 'This token cannot override its upload profile.',
+    })
+  })
+
+  it('does not fix a folder its role cannot file uploads into', async () => {
+    const filed = token({ folderId: 'marketing', visibility: 'PRIVATE' })
+    filed.permissions = filed.permissions.filter(
+      (permission) => permission !== 'folders.manage'
+    )
+    const resolved = await resolveUploadOptions(filed)
+    expect(resolved).toMatchObject({ folderId: null, visibility: 'PRIVATE' })
+    // The other settings stay fixed.
+    await expect(
+      resolveUploadOptions(filed, { visibility: 'PUBLIC' })
+    ).rejects.toMatchObject({ status: 403, message: SETTINGS })
+    await expect(
+      resolveUploadOptions(filed, { folderId: null })
+    ).resolves.toMatchObject({ folderId: null })
+  })
+
+  it('refuses a form that asks for no folder as it refuses the header', async () => {
+    const refusalOf = (
+      fixed: AuthenticatedUser,
+      resolved: Awaited<ReturnType<typeof resolveUploadOptions>>
+    ) => {
+      try {
+        return applyUploadOverrides(
+          fixed,
+          resolved,
+          parseUploadFields({ folderId: '' })
+        )
+      } catch (error) {
+        return error
+      }
+    }
+    const filed = token({ folderId: 'marketing' })
+    const resolved = await resolveUploadOptions(filed)
+    expect(resolved.folderId).toBe('marketing')
+    expect(refusalOf(filed, resolved)).toMatchObject({
+      status: 403,
+      message: SETTINGS,
+    })
+    // A token bound to a profile that names the folder keeps its own words.
+    database.uploadProfile.findFirst.mockResolvedValue({
+      id: 'profile-one',
+      options: { folderId: 'marketing' },
+      updatedAt: now,
+    })
+    const bound = token(undefined, 'profile-one')
+    expect(refusalOf(bound, await resolveUploadOptions(bound))).toMatchObject({
+      status: 403,
+      message: 'This token cannot override its upload profile.',
+    })
+    // Stating the folder it files into, or none where none applies, is fine.
+    expect(
+      applyUploadOverrides(filed, resolved, { folderId: 'marketing' }).folderId
+    ).toBe('marketing')
+    database.uploadProfile.findFirst.mockResolvedValue({
+      id: 'profile-one',
+      options: {},
+      updatedAt: now,
+    })
+    const unfiled = token({ visibility: 'PRIVATE' })
+    expect(
+      applyUploadOverrides(unfiled, await resolveUploadOptions(unfiled), {
+        folderId: null,
+      }).folderId
+    ).toBeNull()
+  })
+
+  it('refuses the upload when its saved settings cannot be read', async () => {
+    const failure = await resolveUploadOptions(
+      token({ visibility: 'HIDDEN' })
+    ).catch((error) => error)
+    const logged = vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    const response = errorResponse(failure, uploadRoutes, 'POST /api/files')
+    expect(response.status).toBe(500)
+    expect(logged).toHaveBeenCalled()
+  })
+
+  it('holds the same line when a chunked upload completes', async () => {
+    const fixed = token({ visibility: 'PRIVATE', tagIds: ['work'] })
+    const resolved = await resolveUploadOptions(fixed)
+    expect(
+      applyUploadOverrides(fixed, resolved, {
+        visibility: 'PRIVATE',
+        tagIds: ['work'],
+        password: 'late-password',
+      })
+    ).toMatchObject({ visibility: 'PRIVATE', password: 'late-password' })
+    for (const request of [
+      { visibility: 'PUBLIC' },
+      { tagIds: [] },
+      { expiration: 'DISABLED' },
+      { expiresAt: null },
+    ] satisfies UploadRequestOptions[]) {
+      const failure = (() => {
+        try {
+          return applyUploadOverrides(fixed, resolved, request)
+        } catch (error) {
+          return error
+        }
+      })()
+      expect(failure).toMatchObject({ status: 403, message: SETTINGS })
+    }
+    // A token left with nothing chosen is held to what it resolved.
+    const left = token({})
+    expect(() =>
+      applyUploadOverrides(left, resolved, { shareStyle: 'minimal' })
+    ).toThrow(SETTINGS)
   })
 })
 

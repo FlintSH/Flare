@@ -10,6 +10,8 @@ import {
   hasPermission,
 } from '@/lib/permissions/catalog'
 
+import type { NewIntent } from '@/hooks/use-new-intent'
+
 /** Instance switches that decide whether a feature exists at all. */
 export interface InstanceFeatures {
   /** The MCP server, which agents connect to. */
@@ -31,6 +33,8 @@ export interface Place {
   off?: string
   /** A dialog Find opens in place instead of going to `href`. */
   opens?: 'tags'
+  /** The form `href` is asked to open, when the place is one row of a list. */
+  intent?: NewIntent
 }
 
 type Subject = PermissionSubject | null | undefined
@@ -41,6 +45,11 @@ interface PlaceRule extends Omit<Place, 'off'> {
   feature?: keyof InstanceFeatures
   /** Where an administrator turns a switched-off feature on, and who may. */
   turnOn?: { where: string; href: string; allowed: (user: Subject) => boolean }
+  /**
+   * The place that lists it. Its name and words find that place, which is the
+   * only row; it gets one of its own only as a feature that is switched off.
+   */
+  partOf?: string
 }
 
 const can =
@@ -48,6 +57,15 @@ const can =
   (user: Subject) =>
     permissions.every((permission) => hasPermission(user, permission))
 const always = () => true
+
+/**
+ * Whoever can open Users › Invites manages invites there, their own included,
+ * so Profile has no Invites section for them.
+ */
+const invitesInUsers = (user: Subject) =>
+  hasPermission(user, 'users.read') &&
+  (hasPermission(user, 'invites.create') ||
+    hasPermission(user, 'invites.manage'))
 
 const profile = (section: string, anchor?: string) =>
   `/dashboard/profile?section=${section}${anchor ? `#${anchor}` : ''}`
@@ -138,7 +156,7 @@ const PLACES: readonly PlaceRule[] = [
     allowed: can('settings.read'),
   },
 
-  // Your settings
+  // Your settings, in the order Profile lists its sections
   {
     id: 'identity',
     title: 'Name, email and avatar',
@@ -149,10 +167,19 @@ const PLACES: readonly PlaceRule[] = [
     allowed: can('profile.update'),
   },
   {
+    id: 'vanity-url',
+    title: 'Vanity URL',
+    where: 'Profile › Account',
+    href: profile('account', 'vanity-url'),
+    group: 'Your settings',
+    keywords: ['custom url', 'link name', 'url id'],
+    allowed: can('profile.update'),
+  },
+  {
     id: 'sign-in-security',
     title: 'Two-factor and passkeys',
-    where: 'Profile › Account',
-    href: profile('account', 'sign-in-security'),
+    where: 'Profile › Security',
+    href: profile('security', 'sign-in-security'),
     group: 'Your settings',
     keywords: [
       '2fa',
@@ -166,10 +193,19 @@ const PLACES: readonly PlaceRule[] = [
     allowed: always,
   },
   {
+    id: 'password',
+    title: 'Password',
+    where: 'Profile › Security',
+    href: profile('security', 'password'),
+    group: 'Your settings',
+    keywords: ['change password', 'credentials'],
+    allowed: can('profile.update'),
+  },
+  {
     id: 'sessions',
     title: 'Active sessions',
-    where: 'Profile › Account',
-    href: profile('account', 'active-sessions'),
+    where: 'Profile › Security',
+    href: profile('security', 'active-sessions'),
     group: 'Your settings',
     keywords: ['devices', 'sign out everywhere', 'revoke'],
     allowed: always,
@@ -177,35 +213,62 @@ const PLACES: readonly PlaceRule[] = [
   {
     id: 'login-history',
     title: 'Login history',
-    where: 'Profile › Account',
-    href: profile('account', 'login-history'),
+    where: 'Profile › Security',
+    href: profile('security', 'login-history'),
     group: 'Your settings',
     keywords: ['sign-ins', 'logins'],
     allowed: always,
   },
   {
-    id: 'password',
-    title: 'Change password',
-    where: 'Profile › Account',
-    href: profile('account', 'password'),
+    id: 'upload-profiles',
+    title: 'Upload profiles',
+    where: 'Profile › Uploads',
+    href: profile('uploads', 'upload-profiles'),
     group: 'Your settings',
-    keywords: ['password', 'credentials'],
-    allowed: can('profile.update'),
+    keywords: ['presets', 'recipes', 'saved upload settings'],
+    allowed: can('uploadProfiles.manage'),
   },
+  // The Default is the first row of the profiles list: this opens its editor.
   {
-    id: 'theme',
-    title: 'Theme',
-    where: 'Profile › Account',
-    href: profile('account', 'workspace-appearance'),
+    id: 'upload-defaults',
+    title: 'Default upload settings',
+    where: 'Profile › Uploads',
+    href: profile('uploads', 'upload-profiles'),
+    intent: 'default',
     group: 'Your settings',
-    keywords: ['dark mode', 'light mode', 'appearance', 'colors'],
-    allowed: can('appearance.personal'),
+    keywords: [
+      'upload defaults',
+      'default profile',
+      'randomize',
+      'random names',
+      'default expiry',
+      'expiration',
+      'default access',
+      'default visibility',
+    ],
+    // As the Uploads section shows it: without profiles, a role that can
+    // upload still sets its own expiry and file naming there.
+    allowed: (user) =>
+      can('uploadProfiles.manage')(user) ||
+      can('files.upload', 'profile.update')(user),
+  },
+  // API tokens, screenshot tools and agents are one list, Connections, and
+  // that is the name search gives it. The two below are parts of it.
+  {
+    id: 'connections',
+    title: 'Connections',
+    where: 'Profile › Integrations',
+    href: profile('integrations', 'connections'),
+    group: 'Your settings',
+    keywords: ['api tokens', 'token', 'api key', 'automation', 'scripts'],
+    allowed: can('tokens.manage'),
   },
   {
     id: 'screenshot-tools',
+    partOf: 'connections',
     title: 'Screenshot tools',
-    where: 'Profile › Uploads',
-    href: profile('uploads', 'upload-tools'),
+    where: 'Profile › Integrations',
+    href: profile('integrations', 'connections'),
     group: 'Your settings',
     keywords: [
       'sharex',
@@ -221,44 +284,11 @@ const PLACES: readonly PlaceRule[] = [
     allowed: (user) => allows(user, 'uploaderTools'),
   },
   {
-    id: 'upload-profiles',
-    title: 'Upload profiles',
-    where: 'Profile › Uploads',
-    href: profile('uploads', 'upload-profiles'),
-    group: 'Your settings',
-    keywords: ['presets', 'recipes', 'default profile'],
-    allowed: can('uploadProfiles.manage'),
-  },
-  {
-    id: 'upload-defaults',
-    title: 'Upload defaults',
-    where: 'Profile › Uploads',
-    href: profile('uploads', 'upload-defaults'),
-    group: 'Your settings',
-    keywords: [
-      'vanity url',
-      'custom url',
-      'randomize',
-      'random names',
-      'default expiry',
-      'expiration',
-    ],
-    allowed: can('profile.update'),
-  },
-  {
-    id: 'embeds',
-    title: 'Embeds',
-    where: 'Profile',
-    href: profile('embeds'),
-    group: 'Your settings',
-    keywords: ['discord', 'preview', 'open graph', 'og', 'unfurl', 'card'],
-    allowed: can('files.share'),
-  },
-  {
     id: 'agents',
+    partOf: 'connections',
     title: 'AI agents',
     where: 'Profile › Integrations',
-    href: profile('integrations', 'agents'),
+    href: profile('integrations', 'connections'),
     group: 'Your settings',
     keywords: ['mcp', 'claude', 'chatgpt', 'assistant', 'ai', 'connect'],
     allowed: can('tokens.manage'),
@@ -270,15 +300,6 @@ const PLACES: readonly PlaceRule[] = [
     },
   },
   {
-    id: 'api-tokens',
-    title: 'API tokens',
-    where: 'Profile › Integrations',
-    href: profile('integrations', 'api-tokens'),
-    group: 'Your settings',
-    keywords: ['token', 'api key', 'automation', 'scripts'],
-    allowed: can('tokens.manage'),
-  },
-  {
     id: 'webhooks',
     title: 'Webhooks',
     where: 'Profile › Integrations',
@@ -288,16 +309,23 @@ const PLACES: readonly PlaceRule[] = [
     allowed: can('webhooks.manage'),
   },
   {
+    id: 'embeds',
+    title: 'Embeds',
+    where: 'Profile',
+    href: profile('embeds'),
+    group: 'Your settings',
+    keywords: ['discord', 'preview', 'open graph', 'og', 'unfurl', 'card'],
+    allowed: can('files.share'),
+  },
+  {
     id: 'my-invites',
-    title: 'Invite someone',
-    where: 'Profile › Invites',
+    title: 'Invites',
+    where: 'Profile',
     href: profile('invites'),
     group: 'Your settings',
     keywords: ['invite', 'invitation', 'join', 'friend'],
-    // People who manage every invite use Users › Invites instead.
     allowed: (user) =>
-      hasPermission(user, 'invites.create') &&
-      !hasPermission(user, 'invites.manage'),
+      hasPermission(user, 'invites.create') && !invitesInUsers(user),
   },
   {
     id: 'storage-use',
@@ -346,7 +374,7 @@ const PLACES: readonly PlaceRule[] = [
     href: '/dashboard/users?tab=invites',
     group: 'Instance settings',
     keywords: ['invite', 'invitation', 'join', 'invite links'],
-    allowed: can('invites.manage'),
+    allowed: invitesInUsers,
   },
   {
     id: 'ocr',
@@ -470,14 +498,31 @@ const PLACES: readonly PlaceRule[] = [
 /**
  * The places this person can open. A place whose feature the instance has
  * switched off is left out, except for people who can switch it on: they get
- * it pointing at that switch.
+ * it pointing at that switch. What is part of another place adds its name
+ * and words to that one.
  */
 export function placesFor(user: Subject, features: InstanceFeatures): Place[] {
-  return PLACES.flatMap(({ allowed, feature, turnOn, ...place }): Place[] => {
-    if (!allowed(user)) return []
-    if (!feature || features[feature]) return [place]
-    if (!turnOn?.allowed(user)) return []
-    return [{ ...place, href: turnOn.href, off: turnOn.where }]
+  const parts = new Map<string, string[]>()
+  const places = PLACES.flatMap(
+    ({ allowed, feature, turnOn, partOf, ...place }): Place[] => {
+      if (!allowed(user)) return []
+      if (feature && !features[feature])
+        return turnOn?.allowed(user)
+          ? [{ ...place, href: turnOn.href, off: turnOn.where }]
+          : []
+      if (!partOf) return [place]
+      parts.set(partOf, [
+        ...(parts.get(partOf) ?? []),
+        place.title,
+        ...place.title.split(' '),
+        ...place.keywords,
+      ])
+      return []
+    }
+  )
+  return places.map((place) => {
+    const words = parts.get(place.id)
+    return words ? { ...place, keywords: [...place.keywords, ...words] } : place
   })
 }
 
@@ -491,36 +536,63 @@ export function normalizeQuery(text: string) {
     .trim()
 }
 
+/** The section a setting is in ("Profile › Security" is in Security). */
+function sectionOf(place: Place) {
+  const trail = place.where.split('›')
+  return place.group !== 'Pages' && trail.length > 1
+    ? normalizeQuery(trail[trail.length - 1])
+    : ''
+}
+
 /**
  * How well a place answers the query: 3 for its title starting with it, 2
  * for a word of the title or a keyword starting with it, 1 for containing
- * it, 0 for no match.
+ * it or for being in a section named by it, 0 for no match. A page's name
+ * finds the page, not every setting on it.
  */
 function placeScore(place: Place, query: string) {
   const title = normalizeQuery(place.title)
   if (title.startsWith(query)) return 3
+  const keywords = place.keywords.map(normalizeQuery)
   const words = [
     ...title.split(' '),
-    ...place.keywords.map(normalizeQuery),
-    normalizeQuery(place.where),
+    ...keywords,
+    // A page says what it's for where a setting says where it is.
+    ...(place.group === 'Pages' ? [normalizeQuery(place.where)] : []),
   ]
   if (words.some((word) => word.startsWith(query))) return 2
   if (
     title.includes(query) ||
-    place.keywords.some((keyword) => normalizeQuery(keyword).includes(query))
+    keywords.some((keyword) => keyword.includes(query)) ||
+    sectionOf(place)
+      .split(' ')
+      .some((word) => word && word.startsWith(query))
   )
     return 1
   return 0
 }
 
-/** The places that answer the query, best first, at most `limit`. */
+/** Where a place leads: two names for one card are one answer. */
+const destination = (place: Place) => `${place.href}\n${place.opens ?? ''}`
+
+/**
+ * The places that answer the query, best first, at most `limit`. Of several
+ * that lead to the same card, only the best match is listed.
+ */
 export function matchPlaces(places: readonly Place[], text: string, limit = 6) {
   const query = normalizeQuery(text)
   if (!query) return []
+  const listed = new Set<string>()
   return places
     .map((place, index) => ({ place, index, score: placeScore(place, query) }))
     .filter(({ score }) => score > 0)
     .sort((a, b) => b.score - a.score || a.index - b.index)
+    .filter(({ place }) => {
+      const leadsTo = destination(place)
+      if (listed.has(leadsTo)) return false
+      listed.add(leadsTo)
+      return true
+    })
     .slice(0, limit)
     .map(({ place }) => place)
 }
