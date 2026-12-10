@@ -586,21 +586,14 @@ async function inspectChunkSession(
       ServerEffectiveOptions | undefined
     if (!effectiveOptionsMatch(options, serverEffective)) return null
 
-    if (field(data, 'completed') === true) {
-      const completedFile = field(data, 'file')
-      if (completedFile) {
-        return { kind: 'completed', file: parseUploadResponse(completedFile) }
-      }
-      return null
-    }
-
     const serverPartSize = field(data, 'partSize')
     const partSize =
       typeof serverPartSize === 'number' && serverPartSize > 0
         ? serverPartSize
         : expectedPartSize
     if (partSize !== expectedPartSize) return null
-    if (Math.ceil(file.size / partSize) > MAX_UPLOAD_PARTS) return null
+    const totalParts = Math.ceil(file.size / partSize)
+    if (totalParts > MAX_UPLOAD_PARTS) return null
 
     const rawParts = field(data, 'parts')
     const parts = new Map<number, UploadedPartRecord>()
@@ -615,12 +608,13 @@ async function inspectChunkSession(
           typeof partNumber !== 'number' ||
           !Number.isInteger(partNumber) ||
           partNumber < 1 ||
+          partNumber > totalParts ||
           typeof etag !== 'string' ||
           etag.length === 0 ||
           typeof size !== 'number' ||
           size <= 0
         ) {
-          continue
+          return null
         }
         const start = (partNumber - 1) * partSize
         const end = Math.min(start + partSize, file.size)
@@ -631,10 +625,23 @@ async function inspectChunkSession(
           sha256: typeof sha256 === 'string' ? sha256 : undefined,
         })
         // Any mismatched or unverifiable part aborts reuse so two different
-        // files can never be spliced together across a reload.
+        // files can never be spliced together or confused across a reload.
         if (!matches) return null
         parts.set(partNumber, { ETag: etag, size })
       }
+    }
+
+    if (field(data, 'completed') === true) {
+      const completedFile = field(data, 'file')
+      if (!completedFile || parts.size !== totalParts) return null
+      let verifiedBytes = 0
+      for (let partNumber = 1; partNumber <= totalParts; partNumber++) {
+        const rec = parts.get(partNumber)
+        if (!rec) return null
+        verifiedBytes += rec.size
+      }
+      if (verifiedBytes !== file.size) return null
+      return { kind: 'completed', file: parseUploadResponse(completedFile) }
     }
     const rawProvider = field(data, 'storageProvider')
     const storageProvider =

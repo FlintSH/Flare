@@ -161,9 +161,11 @@ async function digestBytes(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * Computes a fast, collision-resistant fingerprint for a file using its name,
- * size, modified timestamp, and the first + last 64 KiB of its bytes. Reads at
- * most 128 KiB regardless of file size so even 100 GB files hash in < 1 ms.
+ * Computes a fast lookup key for a file using its name, size, modified
+ * timestamp, and the first + last 64 KiB of its bytes. This key only locates a
+ * candidate saved session; `inspectChunkSession` cryptographically verifies
+ * every reused or completed part against the selected file via
+ * `verifyResumedPart` before skipping any bytes or returning a completed file.
  */
 export async function fingerprintFile(file: File): Promise<string> {
   const headSlice = file.slice(0, Math.min(SAMPLE_BYTES, file.size))

@@ -623,7 +623,7 @@ curl --fail-with-body \
 }
 ```
 
-Returns the session's current uploaded parts (queried from storage where supported, with server-tracked part metadata and SHA-256 digests where recorded) plus `effectiveOptions` so a paused or restarted client can verify both file bytes and sharing settings before skipping parts already received. If the session was already finalized, `completed` is `true` and `file` carries the upload-link object. Returns `404` when the session does not exist, has expired, belongs to another account, or was aborted on S3, and `409` if storage configuration changed.
+Returns the session's current uploaded parts (queried from storage where supported, with server-tracked part metadata and SHA-256 digests computed while streaming local or proxied parts) plus `effectiveOptions` so a paused or restarted client can cryptographically verify both file bytes and sharing settings before skipping parts already received. If the session was already finalized, `completed` is `true`, `file` carries the upload-link object, and `parts` includes any server-recorded part hashes so clients can verify full file contents before reusing the completed result. Returns `404` when the session does not exist, has expired, belongs to another account, or was aborted on S3, and `409` if storage configuration changed.
 
 ### Optional: send parts directly to S3
 

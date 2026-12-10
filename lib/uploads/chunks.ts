@@ -407,30 +407,6 @@ export async function getChunkUploadStatus(
     storage.kind === 's3' ? { directMaxPartSize: S3_DIRECT_MAX_PART_BYTES } : {}
   const effectiveOptions = effectiveOptionsSummary(metadata)
 
-  if (committed) {
-    return {
-      uploadId: id,
-      filename: metadata.filename,
-      size: metadata.totalSize,
-      ...(metadata.partSize !== undefined && { partSize: metadata.partSize }),
-      storageProvider: storage.kind,
-      maxPartSize,
-      ...directMax,
-      expiresAt: new Date(
-        metadata.lastActivity + CHUNK_SESSION_TTL_MS
-      ).toISOString(),
-      completed: true,
-      parts: [] as {
-        PartNumber: number
-        ETag: string
-        size: number
-        sha256?: string
-      }[],
-      file: uploadLinks(committed, user),
-      effectiveOptions,
-    }
-  }
-
   const recordedByPart = new Map<number, RecordedPart>()
   for (const [num, info] of Object.entries(metadata.parts ?? {})) {
     const partNumber = Number(num)
@@ -448,6 +424,25 @@ export async function getChunkUploadStatus(
         ...(info.sha256 && { sha256: info.sha256 }),
       }))
       .sort((a, b) => a.PartNumber - b.PartNumber)
+
+  if (committed) {
+    return {
+      uploadId: id,
+      filename: metadata.filename,
+      size: metadata.totalSize,
+      ...(metadata.partSize !== undefined && { partSize: metadata.partSize }),
+      storageProvider: storage.kind,
+      maxPartSize,
+      ...directMax,
+      expiresAt: new Date(
+        metadata.lastActivity + CHUNK_SESSION_TTL_MS
+      ).toISOString(),
+      completed: true,
+      parts: recordedParts(),
+      file: uploadLinks(committed, user),
+      effectiveOptions,
+    }
+  }
 
   let storageParts: {
     PartNumber: number

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -145,6 +146,93 @@ describe('LocalStorageProvider streaming multipart & resume listing', () => {
       { PartNumber: 1, ETag: r1.ETag },
     ])
     expect(await provider.getFileSize(path)).toBe(body.length)
+  })
+
+  it('computes and records part sha256 while streaming local parts even with non-hash local ETags', async () => {
+    vi.resetModules()
+    const provider = new LocalStorageProvider()
+    const fileKey = 'uploads/u1/k3/stream-hash.bin'
+    const s3UploadId = await provider.initializeMultipartUpload(
+      fileKey,
+      'application/octet-stream'
+    )
+    const payload = Buffer.from('local-stream-bytes-'.repeat(4096))
+    const expectedSha = createHash('sha256').update(payload).digest('hex')
+    const recorded: Array<{
+      part: number
+      etag: string
+      size: number
+      sha256?: string
+    }> = []
+
+    vi.doMock('@/lib/http/access', () => ({
+      requireAccount: async () => ({
+        id: 'u1',
+        permissions: ['files.upload'],
+      }),
+    }))
+    vi.doMock('@/lib/database/prisma', () => ({
+      prisma: {
+        file: { findFirst: async () => null },
+      },
+    }))
+    vi.doMock('@/lib/uploads/chunks', async () => {
+      const actual = await vi.importActual<
+        typeof import('@/lib/uploads/chunks')
+      >('@/lib/uploads/chunks')
+      return {
+        ...actual,
+        requireUploadMetadata: async () => ({
+          uploadId: 'up-local-1',
+          s3UploadId,
+          fileKey,
+          urlPath: 'u1/stream-hash.bin',
+          filename: 'stream-hash.bin',
+          mimeType: 'application/octet-stream',
+          totalSize: payload.length,
+          visibility: 'PUBLIC',
+          userId: 'u1',
+          lastActivity: Date.now(),
+        }),
+        getUploadStorage: async () => provider,
+        recordUploadedPart: async (
+          _user: unknown,
+          _id: string,
+          part: number,
+          etag: string,
+          size: number,
+          _meta: unknown,
+          sha256?: string
+        ) => {
+          recorded.push({ part, etag, size, sha256 })
+        },
+      }
+    })
+
+    const { PUT } =
+      await import('@/app/api/files/chunks/[uploadId]/part/[partNumber]/route')
+    const req = new Request(
+      'https://flare.test/api/files/chunks/up-local-1/part/1',
+      {
+        method: 'PUT',
+        body: payload,
+      }
+    )
+    const res = await PUT(req, {
+      params: Promise.resolve({ uploadId: 'up-local-1', partNumber: '1' }),
+    })
+    expect(res.status).toBe(200)
+    expect(recorded).toHaveLength(1)
+    expect(recorded[0]!.size).toBe(payload.length)
+    expect(recorded[0]!.etag).toBe(`"${s3UploadId}-1-${payload.length}"`)
+    expect(recorded[0]!.sha256).toBe(expectedSha)
+
+    // Ensure listUploadedParts produces the identical ETag so status lookup attaches sha256.
+    const listed = await provider.listUploadedParts(fileKey, s3UploadId)
+    expect(listed).toEqual([
+      { PartNumber: 1, ETag: recorded[0]!.etag, size: payload.length },
+    ])
+    vi.resetModules()
   })
 })
 

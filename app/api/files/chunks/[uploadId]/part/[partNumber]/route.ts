@@ -74,22 +74,44 @@ export const PUT = api(async (request, { params }: Context) => {
   let size: number
   let sha256: string | undefined
   if (storage.uploadPartStream) {
-    const nodeStream = Readable.fromWeb(
+    const hasher = createHash('sha256')
+    let hashedBytes = 0
+    const rawStream = Readable.fromWeb(
       request.body as unknown as Parameters<typeof Readable.fromWeb>[0]
+    )
+    const hashedStream = Readable.from(
+      (async function* () {
+        for await (const chunk of rawStream) {
+          const bytes =
+            chunk instanceof Uint8Array
+              ? chunk
+              : ArrayBuffer.isView(chunk)
+                ? new Uint8Array(
+                    chunk.buffer,
+                    chunk.byteOffset,
+                    chunk.byteLength
+                  )
+                : Buffer.from(String(chunk))
+          hasher.update(bytes)
+          hashedBytes += bytes.byteLength
+          yield chunk
+        }
+      })()
     )
     try {
       const streamed = await storage.uploadPartStream(
         metadata.fileKey,
         metadata.s3UploadId,
         part,
-        nodeStream,
+        hashedStream,
         maxBytes,
         request.signal
       )
       etag = streamed.ETag
       size = streamed.size
-      const stripped = etag.replace(/^"|"$/g, '')
-      if (/^[a-f0-9]{64}$/i.test(stripped)) sha256 = stripped.toLowerCase()
+      if (hashedBytes === size) {
+        sha256 = hasher.digest('hex')
+      }
     } catch (error) {
       if (error instanceof Error && error.name === 'PartSizeLimitError')
         throw new UploadError(

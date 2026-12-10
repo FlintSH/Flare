@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type ChunkResumeState,
   UploadFailure,
+  type UploadResponse,
   choosePartSize,
   isUploadPaused,
   partitionBySize,
@@ -13,6 +14,13 @@ import {
   uploadPaused,
 } from '@/lib/uploads/client'
 import { TYPE_MISMATCH } from '@/lib/uploads/refusals'
+import {
+  clearAccountResumeSessions,
+  fingerprintFile,
+  rememberResumeSession,
+  resumeOptionsDigest,
+  sha256Hex,
+} from '@/lib/uploads/resume-store'
 
 const MiB = 1024 * 1024
 const REQUEST_TOO_LARGE =
@@ -836,5 +844,189 @@ describe('refusals that a retry cannot fix', () => {
     expect(abortedIds[0]).toContain('/api/files/chunks/s3-1')
     expect(seenProxyPartSizes.every((s) => s <= 64 * MiB)).toBe(true)
     expect(seenProxyPartSizes.length).toBeGreaterThan(0)
+  })
+
+  it('verifies every part hash before reusing a completed cross-reload session', async () => {
+    const storage = new Map<string, string>()
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storage.set(k, v)
+        },
+        removeItem: (k: string) => {
+          storage.delete(k)
+        },
+      },
+    })
+
+    const size = 12 * MiB
+    const partSize = 5 * MiB
+    const bytesA = new Uint8Array(size)
+    const bytesB = new Uint8Array(size)
+    // Identical head (64 KiB) and tail (64 KiB), differing only in part 2 (middle).
+    bytesA[6 * MiB] = 0xaa
+    bytesB[6 * MiB] = 0xbb
+
+    const fileA = new File([bytesA], 'disk.img', {
+      type: 'application/octet-stream',
+      lastModified: 1_700_000_000_000,
+    })
+    const fileB = new File([bytesB], 'disk.img', {
+      type: 'application/octet-stream',
+      lastModified: 1_700_000_000_000,
+    })
+
+    const partHashesA = await Promise.all([
+      sha256Hex(bytesA.subarray(0, 5 * MiB)),
+      sha256Hex(bytesA.subarray(5 * MiB, 10 * MiB)),
+      sha256Hex(bytesA.subarray(10 * MiB, 12 * MiB)),
+    ])
+    const fpA = await fingerprintFile(fileA)
+    const fpB = await fingerprintFile(fileB)
+    expect(fpA).toBe(fpB)
+
+    const options = { visibility: 'PUBLIC' as const }
+    const digest = resumeOptionsDigest(options)!
+    const completedFileA: UploadResponse = {
+      id: 'file-a',
+      url: 'https://files.example/alice/disk-a.img',
+      pageUrl: 'https://files.example/alice/disk-a.img',
+      name: 'disk.img',
+      size,
+      type: 'application/octet-stream',
+    }
+    const freshFileB: UploadResponse = {
+      id: 'file-b',
+      url: 'https://files.example/alice/disk-b.img',
+      pageUrl: 'https://files.example/alice/disk-b.img',
+      name: 'disk.img',
+      size,
+      type: 'application/octet-stream',
+    }
+
+    let initCalls = 0
+    let returnEmptyParts = false
+    FakeRequest.server = (request) => {
+      if (
+        request.method === 'GET' &&
+        request.url === '/api/files/chunks/up-a'
+      ) {
+        request.respond(200, {
+          data: {
+            uploadId: 'up-a',
+            filename: 'disk.img',
+            size,
+            partSize,
+            storageProvider: 'local',
+            maxPartSize: 1024 * MiB,
+            expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+            completed: true,
+            parts: returnEmptyParts
+              ? []
+              : [
+                  {
+                    PartNumber: 1,
+                    ETag: '"loc-1"',
+                    size: 5 * MiB,
+                    sha256: partHashesA[0],
+                  },
+                  {
+                    PartNumber: 2,
+                    ETag: '"loc-2"',
+                    size: 5 * MiB,
+                    sha256: partHashesA[1],
+                  },
+                  {
+                    PartNumber: 3,
+                    ETag: '"loc-3"',
+                    size: 2 * MiB,
+                    sha256: partHashesA[2],
+                  },
+                ],
+            file: completedFileA,
+            effectiveOptions: {
+              visibility: 'PUBLIC',
+              hasPassword: false,
+            },
+          },
+        })
+        return
+      }
+      if (request.method === 'POST' && request.url === '/api/files/chunks') {
+        initCalls += 1
+        request.respond(200, {
+          data: {
+            uploadId: `up-fresh-${initCalls}`,
+            fileKey: `k-fresh-${initCalls}`,
+            storageProvider: 'local',
+            maxPartSize: 1024 * MiB,
+            expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+          },
+        })
+        return
+      }
+      if (request.method === 'PUT' && request.url.includes('/part/')) {
+        request.respond(200, { data: { etag: `"e-${request.url}"` } })
+        return
+      }
+      if (request.method === 'POST' && request.url.endsWith('/complete')) {
+        request.respond(200, freshFileB)
+        return
+      }
+      request.respond(200, { data: { cancelled: true } })
+    }
+
+    // 1. Exact same fileA verifies all 3 parts and reuses completedFileA without re-uploading.
+    rememberResumeSession('acct-1', {
+      fingerprint: fpA,
+      optionsDigest: digest,
+      uploadId: 'up-a',
+      partSize,
+      expiresAt: Date.now() + 3600_000,
+    })
+    const resA = await uploadFile(fileA, options, undefined, undefined, {
+      accountId: 'acct-1',
+    })
+    expect(resA).toEqual(completedFileA)
+    expect(initCalls).toBe(0)
+
+    // 2. Different fileB (same head/tail/mtime, different middle) fails part 2 hash check and uploads fresh.
+    rememberResumeSession('acct-1', {
+      fingerprint: fpA,
+      optionsDigest: digest,
+      uploadId: 'up-a',
+      partSize,
+      expiresAt: Date.now() + 3600_000,
+    })
+    const resB = await uploadFile(fileB, options, undefined, undefined, {
+      accountId: 'acct-1',
+    })
+    expect(resB).toEqual(freshFileB)
+    expect(initCalls).toBe(1)
+
+    // 3. Completed session with no recorded part hashes fails closed and uploads fresh.
+    returnEmptyParts = true
+    rememberResumeSession('acct-1', {
+      fingerprint: fpA,
+      optionsDigest: digest,
+      uploadId: 'up-a',
+      partSize,
+      expiresAt: Date.now() + 3600_000,
+    })
+    const resUnverified = await uploadFile(
+      fileA,
+      options,
+      undefined,
+      undefined,
+      {
+        accountId: 'acct-1',
+      }
+    )
+    expect(resUnverified).toEqual(freshFileB)
+    expect(initCalls).toBe(2)
+
+    clearAccountResumeSessions('acct-1')
+    vi.unstubAllGlobals()
   })
 })
