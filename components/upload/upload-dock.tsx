@@ -47,14 +47,18 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 import { useUploadTray } from '@/hooks/use-upload-tray'
 
-import { type BatchSummary, batchSummary, linksLabel } from './batch-summary'
+import { type BatchSummary, linksLabel } from './batch-summary'
 import {
+  type CancelConfirmTarget,
   type DockFilter,
   type DockHeading,
   canDismissWithoutConfirm,
+  cancelConfirmTarget,
   dockHeading,
   dockProgressDetail,
   dockRows,
+  dockSummary,
+  isConfirmStillActive,
   isDockVisible,
 } from './dock-state'
 import { useLinkFormat } from './link-format'
@@ -216,7 +220,7 @@ export function UploadDock() {
   )
 
   const summary = useMemo(
-    () => batchSummary(trayFiles, batch, batchRootFolder),
+    () => dockSummary(trayFiles, batch, batchRootFolder),
     [trayFiles, batch, batchRootFolder]
   )
   const onUploadPage = pathname === UPLOAD_PATH
@@ -227,7 +231,8 @@ export function UploadDock() {
     mode: DockFilter
     activity: number
   }>({ mode: 'all', activity: 0 })
-  const [confirmCancel, setConfirmCancel] = useState(false)
+  const [confirmTarget, setConfirmTarget] =
+    useState<CancelConfirmTarget | null>(null)
 
   const narrow = useIsNarrowViewport()
   const dockRef = useRef<HTMLElement>(null)
@@ -247,8 +252,11 @@ export function UploadDock() {
   const collapsed = userCollapsed ?? narrow
   const filter: DockFilter =
     filterState.activity === activityId ? filterState.mode : 'all'
-  const showingConfirm =
-    confirmCancel && !canDismissWithoutConfirm(summary, scan)
+  const currentConfirmTarget = cancelConfirmTarget(summary, activityId, scan)
+  const showingConfirm = isConfirmStillActive(
+    confirmTarget,
+    currentConfirmTarget
+  )
 
   useEffect(() => {
     setUploadDockMounted(!onUploadPage)
@@ -283,12 +291,12 @@ export function UploadDock() {
 
   const handleClose = () => {
     if (canDismissWithoutConfirm(summary, scan)) {
-      setConfirmCancel(false)
+      setConfirmTarget(null)
       resetDismiss()
       return
     }
     setUserCollapsed(false)
-    setConfirmCancel(true)
+    setConfirmTarget(currentConfirmTarget)
   }
 
   const handleConfirmCancel = () => {
@@ -296,7 +304,7 @@ export function UploadDock() {
     const hadPending = summary.hasPending
     scan?.cancel()
     if (hadPending) tray.cancelPending()
-    setConfirmCancel(false)
+    setConfirmTarget(null)
     if (summary.done.length === 0 && (hadPending || !wasScanning)) {
       resetDismiss()
     }
@@ -339,7 +347,7 @@ export function UploadDock() {
         <DockCancelConfirm
           scanning={Boolean(scan)}
           hasPending={summary.hasPending}
-          onKeep={() => setConfirmCancel(false)}
+          onKeep={() => setConfirmTarget(null)}
           onCancelAll={handleConfirmCancel}
         />
       )}
@@ -355,6 +363,7 @@ export function UploadDock() {
           rows={rows}
           tray={tray}
           callbacks={callbacks}
+          canViewFiles={canViewFiles}
           copiedBatch={copiedBatch}
           onFilterChange={(mode) =>
             setFilterState({ mode, activity: activityId })
@@ -384,6 +393,7 @@ function DockBody({
   rows,
   tray,
   callbacks,
+  canViewFiles,
   copiedBatch,
   onFilterChange,
   onCancelScan,
@@ -400,6 +410,7 @@ function DockBody({
   rows: readonly TrayFile[]
   tray: UploadTray
   callbacks: DockRowCallbacks
+  canViewFiles: boolean
   copiedBatch: boolean
   onFilterChange: (mode: DockFilter) => void
   onCancelScan: () => void
@@ -456,6 +467,7 @@ function DockBody({
         summary={summary}
         scan={scan}
         pause={pause}
+        canViewFiles={canViewFiles}
         copiedBatch={copiedBatch}
         onCancelScan={onCancelScan}
         onResumeAll={onResumeAll}
@@ -705,6 +717,7 @@ function DockFooter({
   summary,
   scan,
   pause,
+  canViewFiles,
   copiedBatch,
   onCancelScan,
   onResumeAll,
@@ -714,6 +727,7 @@ function DockFooter({
   summary: BatchSummary
   scan: FolderScanActivity
   pause: PauseState
+  canViewFiles: boolean
   copiedBatch: boolean
   onCancelScan: () => void
   onResumeAll: () => void
@@ -744,7 +758,7 @@ function DockFooter({
   return (
     <div className="flex items-center justify-between gap-2 border-t border-border/50 bg-muted/20 px-3 py-2">
       <div className="min-w-0">
-        {summary.batchFolder && summary.done.length > 0 ? (
+        {canViewFiles && summary.batchFolder && summary.done.length > 0 ? (
           <Link
             href={libraryHref({ folder: summary.batchFolder.id })}
             className="inline-flex max-w-[175px] items-center gap-1.5 rounded px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"

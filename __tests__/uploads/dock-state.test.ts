@@ -3,9 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { batchSummary } from '@/components/upload/batch-summary'
 import {
   canDismissWithoutConfirm,
+  cancelConfirmTarget,
   dockHeading,
   dockProgressDetail,
   dockRows,
+  dockSummary,
+  isConfirmStillActive,
   isDockVisible,
 } from '@/components/upload/dock-state'
 
@@ -309,5 +312,88 @@ describe('corner upload dock state', () => {
     expect(uploadDockState.isMounted()).toBe(false)
     expect(calls).toBe(2)
     unsub()
+  })
+
+  it('includes earlier-batch pending transfers in dockSummary so retries stay visible', () => {
+    const summary = dockSummary(
+      [
+        trayFile({
+          key: 1,
+          batch: 1,
+          status: 'sending',
+          uploaded: 400,
+          progress: 40,
+        }),
+        trayFile({
+          key: 2,
+          batch: 2,
+          status: 'done',
+          uploaded: 1_000,
+          progress: 100,
+          result: { id: '2', link: 'https://f/2', name: 'newer.txt' },
+        }),
+      ],
+      2,
+      null
+    )
+    expect(summary.going).toBe(true)
+    expect(summary.newest.map((f) => f.key)).toEqual([1, 2])
+  })
+
+  it('scopes cancel confirmation to the exact active batch or scan so old prompts never return', () => {
+    const uploading = batchSummary(
+      [trayFile({ key: 1, status: 'sending', uploaded: 100, progress: 10 })],
+      1,
+      null
+    )
+    const done = batchSummary(
+      [
+        trayFile({
+          key: 1,
+          status: 'done',
+          uploaded: 1_000,
+          progress: 100,
+          result: { id: '1', link: 'https://f/1', name: 'a.txt' },
+        }),
+      ],
+      1,
+      null
+    )
+
+    const target1 = cancelConfirmTarget(uploading, 1, null)
+    expect(target1).toEqual({
+      kind: 'pending',
+      activityId: 1,
+      scanCancel: null,
+    })
+    expect(isConfirmStillActive(target1, target1)).toBe(true)
+    // Batch 1 settles -> prompt closes.
+    expect(
+      isConfirmStillActive(target1, cancelConfirmTarget(done, 1, null))
+    ).toBe(false)
+    // Batch 2 starts -> old confirmation for activity 1 does NOT reappear.
+    expect(
+      isConfirmStillActive(target1, cancelConfirmTarget(uploading, 2, null))
+    ).toBe(false)
+
+    // Same scan progress ticks keep the prompt open; a subsequent scan clears it.
+    const cancelScan1 = () => {}
+    const cancelScan2 = () => {}
+    const scanTarget1 = cancelConfirmTarget(done, 1, {
+      found: 10,
+      cancel: cancelScan1,
+    })
+    expect(
+      isConfirmStillActive(
+        scanTarget1,
+        cancelConfirmTarget(done, 1, { found: 250, cancel: cancelScan1 })
+      )
+    ).toBe(true)
+    expect(
+      isConfirmStillActive(
+        scanTarget1,
+        cancelConfirmTarget(done, 1, { found: 5, cancel: cancelScan2 })
+      )
+    ).toBe(false)
   })
 })

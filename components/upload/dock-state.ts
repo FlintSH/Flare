@@ -3,7 +3,11 @@ import { formatSpeed } from '@/lib/uploads/speed'
 import type { PauseState, TrayFile } from '@/lib/uploads/tray'
 import { formatBytes } from '@/lib/utils'
 
-import { type BatchSummary, filterTrayFiles } from './batch-summary'
+import {
+  type BatchSummary,
+  batchSummary,
+  filterTrayFiles,
+} from './batch-summary'
 
 export type DockFilter = 'all' | 'failed'
 
@@ -168,6 +172,70 @@ export function canDismissWithoutConfirm(
   scan: FolderScanActivity
 ): boolean {
   return !scan && !summary.hasPending
+}
+
+/**
+ * Builds the dock's batch summary while ensuring any earlier-batch transfer
+ * that is still sending, waiting, paused, or held stays visible and actionable.
+ */
+export function dockSummary(
+  trayFiles: readonly TrayFile[],
+  batch: number,
+  batchRootFolder: { readonly id: string; readonly name: string } | null
+): BatchSummary {
+  const hasEarlierPending = trayFiles.some(
+    (file) =>
+      file.batch !== batch &&
+      (file.status === 'sending' ||
+        file.status === 'waiting' ||
+        file.status === 'paused' ||
+        file.status === 'held')
+  )
+  if (!hasEarlierPending) {
+    return batchSummary(trayFiles, batch, batchRootFolder)
+  }
+  const normalized = trayFiles.map((file) =>
+    file.batch !== batch &&
+    (file.status === 'sending' ||
+      file.status === 'waiting' ||
+      file.status === 'paused' ||
+      file.status === 'held')
+      ? { ...file, batch }
+      : file
+  )
+  return batchSummary(normalized, batch, batchRootFolder)
+}
+
+export interface CancelConfirmTarget {
+  readonly kind: 'scan' | 'pending'
+  readonly activityId: number
+  readonly scanCancel: (() => void) | null
+}
+
+/** Identifies the exact active scan or pending batch a cancel prompt belongs to. */
+export function cancelConfirmTarget(
+  summary: BatchSummary,
+  activityId: number,
+  scan: FolderScanActivity
+): CancelConfirmTarget | null {
+  if (scan) return { kind: 'scan', activityId, scanCancel: scan.cancel }
+  if (summary.hasPending) {
+    return { kind: 'pending', activityId, scanCancel: null }
+  }
+  return null
+}
+
+/** True only while the open cancel confirmation still matches the same scan or batch. */
+export function isConfirmStillActive(
+  confirmed: CancelConfirmTarget | null,
+  current: CancelConfirmTarget | null
+): boolean {
+  if (!confirmed || !current) return false
+  return (
+    confirmed.kind === current.kind &&
+    confirmed.activityId === current.activityId &&
+    confirmed.scanCancel === current.scanCancel
+  )
 }
 
 /**

@@ -1038,8 +1038,15 @@ export function createUploadTray(
           }
         }
       }
+      if (item.batch !== batch && !inFlightBatch()) {
+        batch += 1
+        batchRootFolder = item.outcome?.folder ?? null
+        aggregateMeter = createSpeedMeter()
+        batchSpeed = null
+      }
       files[idx] = {
         ...item,
+        batch,
         status: 'waiting',
         reason: undefined,
         final: undefined,
@@ -1051,6 +1058,20 @@ export function createUploadTray(
 
     /** Retries every retryable failed file in the list at once. */
     retryFailed() {
+      const hasRetryable = files.some(
+        (item) => item.status === 'failed' && !item.final
+      )
+      if (!hasRetryable && pause.kind !== 'error') return
+      const hasCurrentRetryable = files.some(
+        (item) =>
+          item.batch === batch && item.status === 'failed' && !item.final
+      )
+      if (hasRetryable && !hasCurrentRetryable && !inFlightBatch()) {
+        batch += 1
+        batchRootFolder = null
+        aggregateMeter = createSpeedMeter()
+        batchSpeed = null
+      }
       let changed = false
       if (pause.kind === 'error') {
         pause = NO_PAUSE
@@ -1061,6 +1082,7 @@ export function createUploadTray(
         if (item.status === 'failed' && !item.final) {
           files[i] = {
             ...item,
+            batch,
             status: 'waiting',
             reason: undefined,
             final: undefined,
