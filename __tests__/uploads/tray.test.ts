@@ -589,4 +589,80 @@ describe('upload tray', () => {
     expect(tray.getState().pause.kind).toBe('user')
     expect(tray.getState().files.every((f) => f.status === 'paused')).toBe(true)
   })
+
+  it('advances activityId only when work starts or restarts, not on remove/forget/clear', async () => {
+    const client = fakeClient()
+    const tray = createUploadTray(client.send, { concurrency: 2 })
+    expect(tray.getState().activityId).toBe(0)
+
+    tray.add([file('one.txt'), file('two.txt')], 100, publicly())
+    const afterAdd = tray.getState().activityId
+    expect(afterAdd).toBeGreaterThan(0)
+
+    const first = await client.next()
+    const second = await client.next()
+    first.succeed()
+    second.fail(new UploadFailure('Server busy.', 503))
+
+    await vi.waitFor(() => {
+      const statuses = tray.getState().files.map((f) => f.status)
+      expect(statuses).toEqual(['done', 'failed'])
+    })
+
+    // Forgetting a deleted file or removing a row does not bump activityId.
+    tray.forgetFile('id-one.txt')
+    expect(tray.getState().activityId).toBe(afterAdd)
+
+    // Retrying a failed file bumps activityId so a dismissed dock reopens.
+    const failedKey = tray.getState().files[0]!.key
+    tray.retry(failedKey)
+    const afterRetry = tray.getState().activityId
+    expect(afterRetry).toBeGreaterThan(afterAdd)
+
+    const retried = await client.next()
+    retried.succeed()
+    await vi.waitFor(() =>
+      expect(tray.getState().files[0]!.status).toBe('done')
+    )
+
+    tray.clear()
+    expect(tray.getState().activityId).toBe(afterRetry)
+  })
+
+  it('promotes earlier-batch retries into the active batch so the dock shows progress and outcome', async () => {
+    const client = fakeClient()
+    const tray = createUploadTray(client.send, { concurrency: 1 })
+
+    // Batch 1: one file fails with a per-file retryable error (non-line-stopping).
+    tray.add([file('older.bin')], 100, publicly())
+    ;(await client.next()).fail(new UploadFailure('Temporary glitch.', 400))
+    await vi.waitFor(() =>
+      expect(tray.getState().files[0]!.status).toBe('failed')
+    )
+    const olderKey = tray.getState().files[0]!.key
+
+    // Batch 2: succeeds, pushing older.bin into an earlier batch.
+    tray.add([file('newer.txt')], 100, publicly())
+    ;(await client.next()).succeed()
+    await vi.waitFor(() =>
+      expect(tray.getState().files[1]!.status).toBe('done')
+    )
+    const batchBeforeRetry = tray.getState().batch
+    expect(tray.getState().files[0]!.batch).toBeLessThan(batchBeforeRetry)
+
+    // Retrying older.bin promotes it into a new active batch so it is visible in newest.
+    tray.retry(olderKey)
+    const stateWhileRetrying = tray.getState()
+    const promoted = stateWhileRetrying.files.find((f) => f.key === olderKey)!
+    expect(stateWhileRetrying.batch).toBeGreaterThan(batchBeforeRetry)
+    expect(promoted.batch).toBe(stateWhileRetrying.batch)
+    expect(promoted.status).toBe('sending')
+
+    ;(await client.next()).succeed()
+    await vi.waitFor(() => {
+      const finished = tray.getState().files.find((f) => f.key === olderKey)!
+      expect(finished.status).toBe('done')
+      expect(finished.batch).toBe(tray.getState().batch)
+    })
+  })
 })
