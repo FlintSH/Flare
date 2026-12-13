@@ -11,7 +11,7 @@ export default async function UsersPage() {
   const showInvites = canSeeInvites(session.user)
 
   return (
-    <div className="container space-y-7">
+    <div className="space-y-6">
       <PageHeader title="Users" />
       {/* The tab is read from the address (`?tab=invites`). */}
       <Suspense>

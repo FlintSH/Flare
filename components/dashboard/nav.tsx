@@ -24,9 +24,10 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet'
 
-import { openFind } from '@/lib/client/find'
+import { findShortcut, openFind } from '@/lib/client/find'
 import { cn } from '@/lib/utils'
 
+import { useHydrated } from '@/hooks/use-hydrated'
 import { useSignOut } from '@/hooks/use-sign-out'
 
 import { barMenuItemClassName, barMenuProps } from './bar-menu'
@@ -39,17 +40,17 @@ import {
   isCurrentPage,
 } from './navigation'
 
-const pillClassName =
-  'relative h-9 gap-2 rounded-lg border border-transparent px-3.5 text-sm font-medium text-muted-foreground hover:bg-background/60 hover:text-foreground'
-const activePillClassName =
-  'border-border bg-background text-foreground shadow-sm dark:border-border/60'
+const linkClassName =
+  'relative h-10 gap-2 rounded-sm px-2 text-sm font-medium lg:px-3 text-muted-foreground hover:bg-muted hover:text-foreground'
+const currentLinkClassName =
+  'text-primary hover:text-primary after:absolute after:inset-x-2 after:-bottom-3 after:h-[3px] after:rounded-t-full after:bg-primary'
 
 const sheetItemClassName =
   'h-10 w-full justify-start gap-2 rounded-lg border border-transparent text-muted-foreground hover:text-foreground'
 const sheetHeadingClassName =
   'mb-2 px-4 text-[11px] font-medium uppercase tracking-[.2em] text-muted-foreground'
 
-function NavPill({
+function NavLink({
   item,
   pathname,
 }: {
@@ -60,7 +61,7 @@ function NavPill({
   return (
     <Button
       variant="ghost"
-      className={cn(pillClassName, isActive && activePillClassName)}
+      className={cn(linkClassName, isActive && currentLinkClassName)}
       asChild
     >
       <IntentLink href={item.href} aria-current={isActive ? 'page' : undefined}>
@@ -94,11 +95,10 @@ function AdminMenu({
           variant="ghost"
           aria-current={inside ? 'true' : undefined}
           className={cn(
-            pillClassName,
-            'group pr-2.5 data-[state=open]:text-foreground',
-            // Open reads as engaged, not as the raised current page.
+            linkClassName,
+            'group pr-2 lg:pr-2.5 data-[state=open]:text-foreground',
             inside
-              ? activePillClassName
+              ? currentLinkClassName
               : 'data-[state=open]:bg-foreground/[0.06]'
           )}
         >
@@ -129,12 +129,10 @@ function AdminMenu({
                 aria-current={isActive ? 'page' : undefined}
                 aria-describedby={`${hintId}-${index}`}
               >
-                {/* The current page's tile is raised like its pill would be. */}
                 <span
                   className={cn(
                     'flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border/60 bg-background/60 text-muted-foreground',
-                    isActive &&
-                      'border-border bg-background text-primary shadow-sm'
+                    isActive && 'border-primary/20 bg-primary/10 text-primary'
                   )}
                 >
                   <item.icon className="h-4 w-4" aria-hidden="true" />
@@ -178,7 +176,7 @@ function SheetLinks({
         asChild
         className={cn(
           sheetItemClassName,
-          isActive && 'border-border/60 bg-accent text-accent-foreground'
+          isActive && 'bg-primary/10 text-primary'
         )}
       >
         <IntentLink
@@ -203,6 +201,7 @@ export function DashboardNav() {
   const { data: session, status } = useSession()
   const signOut = useSignOut()
   const { workspace, admin } = dashboardNavigation(session?.user)
+  const shortcut = useHydrated() ? findShortcut() : ''
   const close = () => setOpen(false)
   // Search was chosen in the sheet: it opens once the sheet has closed.
   const searching = useRef(false)
@@ -218,14 +217,18 @@ export function DashboardNav() {
   return (
     <nav
       aria-label="Main navigation"
-      className="flex min-w-0 flex-1 items-center gap-4"
+      className="flex min-w-0 flex-1 items-center gap-4 lg:gap-10"
     >
       <IntentLink
         href={dashboardHome(session?.user)}
         aria-label="Go to your dashboard"
         className="flex min-w-0 max-w-[180px] shrink items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background xl:max-w-[220px]"
       >
-        <InstanceBrand iconClassName="h-6 w-6 text-primary" />
+        <InstanceBrand
+          className="gap-1.5"
+          iconClassName="h-8 w-8"
+          textClassName="text-[1.7rem] leading-tight"
+        />
       </IntentLink>
 
       {showMenuButton && (
@@ -328,29 +331,38 @@ export function DashboardNav() {
       {places > 0 && (
         <div
           className={cn(
-            'hidden min-w-0 flex-1 justify-center',
+            'hidden shrink-0 items-center gap-1 lg:gap-2',
             roomy ? 'md:flex' : 'min-[900px]:flex'
           )}
         >
-          {/* In light mode the track is a step darker, so the raised white
-              pill of the current page stands out from it. */}
-          <div className="flex items-center gap-1 rounded-xl border border-border/40 bg-muted/60 p-1 dark:bg-muted/25">
-            {workspace.map((item) => (
-              <NavPill key={item.href} item={item} pathname={pathname} />
-            ))}
-            {workspace.length > 0 && admin.length > 0 && (
-              <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
-            )}
-            {admin.length === 1 ? (
-              <NavPill item={admin[0]} pathname={pathname} />
-            ) : (
-              admin.length > 1 && (
-                <AdminMenu items={admin} pathname={pathname} />
-              )
-            )}
-          </div>
+          {workspace.map((item) => (
+            <NavLink key={item.href} item={item} pathname={pathname} />
+          ))}
+          {workspace.length > 0 && admin.length > 0 && (
+            <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
+          )}
+          {admin.length === 1 ? (
+            <NavLink item={admin[0]} pathname={pathname} />
+          ) : (
+            admin.length > 1 && <AdminMenu items={admin} pathname={pathname} />
+          )}
         </div>
       )}
+      <Button
+        variant="ghost"
+        className="ml-auto hidden shrink-0 gap-2 px-2 text-muted-foreground hover:text-foreground min-[900px]:inline-flex"
+        aria-label="Search everything"
+        aria-haspopup="dialog"
+        onClick={openFind}
+      >
+        <Search aria-hidden="true" />
+        <kbd
+          aria-hidden="true"
+          className="hidden min-w-10 rounded border bg-panel px-1.5 font-mono text-xs leading-5 lg:block"
+        >
+          {shortcut}
+        </kbd>
+      </Button>
     </nav>
   )
 }

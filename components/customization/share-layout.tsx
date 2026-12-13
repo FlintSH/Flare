@@ -24,11 +24,11 @@ import { InstanceBrand } from './instance-brand'
  */
 export const publicColumnClassName = 'mx-auto w-full min-w-0 max-w-7xl px-4'
 
-/** A header chip: the instance brand, or the uploader on a share page. */
-export const publicChipClassName =
+/** Uploader identity on a public share. */
+const publicChipClassName =
   'inline-flex h-10 min-w-0 max-w-full items-center rounded-full border border-border/60 bg-panel px-3 shadow-sm sm:px-4'
 
-/** The brand chip at the start of the row, with optional content at the end. */
+/** The brand at the start of the row, with optional content at the end. */
 export function PublicHeader({ children }: { children?: ReactNode }) {
   return (
     <header className="relative z-20 pt-4 sm:pt-6">
@@ -40,15 +40,13 @@ export function PublicHeader({ children }: { children?: ReactNode }) {
       >
         <Link
           href="/dashboard"
-          className={cn(
-            publicChipClassName,
-            // The brand keeps its width; a long uploader name truncates first.
-            // The flame carries a little space on its left, so the chip's
-            // left padding is smaller to centre it optically.
-            'max-w-[50%] shrink-0 pl-2.5 pr-3.5 transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:pl-3.5 sm:pr-[1.125rem]'
-          )}
+          className="flex h-10 max-w-[50%] shrink-0 items-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <InstanceBrand />
+          <InstanceBrand
+            className="gap-1.5"
+            iconClassName="h-8 w-8"
+            textClassName="text-[1.7rem] leading-tight"
+          />
         </Link>
         {children}
       </div>
@@ -311,7 +309,7 @@ function ShareIcon({
   return (
     <div
       className={cn(
-        'flex shrink-0 items-center justify-center border bg-muted/30 text-foreground',
+        'flex shrink-0 items-center justify-center border border-primary/20 bg-primary/10 text-primary',
         compact ? 'h-14 w-14 rounded-2xl' : 'h-10 w-10 rounded-lg'
       )}
     >

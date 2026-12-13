@@ -193,7 +193,7 @@ export function FolderBrowser({
       ref={root}
       // Takes the focus when a dialog closes and what opened it has gone.
       tabIndex={-1}
-      className="mt-4 border-t border-border/50 pt-4 outline-none"
+      className="mt-4 outline-none"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-3 sm:gap-3">
         {folders.length || value ? (
@@ -414,7 +414,7 @@ function LibraryNav({
           aria-expanded={expanded}
           aria-controls={foldersId}
           onClick={onToggle}
-          className="gap-1.5 px-2 text-sm text-muted-foreground sm:px-3"
+          className="gap-1.5 px-1 text-sm text-muted-foreground min-[360px]:px-2 sm:px-3"
         >
           {/* A phone gives the icon's room to New folder, beside it. */}
           <Folder className="hidden h-4 w-4 sm:block" aria-hidden="true" />
@@ -444,9 +444,14 @@ function LibraryNavButton({
 }) {
   return (
     <Button
-      variant={active ? 'secondary' : 'ghost'}
+      variant="ghost"
       size="sm"
-      className={cn('px-2 text-sm sm:px-3', !active && 'text-muted-foreground')}
+      className={cn(
+        'px-1 text-sm min-[360px]:px-2 sm:px-3',
+        active
+          ? 'bg-primary/10 font-semibold text-primary hover:bg-primary/15 hover:text-primary'
+          : 'text-muted-foreground'
+      )}
       aria-current={active ? 'page' : undefined}
       onClick={onClick}
     >

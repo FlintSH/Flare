@@ -7,7 +7,7 @@ const source = await readFile(
   'utf8'
 )
 
-test('floating navigation fits narrow phones, tablets, and desktop breakpoints', async ({
+test('full-width navigation fits narrow phones, tablets, and desktop breakpoints', async ({
   page,
 }) => {
   for (const width of [320, 768, 960, 1280]) {
@@ -29,7 +29,7 @@ test('floating navigation fits narrow phones, tablets, and desktop breakpoints',
 })
 
 for (const theme of ['dark', 'light']) {
-  test(`${theme} docs load the real Flare palette and bundled Inter`, async ({
+  test(`${theme} docs load the real Flare palette and bundled typefaces`, async ({
     page,
   }) => {
     await page.addInitScript(
@@ -56,6 +56,7 @@ for (const theme of ['dark', 'light']) {
       card: palette.card,
     })
     expect(colors.fonts).toContain('Inter')
+    expect(colors.fonts).toContain('Bricolage Grotesque')
     const stylesheet = page.locator('link[href$="flare-theme.css"]')
     const response = await page.request.get(
       await stylesheet.getAttribute('href')

@@ -13,6 +13,7 @@ import {
   DEFAULT_APPEARANCE,
   LIGHT_PALETTE,
   defaultDarkPalette,
+  defaultLightPalette,
 } from './defaults'
 import { LOGO_DATA_URL_MAX_LENGTH, isLogoDataUrl } from './logo'
 
@@ -84,8 +85,8 @@ export const appearanceDocumentSchema = z.strictObject({
   theme: z.strictObject({
     enabled: z.boolean(),
     defaultMode: z.enum(['system', 'light', 'dark']),
-    light: paletteSchema,
     // A theme saved with an earlier default palette reads as today's.
+    light: paletteSchema.transform(defaultLightPalette),
     dark: paletteSchema.transform(defaultDarkPalette),
     radius: z.number().min(0).max(1.5),
     background: z.enum(['glow', 'plain', 'grid']),

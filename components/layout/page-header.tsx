@@ -1,12 +1,13 @@
 import type { ReactNode, Ref } from 'react'
 
+import { Horizon } from '@/components/layout/horizon'
+
 import { cn } from '@/lib/utils'
 
-/** A translucent panel on the page background, as used by page sections. */
 export const pagePanelClassName =
-  'rounded-2xl border border-border/60 bg-panel p-4 sm:p-6 shadow-sm'
+  'rounded-lg border border-border bg-panel p-4 sm:p-6 shadow-sm'
 
-/** The title block each dashboard page starts with. */
+/** One horizon across the workspace, with room for each page's own controls. */
 export function PageHeader({
   eyebrow,
   title,
@@ -14,7 +15,6 @@ export function PageHeader({
   actions,
   className,
   headingRef,
-  actionsBesideTitle = false,
   toolbar,
 }: {
   eyebrow?: ReactNode
@@ -22,110 +22,69 @@ export function PageHeader({
   description?: ReactNode
   actions?: ReactNode
   className?: string
-  /** Focus target after in-page navigation; makes the heading focusable. */
+  /** Focus target after in-page navigation. */
   headingRef?: Ref<HTMLHeadingElement>
-  /**
-   * Keep small actions on the title's line at every width (the library's
-   * select, count and refresh), instead of beside the whole block. This is
-   * the compact header used inside a panel.
-   */
-  actionsBesideTitle?: boolean
-  /**
-   * The compact header's controls for what's under it (the library's search
-   * and order): between the title and the actions on wide screens, on a line
-   * of their own below them on narrower ones.
-   */
+  /** On wide screens the library actions follow the search and sort controls. */
   toolbar?: ReactNode
 }) {
-  const heading = (
-    <h1
-      ref={headingRef}
-      tabIndex={headingRef ? -1 : undefined}
-      className="text-2xl font-semibold tracking-tight outline-none sm:text-3xl"
-    >
-      {title}
-    </h1>
-  )
-  const eyebrowLine = eyebrow && (
-    <p className="mb-2 text-[11px] font-medium uppercase tracking-[.2em] text-muted-foreground">
-      {eyebrow}
-    </p>
-  )
-  const descriptionLine = description && (
-    <p className="mt-2 max-w-3xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
-      {description}
-    </p>
-  )
-  const actionGroup = actions && (
-    <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
-  )
-
-  // Inside a panel (the library), the header is the compact form: a smaller
-  // title and a tighter description, so the first row of files stays in view.
-  if (actionsBesideTitle)
-    return (
-      <header className={cn('border-b border-border/60 pb-5', className)}>
-        {eyebrowLine}
-        <div
-          className={cn(
-            'flex flex-wrap items-center justify-between gap-x-5 gap-y-3',
-            // Controls can grow by a line; the title stays on their first.
-            toolbar && 'lg:flex-nowrap lg:items-start'
-          )}
-        >
-          <h1
-            ref={headingRef}
-            tabIndex={headingRef ? -1 : undefined}
-            className={cn(
-              'text-2xl font-semibold tracking-tight outline-none',
-              toolbar && 'lg:flex lg:h-11 lg:shrink-0 lg:items-center'
-            )}
-          >
-            {title}
-          </h1>
-          {/* Beside a toolbar the actions come before it on narrow screens
-              and after it on wide ones. Tab order follows the markup, so
-              they're in the markup at both places, and one is hidden. */}
-          {toolbar && actions && (
-            <div className="flex shrink-0 flex-wrap items-center gap-2 lg:hidden">
-              {actions}
-            </div>
-          )}
-          {toolbar && (
-            <div className="w-full min-w-0 lg:w-auto lg:flex-1">{toolbar}</div>
-          )}
-          {actions && (
-            <div
-              className={cn(
-                'shrink-0 flex-wrap items-center gap-2',
-                toolbar ? 'hidden lg:flex lg:h-11 lg:flex-nowrap' : 'flex'
-              )}
-            >
-              {actions}
-            </div>
-          )}
-        </div>
-        {description && (
-          <p className="mt-2 max-w-3xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
-            {description}
-          </p>
-        )}
-      </header>
-    )
-
   return (
     <header
       className={cn(
-        'flex flex-wrap items-start justify-between gap-5 border-b border-border/60 pb-5',
+        toolbar &&
+          'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 lg:items-start',
         className
       )}
     >
-      <div className="min-w-0 max-w-3xl">
-        {eyebrowLine}
-        {heading}
-        {descriptionLine}
+      <div
+        className={cn(
+          'flex min-h-[4.75rem] flex-wrap items-center justify-between gap-x-3 border-border sm:min-h-24',
+          toolbar ? 'lg:col-span-2 lg:border-b' : 'border-b'
+        )}
+      >
+        <div className="min-w-0 max-w-3xl py-4">
+          {eyebrow && (
+            <p className="mb-1 font-mono text-xs uppercase tracking-widest text-primary">
+              {eyebrow}
+            </p>
+          )}
+          <h1
+            ref={headingRef}
+            tabIndex={headingRef ? -1 : undefined}
+            className="flare-title text-2xl leading-tight outline-none min-[360px]:text-[1.875rem] sm:text-[2.5rem]"
+          >
+            {title}
+          </h1>
+          {description && (
+            <p className="mt-2 max-w-3xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
+              {description}
+            </p>
+          )}
+        </div>
+        <div
+          className={cn(
+            'relative min-w-0 flex-1 self-stretch overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_25%)]',
+            actions && 'hidden lg:block',
+            description && 'lg:hidden xl:block'
+          )}
+        >
+          <Horizon className="absolute bottom-0 right-0 h-16 max-w-none max-sm:-right-14 sm:h-[5.5rem]" />
+        </div>
+        {actions && !toolbar && (
+          <div className="flex flex-wrap items-center gap-2 py-2">
+            {actions}
+          </div>
+        )}
       </div>
-      {actionGroup}
+      {toolbar && (
+        <div className="col-span-2 min-w-0 border-t border-border pt-4 sm:pt-5 lg:col-span-1 lg:border-0">
+          {toolbar}
+        </div>
+      )}
+      {toolbar && actions && (
+        <div className="col-start-2 row-start-1 flex h-11 items-center gap-1 min-[360px]:gap-2 lg:row-start-2 lg:mt-5">
+          {actions}
+        </div>
+      )}
     </header>
   )
 }

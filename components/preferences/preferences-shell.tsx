@@ -128,7 +128,7 @@ export function PreferencesShell<T extends string>({
                 className={cn(
                   'flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
                   activeSection === section.id
-                    ? 'border-border bg-panel text-foreground shadow-sm'
+                    ? 'border-primary/20 bg-primary/[0.07] text-foreground'
                     : 'border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground'
                 )}
               >
@@ -136,7 +136,7 @@ export function PreferencesShell<T extends string>({
                   className={cn(
                     'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg',
                     activeSection === section.id
-                      ? 'bg-primary/10 text-primary'
+                      ? 'bg-primary text-primary-foreground'
                       : 'bg-muted/40'
                   )}
                 >
@@ -175,7 +175,7 @@ export function PreferencesShell<T extends string>({
             <h2
               ref={sectionHeading}
               tabIndex={-1}
-              className="scroll-mt-28 text-xl font-semibold tracking-tight outline-none max-lg:sr-only lg:mb-6"
+              className="flare-title scroll-mt-28 text-2xl outline-none max-lg:sr-only lg:mb-6"
             >
               {selected.title}
             </h2>

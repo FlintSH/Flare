@@ -206,7 +206,7 @@ Text is escaped into Flare's HTML and plain-text messages. These settings are no
 
 ## Settings stored in the database
 
-These defaults describe a new instance before your setup choices. Existing instances retain saved settings during upgrades. A complete untouched earlier default palette is recognized when configuration is read and resolves to the current dark defaults, including in the Settings controls. This applies to the classic palette and to the studio's `theme.dark` in the published, draft and previous appearance and in imported packs; a studio palette that matches an earlier default except for a focus ring set to the primary color (the **Midnight** preset) resolves to the current Midnight. Customized palettes keep their saved colors. No environment variable or database migration is needed; see [appearance administration](../admin/appearance) for reset and preset controls.
+These defaults describe a new instance before your setup choices. On upgrade, Flare checks the classic dark palette and the studio’s light and dark palettes independently. A complete earlier default, including **Midnight**, resolves to the current colors when read. Edited palettes keep their saved colors. This applies to published settings, drafts, the previous design, and imported packs. No environment variable or database migration is needed. See [appearance administration](../admin/appearance#theme) for reset and preset controls.
 
 | Setting                         | Default                                                               | Guide                                                             |
 | ------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------- |
@@ -274,7 +274,7 @@ Setup also maintains `general.setup.completed` (initially `false`) and `general.
 
 ### Saved appearance fields
 
-Legacy appearance remains in `settings.appearance`: `theme` defaults to `dark`; `favicon` is initially `null`; `customColors` is the original HSL palette. `settings.advanced.customCSS` and `settings.advanced.customHead` are empty strings initially. A save that changes `customCSS` stores it trimmed, with at most one blank line in a row, whether it comes from Settings or the older whole-settings form; earlier versions tidied it only from the older form. The favicon and custom styles are separate from studio packs.
+Legacy appearance remains in `settings.appearance`: `theme` defaults to `dark`; `favicon` is initially `null`; `customColors` starts with the classic HSL palette below. `settings.advanced.customCSS` and `settings.advanced.customHead` are empty strings initially. A save that changes `customCSS` stores it trimmed, with at most one blank line in a row, whether it comes from Settings or the older whole-settings form; earlier versions tidied it only from the older form. The favicon and custom styles are separate from studio packs.
 
 `theme` must be `dark`, `light`, or `system`. Each `customColors` entry needs a name made of letters and digits that starts with a lowercase letter, and an HSL triplet such as `222.2 84% 4.9%` or a hex color, which is stored as HSL. Submitted colors are merged into the saved palette, which holds at most 64 colors, counting the ones already saved. Saving other values, or a change that would take the palette past 64 colors, returns `400` and saves nothing. Values written by earlier builds or edited directly in the database are read leniently: an invalid theme counts as `dark`, invalid colors are ignored, and both are removed the next time any settings are saved.
 
@@ -317,29 +317,31 @@ The customization wrapper also contains `version` (currently `1`), `revision` (i
 
 ### Palette fields and defaults
 
-The studio uses the same field names for `theme.light` and `theme.dark`. The legacy `appearance.customColors` map uses these names too, with HSL components rather than hex values. The full starting values are below. Two earlier sets of dark defaults, in both the classic and studio forms, are kept only to recognize untouched installations, which then resolve to the current values: the original (`#020817` for the page, cards and popovers, and `#1e293b` for secondary, accent and borders, `#94a3b8` secondary text) and a lighter set (`#0c1426` cards, `#162036` popovers, `#33445f` secondary and accent, `#26334d` muted, `#303f59` borders, `#3a4a63` inputs and `#a8b5c9` secondary text on the `#020817` page).
+The studio stores six-digit hex colors in `theme.light` and `theme.dark`. Classic dark mode uses HSL components in `appearance.customColors` and keeps its deeper red for destructive actions. With the studio theme off, light mode uses the studio light defaults shown here and the display typeface is Bricolage Grotesque. Enabling the studio theme applies `theme.font` to headings and body text alike.
+
+Flare recognizes three earlier dark palettes (the original, the briefly lighter version, and the slate palette with a `#010610` background) and the earlier light palette with a `#f8fafc` background. The entire palette must match. In the studio the focus ring can also match the old primary color, as it did in **Midnight**.
 
 | Field                   | Studio light | Studio dark | Legacy HSL          |
 | ----------------------- | ------------ | ----------- | ------------------- |
-| `background`            | `#f8fafc`    | `#010610`   | `220 88.2% 3.3%`    |
-| `foreground`            | `#0f172a`    | `#f8fafc`   | `210 40% 98%`       |
-| `card`                  | `#ffffff`    | `#040c1b`   | `219.1 74.2% 6.1%`  |
-| `cardForeground`        | `#0f172a`    | `#f8fafc`   | `210 40% 98%`       |
-| `popover`               | `#ffffff`    | `#071022`   | `220 65.9% 8%`      |
-| `popoverForeground`     | `#0f172a`    | `#f8fafc`   | `210 40% 98%`       |
-| `primary`               | `#0f172a`    | `#f8fafc`   | `210 40% 98%`       |
-| `primaryForeground`     | `#f8fafc`    | `#0f172a`   | `222.2 47.4% 11.2%` |
-| `secondary`             | `#e2e8f0`    | `#2d3b55`   | `219 30.8% 25.5%`   |
-| `secondaryForeground`   | `#0f172a`    | `#f8fafc`   | `210 40% 98%`       |
-| `muted`                 | `#f1f5f9`    | `#1e293b`   | `217.2 32.6% 17.5%` |
-| `mutedForeground`       | `#475569`    | `#9aa8bc`   | `215.3 20.2% 67.1%` |
-| `accent`                | `#e2e8f0`    | `#26334b`   | `218.9 32.7% 22.2%` |
-| `accentForeground`      | `#0f172a`    | `#f8fafc`   | `210 40% 98%`       |
+| `background`            | `#f8f6f1`    | `#121214`   | `240.0 5.3% 7.5%`   |
+| `foreground`            | `#211f23`    | `#faf7f2`   | `37.5 44.4% 96.5%`  |
+| `card`                  | `#ffffff`    | `#19191d`   | `240.0 7.4% 10.6%`  |
+| `cardForeground`        | `#211f23`    | `#faf7f2`   | `37.5 44.4% 96.5%`  |
+| `popover`               | `#ffffff`    | `#1d1d21`   | `240.0 6.5% 12.2%`  |
+| `popoverForeground`     | `#211f23`    | `#faf7f2`   | `37.5 44.4% 96.5%`  |
+| `primary`               | `#ac360b`    | `#ff9155`   | `21.2 100.0% 66.7%` |
+| `primaryForeground`     | `#ffffff`    | `#27140c`   | `17.8 52.9% 10.0%`  |
+| `secondary`             | `#f6e7dc`    | `#463d39`   | `18.5 10.2% 24.9%`  |
+| `secondaryForeground`   | `#211f23`    | `#faf7f2`   | `37.5 44.4% 96.5%`  |
+| `muted`                 | `#f2efe8`    | `#333236`   | `255.0 3.8% 20.4%`  |
+| `mutedForeground`       | `#5c5960`    | `#b4b1b2`   | `340.0 2.0% 70.0%`  |
+| `accent`                | `#f1eee9`    | `#3b3a3f`   | `252.0 4.1% 23.7%`  |
+| `accentForeground`      | `#211f23`    | `#faf7f2`   | `37.5 44.4% 96.5%`  |
 | `destructive`           | `#dc2626`    | `#991b1b`   | `0 62.8% 30.6%`     |
-| `destructiveForeground` | `#ffffff`    | `#f8fafc`   | `210 40% 98%`       |
-| `border`                | `#cbd5e1`    | `#222d40`   | `218 30.6% 19.2%`   |
-| `input`                 | `#cbd5e1`    | `#1e293b`   | `217.2 32.6% 17.5%` |
-| `ring`                  | `#64748b`    | `#cbd5e1`   | `212.7 26.8% 83.9%` |
+| `destructiveForeground` | `#ffffff`    | `#ffffff`   | `0.0 0.0% 100.0%`   |
+| `border`                | `#d5d0c8`    | `#37363b`   | `252.0 4.4% 22.2%`  |
+| `input`                 | `#c6c1ba`    | `#39383e`   | `250.0 5.1% 23.1%`  |
+| `ring`                  | `#ac360b`    | `#ff9155`   | `21.2 100.0% 66.7%` |
 
 Account-specific settings are stored separately from the instance configuration: personal theme preference, default upload settings and profiles, tool options, scoped tokens, webhook destinations, authenticator enrollment, passkey public credentials, and the passkey requirement are managed in **Profile**. Both recovery-code sets are stored as account-bound hashes. Their values do not override operator limits or grant administrator permissions. See [the user handbook](/guide/) and [API authentication](/api/authentication).
 

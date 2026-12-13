@@ -121,7 +121,7 @@ onUnmounted(() => {
             :src="asset('desktop', theme, '-poster.webp')"
             width="2240"
             height="1400"
-            alt="Flare’s file library: a grid of image, video and code files."
+            alt="Flare’s file library with eight landscape illustrations, starting with a forest lake and desert dunes."
             loading="lazy"
             decoding="async"
           />

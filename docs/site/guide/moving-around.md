@@ -7,11 +7,11 @@ description: Search everything with Ctrl K, manage any file or link from its she
 
 Flare works the same way wherever you are in the dashboard. One search finds anything: files, links, folders, pages and settings. Every file and short link has one sheet that shows it and holds everything you can change about it. And whatever you paste on a page, Flare offers the one thing to do with it.
 
-<Screenshot src="/screenshots/continuity/find-files.webp" alt="Search open over the Upload page with canyon typed: four image files with thumbnails, age, size and visibility, the first one chosen, then the Canyon trip folder and a short link with its destination" caption="Search opens over the page you're on. Files come first, with what tells them apart." />
+<Screenshot src="/screenshots/continuity/find-files.webp" alt="Searching for light from Upload shows five image files, All files matching “light” and Switch to light theme. The first file, Cape Light.webp, is selected." caption="Search opens over the page you're on. Files come first, with what tells them apart." />
 
 ## Search everything
 
-Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on a Mac) on any dashboard page and search opens over it. **Search** in the account menu does the same without a keyboard, as does **Search** at the top of the navigation menu on a phone, where search fills the screen. Closing it puts you back where you were, on the button or field you came from.
+On any dashboard page, press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on a Mac) or choose **Search** in your account menu. At 900 pixels wide and above, you can also select the **Search everything** magnifying glass beside your avatar. The keyboard shortcut appears alongside it from 1024 pixels. On a phone, choose **Search** at the top of the navigation menu to open it full screen.
 
 1. Type what you're after: a file's name or words in a screenshot, a short link's ending or destination, a folder, or a setting by the words you'd use for it, such as `sharex`, `vanity`, `2fa`, `token`, `webhook`, `quota` or `invite`.
 2. Move with the arrow keys and press <kbd>Enter</kbd>. A file or a short link opens its [sheet](#a-sheet-for-every-file-and-link), a folder opens in **Files**, and a page or setting opens at that card.
@@ -23,7 +23,7 @@ With nothing typed, search lists your newest files. Pages, settings and actions 
 
 What search lists follows your roles: a page or setting your role can't open isn't offered. If your instance has switched a feature off, such as the [MCP server for agents](./agents), administrators who can turn it on see it marked **Off** with where to turn it on; other people don't see it at all.
 
-Earlier builds put search in the dashboard bar: a magnifier at the end of the bar's buttons turned the bar into the search field, and Files had no field of its own. The bar is navigation only now, and <kbd>Ctrl</kbd>+<kbd>K</kbd> opens the same search.
+Search opens over your current page. Closing it returns you to the control you came from. To narrow just the grid in **Files**, use the field below **Your files**.
 
 When five or more files match, **All files matching “…”**, after the files, opens **Files** with your words as its search.
 

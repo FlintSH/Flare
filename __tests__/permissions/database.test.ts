@@ -837,7 +837,9 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     // Theme CSS never needs an angle bracket, so none can close the element.
     expect(css).not.toContain('<')
     expect(css).not.toContain('attacker.test')
-    expect(css).toContain('--primary: 210 40% 98%;')
+    expect(css).toContain(
+      `--primary: ${DEFAULT_CONFIG.settings.appearance.customColors.primary};`
+    )
     expect(css).toContain('--accent: 0.0 100.0% 50.0%;')
 
     for (const appearance of [

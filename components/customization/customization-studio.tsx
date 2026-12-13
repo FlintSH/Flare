@@ -159,7 +159,11 @@ const palettePresets = [
   {
     name: 'Midnight',
     ...PALETTE_PRESETS.midnight,
-    swatches: ['#010610', '#222d40', '#f8fafc'],
+    swatches: [
+      PALETTE_PRESETS.midnight.background,
+      PALETTE_PRESETS.midnight.line,
+      PALETTE_PRESETS.midnight.accent,
+    ],
   },
   {
     name: 'Orbit',

@@ -122,7 +122,7 @@ Starting and pausing indexing needs `settings.general` and is recorded in the [A
 
 ### Credits
 
-The dashboard shows credits as a compact footer line; public pages retain their footer panel. **Show credits footer** controls the instance's Flare credit footer. Share pages can inherit that choice or explicitly show/hide their footer through the appearance studio; shared folders, file password pages, and the not-found page follow the share pages. The studio's footer text is a separate design field.
+A line below the content separates the credits and GitHub link from the page. The dashboard uses smaller footer text than public pages. **Show credits footer** controls the instance's Flare credit footer. Share pages can inherit that choice or explicitly show/hide their footer through the appearance studio; shared folders, file password pages, and the not-found page follow the share pages. The studio's footer text is a separate design field.
 
 ### Version
 

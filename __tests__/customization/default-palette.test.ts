@@ -1,20 +1,24 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 import { DEFAULT_CONFIG, configSchema } from '@/lib/config'
 import {
   SUPERSEDED_DARK_PALETTES,
   defaultDarkPalette,
+  defaultLightPalette,
 } from '@/lib/customization/defaults'
+import { CLASSIC_PALETTE } from '@/lib/customization/legacy-appearance'
 import { PALETTE_PRESETS, presetPalettes } from '@/lib/customization/presets'
 import {
   DARK_PALETTE,
   DEFAULT_APPEARANCE,
+  LIGHT_PALETTE,
   appearancePackSchema,
   customizationSchema,
 } from '@/lib/customization/schema'
-import { themeStyles } from '@/lib/customization/theme'
+import { hexToHsl, themeStyles } from '@/lib/customization/theme'
 
-// The dark palettes earlier Flare versions shipped, copied from their commits
+// The palettes earlier Flare versions shipped, copied from their commits
 // so a change to the list is deliberate.
 const FIRST_DEFAULT = {
   background: '#020817',
@@ -48,17 +52,75 @@ const LIFTED_DEFAULT = {
   border: '#303f59',
   input: '#3a4a63',
 }
-const EARLIER = [FIRST_DEFAULT, LIFTED_DEFAULT]
+const SLATE_DARK = {
+  ...FIRST_DEFAULT,
+  background: '#010610',
+  card: '#040c1b',
+  popover: '#071022',
+  secondary: '#2d3b55',
+  mutedForeground: '#9aa8bc',
+  accent: '#26334b',
+  border: '#222d40',
+}
+const SLATE_LIGHT = {
+  background: '#f8fafc',
+  foreground: '#0f172a',
+  card: '#ffffff',
+  cardForeground: '#0f172a',
+  popover: '#ffffff',
+  popoverForeground: '#0f172a',
+  primary: '#0f172a',
+  primaryForeground: '#f8fafc',
+  secondary: '#e2e8f0',
+  secondaryForeground: '#0f172a',
+  muted: '#f1f5f9',
+  mutedForeground: '#475569',
+  accent: '#e2e8f0',
+  accentForeground: '#0f172a',
+  destructive: '#dc2626',
+  destructiveForeground: '#ffffff',
+  border: '#cbd5e1',
+  input: '#cbd5e1',
+  ring: '#64748b',
+}
+const EARLIER = [FIRST_DEFAULT, LIFTED_DEFAULT, SLATE_DARK]
 const MIDNIGHT = presetPalettes(PALETTE_PRESETS.midnight).dark
 
-function enabledTheme(dark: typeof DARK_PALETTE) {
+function enabledTheme(dark: typeof DARK_PALETTE, light = SLATE_LIGHT) {
   return {
     ...DEFAULT_APPEARANCE,
-    theme: { ...DEFAULT_APPEARANCE.theme, enabled: true, dark },
+    theme: { ...DEFAULT_APPEARANCE.theme, enabled: true, dark, light },
   }
 }
 
-describe('default studio dark palette upgrade', () => {
+it('lists the shipped light, dark and classic colors in the operator reference', () => {
+  const reference = readFileSync('docs/site/hosting/configuration.md', 'utf8')
+  const rows = reference
+    .split('### Palette fields and defaults')[1]
+    .split('\n\n')
+    .find((block) => block.startsWith('| Field'))
+    ?.split('\n')
+    .slice(2)
+    .map((row) =>
+      row
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim().replaceAll('`', ''))
+    )
+
+  expect(rows).toEqual(
+    (Object.keys(DARK_PALETTE) as (keyof typeof DARK_PALETTE)[]).map(
+      (field) => [
+        field,
+        LIGHT_PALETTE[field],
+        DARK_PALETTE[field],
+        CLASSIC_PALETTE[field],
+      ]
+    )
+  )
+})
+
+describe('default studio palette upgrades', () => {
   it('recognizes exactly the earlier defaults', () => {
     expect(SUPERSEDED_DARK_PALETTES).toEqual(EARLIER)
     for (const earlier of EARLIER) expect(earlier).not.toEqual(DARK_PALETTE)
@@ -97,14 +159,39 @@ describe('default studio dark palette upgrade', () => {
     expect(defaultDarkPalette(DARK_PALETTE)).toBe(DARK_PALETTE)
     expect(defaultDarkPalette(MIDNIGHT)).toBe(MIDNIGHT)
     for (const preset of Object.values(PALETTE_PRESETS)) {
-      const { dark } = presetPalettes(preset)
+      const { dark, light } = presetPalettes(preset)
       expect(defaultDarkPalette(dark)).toBe(dark)
+      expect(defaultLightPalette(light)).toBe(light)
+      if (preset !== PALETTE_PRESETS.midnight) {
+        expect(light).toEqual({
+          ...SLATE_LIGHT,
+          primary: preset.lightAccent,
+          ring: preset.lightAccent,
+        })
+        expect(dark).toEqual({
+          ...SLATE_DARK,
+          background: preset.background,
+          card: preset.background,
+          popover: preset.background,
+          secondary: preset.line,
+          muted: preset.line,
+          mutedForeground: preset.mutedForeground,
+          accent: preset.line,
+          border: preset.line,
+          input: preset.line,
+          primary: preset.accent,
+          ring: preset.accent,
+        })
+      }
     }
   })
 
   it('upgrades saved published, draft, previous and imported themes', () => {
     const published = enabledTheme({ ...LIFTED_DEFAULT })
-    const draft = enabledTheme({ ...FIRST_DEFAULT, ring: '#f8fafc' })
+    const draft = enabledTheme(
+      { ...FIRST_DEFAULT, ring: FIRST_DEFAULT.primary },
+      { ...SLATE_LIGHT, ring: SLATE_LIGHT.primary }
+    )
     const custom = enabledTheme({ ...FIRST_DEFAULT, background: '#000000' })
     const state = customizationSchema.parse({
       revision: 3,
@@ -115,6 +202,9 @@ describe('default studio dark palette upgrade', () => {
     expect(state.published.theme.dark).toEqual(DARK_PALETTE)
     expect(state.draft?.theme.dark).toEqual(MIDNIGHT)
     expect(state.previous?.theme.dark).toEqual(custom.theme.dark)
+    expect(state.published.theme.light).toEqual(LIGHT_PALETTE)
+    expect(state.draft?.theme.light).toEqual(LIGHT_PALETTE)
+    expect(state.previous?.theme.light).toEqual(LIGHT_PALETTE)
 
     const pack = appearancePackSchema.parse({
       kind: 'flare.appearance',
@@ -123,6 +213,18 @@ describe('default studio dark palette upgrade', () => {
       appearance: published,
     })
     expect(pack.appearance.theme.dark).toEqual(DARK_PALETTE)
+    expect(pack.appearance.theme.light).toEqual(LIGHT_PALETTE)
+  })
+
+  it('keeps light customizations when the dark palette upgrades', () => {
+    for (const key of Object.keys(SLATE_LIGHT)) {
+      const light = { ...SLATE_LIGHT, [key]: '#123456' }
+      const state = customizationSchema.parse({
+        published: enabledTheme(SLATE_DARK, light),
+      })
+      expect(state.published.theme.light).toEqual(light)
+      expect(state.published.theme.dark).toEqual(DARK_PALETTE)
+    }
   })
 
   it('renders the current default for a saved instance that kept the old one', () => {
@@ -132,6 +234,9 @@ describe('default studio dark palette upgrade', () => {
     })
     const read = configSchema.parse(config).settings.customization.published
     expect(read.theme.dark).toEqual(DARK_PALETTE)
-    expect(themeStyles(read)).toContain('--card:219.1 74.2% 6.1%')
+    expect(themeStyles(read)).toContain(`--card:${hexToHsl(DARK_PALETTE.card)}`)
+    expect(themeStyles(read)).toContain(
+      `--primary:${hexToHsl(LIGHT_PALETTE.primary)}`
+    )
   })
 })

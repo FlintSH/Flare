@@ -7,7 +7,7 @@ description: Choose a personal light, dark, or system theme and understand how i
 
 Changing personal appearance requires `appearance.personal`. Instance branding is a separate permission, `appearance.manage`, which can be delegated through [roles](/admin/roles) without giving full Administrator access.
 
-Every account can choose how the signed-in workspace looks. Administrators can also change the instance's identity, colors, typography, surfaces, and public share pages. Those are separate settings with different scopes.
+With that personal permission, you can choose how your dashboard looks. Administrators can also change the instance's identity, colors, typography, surfaces, and public share pages. Those are separate settings with different scopes.
 
 <Screenshot src="/screenshots/navigation/account-menu.webp" alt="Account menu open below the avatar, showing the account's name and email address, Search, Profile, the theme row with System, Light and Dark, and Sign out" caption="Your personal workspace theme is in the avatar menu and follows your account across devices." />
 
@@ -30,15 +30,15 @@ The preference is stored with your account, so it follows you when you sign in o
 
 Your personal setting changes the dashboard. Public share pages retain the instance's brand and public appearance behavior.
 
-## Default dark-mode contrast
+## Flare’s default colors {#default-dark-mode-contrast}
 
-The default dark theme keeps Flare's deep navy and slate look. It separates the layers by making the page darker rather than making surfaces lighter: the page is the deepest navy, cards and panels sit a step above it at about their original depth, and dialogs and menus sit one soft step above those with a deeper shadow. The soft glow behind the page is fainter in dark mode, so it no longer lightens the page next to panels. Borders and field outlines stay a soft slate, and secondary text is slightly brighter. Tabs use separate fills for the tab under your pointer and the selected tab, and the selected section in **Profile** and **Settings** is filled like a panel. Menus keep a visible line between groups of options, and the folder lists in the **Move to folder** dialog and the archive destination picker highlight the folder under your pointer while the selected folder keeps its own, slightly lighter highlight and a heavier label. Notices and progress tracks inside dialogs, such as the shared-folder note when deleting a folder and the confidence bar in **Extracted text**, keep a visible fill. These changes apply across the workspace and public pages that use the default palette.
+**Dark** pairs a charcoal page with warm orange controls. File cards stand out against the page, and menus and dialogs are a step lighter again. **Light** pairs a warm paper background with white cards and a deeper orange. Look for an underline under the current page in the dashboard bar and a ring around controls as you move with the keyboard.
 
-Existing installations using a complete, untouched earlier default (the original palette, or the lighter palette that replaced it for a short time) receive these colors automatically when pages reload. This covers both the classic palette and a studio theme whose dark palette was left at the default or set with the **Midnight** preset, including saved drafts, the version **Restore previous** returns to, and imported appearance packs. Empty classic palettes use the new defaults too. A palette with any color changed, including only the focus ring, keeps its saved colors, as do the other presets. Administrators can adjust those colors in [instance appearance](../admin/appearance); personal mode preferences continue to choose light or dark within the instance's palette.
+<Screenshot src="/screenshots/dark-contrast/library-desktop.webp" alt="The light library with Files underlined in orange, a sunrise beside Your files and white cards on a warm background" caption="In light mode the previews sit on white cards. The search field below Your files narrows this library." />
 
-<Screenshot src="/screenshots/dark-contrast/library-desktop.webp" alt="Default dark-mode file library: deep navy panels and file cards on a darker page, with soft slate borders and an outlined search field and sort menu" caption="The default dark palette separates panels from a darker page and keeps surfaces deep." />
+<Screenshot src="/screenshots/dark-contrast/folder-mobile.webp" alt="The New folder dialog in dark mode with the folder name field focused over a dimmed library" caption="In dark mode a highlight shows where your next keystroke will go." />
 
-<Screenshot src="/screenshots/dark-contrast/folder-mobile.webp" alt="New folder dialog on a phone: a deep navy surface over the dimmed library, with a readable description and an outlined folder-name field" caption="Dialogs stay deep navy and sit above the dimmed page, with a visible keyboard focus ring." />
+After an upgrade, each mode that still uses an earlier default picks up its new colors when you reload. Edited palettes keep their saved colors. Your personal mode stays selected. See [instance appearance](../admin/appearance#theme) for how this works with studio themes and saved designs.
 
 ## What your administrator controls
 

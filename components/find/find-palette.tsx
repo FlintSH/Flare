@@ -223,7 +223,7 @@ export function FindPalette({
                 event.preventDefault()
                 type(pasted)
               }}
-              placeholder="Search files, links, folders and settings"
+              placeholder="Search everything"
               className="h-12 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:h-14"
             />
             {find.busy && (
@@ -237,7 +237,7 @@ export function FindPalette({
             </kbd>
             <button
               type="button"
-              className="text-sm text-muted-foreground sm:hidden"
+              className="h-11 min-w-11 rounded-sm text-sm font-medium text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
               onClick={() => close()}
               onKeyDown={ownKeys}
             >

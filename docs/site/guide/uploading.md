@@ -7,7 +7,7 @@ description: Upload from your browser or clipboard, choose who can open the file
 
 **Upload** is where files go up and come back as links. Drop, choose or paste them and they start at once, with the settings shown in the bar under the drop area, and each one appears below as a card like those in **Files**. Dropping or [pasting files onto any other dashboard page](./moving-around#paste-anywhere), or using a [screenshot tool](./screenshot-tools), uploads them with your saved settings, and each finished file opens its [sheet](./moving-around#a-sheet-for-every-file-and-link) when you click it.
 
-<Screenshot src="/screenshots/workspace/upload.png" alt="Upload page: a drop area reading Drop, paste or choose files with a Choose files button and the size limit, and below it a bar of option buttons: Default, Public, Never expires, Folder and Tags" caption="Drop, choose or paste files. The bar below says what they get." />
+<Screenshot src="/screenshots/workspace/upload.png" alt="Upload page: a drop area reading Drop, paste or choose files and folders with Choose files and Choose folder buttons and the size limit, and below it a bar of option buttons: Default, Public, Never expires, Folder and Tags" caption="Drop, choose or paste files. The bar below says what they get." />
 
 ## Upload from your browser
 

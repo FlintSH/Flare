@@ -33,7 +33,7 @@ import {
 } from '@/components/dashboard/library-dialogs'
 import { useFindHost } from '@/components/find/find-host'
 import { FolderBrowser } from '@/components/folders/folder-browser'
-import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
+import { PageHeader } from '@/components/layout/page-header'
 
 import {
   onViewImage,
@@ -467,14 +467,10 @@ function FileLibrary({ scope }: { scope: string }) {
   })
 
   return (
-    <div className="space-y-6">
-      <section
-        aria-label="Find and filter files"
-        className={pagePanelClassName}
-      >
+    <div className="space-y-4 sm:space-y-5">
+      <section aria-label="Find and filter files">
         <PageHeader
-          className="mb-4 border-0 pb-0"
-          actionsBesideTitle
+          className="mb-4"
           headingRef={libraryHeading}
           title="Your files"
           // One field holds everything that narrows the library: the words,

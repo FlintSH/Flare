@@ -66,14 +66,19 @@ if (new URL(origin).hostname !== 'localhost')
       assert(!geometry.overflow)
       if (width < 640) {
         assert.equal(geometry.columns, 2)
-        const toggle = page.getByRole('button', { name: /Sort & filters/ })
-        await toggle.click()
-        await page.getByRole('combobox', { name: 'Sort files' }).waitFor()
-        await toggle.click()
-        assert.equal(
-          await page.getByRole('combobox', { name: 'Sort files' }).isVisible(),
-          false
-        )
+        const filter = page.getByRole('button', { name: 'Filter', exact: true })
+        const panel = page.getByRole('dialog', { name: 'Filters' })
+        await filter.click()
+        await panel.waitFor()
+        await page.keyboard.press('Escape')
+        await panel.waitFor({ state: 'hidden' })
+        const sort = page.getByRole('button', { name: /^Sort files/ })
+        await sort.click()
+        await page
+          .getByRole('menuitemradio', { name: 'Newest first' })
+          .waitFor()
+        await page.keyboard.press('Escape')
+        await page.getByRole('menu').waitFor({ state: 'hidden' })
       }
       console.log(
         `PASS ${width}px: ${geometry.columns} columns, aligned edges, no rail overlap or overflow`
@@ -85,7 +90,8 @@ if (new URL(origin).hostname !== 'localhost')
     await page.setViewportSize({ width: 390, height: 844 })
     await page.locator('[data-file-index="11999"]').waitFor()
     await page.evaluate(() => window.scrollTo(0, 0))
-    await page.getByRole('button', { name: 'Browse by date' }).click()
+    await page.getByRole('button', { name: /^Sort files/ }).click()
+    await page.getByRole('menuitem', { name: /Browse by date/ }).click()
     await rail.press('End')
     await page.locator('[data-file-index="11999"]').waitFor()
     assert(await rail.isVisible())

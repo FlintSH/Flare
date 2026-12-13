@@ -30,7 +30,10 @@ test('palette changes that need a new reader fail instead of silently drifting',
   assert.throws(
     () =>
       readPalette(
-        source.replace("background: '#f8fafc'", 'background: dynamicColor'),
+        source.replace(
+          /export const LIGHT_PALETTE: Palette = \{\s*background: '[^']+'/,
+          'export const LIGHT_PALETTE: Palette = { background: dynamicColor'
+        ),
         'LIGHT_PALETTE'
       ),
     /Expected 19 literal colors/

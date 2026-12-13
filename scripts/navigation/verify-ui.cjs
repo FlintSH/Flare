@@ -51,7 +51,12 @@ async function login(browser, email) {
   page.setDefaultTimeout(30000)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.goto(origin + '/auth/login')
+  // Let the initial session request finish before the sign-in flow requests
+  // its CSRF cookie. Both requests can set that cookie on a fresh context.
+  await Promise.all([
+    page.waitForResponse(origin + '/api/auth/session'),
+    page.goto(origin + '/auth/login'),
+  ])
   await page.getByLabel('Email address', { exact: true }).fill(email)
   await page.getByLabel('Password', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
@@ -61,6 +66,36 @@ async function login(browser, email) {
 
 function bar(page) {
   return page.getByRole('navigation', { name: 'Main navigation' })
+}
+
+function searchButton(page) {
+  return bar(page).getByRole('button', {
+    name: 'Search everything',
+    exact: true,
+  })
+}
+
+// The bar, keyboard shortcut, account menu and phone sheet share one search.
+async function checkSearch(page, opener) {
+  const search = page.getByRole('dialog', { name: 'Search', exact: true })
+  await expect(search.getByRole('combobox', { name: 'Search' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(search).toHaveCount(0)
+  await expect(opener).toBeFocused()
+}
+
+async function checkAccountMenu(page) {
+  const menu = page.getByRole('menu')
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    /^Search\s*(?:Ctrl K|⌘K)$/,
+    'Profile',
+    'Sign out',
+  ])
+  await expect(menu.getByRole('menuitemradio')).toHaveText([
+    'System',
+    'Light',
+    'Dark',
+  ])
 }
 
 async function open(page, route) {
@@ -73,7 +108,7 @@ async function open(page, route) {
 async function arrive(page, route, title) {
   await page.waitForURL(`**${route}`)
   await expect(
-    page.getByRole('heading', { level: 1, name: title })
+    page.getByRole('heading', { level: 1, name: title, exact: true })
   ).toBeVisible()
   await expect(page.getByRole('menu')).toHaveCount(0)
 }
@@ -90,9 +125,8 @@ async function screenshot(page, name) {
   const viewport = page.viewportSize()
   let clip
   if (viewport.width >= 1024) {
-    const frame = await page
-      .locator('header > div.relative > div')
-      .boundingBox()
+    // The main navigation and account menu share a centered row.
+    const frame = await bar(page).locator('..').boundingBox()
     const menu = page.getByRole('menu')
     const lowest = (await menu.count())
       ? await menu.boundingBox().then((box) => box.y + box.height)
@@ -101,7 +135,8 @@ async function screenshot(page, name) {
       x: Math.max(0, frame.x - 24),
       y: 0,
       width: Math.min(viewport.width, frame.width + 48),
-      height: Math.ceil(lowest + 24),
+      // Leave space for the shadow without cutting through the next line.
+      height: Math.ceil(lowest + 16),
     }
   }
   await sharp(await page.screenshot({ animations: 'disabled', clip }))
@@ -149,6 +184,10 @@ async function accessibility(page, label) {
 
 async function checkPlaces(page, { admin, direct = [] }) {
   const nav = bar(page)
+  const search = searchButton(page)
+  await expect(search).toBeVisible()
+  await expect(search).toHaveAttribute('aria-haspopup', 'dialog')
+  await expect(search.locator('kbd')).toHaveText(/^(?:Ctrl K|⌘K)$/)
   for (const name of workspace)
     await expect(nav.getByRole('link', { name, exact: true })).toBeVisible()
   await expect(
@@ -194,13 +233,16 @@ async function checkAdministrator(page) {
 
   // The menu is not modal: one click on another place goes straight there.
   await bar(page).getByRole('link', { name: 'Links', exact: true }).click()
-  await arrive(page, '/dashboard/urls', 'Short links')
+  await arrive(page, '/dashboard/urls', 'Links')
   await expect(page.getByRole('menu')).toHaveCount(0)
   pass('With the Admin menu open, one click on Links opens Links')
 
+  // Keep the disposable instance's URL on Links out of the handbook.
+  await bar(page).getByRole('link', { name: 'Upload', exact: true }).click()
+  await arrive(page, '/dashboard/upload', 'Upload')
   const account = page.getByRole('button', { name: 'Account menu' })
   await account.click()
-  assert.deepEqual(await menuItemNames(page), ['Profile', 'Sign out'])
+  await checkAccountMenu(page)
   await expect(page.getByRole('menu')).toHaveAccessibleName(
     /alex@example\.test/
   )
@@ -209,9 +251,10 @@ async function checkAdministrator(page) {
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menu')).toHaveCount(0)
   await expect(account).toBeFocused()
-  pass(
-    'The avatar opens an account menu with the account, Profile and Sign out'
-  )
+  await account.click()
+  await page.getByRole('menuitem', { name: /^Search/ }).click()
+  await checkSearch(page, account)
+  pass('The account menu offers Search, Profile, theme choices and Sign out')
 
   await trigger.click()
   await page.getByRole('menuitem', { name: 'Roles', exact: true }).click()
@@ -274,6 +317,7 @@ async function checkAdministrator(page) {
   await expect(
     bar(page).getByRole('link', { name: 'Files', exact: true })
   ).toBeHidden()
+  await expect(searchButton(page)).toBeHidden()
   await page.setViewportSize({ width: 900, height: 900 })
   await expect(
     bar(page).getByRole('button', { name: 'Admin', exact: true })
@@ -282,6 +326,15 @@ async function checkAdministrator(page) {
     page.getByRole('button', { name: 'Open navigation', exact: true })
   ).toBeHidden()
   pass('Administrators get the full bar from 900 px and the sheet below it')
+
+  const search = searchButton(page)
+  await search.click()
+  await checkSearch(page, search)
+  await page.keyboard.press('ControlOrMeta+k')
+  await checkSearch(page, search)
+  pass(
+    'At 900 px the search button and keyboard shortcut open search and Escape restores focus'
+  )
 
   await page.setViewportSize({ width: 390, height: 844 })
   await open(page, '/dashboard')
@@ -307,11 +360,15 @@ async function checkAdministrator(page) {
   ).toHaveAttribute('aria-current', 'page')
   await accessibility(page, 'Navigation sheet open')
   await screenshot(page, 'mobile-sheet')
+  await sheet.getByRole('button', { name: 'Search', exact: true }).click()
+  const openNavigation = page.getByRole('button', { name: 'Open navigation' })
+  await checkSearch(page, openNavigation)
+  await openNavigation.click()
   await sheet.getByRole('link', { name: 'Audit log', exact: true }).click()
   await page.waitForURL('**/dashboard/audit')
   await expect(sheet).toBeHidden()
   pass(
-    'On a phone, the sheet groups admin pages under Admin, adds Profile and Sign out under Account, and closes after choosing a page'
+    'On a phone, the sheet opens Search, groups Admin and Account links, and closes after choosing a page'
   )
   await page.setViewportSize(desktop)
 }
@@ -350,6 +407,7 @@ async function checkMember(member, email) {
 
   await page.setViewportSize({ width: 768, height: 1024 })
   await open(page, '/dashboard')
+  await expect(searchButton(page)).toBeHidden()
   await expect(
     bar(page).getByRole('link', { name: 'Files', exact: true })
   ).toBeVisible()
@@ -368,7 +426,7 @@ async function checkMember(member, email) {
   const menu = page.getByRole('menu')
   await expect(menu).toContainText('Navigation Member')
   await expect(menu).toContainText(email)
-  assert.deepEqual(await menuItemNames(page), ['Profile', 'Sign out'])
+  await checkAccountMenu(page)
   await page.getByRole('menuitem', { name: 'Profile', exact: true }).click()
   await arrive(page, '/dashboard/profile', 'Profile')
   await expect(account).toHaveAttribute('aria-current', 'true')

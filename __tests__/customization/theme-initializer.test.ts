@@ -48,6 +48,16 @@ const LIFTED_DEFAULT = {
 const EARLIER_DEFAULTS: Record<string, string>[] = [
   ORIGINAL_DEFAULT,
   LIFTED_DEFAULT,
+  {
+    ...ORIGINAL_DEFAULT,
+    background: '220 88.2% 3.3%',
+    card: '219.1 74.2% 6.1%',
+    popover: '220 65.9% 8%',
+    secondary: '219 30.8% 25.5%',
+    mutedForeground: '215.3 20.2% 67.1%',
+    accent: '218.9 32.7% 22.2%',
+    border: '218 30.6% 19.2%',
+  },
 ]
 
 function declarations(css: string, selector: string) {
@@ -92,7 +102,7 @@ describe('initial server-rendered theme', () => {
     }
   )
 
-  it('recognizes exactly the two earlier defaults and leaves the current one alone', () => {
+  it('recognizes exactly the earlier defaults and leaves the current one alone', () => {
     expect(SUPERSEDED_CLASSIC_PALETTES).toEqual(EARLIER_DEFAULTS)
     for (const earlier of EARLIER_DEFAULTS)
       expect(earlier).not.toEqual(CLASSIC_PALETTE)
@@ -163,7 +173,7 @@ describe('initial server-rendered theme', () => {
     const css = initialThemeStyles(config)
     expect(css).toContain('--primary: 120 50% 50%;')
     expect(css).toContain(`--background: ${CLASSIC_PALETTE.background};`)
-    expect(css).toContain('--foreground: 210 40% 98%;')
+    expect(css).toContain(`--foreground: ${CLASSIC_PALETTE.foreground};`)
     expect(css).toContain(`--input: ${CLASSIC_PALETTE.input};`)
     expect(css).not.toContain('.dark{')
   })

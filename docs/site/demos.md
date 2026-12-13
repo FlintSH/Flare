@@ -26,12 +26,14 @@ Silent recordings of the real app with demonstration data.
 <details class="demo-transcript">
 <summary>Transcript</summary>
 
-1. The file library is open with demonstration files. A picture is dragged in from outside the window, and the page shows **Drop files to upload**.
-2. The file is dropped. A progress card shows its name, the bytes sent, and the upload speed, then **Upload complete** appears with **Open** and **Copy link**. The new file is first in the library.
-3. **Open** shows the file on its share page, with its name, type, and size above the picture.
-4. **Copy link** on the share page changes to **Link copied**.
+1. In **Files**, a picture of hot air balloons is dragged over eight landscape illustrations. **Drop files or folders to upload** appears with the current settings, **Public · Never expires · Unfiled**.
+2. The picture is dropped. The **Uploads** panel shows the transfer speed and the progress of **Coral flight.jpg**. When it says **1 upload complete**, the picture appears first in the library.
+3. Selecting **Coral flight.jpg** in the panel opens the file sheet with a preview and the share link.
+4. Selecting **Copy** beside the link changes the button to **Copied**. A **Link copied** notification appears.
 
-Recorded in a real Flare instance with a disposable account and demonstration files. The pointer and the picture being dragged are drawn by the recorder. A second version made at phone width opens **Upload** from the menu, chooses a file, sends it, opens it, and copies its link.
+At phone width, the recording starts in **Files**, opens **Upload** from the navigation menu and taps **Choose files**. The picture uploads immediately. Tapping the filename below its thumbnail opens the same sheet, where **Copy** copies the link.
+
+Both versions use a real Flare instance with a disposable account and demonstration files. The recorder draws the pointer, the dragged picture and the touch marks.
 
 </details>
 

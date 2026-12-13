@@ -112,7 +112,7 @@ export function LibraryActions({
       <Button
         variant="ghost"
         size="sm"
-        className="h-8 gap-1.5 px-2"
+        className="h-8 gap-1.5 px-2 sm:text-sm aria-pressed:bg-primary/10 aria-pressed:text-primary"
         disabled={
           (!selecting && !hasFiles) ||
           !BATCH_ACTIONS.some((action) => fileActionAllowed(user, action))
@@ -129,7 +129,7 @@ export function LibraryActions({
       <span
         role="status"
         aria-live="polite"
-        className="text-xs text-muted-foreground"
+        className="text-xs tabular-nums text-muted-foreground min-[360px]:font-mono"
       >
         {loading
           ? 'Loading…'
@@ -386,15 +386,16 @@ export function EmptyLibrary({
       : tags.find((tag) => tag.id === filters.tag)?.name || 'Selected tag'
   const hint = emptyHint(filters, narrowed, user)
   return (
-    <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-border/60 bg-panel p-6 text-center">
-      <div className="mb-4 rounded-xl bg-primary/10 p-3 text-primary">
+    <div className="flex relative isolate min-h-72 flex-col items-center justify-center rounded-lg border bg-panel p-6 text-center">
+      <div aria-hidden="true" className="flare-drop absolute inset-0 -z-10" />
+      <div className="mb-4 rounded-lg bg-primary/10 p-3 text-primary">
         {narrowed ? (
           <SearchX className="h-7 w-7" />
         ) : (
           <FolderOpen className="h-7 w-7" />
         )}
       </div>
-      <h2 className="max-w-full break-words text-xl font-semibold">
+      <h2 className="flare-title max-w-full break-words text-2xl">
         {emptyTitle(filters, narrowed, activeTagName, empty.title)}
       </h2>
       {hint && (

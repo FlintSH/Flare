@@ -104,14 +104,14 @@ export function FileCard({
       onPointerEnter={preload}
       onFocus={preload}
       className={cn(
-        'group relative min-w-0 overflow-hidden rounded-xl border-border/60 bg-panel shadow-sm transition-colors',
+        'group relative min-w-0 overflow-hidden rounded-lg border-border bg-panel shadow-sm transition-[border-color,box-shadow] motion-reduce:transition-none',
         // Selected cards keep a 2px edge inside the column: the border plus a
         // ring drawn above the thumbnail and the hover veil, so it looks the
         // same on every card and while hovered. The ring sits inside the
         // border, so its corners use the border's inner radius.
         selected
-          ? 'border-primary after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[calc(0.75rem-1px)] after:ring-1 after:ring-inset after:ring-primary'
-          : 'hover:border-primary/30'
+          ? 'border-primary after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[calc(var(--radius)-1px)] after:ring-1 after:ring-inset after:ring-primary'
+          : 'hover:border-primary/70 hover:shadow-md'
       )}
     >
       <div className="relative">
@@ -143,7 +143,7 @@ export function FileCard({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 rounded-lg border border-border/50 bg-background/90 shadow-sm hover:bg-background data-[state=open]:bg-accent"
+                className="h-8 w-8 rounded-full bg-black/55 text-white backdrop-blur-md hover:bg-black/80 hover:text-white data-[state=open]:bg-black/80"
                 aria-label={`Manage ${file.name}`}
                 title="Manage file"
               >
@@ -168,11 +168,11 @@ export function FileCard({
             title={file.name}
             aria-haspopup="dialog"
             onClick={openSheet}
-            className="min-w-0 max-w-full basis-full truncate rounded-sm text-sm font-medium sm:basis-auto hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="min-w-0 max-w-full basis-full truncate rounded-sm text-sm font-semibold tracking-tight sm:basis-auto hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {file.name}
           </Link>
-          <span className="shrink-0 text-xs text-muted-foreground">
+          <span className="shrink-0 font-mono text-xs text-muted-foreground">
             {formatFileSize(file.size)}
           </span>
         </div>
@@ -220,9 +220,13 @@ function CardPreview({
       </>
     )
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-3">
-      <FileTypeIcon file={file} className="h-12 w-12 text-muted-foreground" />
-      <span className="rounded-md border border-border bg-background/60 px-2 py-1 text-xs font-medium text-muted-foreground max-sm:hidden">
+    <div className="relative flex h-full flex-col items-center justify-center gap-2 bg-primary/[.045]">
+      <div className="flare-drop absolute inset-0" />
+      <FileTypeIcon
+        file={file}
+        className="h-9 w-9 text-primary sm:h-12 sm:w-12"
+      />
+      <span className="font-mono text-xs font-medium tracking-widest text-muted-foreground max-sm:hidden">
         {file.name.includes('.')
           ? file.name.split('.').pop()?.toUpperCase().slice(0, 12)
           : fileTypeLabel(file.mimeType)}
@@ -236,8 +240,8 @@ function CardStatus({ file }: { file: FileType }) {
   const visibilityLabel = file.visibility === 'PUBLIC' ? 'Public' : 'Private'
   const VisibilityIcon = file.visibility === 'PUBLIC' ? Globe : Lock
   return (
-    <div className="pointer-events-none absolute bottom-2 inset-x-2 flex items-end justify-between gap-2 text-xs">
-      <span className="inline-flex items-center gap-1 rounded-md border border-border/40 bg-background/90 px-2 py-1 backdrop-blur-sm">
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-[linear-gradient(transparent,rgba(0,0,0,.6)_55%,rgba(0,0,0,.72))] px-2 pb-2 pt-8 text-xs font-medium text-white sm:px-3 sm:pb-2.5 sm:pt-10">
+      <span className="inline-flex items-center gap-1.5">
         {file.hasPassword ? (
           <KeyRound className="h-3 w-3" />
         ) : (
@@ -246,7 +250,7 @@ function CardStatus({ file }: { file: FileType }) {
         {file.hasPassword ? 'Protected' : visibilityLabel}
       </span>
       <span
-        className="hidden items-center gap-1 rounded-md border border-border/40 bg-background/90 px-2 py-1 backdrop-blur-sm sm:inline-flex"
+        className="hidden items-center gap-1.5 sm:inline-flex"
         title={format(new Date(file.uploadedAt), 'PPP p')}
       >
         <Clock className="h-3 w-3" />

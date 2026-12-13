@@ -66,7 +66,7 @@ export function SortMenu({
           variant="outline"
           aria-label={`Sort files: ${label}${groupBy === 'none' ? '' : `, ${GROUPED[groupBy]}`}`}
           title="Sort and group"
-          className="h-11 shrink-0 gap-2 rounded-xl bg-background/70 px-3 text-sm font-medium data-[state=open]:bg-accent max-sm:w-11 max-sm:px-0"
+          className="h-11 shrink-0 gap-2 rounded-md bg-panel px-3 text-sm font-medium data-[state=open]:bg-accent max-sm:w-11 max-sm:px-0"
         >
           <ArrowUpDown
             className="h-4 w-4 text-muted-foreground"

@@ -61,18 +61,18 @@ export function UserNav() {
           aria-label="Account menu"
           aria-current={onProfile ? 'true' : undefined}
           className={cn(
-            'relative h-9 w-9 rounded-full p-0 ring-offset-2 ring-offset-background',
+            'relative h-9 w-9 rounded-full p-0 ring-offset-2 ring-offset-background hover:bg-transparent hover:ring-2 hover:ring-primary/40 focus-visible:ring-[3px]',
             // Profile has no place in the bar, so the avatar marks it instead,
             // thinner than the focus ring so focus still shows.
             onProfile
-              ? 'ring-1 ring-foreground/40'
+              ? 'ring-1 ring-primary'
               : 'data-[state=open]:ring-2 data-[state=open]:ring-border'
           )}
         >
           <Avatar className="h-9 w-9">
             <AvatarImage src={user?.image || undefined} alt="" />
             {/* The edge keeps light initials from melting into a light bar. */}
-            <AvatarFallback className="border border-border">
+            <AvatarFallback className="border border-primary/25 bg-primary/10 font-semibold text-primary">
               {initials || 'F'}
             </AvatarFallback>
           </Avatar>

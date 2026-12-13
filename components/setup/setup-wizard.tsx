@@ -445,11 +445,9 @@ export function SetupWizard({
 function SetupHeader({ documentationUrl }: { documentationUrl: string }) {
   return (
     <header className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b pb-6 sm:mb-12">
-      <div className="flex items-center gap-3">
-        <span className="flex h-11 w-11 items-center justify-center rounded-xl border bg-card">
-          <Icons.logo className="h-7 w-7" />
-        </span>
-        <span className="flare-text text-2xl tracking-tight">Flare</span>
+      <div className="flex items-center gap-1.5">
+        <Icons.logo className="h-8 w-8" />
+        <span className="flare-text text-[1.7rem] leading-tight">Flare</span>
       </div>
       <div className="flex items-center gap-4">
         <Button variant="outline" asChild>

@@ -4,7 +4,6 @@ import Link from 'next/link'
 
 import { Github } from 'lucide-react'
 
-import { pagePanelClassName } from '@/components/layout/page-header'
 import { useAppearance } from '@/components/providers/appearance-context'
 import { Button } from '@/components/ui/button'
 
@@ -13,24 +12,22 @@ import { cn } from '@/lib/utils'
 export function Footer({ compact = false }: { compact?: boolean }) {
   const { brand } = useAppearance()
   // The bar shares the content column's width and gutters, on the dashboard
-  // and on public pages alike, and uses the same surface as their panels.
+  // and on public pages alike.
   return (
     <footer className="relative z-10 mx-auto w-full max-w-7xl px-4 py-6">
       <div
         className={cn(
-          !compact && pagePanelClassName,
-          compact && 'border-t border-border/60',
-          'flex flex-col items-start justify-between gap-3 py-4 sm:flex-row sm:items-center',
-          compact ? 'px-0' : 'px-6'
+          'flex flex-col items-start justify-between gap-3 border-t border-border py-4 sm:flex-row sm:items-center',
+          compact ? 'text-xs' : 'text-sm'
         )}
       >
-        <p className="text-balance text-sm leading-relaxed text-muted-foreground">
+        <p className="text-balance leading-relaxed text-muted-foreground">
           {brand.footerText}
         </p>
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
-          className="h-9 shrink-0 bg-background/60 sm:h-8"
+          className="-ml-2 h-9 shrink-0 px-2 text-muted-foreground sm:-mr-2 sm:ml-0 sm:h-8"
           asChild
         >
           <Link

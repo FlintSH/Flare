@@ -136,6 +136,8 @@ describe('classic appearance values', () => {
     expect(html.match(/<\/style>/g)).toHaveLength(1)
     expect(html).not.toContain('<script')
     expect(html).not.toContain('attacker.test')
-    expect(html).toContain('--primary: 210 40% 98%;')
+    expect(html).toContain(
+      `--primary: ${DEFAULT_CONFIG.settings.appearance.customColors.primary};`
+    )
   })
 })

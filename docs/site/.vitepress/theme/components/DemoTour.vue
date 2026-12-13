@@ -8,14 +8,14 @@ const steps = [
     title: 'File library',
     label: 'Library',
     src: '/screenshots/timeline/library-desktop.webp',
-    text: 'Scroll through every matching file without changing pages. The slim date rail lets you jump into your upload history; search, folders, and filters keep the view focused.',
+    text: 'Search below Your files, choose a folder or jump to a date on the right. Each preview shows who can open the file in its lower left corner.',
     link: '/guide/library',
   },
   {
     title: 'Upload options',
     label: 'Upload',
     src: '/screenshots/workspace/upload.png',
-    text: 'Drop, choose or paste files. The bar under them shows who can open them, when they expire, and where they go, and each setting is one click to change.',
+    text: 'Check the options below the drop area first. They control who can open files, when they expire and where they go. Uploading starts as soon as you add files or a folder.',
     link: '/guide/uploading',
   },
   {

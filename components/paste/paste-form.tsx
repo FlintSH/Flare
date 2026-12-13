@@ -333,7 +333,7 @@ export function PasteForm({
       className="space-y-4"
     >
       <div
-        className="overflow-hidden rounded-xl border bg-background/40 transition-colors focus-within:border-ring"
+        className="overflow-hidden rounded-lg border bg-panel transition-colors focus-within:border-ring"
         onPasteCapture={(event) => {
           // A copied file or screenshot is an upload, not text.
           const files = Array.from(event.clipboardData.files)
@@ -509,7 +509,7 @@ function CreatedPaste({
   onNew: () => void
 }) {
   return (
-    <div className="overflow-hidden rounded-xl border bg-background/40">
+    <div className="overflow-hidden rounded-lg border bg-panel">
       <div
         role="status"
         className="flex flex-col gap-3 border-b border-border/60 p-3 sm:flex-row sm:items-center sm:px-4"

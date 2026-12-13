@@ -3,14 +3,12 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 
 import { InstanceBrand } from '@/components/customization/instance-brand'
-import { publicChipClassName } from '@/components/customization/share-layout'
 import { DynamicBackground } from '@/components/layout/dynamic-background'
-
-import { cn } from '@/lib/utils'
+import { Horizon } from '@/components/layout/horizon'
 
 /** The one link style on sign-in cards and public prompts. */
 export const authLinkClassName =
-  'rounded-sm font-medium text-foreground underline underline-offset-4 transition-colors hover:text-primary hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+  'rounded-sm font-medium text-primary underline decoration-primary/50 underline-offset-4 transition-colors hover:text-primary hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
 
 /** The centred closing line of a card, such as "New here? Create an account". */
 export function AuthFooter({ children }: { children: ReactNode }) {
@@ -27,6 +25,7 @@ export function AuthFooter({ children }: { children: ReactNode }) {
  */
 export function AuthCard({
   titleId,
+  brand,
   icon,
   eyebrow,
   title,
@@ -34,6 +33,7 @@ export function AuthCard({
   children,
 }: {
   titleId: string
+  brand?: ReactNode
   /** Shown in a tile above the title, as on a shared file's card. */
   icon?: ReactNode
   eyebrow?: ReactNode
@@ -44,9 +44,10 @@ export function AuthCard({
   return (
     <section
       aria-labelledby={titleId}
-      className="w-full max-w-[400px] rounded-2xl border border-border/60 bg-panel p-6 shadow-sm"
+      className="w-full rounded-lg border border-border bg-panel p-5 shadow-lg shadow-black/5 sm:p-8"
       data-flare-surface
     >
+      {brand}
       {icon && (
         <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border bg-muted/30 text-foreground [&_svg]:h-6 [&_svg]:w-6">
           {icon}
@@ -58,7 +59,7 @@ export function AuthCard({
             {eyebrow}
           </p>
         )}
-        <h1 id={titleId} className="text-2xl font-semibold tracking-tight">
+        <h1 id={titleId} className="flare-title text-3xl">
           {title}
         </h1>
         {description && (
@@ -84,30 +85,34 @@ export function AuthShell({
   return (
     <main className="relative isolate min-h-[calc(100dvh-57px)] overflow-hidden">
       <DynamicBackground />
-      {/* A fixed distance from the top rather than centred, so the brand
-          sits in the same place on every sign-in page and a message that
-          appears pushes the form down instead of moving the whole card. */}
-      <div className="relative z-10 flex min-h-[calc(100dvh-57px)] items-start justify-center px-4 py-10 sm:px-6 sm:pb-12 sm:pt-[max(3rem,10vh)]">
-        <div className="w-full max-w-[400px] space-y-6">
-          <div className="flex justify-center">
-            <Link
-              href="/"
-              className={cn(
-                publicChipClassName,
-                'pl-2.5 pr-3.5 transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:pl-3.5 sm:pr-[1.125rem]'
-              )}
-            >
-              <InstanceBrand />
-            </Link>
-          </div>
-          <AuthCard
-            titleId="auth-title"
-            title={title}
-            description={description}
-          >
-            {children}
-          </AuthCard>
+      <div className="relative mx-auto w-full max-w-[460px] px-4 pb-10 pt-3 sm:pt-[max(1rem,4vh)]">
+        <div className="relative h-24 sm:h-[clamp(6rem,16vh,10rem)]">
+          <Horizon
+            centered
+            className="flare-skyline absolute bottom-0 left-1/2 h-full max-w-none -translate-x-1/2"
+          />
         </div>
+        <AuthCard
+          titleId="auth-title"
+          title={title}
+          description={description}
+          brand={
+            <div className="mb-3 flex justify-center">
+              <Link
+                href="/"
+                className="min-w-0 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              >
+                <InstanceBrand
+                  className="max-w-full gap-1.5"
+                  iconClassName="h-9 w-9"
+                  textClassName="text-3xl"
+                />
+              </Link>
+            </div>
+          }
+        >
+          {children}
+        </AuthCard>
       </div>
     </main>
   )

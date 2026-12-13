@@ -43,7 +43,7 @@ export default defineConfig({
         crossorigin: '',
       },
     ],
-    ['meta', { name: 'theme-color', content: '#010610' }],
+    ['meta', { name: 'theme-color', content: '#121214' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { name: 'flare:version', content: buildInfo.version }],
     ...(buildInfo.commit

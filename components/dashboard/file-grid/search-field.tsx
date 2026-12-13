@@ -371,7 +371,7 @@ export function SearchField({
   const crowded = fieldCrowded(tokens, text, cut)
 
   return (
-    <div className="relative min-w-0 flex-1 sm:max-w-[32rem]">
+    <div className="relative min-w-0 flex-1 sm:max-w-[40rem]">
       {/* The input itself is in the tab order: these clicks are a pointer's
           shortcut to it. */}
       <div
@@ -385,8 +385,9 @@ export function SearchField({
           input.current?.focus()
         }}
         className={cn(
-          'group/field flex min-h-11 cursor-text items-start gap-1 rounded-xl border border-control bg-background/70 py-[3px] pl-3.5 pr-1 shadow-sm transition-[border-color,box-shadow] motion-reduce:transition-none',
-          focused && 'border-ring ring-2 ring-ring/25'
+          'group/field flex min-h-11 cursor-text items-start gap-1 rounded-md border border-control bg-panel py-[3px] pl-3.5 pr-1 shadow-sm transition-[border-color,box-shadow] motion-reduce:transition-none',
+          focused &&
+            'border-ring ring-2 ring-ring ring-offset-2 ring-offset-background'
         )}
       >
         <Search

@@ -27,12 +27,11 @@ If registration is closed, ask the administrator for access, or open an [invite 
 
 ## Upload and share your first file
 
-1. Open **Upload** in the navigation.
-2. Drop a file onto the dashed area, click it to browse your device, or paste a copied file or screenshot with <kbd>Ctrl</kbd>+<kbd>V</kbd>.
-3. Check the visibility button under it. **Public** shares the file with anyone who has the link; **Private** keeps it in your account, where accounts with `content.read` also retain access. Roles without sharing permission upload privately and see **Private** without a menu.
-4. Optionally add a password from the same button, or an expiration from the button next to it.
-5. Choose **Upload 1 file** and wait for the link to appear in the file's row.
-6. Choose **Copy link**, then send that link to your recipient.
+1. Open **Upload** and check the options under the drop area before adding a file.
+2. Choose who can open the file. **Public** lets anyone with the link open it. **Private** keeps access to you and accounts with `content.read`. Roles without sharing permission see **Private** without a menu.
+3. Optionally add a password from the visibility button or set an expiration with the button next to it.
+4. Click **Choose files**, drop a file on the page, or paste a copied file or screenshot with <kbd>Ctrl</kbd>+<kbd>V</kbd> (<kbd>⌘</kbd>+<kbd>V</kbd> on a Mac). Uploading starts immediately.
+5. When the file finishes, use **Copy link** on its card and send the link to your recipient.
 
 The copied link opens a Flare share page. A password or private setting still applies after copying. For a useful access check, open a public link in a signed-out browser window: your own signed-in session can access files that other people cannot.
 
@@ -42,7 +41,7 @@ Continue with [uploading files](./uploading) and [sharing and privacy](./sharing
 
 The bar at the top of the dashboard holds your own places: **Files**, **Upload**, **Paste**, and **Links**. If your roles let you help run the instance, an **Admin** menu follows after a thin divider. Your avatar at the right opens the account menu, with **Search**, **Profile**, your [theme](./appearance#choose-your-workspace-theme) (when your roles let you choose one) and **Sign out**.
 
-You don't need to know where something lives. Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>) and type what you're after, a file or a setting such as `sharex`. Click any file or short link to open its sheet, where everything about it can change. Paste a file, link or text on any page and Flare offers the one thing to do with it. See [Search, sheets and paste anywhere](./moving-around).
+Select the magnifying glass beside your avatar on wide screens to **Search everything**. With a keyboard, press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>) and type what you're after, a file or a setting such as `sharex`. Click any file or short link to open its sheet, where everything about it can change. Paste a file, link or text on any page and Flare offers the one thing to do with it. See [Search, sheets and paste anywhere](./moving-around).
 
 <Screenshot src="/screenshots/navigation/admin-menu.webp" alt="Dashboard bar with Files, Upload, Paste, and Links, then a divider and an open Admin menu listing Users, Roles, Audit log, and Settings, each with a short description" caption="Administration pages share one Admin menu, so the bar stays the same length however much access you have." />
 
@@ -75,10 +74,10 @@ The instance name and logo at the start of the bar open **Files**, or **Profile*
 :::
 
 ::: details On a phone or in a narrow window
-When the window is too narrow for the bar, choose the menu button next to your avatar. It lists your places, then the administration pages under an **Admin** heading, then **Profile** and **Sign out** under **Account**. Your avatar still opens the account menu too. With four places or fewer, the full bar shows from 768 pixels wide; with more, including the **Admin** menu, it shows from 900 pixels.
+When the window is too narrow for the bar, choose the menu button next to your avatar. It starts with **Search**, then lists your places, the administration pages under an **Admin** heading, then **Profile** and **Sign out** under **Account**. Your avatar still opens the account menu too. With four places or fewer, the full bar shows from 768 pixels wide; with more, including the **Admin** menu, it shows from 900 pixels.
 
 <div style="max-width: 390px; margin-inline: auto">
-<Screenshot src="/screenshots/navigation/mobile-sheet.webp" alt="Navigation sheet on a phone listing Files, Upload, Paste, and Links, then Users, Roles, Audit log, and Settings under an Admin heading, then Profile and Sign out under an Account heading" caption="On a phone, the sheet groups administration and your account under their own headings." />
+<Screenshot src="/screenshots/navigation/mobile-sheet.webp" alt="Navigation sheet on a phone with Search above Files, Upload, Paste, and Links, then Users, Roles, Audit log, and Settings under an Admin heading, then Profile and Sign out under an Account heading" caption="On a phone, the sheet groups administration and your account under their own headings." />
 </div>
 
 On touch devices, shared buttons, inputs, selects, and menu rows have larger targets; switches and radio controls keep compact visuals with larger hit areas, and calendar days use a compact seven-column grid while the desktop keeps compact controls.

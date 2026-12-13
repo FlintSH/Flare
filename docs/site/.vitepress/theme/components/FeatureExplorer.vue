@@ -27,7 +27,7 @@ const features = [
   [
     'Organize',
     'Search everything',
-    'Ctrl+K or ⌘K on any page opens one search for your files, links, folders, pages and settings, by the words you’d use, such as “sharex” or “2fa”, and starts things such as a new folder, a tool connection or an invite.',
+    'Use the magnifying glass on wide screens, Search in the menu, or Ctrl+K or ⌘K to find files, links, folders, pages and settings. Try “sharex”, “2fa” or “new folder”.',
     '/guide/moving-around',
   ],
   [

@@ -7,7 +7,7 @@ description: Shorten a link under your Flare domain, choose its ending, change w
 
 **Links** turns a long web address into a short redirect under your instance's domain, such as `https://files.example.com/u/launch`. A short link sends visitors to its destination; it does not copy or host that destination's content.
 
-<Screenshot src="/screenshots/workspace/urls.png" alt="Links page: a pasted GitHub release address with two tracking parameters, the link being made with the suggested ending flare-releases-v3-2-0 and Shorten, and a note offering to remove the tracking parameters, and the list of short links below" caption="Paste a long link; Flare suggests an ending and spots tracking parameters." />
+<Screenshot src="/screenshots/workspace/urls.png" alt="Links page: a GitHub release address with two tracking parameters, the suggested ending flare-releases-v3-2-0, Shorten and an option to remove both parameters" caption="Paste a long link; Flare suggests an ending and spots tracking parameters." />
 
 ## Shorten a link
 

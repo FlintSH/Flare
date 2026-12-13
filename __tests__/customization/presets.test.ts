@@ -66,23 +66,27 @@ function mix(a: string, b: string, weight: number) {
 }
 
 describe('palette presets', () => {
-  it('keeps default text readable on raised and hovered dark surfaces', () => {
-    for (const surface of [
-      'background',
-      'card',
-      'popover',
-      'secondary',
-      'muted',
-      'accent',
-    ] as const) {
+  it.each([LIGHT_PALETTE, DARK_PALETTE])(
+    'keeps default text and focus readable throughout mode %#',
+    (p) => {
+      expect(contrast(p.primary, p.primaryForeground)).toBeGreaterThan(4.5)
       expect(
-        contrast(DARK_PALETTE.foreground, DARK_PALETTE[surface])
-      ).toBeGreaterThan(4.5)
-      expect(
-        contrast(DARK_PALETTE.mutedForeground, DARK_PALETTE[surface])
-      ).toBeGreaterThan(4.5)
+        contrast(mix(p.mutedForeground, p.input, 0.55), p.background)
+      ).toBeGreaterThan(3)
+      for (const surface of [
+        'background',
+        'card',
+        'popover',
+        'secondary',
+        'muted',
+        'accent',
+      ] as const) {
+        for (const text of [p.foreground, p.mutedForeground, p.primary])
+          expect(contrast(text, p[surface])).toBeGreaterThan(4.5)
+        expect(contrast(p.ring, p[surface])).toBeGreaterThan(3)
+      }
     }
-  })
+  )
 
   it('separates rendered dark surfaces while keeping them deep', () => {
     const p = DARK_PALETTE
@@ -93,10 +97,9 @@ describe('palette presets', () => {
     // Panels step up from the page, and menus and dialogs from panels.
     expect(contrast(panel, p.background)).toBeGreaterThan(1.07)
     expect(contrast(overlay, panel)).toBeGreaterThan(1.08)
-    // The separation comes from a deeper page, not lighter surfaces: every
-    // surface stays near black instead of turning into a slate sheet.
-    expect(contrast(panel, '#000000')).toBeLessThan(1.15)
-    expect(contrast(overlay, '#000000')).toBeLessThan(1.3)
+    // Keep even the lifted charcoal surfaces close to black.
+    expect(contrast(panel, '#000000')).toBeLessThan(1.35)
+    expect(contrast(overlay, '#000000')).toBeLessThan(1.5)
     // Hover fills show on panels and inside menus.
     expect(contrast(p.accent, panel)).toBeGreaterThan(1.3)
     expect(contrast(p.accent, overlay)).toBeGreaterThan(1.25)

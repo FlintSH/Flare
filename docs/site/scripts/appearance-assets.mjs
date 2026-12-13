@@ -52,4 +52,11 @@ export async function prepareAppearance(
       resolve(root, 'public/fonts', name)
     )
   }
+  await mkdir(resolve(root, 'public/fonts/bricolage'), { recursive: true })
+  for (const name of ['BricolageGrotesque-latin.woff2', 'OFL.txt']) {
+    await copyFile(
+      resolve(applicationRoot, 'public/fonts/bricolage', name),
+      resolve(root, 'public/fonts/bricolage', name)
+    )
+  }
 }

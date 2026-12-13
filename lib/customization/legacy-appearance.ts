@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { DARK_PALETTE } from './defaults'
+import type { Palette } from './schema'
 import { hexToHsl } from './theme'
 
 // The classic appearance settings predate the studio. Their values are written
@@ -45,13 +47,7 @@ const LIFTED_CLASSIC_PALETTE = {
   input: '216.6 26.1% 30.8%',
 }
 
-/**
- * The default dark palette: a deeper page so panels separate without getting
- * lighter, menus and dialogs one soft step above panels, and separate fills
- * for hover and selection. Lines, quiet fills and secondary text stay close
- * to the original slate.
- */
-export const CLASSIC_PALETTE = {
+const SLATE_CLASSIC_PALETTE = {
   ...ORIGINAL_CLASSIC_PALETTE,
   background: '220 88.2% 3.3%',
   card: '219.1 74.2% 6.1%',
@@ -65,7 +61,17 @@ export const CLASSIC_PALETTE = {
 export const SUPERSEDED_CLASSIC_PALETTES = [
   ORIGINAL_CLASSIC_PALETTE,
   LIFTED_CLASSIC_PALETTE,
+  SLATE_CLASSIC_PALETTE,
 ]
+
+// Classic settings store HSL triplets. Use the same defaults as the studio,
+// keeping the deeper red that classic themes have always used for Delete.
+export const CLASSIC_PALETTE = {
+  ...(Object.fromEntries(
+    Object.entries(DARK_PALETTE).map(([key, color]) => [key, hexToHsl(color)])
+  ) as Palette),
+  destructive: ORIGINAL_CLASSIC_PALETTE.destructive,
+}
 
 /** Upgrade only a complete untouched earlier default; never rewrite custom colors. */
 export function defaultClassicColors(

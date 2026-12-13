@@ -603,7 +603,7 @@ export function UploadForm({
       />
       <div
         className={cn(
-          'overflow-hidden rounded-xl border bg-background/40 transition-[border-color,box-shadow] motion-reduce:transition-none',
+          'overflow-hidden rounded-lg border bg-panel transition-[border-color,box-shadow] motion-reduce:transition-none',
           dragging &&
             'border-primary shadow-[0_0_0_3px_hsl(var(--primary)/0.15)]'
         )}
@@ -838,6 +838,60 @@ function BatchSection({
   )
 }
 
+/** A stack of prints, using the same ink as the page horizon. */
+function UploadIllustration() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 128 80"
+      className="w-full"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+    >
+      <g transform="rotate(-16 50 44)">
+        <rect
+          x="22"
+          y="13"
+          width="48"
+          height="56"
+          rx="5"
+          className="fill-panel"
+        />
+        <path d="M30 26h20M30 33h14M30 40h16" opacity=".7" />
+      </g>
+      <g transform="rotate(15 80 46)">
+        <rect
+          x="57"
+          y="15"
+          width="48"
+          height="54"
+          rx="5"
+          className="fill-panel"
+        />
+        <circle cx="92" cy="29" r="4" fill="currentColor" />
+        <path
+          d="M62 50 83 36 99 53H62Z"
+          fill="currentColor"
+          fillOpacity=".25"
+        />
+      </g>
+      <rect x="39" y="6" width="50" height="64" rx="6" fill="currentColor" />
+      <path
+        d="M64 50V26M54 36l10-10 10 10"
+        className="stroke-primary-foreground"
+        strokeWidth="3"
+        strokeLinecap="round"
+      />
+      <path
+        d="M12 12v8m-4-4h8m96 40v10m-5-5h10M99 2v7m-3.5-3.5h7"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
 /** Nothing listed yet: where to drop or choose files and folders, and the tips. */
 function EmptyDropZone({
   dragging,
@@ -859,23 +913,27 @@ function EmptyDropZone({
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center px-4 py-12 text-center transition-colors motion-reduce:transition-none sm:py-16',
+        'relative isolate flex flex-col items-center justify-center px-3 py-8 text-center transition-colors motion-reduce:transition-none sm:py-14',
         dragging && 'bg-primary/5'
       )}
     >
+      <div
+        aria-hidden="true"
+        className="flare-drop pointer-events-none absolute inset-0 -z-10"
+      />
       <span
         className={cn(
-          'mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground transition-transform motion-reduce:transition-none',
-          dragging && 'scale-110 bg-primary text-primary-foreground'
+          'mb-4 grid h-20 w-32 place-items-center text-primary motion-safe:transition-transform',
+          dragging && 'scale-110'
         )}
       >
         {scanning ? (
-          <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+          <Loader2 className="h-8 w-8 animate-spin" aria-hidden="true" />
         ) : (
-          <Upload className="h-5 w-5" aria-hidden="true" />
+          <UploadIllustration />
         )}
       </span>
-      <h2 className="text-balance text-lg font-semibold tracking-tight [@media(pointer:coarse)]:sr-only">
+      <h2 className="flare-title text-balance text-2xl [@media(pointer:coarse)]:sr-only">
         {scanning
           ? `Scanning folder… ${scanning.found.toLocaleString()} found`
           : dragging
@@ -893,7 +951,7 @@ function EmptyDropZone({
           Cancel scan
         </Button>
       ) : (
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2 [@media(pointer:coarse)]:mt-0">
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2 [@media(pointer:coarse)]:mt-0">
           <Button type="button" onClick={onChooseFiles}>
             <Plus className="h-4 w-4" aria-hidden="true" />
             Choose files
@@ -905,7 +963,7 @@ function EmptyDropZone({
         </div>
       )}
       {maxSize !== null && (
-        <p className="mt-2 text-xs text-muted-foreground">
+        <p className="mt-3 text-xs text-muted-foreground">
           Up to {formatBytes(maxSize)} each
         </p>
       )}

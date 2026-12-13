@@ -187,7 +187,7 @@ async function configure(
     ['link', { rel: 'icon', type: 'image/svg+xml', href: ${JSON.stringify(`${releaseBase}icon.svg`)} }],
     ['link', { rel: 'stylesheet', href: ${JSON.stringify(`${releaseBase}flare-theme.css`)} }],
     ['link', { rel: 'preload', as: 'font', type: 'font/ttf', crossorigin: '', href: ${JSON.stringify(`${releaseBase}fonts/Inter-VariableFont_opsz_wght.ttf`)} }],
-    ['meta', { name: 'theme-color', content: '#010610' }],
+    ['meta', { name: 'theme-color', content: '#121214' }],
     ['meta', { name: 'flare:version', content: ${JSON.stringify(info.version)} }],
     ['meta', { name: 'flare:commit', content: ${JSON.stringify(info.commit)} }]],
   markdown: { ...(source.markdown || {}), theme: { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' } },

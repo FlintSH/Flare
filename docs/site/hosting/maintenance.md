@@ -101,6 +101,12 @@ The official image runs database and configuration migrations on startup. It doe
 
 Test sign-in, upload, download, and any integrations you depend on after the update. Avoid unattended movement to `rolling` on an instance whose downtime or data loss would be costly.
 
+### Workspace colors and typography
+
+After upgrading, reload the dashboard and check **Light** and **Dark** in the account menu. Flare applies the [current defaults](./configuration#palette-fields-and-defaults) to each untouched mode on its own, including designs saved with **Midnight**. Edited colors, other presets and personal mode choices are preserved. No extra migration is needed.
+
+If you use custom CSS, check the sign-in form, dashboard navigation, file cards and public pages at phone and desktop widths. The dashboard bar spans the page and the library search field sits below the title. Check any selectors that depend on the old layout. The [appearance studio](../admin/appearance#theme) lets you preview both palettes, choose a typeface and publish.
+
 ### Connections and upload settings
 
 This change lets a named token carry [upload settings](/api/authentication#upload-settings-on-a-token), gives each screenshot tool its own connection in **Profile → Integrations**, and lets upload profiles save a folder.
@@ -212,7 +218,7 @@ Flare 3.1 makes the app sturdier and faster, adds embed controls, and reworks mu
 Work through the items that apply to your installation. The sections after this one have the details.
 
 - **Every installation.** Allow a short pause in writes while the [index migration](#faster-library-uploads-and-previews) runs. Then open the library, a share page, and a video or audio file. Previews are now resized by Flare itself, share pages have a new layout, and media plays in [Flare's own player](#share-page-layout).
-- **Default dark theme.** If you never changed your instance's dark colors, it moves to the new, deeper default palette on its own, including an unedited **Midnight**. Changed palettes and the other presets keep their colors. To adopt the new one, choose **Midnight** again in the Theme tab and publish, which also resets the light palette; **Reset to Flare defaults** also works, but resets the whole theme, classic colors included. See [default dark-mode contrast](/guide/appearance#default-dark-mode-contrast).
+- **Default dark theme.** Version 3.1 introduced a deeper dark palette for instances with untouched defaults. If you’re upgrading further, see [workspace colors and typography](#workspace-colors-and-typography) for the current behavior in both modes.
 - **Browsers.** Flare 3.1 runs on [Next.js 16 and React 19](#next-js-16-and-react-19) and supports Chrome, Edge, and Firefox 111 or later and Safari 16.4 or later.
 - **A CDN, caching proxy, or reverse proxy sits in front of Flare.** Keep the query string in the cache key for thumbnails, pass `User-Agent` through, and don't cache share pages by address alone. See [faster library, uploads and previews](#faster-library-uploads-and-previews) and [embeds and link previews](#embeds-and-link-previews).
 - **You use custom CSS.** Share page markup, the media players, and the bundled font files changed. Check each share style you use; the [share page layout](#share-page-layout) and [faster library](#faster-library-uploads-and-previews) sections list the selectors and files.

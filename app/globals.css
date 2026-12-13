@@ -2,6 +2,15 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Local Latin display face. Keep Inter as the fallback for other scripts. */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  src: url('/fonts/bricolage/BricolageGrotesque-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+}
+
 html {
   overflow-y: scroll;
   scrollbar-gutter: stable;
@@ -22,9 +31,77 @@ body {
   max-width: 100%;
 }
 
+/* An explicit studio typeface also sets the headings and the wordmark. */
+.flare-title,
 .flare-text {
-  font-family: var(--font-inter);
+  font-family: var(--flare-font, 'Bricolage Grotesque', var(--font-inter));
+  font-weight: 750;
+  letter-spacing: -0.035em;
+}
+
+.flare-text {
   font-weight: 800;
+  letter-spacing: -0.055em;
+}
+
+/* The illustration follows the instance accent, including in custom themes. */
+.flare-horizon {
+  --sunlight: color-mix(in oklch, currentColor 54%, #ffdc66);
+  --sunset: color-mix(in oklch, currentColor 40%, #ff4217);
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    black 44%,
+    black 85%,
+    transparent
+  );
+}
+
+.flare-skyline {
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    black 27%,
+    black 73%,
+    transparent
+  );
+}
+
+.flare-drop {
+  background-image: radial-gradient(
+    hsl(var(--muted-foreground) / 0.19) 1px,
+    transparent 1px
+  );
+  background-position: center;
+  background-size: 16px 16px;
+  mask-image: radial-gradient(
+    ellipse 52% 85% at center,
+    transparent 30%,
+    black 96%
+  );
+}
+
+.flare-glow {
+  background:
+    radial-gradient(
+      ellipse at 75% 0,
+      hsl(var(--primary) / 0.045),
+      transparent 55%
+    ),
+    hsl(var(--background));
+}
+
+.flare-action:not(:disabled, :focus-visible) {
+  background-image: linear-gradient(180deg, #fff1, transparent 70%);
+  box-shadow:
+    inset 0 1px 0 #fff2,
+    inset 0 -2px 0 #0002,
+    0 1px 2px #0001;
+}
+
+.flare-action:active:not(:disabled, :focus-visible) {
+  background-image: none;
+  box-shadow: inset 0 2px 3px #0002;
 }
 
 @layer base {
@@ -131,7 +208,7 @@ body {
   }
 
   ::selection {
-    background-color: hsl(var(--info) / 0.35);
+    background-color: hsl(var(--primary) / 0.26);
   }
 
   /* The page keeps a stable scrollbar gutter that fixed overlays don't

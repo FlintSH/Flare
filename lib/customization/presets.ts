@@ -1,4 +1,10 @@
-import { DARK_PALETTE, LIGHT_PALETTE, type Palette } from './schema'
+import {
+  DARK_PALETTE,
+  LIGHT_PALETTE,
+  SLATE_DARK_PALETTE,
+  SLATE_LIGHT_PALETTE,
+} from './defaults'
+import type { Palette } from './schema'
 
 export interface PalettePreset {
   /** Primary and focus colour in dark mode. */
@@ -20,12 +26,11 @@ export interface PalettePreset {
 // own hue, so a violet, teal or warm page doesn't get slate borders and fields.
 export const PALETTE_PRESETS = {
   midnight: {
-    accent: '#f8fafc',
-    lightAccent: '#0f172a',
-    // Display values only: defaultDark applies DARK_PALETTE as is.
-    background: '#010610',
-    line: '#222d40',
-    mutedForeground: '#9aa8bc',
+    accent: DARK_PALETTE.primary,
+    lightAccent: LIGHT_PALETTE.primary,
+    background: DARK_PALETTE.background,
+    line: DARK_PALETTE.border,
+    mutedForeground: DARK_PALETTE.mutedForeground,
     defaultDark: true,
   },
   orbit: {
@@ -64,12 +69,12 @@ export function presetPalettes(preset: PalettePreset): {
   }
   return {
     light: {
-      ...LIGHT_PALETTE,
+      ...SLATE_LIGHT_PALETTE,
       primary: preset.lightAccent,
       ring: preset.lightAccent,
     },
     dark: {
-      ...DARK_PALETTE,
+      ...SLATE_DARK_PALETTE,
       background: preset.background,
       card: preset.background,
       popover: preset.background,

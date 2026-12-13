@@ -40,7 +40,7 @@ You can go back and edit the first three steps before creating the instance. Cre
 
 ## 4. Make it yours, or keep the defaults
 
-Choose an instance name, tagline, and starting look. The preview is local until **Save and continue** publishes it. **Set up appearance later** keeps the published design unchanged. Choosing the Flare default retains the original theme. The other looks match the studio's Orbit, Tide, and Ember presets described in [Appearance](./appearance#theme).
+Choose an instance name, tagline, and starting look. The preview is local until **Save and continue** publishes it. **Set up appearance later** keeps the published design unchanged. **Flare default** leaves the studio theme off. New installations start in dark mode with charcoal surfaces and orange controls. The light palette uses a warm paper background. **Orbit**, **Tide**, and **Ember** enable the matching [studio preset](./appearance#theme) for both modes.
 
 <Screenshot src="/screenshots/documentation-links/setup-appearance.webp" alt="Setup appearance step showing the Flare default starting look and the Setup guide link" caption="Keep the Flare default or preview a starting look before publishing it." />
 
@@ -50,7 +50,7 @@ For paired palettes, typography, backgrounds, logos, share-page layouts, and por
 
 Choose **Password recovery only** or **Recovery + verify new users** to turn email on with that policy, or choose **Set up email later** to skip the step. **Set up email later** is beside **Save and continue** at the end of the step; a note at the top points to it. To enable email, configure SMTP and test the connection, then send a test message and check the inbox. Save when it works.
 
-<Screenshot src="/screenshots/documentation-links/setup-email.webp" alt="Optional email setup with email left for later and the Setup guide link still available" caption="Choose whether to configure account email now or set it up later." />
+<Screenshot src="/screenshots/documentation-links/setup-email.webp" alt="Optional email setup with Enable email off, instructions for skipping this step, and the Setup guide link still available" caption="Choose whether to configure account email now or set it up later." />
 
 Email failures do not undo completed setup. Skipping this step leaves existing email settings unchanged. You can configure sending, recovery, verification, branding, and delivery limits later under [Settings → Email](/admin/email).
 

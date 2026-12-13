@@ -526,7 +526,7 @@ function AccountAuditLog({ initialPerson }: Parameters<typeof AuditLog>[0]) {
   const reload = () => setRefresh((value) => value + 1)
 
   return (
-    <div className="container space-y-7">
+    <div className="space-y-6">
       <PageHeader
         title="Audit log"
         description="Shows private filenames and past account names. Events stay after an account or file is deleted, and history starts when audit logging was installed."

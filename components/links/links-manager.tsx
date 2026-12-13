@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { z } from 'zod'
 
+import { PageHeader } from '@/components/layout/page-header'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -240,12 +241,9 @@ function AccountLinks() {
       {/* Title and search share a row; on phones the create bar comes
           before the search, since making a link is why most people come. */}
       <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3">
-        <h1
-          id="links-heading"
-          className="order-1 text-2xl font-semibold tracking-tight"
-        >
-          Links
-        </h1>
+        <div className="order-1 min-w-0 flex-1">
+          <PageHeader title={<span id="links-heading">Links</span>} />
+        </div>
         {links.length > 0 && (
           <div className="relative order-3 w-full sm:order-2 sm:-my-0.5 sm:w-64">
             <Search
@@ -454,7 +452,7 @@ function LinkComposer({
     <form
       onSubmit={submit}
       noValidate
-      className="rounded-xl border bg-background/40 p-3 transition-colors focus-within:border-ring/60 sm:p-4"
+      className="rounded-lg border bg-panel p-3 transition-colors focus-within:border-ring/60 sm:p-4"
     >
       <Input
         type="url"
@@ -476,7 +474,7 @@ function LinkComposer({
         aria-invalid={Boolean(error)}
         aria-describedby={error ? 'link-error' : undefined}
         ref={field}
-        className="h-11 border-0 bg-transparent px-1 text-base shadow-none focus-visible:ring-0 sm:text-[15px]"
+        className="h-11 border-0 bg-transparent px-1 text-base shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 sm:text-[15px]"
       />
       <div className="mt-2 flex flex-col gap-2 border-t border-border/60 pt-3 sm:flex-row sm:items-center">
         {/* The link being made: the instance, then the ending. */}
@@ -723,12 +721,7 @@ function EndingField({
         spellCheck={false}
         autoCapitalize="off"
         autoComplete="off"
-        className={cn(
-          'h-full min-w-0 flex-1 bg-transparent pr-2 outline-none',
-          suggestion
-            ? 'placeholder:text-muted-foreground/45'
-            : 'placeholder:text-muted-foreground/70'
-        )}
+        className="h-full min-w-0 flex-1 bg-transparent pr-2 outline-none placeholder:text-muted-foreground"
       />
       {suggestion && (
         <button
