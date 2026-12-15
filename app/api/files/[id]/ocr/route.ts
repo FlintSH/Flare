@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 
+import { markAuditOverload } from '@/lib/audit'
 import { authorizeFile } from '@/lib/files/delivery'
 import { preflight } from '@/lib/http/cors'
 import { routes } from '@/lib/http/route'
@@ -54,6 +55,7 @@ async function recognize(
           'Flare is still reading this image. Check again in a moment to see the text.',
       })
     case 'busy':
+      markAuditOverload()
       return retryLater(503, 60, {
         error: 'Flare is busy reading other images. Try again in a minute.',
       })

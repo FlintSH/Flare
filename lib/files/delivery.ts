@@ -259,12 +259,16 @@ export async function checkPageAccess(
   return { session, access }
 }
 
+type CounterWaiter = {
+  resolve: () => void
+  reject: (error: unknown) => void
+  cleanup: () => void
+}
+
 type PendingCount = {
   views: number
   downloads: number
-  promise: Promise<void>
-  resolve: () => void
-  reject: (error: unknown) => void
+  waiters: Set<CounterWaiter>
 }
 
 type CounterEntry = {
@@ -274,12 +278,44 @@ type CounterEntry = {
 
 // Route bundles share one per-file counter coalescer so a burst of concurrent
 // reads or downloads on one hot file uses at most one database row update at a
-// time across both counters.
+// time across both counters. Waiters live in detachable sets so timed-out or
+// disconnected callers release their callbacks immediately.
 const counterKey = Symbol.for('flare.files.counter-batches')
 const counterState = globalThis as typeof globalThis & {
   [counterKey]?: Map<string, CounterEntry>
 }
 const counterBatches = (counterState[counterKey] ??= new Map())
+
+function settleCounterWaiters(waiters: Set<CounterWaiter>, error?: unknown) {
+  const snapshot = [...waiters]
+  waiters.clear()
+  for (const waiter of snapshot) {
+    waiter.cleanup()
+    if (error !== undefined) waiter.reject(error)
+    else waiter.resolve()
+  }
+}
+
+function waitForCounter(
+  waiters: Set<CounterWaiter>,
+  signal?: AbortSignal,
+  onDetach?: () => void
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      if (!waiters.delete(waiter)) return
+      onDetach?.()
+      reject(signal!.reason)
+    }
+    const waiter: CounterWaiter = {
+      resolve,
+      reject,
+      cleanup: () => signal?.removeEventListener('abort', onAbort),
+    }
+    waiters.add(waiter)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
 
 async function writeCount(
   id: string,
@@ -309,81 +345,51 @@ async function count(
       }
       entry.pending = undefined
       if (next.views <= 0 && next.downloads <= 0) {
-        next.resolve()
+        settleCounterWaiters(next.waiters)
         advance()
         return
       }
       entry.inFlight = writeCount(id, next.views, next.downloads).then(
         () => {
-          next.resolve()
+          settleCounterWaiters(next.waiters)
           advance()
         },
         (error: unknown) => {
-          next.reject(error)
+          settleCounterWaiters(next.waiters, error)
           advance()
         }
       )
     }
-    const first = writeCount(
+    const firstWaiters = new Set<CounterWaiter>()
+    const wait = waitForCounter(firstWaiters, signal)
+    entry.inFlight = writeCount(
       id,
       total === 'views' ? 1 : 0,
       total === 'downloads' ? 1 : 0
+    ).then(
+      () => {
+        settleCounterWaiters(firstWaiters)
+        advance()
+      },
+      (error: unknown) => {
+        settleCounterWaiters(firstWaiters, error)
+        advance()
+      }
     )
-    entry.inFlight = first.then(advance, advance)
     counterBatches.set(id, entry)
-    if (!signal) return await first
-    return await new Promise<void>((resolve, reject) => {
-      const onAbort = () => reject(signal.reason)
-      signal.addEventListener('abort', onAbort, { once: true })
-      first.then(
-        () => {
-          signal.removeEventListener('abort', onAbort)
-          if (signal.aborted) reject(signal.reason)
-          else resolve()
-        },
-        (error: unknown) => {
-          signal.removeEventListener('abort', onAbort)
-          reject(signal.aborted ? signal.reason : error)
-        }
-      )
-    })
+    return await wait
   }
 
   let pending = existing.pending
   if (!pending) {
-    let resolve!: () => void
-    let reject!: (error: unknown) => void
-    const promise = new Promise<void>((res, rej) => {
-      resolve = res
-      reject = rej
-    })
-    promise.catch(() => {})
-    pending = { views: 0, downloads: 0, promise, resolve, reject }
+    pending = { views: 0, downloads: 0, waiters: new Set() }
     existing.pending = pending
   }
   pending[total]++
   const batch = pending
 
-  if (!signal) return await batch.promise
-
-  return await new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      if (existing.pending === batch)
-        batch[total] = Math.max(0, batch[total] - 1)
-      reject(signal.reason)
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-    batch.promise.then(
-      () => {
-        signal.removeEventListener('abort', onAbort)
-        if (signal.aborted) reject(signal.reason)
-        else resolve()
-      },
-      (error: unknown) => {
-        signal.removeEventListener('abort', onAbort)
-        reject(signal.aborted ? signal.reason : error)
-      }
-    )
+  return await waitForCounter(batch.waiters, signal, () => {
+    if (existing.pending === batch) batch[total] = Math.max(0, batch[total] - 1)
   })
 }
 
@@ -465,13 +471,17 @@ export async function serveFile(
   // The header keeps a `..` in a name, as archive members need, but stored
   // files have always been sent without one.
   const name = sanitizeDisplayName(file.name)
+  const prepareTimeoutMs =
+    delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
+  const boundedSignal = () =>
+    AbortSignal.any([request.signal, AbortSignal.timeout(prepareTimeoutMs)])
   try {
     const storage = await getStorageProvider()
     if (delivery.signedRedirect) {
       const url = await storage.getDownloadUrl(file.path, name, file.mimeType)
       if (url) {
         if (delivery.count === 'downloads' && request.method !== 'HEAD')
-          await count(file.id, 'downloads', request.signal)
+          await count(file.id, 'downloads', boundedSignal())
         return new Response(null, {
           status: 302,
           headers: { Location: url, ...cacheControl },
@@ -490,7 +500,7 @@ export async function serveFile(
     // Next.js answers HEAD by calling GET and dropping the response body
     // without cancelling it. Never open a storage stream for HEAD.
     if (request.method === 'HEAD') {
-      const size = await storage.getFileSize(file.path, request.signal)
+      const size = await storage.getFileSize(file.path, boundedSignal())
       if (delivery.whole)
         return new Response(null, {
           headers: { ...contentHeaders, 'Content-Length': String(size) },
@@ -553,7 +563,7 @@ export async function serveFile(
     let range: ReturnType<typeof parseByteRange>
     let body: Readable
     try {
-      size = await storage.getFileSize(file.path, request.signal)
+      size = await storage.getFileSize(file.path, boundedSignal())
       // HTTP defines ranges for GET only; Next.js answers HEAD with GET.
       range =
         request.method === 'POST'

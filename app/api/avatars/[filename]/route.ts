@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import type { Readable } from 'node:stream'
 
 import {
+  FILE_STREAM_LIMITS,
   acquireFileStreamSlot,
   busyStreamResponse,
   fileRequester,
@@ -62,7 +63,10 @@ export async function GET(
       if (request.method === 'HEAD') {
         const size = await storageProvider.getFileSize(
           avatar.path,
-          request.signal
+          AbortSignal.any([
+            request.signal,
+            AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
+          ])
         )
         return keepContentLength(
           new Response(null, {

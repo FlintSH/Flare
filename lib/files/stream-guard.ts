@@ -326,27 +326,26 @@ export function busyStreamResponse(): Response {
 }
 
 export function isStreamAbort(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    (error.name === 'AbortError' || error.name === 'ResponseAborted')
-  )
+  return error instanceof Error && error.name === 'ResponseAborted'
 }
 
 /**
  * Read a Node `Readable` into a Buffer with an independent per-chunk idle
  * deadline (not reliant on Smithy's deferred socket timeout), optional byte
- * cap, caller abort support, and guaranteed destruction in `finally`.
+ * cap (returning `null` or truncating when exceeded), caller abort support,
+ * and guaranteed destruction in `finally`.
  */
 export async function readBoundedStream(
   stream: Readable,
   options: {
     idleMs?: number
     maxBytes?: number
+    truncate?: boolean
     signal?: AbortSignal
   } = {}
 ): Promise<Buffer | null> {
   const idleMs = options.idleMs ?? 30_000
-  const { maxBytes, signal } = options
+  const { maxBytes, truncate, signal } = options
   if (signal?.aborted) {
     stream.destroy()
     signal.throwIfAborted()
@@ -377,8 +376,16 @@ export async function readBoundedStream(
     for await (const chunk of stream) {
       timer?.refresh()
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      if (maxBytes !== undefined && size + buf.length > maxBytes) {
+        if (!truncate) return null
+        const remaining = maxBytes - size
+        if (remaining > 0) {
+          chunks.push(buf.subarray(0, remaining))
+          size += remaining
+        }
+        break
+      }
       size += buf.length
-      if (maxBytes !== undefined && size > maxBytes) return null
       chunks.push(buf)
     }
     return Buffer.concat(chunks, size)
@@ -534,10 +541,31 @@ export async function openGuardedStreamResponse(
   const prepareTimeoutMs =
     options.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
   let failure: Error | null = stream.errored
+  const prepareAbort = new AbortController()
+  const prepareTimer = setTimeout(() => {
+    prepareAbort.abort(
+      Object.assign(new Error('File response preparation timed out'), {
+        name: 'TimeoutError',
+      })
+    )
+  }, prepareTimeoutMs)
+  prepareTimer.unref?.()
+
   const onError = (error: Error) => {
     failure = error
+    prepareAbort.abort(error)
+  }
+  const onStreamClosedEarly = () => {
+    prepareAbort.abort(
+      failure ?? new Error('Storage stream closed before serving')
+    )
+  }
+  const cleanupPrepare = () => {
+    clearTimeout(prepareTimer)
+    stream.off('close', onStreamClosedEarly)
   }
   const destroyStream = () => {
+    cleanupPrepare()
     if (stream.closed) stream.off('error', onError)
     else {
       stream.once('close', () => stream.off('error', onError))
@@ -546,25 +574,28 @@ export async function openGuardedStreamResponse(
     release()
   }
   stream.on('error', onError)
+  stream.once('close', onStreamClosedEarly)
   stream.pause()
-  const prepareDeadline = AbortSignal.timeout(prepareTimeoutMs)
-  const prepareSignal = AbortSignal.any([request.signal, prepareDeadline])
+  const prepareSignal = AbortSignal.any([request.signal, prepareAbort.signal])
   try {
     if (request.signal.aborted) {
       destroyStream()
       return new Response(null, { status: 204 })
     }
-    if (stream.destroyed)
+    if (stream.destroyed || stream.closed)
       throw failure ?? new Error('Storage stream closed before serving')
     if (stream instanceof ReadStream && stream.pending)
       await once(stream, 'open', { signal: prepareSignal })
     if (failure) throw failure
     await options.onReady?.()
     if (failure) throw failure
+    if (stream.destroyed || stream.closed)
+      throw failure ?? new Error('Storage stream closed before serving')
     if (request.signal.aborted) {
       destroyStream()
       return new Response(null, { status: 204 })
     }
+    cleanupPrepare()
     const body = toGuardedWebStream(stream, {
       signal: request.signal,
       onClose: release,
@@ -574,9 +605,9 @@ export async function openGuardedStreamResponse(
   } catch (error) {
     destroyStream()
     if (failure) throw failure
-    if (prepareDeadline.aborted && !request.signal.aborted)
-      throw prepareDeadline.reason instanceof Error
-        ? prepareDeadline.reason
+    if (prepareAbort.signal.aborted && !request.signal.aborted)
+      throw prepareAbort.signal.reason instanceof Error
+        ? prepareAbort.signal.reason
         : new Error('File response preparation timed out')
     throw error
   }

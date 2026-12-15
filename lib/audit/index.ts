@@ -29,6 +29,12 @@ const AUDIT_BATCH_SIZE = 500
  * every request once did, which slows requests down to what it can take.
  */
 const AUDIT_QUEUE_LIMIT = 2_000
+/**
+ * Cap individual overload-shed events well below `AUDIT_QUEUE_LIMIT` so a
+ * burst of `503` responses cannot fill the shared deferred queue and push
+ * healthy reads back onto synchronous database inserts.
+ */
+const OVERLOAD_AUDIT_QUEUE_LIMIT = 500
 const globalAudit = globalThis as typeof globalThis & {
   flareAuditWriter?: AuditWriter
   flareAuditBatchWriter?: AuditBatchWriter
@@ -230,7 +236,7 @@ function recordAuditLater(input: AuditInput) {
  * roll into one summary counter flushed when the queue drains.
  */
 function recordOverloadAudit(input: AuditInput) {
-  if (deferred.events.length < AUDIT_QUEUE_LIMIT) {
+  if (deferred.events.length < OVERLOAD_AUDIT_QUEUE_LIMIT) {
     recordAuditLater(input)
     return
   }

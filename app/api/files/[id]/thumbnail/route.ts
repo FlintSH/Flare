@@ -1,3 +1,4 @@
+import { markAuditOverload } from '@/lib/audit'
 import { authorizeFile, cacheHeaders, serveFile } from '@/lib/files/delivery'
 import { fileKind } from '@/lib/files/file-kind'
 import { fileRequester, withFileAdmission } from '@/lib/files/stream-guard'
@@ -52,15 +53,17 @@ export const GET = api(
         if (fileKind(grant.file).kind === 'video') {
           // A frame from the video, the same size the video shows.
           const poster = await videoPoster(grant.file, request.signal)
-          if (poster === 'busy')
+          if (poster === 'busy') {
             // The browser gave up while it waited, or too many frames are
             // waiting: ask again soon, rather than keep a missing picture.
-            return request.signal.aborted
-              ? new Response(null, { status: 204 })
-              : new Response('Too many video frames are being made', {
-                  status: 503,
-                  headers: { 'Cache-Control': 'no-store', 'Retry-After': '5' },
-                })
+            if (request.signal.aborted)
+              return new Response(null, { status: 204 })
+            markAuditOverload()
+            return new Response('Too many video frames are being made', {
+              status: 503,
+              headers: { 'Cache-Control': 'no-store', 'Retry-After': '5' },
+            })
+          }
           if (!poster)
             return new Response('No frame to show', {
               status: 404,

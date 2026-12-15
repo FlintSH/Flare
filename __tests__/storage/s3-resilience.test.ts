@@ -61,7 +61,10 @@ const payload = Buffer.alloc(1024 * 1024, 0x41)
 const counts = { head: 0, get: 0, put: 0, activeGet: 0, activeHead: 0 }
 let headDelayMs = 0
 let stallKey: string | null = null
+let checksumStallKey: string | null = null
 let brokenErrorKey: string | null = null
+let brokenPutKey: string | null = null
+let retryAfterKey: string | null = null
 const stalledResponses = new Set<ServerResponse>()
 let endpoint = ''
 
@@ -75,6 +78,11 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       if (timer) clearTimeout(timer)
       counts.activeHead--
     })
+    if (retryAfterKey && url.includes(retryAfterKey)) {
+      res.writeHead(503, { 'Retry-After': '2' })
+      res.end()
+      return
+    }
     const finish = () => {
       if (res.destroyed || res.writableEnded) return
       res.writeHead(200, {
@@ -92,6 +100,13 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     counts.put++
     req.resume()
     req.once('end', () => {
+      if (brokenPutKey && url.includes(brokenPutKey)) {
+        stalledResponses.add(res)
+        res.once('close', () => stalledResponses.delete(res))
+        res.writeHead(500, { 'Content-Type': 'application/xml' })
+        res.write('<?xml version="1.0"?><Error><Code>InternalError')
+        return
+      }
       res.writeHead(200, { ETag: '"ok-etag"' })
       res.end()
     })
@@ -106,11 +121,34 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       stalledResponses.delete(res)
     })
 
+    if (retryAfterKey && url.includes(retryAfterKey)) {
+      res.writeHead(503, {
+        'Content-Type': 'application/xml',
+        'Retry-After': '2',
+      })
+      res.end(
+        '<?xml version="1.0"?><Error><Code>SlowDown</Code><Message>retry</Message></Error>'
+      )
+      return
+    }
+
     if (brokenErrorKey && url.includes(brokenErrorKey)) {
       stalledResponses.add(res)
       res.writeHead(500, { 'Content-Type': 'application/xml' })
       // Incomplete XML error body that stalls forever.
       res.write('<?xml version="1.0"?><Error><Code>InternalError')
+      return
+    }
+
+    if (checksumStallKey && url.includes(checksumStallKey)) {
+      stalledResponses.add(res)
+      res.writeHead(200, {
+        'Content-Length': String(payload.length),
+        'Content-Type': 'video/mp4',
+        // Forces @aws-sdk/client-s3 to wrap response.Body in ChecksumStream.
+        'x-amz-checksum-crc32': 'AAAAAA==',
+      })
+      res.write(payload.subarray(0, 1024))
       return
     }
 
@@ -195,7 +233,10 @@ beforeEach(() => {
   counts.put = 0
   headDelayMs = 0
   stallKey = null
+  checksumStallKey = null
   brokenErrorKey = null
+  brokenPutKey = null
+  retryAfterKey = null
 })
 
 describe('S3 connection pool resilience', () => {
@@ -423,5 +464,126 @@ describe('S3 connection pool resilience', () => {
       payload.length
     )
     expect(counts.head).toBe(2)
+  })
+
+  it('enforces the immediate socket idle timeout even when S3 wraps the body in ChecksumStream', async () => {
+    checksumStallKey = 'checksum-stall.mp4'
+    const fastTimeout = makeProvider({ bodyIdleTimeoutMs: 120 })
+    try {
+      const stream = await fastTimeout.getFileStream(
+        'uploads/checksum-stall.mp4'
+      )
+      // Verify the SDK actually wrapped the response body without a direct .socket.
+      expect((stream as unknown as { socket?: unknown }).socket).toBeUndefined()
+      const started = Date.now()
+      const consume = async () => {
+        for await (const chunk of stream) void chunk
+      }
+      await expect(consume()).rejects.toThrow(/timed out/i)
+      expect(Date.now() - started).toBeLessThan(2000)
+      await vi.waitFor(() => expect(counts.activeGet).toBe(0))
+    } finally {
+      fastTimeout.retire()
+    }
+  })
+
+  it('recovers a one-socket control pool when PUT receives fast 500 headers with a stalled XML error body', async () => {
+    brokenPutKey = 'stalled-put-error.bin'
+    const singleSocketControl = makeProvider({
+      controlMaxSockets: 1,
+      controlRequestTimeoutMs: 10_000,
+      bodyIdleTimeoutMs: 100,
+    })
+    try {
+      const started = Date.now()
+      await expect(
+        singleSocketControl.uploadFile(
+          Buffer.from('hello'),
+          'uploads/stalled-put-error.bin',
+          'text/plain'
+        )
+      ).rejects.toThrow(/timed out/i)
+      expect(Date.now() - started).toBeLessThan(3000)
+
+      // The single control socket must be freed so subsequent uploads succeed.
+      brokenPutKey = null
+      await singleSocketControl.uploadFile(
+        Buffer.from('recovered'),
+        'uploads/recovered.bin',
+        'text/plain'
+      )
+    } finally {
+      singleSocketControl.retire()
+    }
+  }, 10000)
+
+  it('interrupts retry backoff at readTotalTimeoutMs and metaTotalTimeoutMs and answers 500 (never 204) on metadata timeout', async () => {
+    retryAfterKey = 'retry-backoff.mp4'
+    const shortTotal = makeProvider({
+      readHeadersTimeoutMs: 10_000,
+      readTotalTimeoutMs: 160,
+      metaHeadersTimeoutMs: 10_000,
+      metaTotalTimeoutMs: 160,
+    })
+    state.provider = shortTotal
+    try {
+      const readStart = Date.now()
+      await expect(
+        shortTotal.getFileStream('uploads/retry-backoff.mp4')
+      ).rejects.toMatchObject({ name: 'TimeoutError' })
+      expect(Date.now() - readStart).toBeLessThan(800)
+
+      const headStart = Date.now()
+      await expect(
+        shortTotal.getFileSize('uploads/retry-backoff.mp4')
+      ).rejects.toMatchObject({ name: 'TimeoutError' })
+      expect(Date.now() - headStart).toBeLessThan(800)
+
+      // Stalled HeadObject through rawGET must answer 500 on both GET and HEAD, never 204.
+      retryAfterKey = null
+      headDelayMs = 1_000
+      for (const method of ['GET', 'HEAD'] as const) {
+        const response = await rawGET(
+          new Request('https://flare.test/flint/walkthrough.mp4/raw', {
+            method,
+          }),
+          {
+            params: Promise.resolve({
+              userUrlId: 'flint',
+              filename: 'walkthrough.mp4',
+            }),
+          }
+        )
+        expect(response.status).toBe(500)
+      }
+      await auditSettled()
+    } finally {
+      shortTotal.retire()
+    }
+  }, 10000)
+
+  it('closes sockets freed after retire() instead of retaining keep-alive connections', async () => {
+    headDelayMs = 40
+    const retiring = makeProvider()
+    const inFlight = retiring.getFileSize('uploads/retire-check.mp4')
+    await vi.waitFor(() => expect(counts.activeHead).toBe(1))
+
+    retiring.retire()
+    expect(await inFlight).toBe(payload.length)
+
+    // Allow the 'end'/'free' turn to settle; retired agents must hold zero idle sockets.
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const agents = (
+      retiring as unknown as {
+        agents: Array<{ freeSockets: Record<string, unknown[] | undefined> }>
+      }
+    ).agents
+    for (const agent of agents) {
+      const freeCount = Object.values(agent.freeSockets).reduce(
+        (sum, list) => sum + (list?.length ?? 0),
+        0
+      )
+      expect(freeCount).toBe(0)
+    }
   })
 })

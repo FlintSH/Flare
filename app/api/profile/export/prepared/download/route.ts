@@ -2,6 +2,7 @@ import type { Readable } from 'node:stream'
 
 import { contentDisposition } from '@/lib/files/content-disposition'
 import {
+  FILE_STREAM_LIMITS,
   acquireFileStreamSlot,
   busyStreamResponse,
   isStreamAbort,
@@ -77,7 +78,13 @@ export const GET = api((request) =>
           headers: { Location: signed },
         })
 
-      const size = await storage.getFileSize(prepared.path, request.signal)
+      const size = await storage.getFileSize(
+        prepared.path,
+        AbortSignal.any([
+          request.signal,
+          AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
+        ])
+      )
       const headers: Record<string, string> = {
         'Content-Type': 'application/zip',
         'Content-Disposition': contentDisposition(filename, 'attachment'),

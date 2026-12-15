@@ -379,7 +379,7 @@ export class LocalStorageProvider implements StorageProvider {
     signal?.throwIfAborted()
     const validPath = validateStoragePath(path)
     const fullPath = workingPath(validPath)
-    const stats = await stat(fullPath)
+    const stats = await untilAborted(stat(fullPath), signal)
     return stats.size
   }
 }

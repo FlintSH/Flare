@@ -5,6 +5,7 @@ import { applyConfigUpdate, getConfig, readConfig } from '@/lib/config'
 import { lockSettings } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import {
+  FILE_STREAM_LIMITS,
   acquireFileStreamSlot,
   busyStreamResponse,
   fileRequester,
@@ -144,7 +145,13 @@ async function readIcon(
 ): Promise<ReadIconResult | null> {
   const storage = await getStorageProvider()
   try {
-    const size = await storage.getFileSize(key, request.signal)
+    const size = await storage.getFileSize(
+      key,
+      AbortSignal.any([
+        request.signal,
+        AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
+      ])
+    )
     if (
       headWithoutBytes ||
       (request.method === 'HEAD' && size > FAVICON_MAX_BYTES)

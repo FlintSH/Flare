@@ -1,5 +1,6 @@
 import { markAuditOverload } from '@/lib/audit'
 import {
+  FILE_STREAM_LIMITS,
   acquireFileStreamSlot,
   toGuardedWebStream,
 } from '@/lib/files/stream-guard'
@@ -12,6 +13,22 @@ import { accountArchive, findExportedAccount } from './export-archive'
 export const exportFilename = (startedAt: Date) =>
   `flare-data-export-${startedAt.getTime()}.zip`
 
+function raceSignal<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    work.catch(() => {})
+    return Promise.reject(signal.reason)
+  }
+  work.catch(() => {})
+  let onAbort = () => {}
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+    }),
+  ]).finally(() => signal.removeEventListener('abort', onAbort))
+}
+
 /**
  * The account's data export streamed as it is read, for API tokens and agents.
  * `signal` is the request's, so a client that leaves stops the export. The
@@ -19,8 +36,24 @@ export const exportFilename = (startedAt: Date) =>
  */
 export async function exportAccountData(
   userId: string,
-  { signal }: { signal: AbortSignal }
+  {
+    signal,
+    prepareTimeoutMs = FILE_STREAM_LIMITS.prepareTimeoutMs,
+  }: { signal: AbortSignal; prepareTimeoutMs?: number }
 ): Promise<{ filename: string; body: ReadableStream<Uint8Array> }> {
+  signal.throwIfAborted()
+  // Finish account and storage lookups under a bounded deadline BEFORE taking
+  // a shared download stream slot so a stalled database or cancelled client
+  // never holds stream capacity.
+  const prepareSignal = AbortSignal.any([
+    signal,
+    AbortSignal.timeout(prepareTimeoutMs),
+  ])
+  const account = await raceSignal(findExportedAccount(userId), prepareSignal)
+  if (!account) throw new HttpError(404, 'User not found')
+  const storage = await raceSignal(getStorageProvider(), prepareSignal)
+  signal.throwIfAborted()
+
   const release = await acquireFileStreamSlot(`user:${userId}`, signal)
   if (release === 'aborted') {
     signal.throwIfAborted()
@@ -43,9 +76,6 @@ export async function exportAccountData(
     release()
   }
   try {
-    const account = await findExportedAccount(userId)
-    if (!account) throw new HttpError(404, 'User not found')
-    const storage = await getStorageProvider()
     const snapshotAt = new Date()
     const { archive } = accountArchive(account, {
       storage,

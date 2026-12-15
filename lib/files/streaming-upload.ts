@@ -78,7 +78,7 @@ export async function parseSingleFileUpload({
 
     const fields: Record<string, string> = {}
     const uploadAbort = new AbortController()
-    let activeFileStream: Readable | null = null
+    const openFileStreams = new Set<Readable>()
     let upload: ParsedUpload | null = null
     let filePromise: Promise<void> = Promise.resolve()
     let limitHit: UploadLimit = null
@@ -86,11 +86,26 @@ export async function parseSingleFileUpload({
 
     const stopStreams = (reason: Error) => {
       if (!uploadAbort.signal.aborted) uploadAbort.abort(reason)
-      activeFileStream?.destroy(reason)
+      for (const stream of openFileStreams) {
+        if (!stream.destroyed) stream.destroy(reason)
+      }
+      openFileStreams.clear()
       nodeStream.unpipe(bb)
       if (!nodeStream.destroyed) nodeStream.destroy()
       if (!bb.destroyed) bb.destroy()
     }
+
+    // Wait briefly for an active storage write to close its file descriptor or
+    // abort its S3 upload before rejecting so caller cleanup never races a
+    // still-opening write stream.
+    const settleActiveUpload = () =>
+      Promise.race([
+        filePromise.catch(() => {}),
+        new Promise<void>((done) => {
+          const timer = setTimeout(done, 10_000)
+          timer.unref?.()
+        }),
+      ])
 
     const cleanup = () => {
       req.signal.removeEventListener('abort', onRequestAbort)
@@ -116,7 +131,7 @@ export async function parseSingleFileUpload({
       settled = true
       cleanup()
       stopStreams(error)
-      reject(error)
+      void settleActiveUpload().then(() => reject(error))
     }
 
     const onRequestAbort = () => {
@@ -133,20 +148,23 @@ export async function parseSingleFileUpload({
     })
 
     bb.on('file', (name, fileStream, info) => {
+      // Attach an error listener immediately before checking the field name so
+      // destroying Busboy on client disconnect can never emit an uncaught error
+      // on an ignored or unread file stream.
+      fileStream.on('error', () => {})
+      openFileStreams.add(fileStream)
+      fileStream.once('close', () => openFileStreams.delete(fileStream))
+
       if (name !== 'file') {
         fileStream.resume()
         return
       }
 
-      activeFileStream = fileStream
       const mimeType = info.mimeType || 'application/octet-stream'
 
       // Listen before any await: busboy can reach the limit while the
       // destination is still being resolved, and a missed event would store
-      // the cut-off file as if it were complete. The stream can also be
-      // destroyed before storage listens, so it always has an error listener;
-      // failures surface through the limit, busboy, or storage instead.
-      fileStream.on('error', () => {})
+      // the cut-off file as if it were complete.
       fileStream.on('limit', () => {
         limitHit = quotaIsBinding ? 'quota' : 'size'
         // Abort the in-progress storage write and stop reading the client.

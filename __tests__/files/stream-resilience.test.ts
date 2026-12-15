@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   getFileSize: vi.fn(),
   getFileStream: vi.fn(),
   getPublicUrl: vi.fn(),
+  getDownloadUrl: vi.fn(),
   findAvatar: vi.fn(),
 }))
 
@@ -47,7 +48,7 @@ vi.mock('@/lib/storage', () => ({
     getFileSize: mocks.getFileSize,
     getFileStream: mocks.getFileStream,
     getPublicUrl: mocks.getPublicUrl,
-    getDownloadUrl: async () => null,
+    getDownloadUrl: mocks.getDownloadUrl,
   }),
 }))
 vi.mock('@/lib/storage/target-provider', () => ({
@@ -93,6 +94,7 @@ beforeEach(() => {
   mocks.update.mockResolvedValue({})
   mocks.getFileSize.mockResolvedValue(sampleBytes.length)
   mocks.getPublicUrl.mockResolvedValue(null)
+  mocks.getDownloadUrl.mockResolvedValue(null)
   mocks.getFileStream.mockImplementation(
     async (_path: string, range?: { start?: number; end?: number }) =>
       Readable.from([
@@ -359,7 +361,9 @@ describe('requester normalization, concurrency gate, and overload auditing', () 
 
     try {
       // Submit 3,000 capacity-shed responses while the DB audit writer is blocked.
-      // Every single response must return immediately without waiting on Postgres.
+      // Every single response must return immediately without waiting on Postgres,
+      // and healthy reads must keep using the deferred queue rather than falling
+      // back to synchronous single-row inserts.
       const responses = await Promise.all(
         Array.from({ length: 3_000 }, () =>
           auditRequest(
@@ -373,6 +377,14 @@ describe('requester normalization, concurrency gate, and overload auditing', () 
       expect(responses.every((res) => res.status === 503)).toBe(true)
       expect(singleWrites).toBe(0)
 
+      const healthy = await auditRequest(
+        new Request('https://flare.test/flint/demo.png/raw'),
+        { route: '/[userUrlId]/[filename]/raw', action: 'file.read' },
+        async () => new Response('ok')
+      )
+      expect(healthy.status).toBe(200)
+      expect(singleWrites).toBe(0)
+
       await nextTurn()
       expect(batchWrites).toBe(1)
       expect(singleWrites).toBe(0)
@@ -381,14 +393,15 @@ describe('requester normalization, concurrency gate, and overload auditing', () 
       unblockFirst = undefined
       await auditSettled()
 
-      // First 2,000 queued in bounded batches of 500; remaining 1,000 summarized.
-      expect(batchWrites).toBe(4)
-      expect(singleWrites).toBe(1)
+      // First 500 overload events + 1 healthy read queued in batches (500 + 1);
+      // remaining 2,500 shed events summarized without blocking healthy reads.
+      expect(batchWrites).toBe(1)
+      expect(singleWrites).toBe(2)
       expect(written[written.length - 1]).toMatchObject({
         action: 'system.overload_audit_summarized',
         category: 'system',
         status: 503,
-        details: { omitted: 1_000 },
+        details: { omitted: 2_500 },
       })
     } finally {
       unblockFirst?.()
@@ -705,6 +718,209 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
       queueAbort.abort()
       await Promise.all(queued)
       for (const release of held) release()
+    }
+  })
+
+  it('truncates readBoundedStream at maxBytes and destroys the stream when storage ignores Range', async () => {
+    let pushed = 0
+    const oversized = new Readable({
+      read() {
+        pushed++
+        this.push(Buffer.alloc(4096, 0x61))
+        if (pushed >= 100) this.push(null)
+      },
+    })
+    const buf = await readBoundedStream(oversized, {
+      idleMs: 1_000,
+      maxBytes: 128,
+      truncate: true,
+    })
+    expect(buf?.length).toBe(128)
+    expect(oversized.destroyed).toBe(true)
+  })
+
+  it('bounds signed S3 download counter waits and rejects internal AbortErrors as 500, not 204', async () => {
+    mocks.getDownloadUrl.mockResolvedValue('https://r2.test/signed-download')
+    let releaseUpdate!: () => void
+    mocks.update.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseUpdate = resolve
+        })
+    )
+    const started = Date.now()
+    await expect(
+      serveFile(
+        new Request('https://flare.test/api/files/file-signed/download'),
+        { ...fixture, id: 'file-signed' },
+        {
+          disposition: 'attachment',
+          count: 'downloads',
+          signedRedirect: true,
+          prepareTimeoutMs: 60,
+        }
+      )
+    ).rejects.toMatchObject({ name: 'TimeoutError' })
+    expect(Date.now() - started).toBeLessThan(500)
+    releaseUpdate()
+
+    // An internal AbortError while the caller did NOT abort must throw (500), never 204.
+    mocks.getDownloadUrl.mockResolvedValue(null)
+    mocks.getFileSize.mockRejectedValueOnce(
+      Object.assign(new Error('internal abort'), { name: 'AbortError' })
+    )
+    await expect(
+      serveFile(new Request('https://flare.test/flint/demo.png/raw'), fixture, {
+        disposition: 'inline',
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('does not emit uncaughtException on ignored-field upload disconnect and waits for active storage writes before rejecting', async () => {
+    const uncaught: Error[] = []
+    const onUncaught = (err: Error) => uncaught.push(err)
+    process.on('uncaughtException', onUncaught)
+    try {
+      // 1. Disconnecting during an ignored file field must not crash Node.
+      const abortIgnored = new AbortController()
+      const boundary = '----ignoredtest'
+      const ignoredBody = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            Buffer.from(
+              `--${boundary}\r\nContent-Disposition: form-data; name="other"; filename="skip.bin"\r\nContent-Type: application/octet-stream\r\n\r\npartial-ignored`
+            )
+          )
+        },
+      })
+      const ignoredReq = new Request('https://flare.test/api/files', {
+        method: 'POST',
+        headers: {
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+        },
+        body: ignoredBody,
+        // @ts-expect-error -- Node fetch duplex option
+        duplex: 'half',
+        signal: abortIgnored.signal,
+      })
+      const ignoredParse = parseSingleFileUpload({
+        req: ignoredReq,
+        storageProvider: {
+          uploadStream: vi.fn(),
+        } as unknown as StorageProvider,
+        maxBytes: 1024 * 1024,
+        quotaLimitBytes: 1024 * 1024,
+        resolveDestination: vi.fn(),
+      })
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      abortIgnored.abort(new Error('client left on ignored field'))
+      await expect(ignoredParse).rejects.toThrow('client left on ignored field')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      expect(uncaught).toEqual([])
+
+      // 2. Aborting an active upload waits for storageProvider.uploadStream to
+      // settle so caller cleanup never races a closing local file write.
+      const abortActive = new AbortController()
+      let storageSettled = false
+      let storageStarted!: () => void
+      const startedPromise = new Promise<void>((resolve) => {
+        storageStarted = resolve
+      })
+      const activeBody = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            Buffer.from(
+              `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="active.bin"\r\nContent-Type: application/octet-stream\r\n\r\npartial-bytes`
+            )
+          )
+        },
+      })
+      const activeReq = new Request('https://flare.test/api/files', {
+        method: 'POST',
+        headers: {
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+        },
+        body: activeBody,
+        // @ts-expect-error -- Node fetch duplex option
+        duplex: 'half',
+        signal: abortActive.signal,
+      })
+      const activeParse = parseSingleFileUpload({
+        req: activeReq,
+        storageProvider: {
+          uploadStream: vi.fn(
+            async (
+              _stream: Readable,
+              _path: string,
+              _mime: string,
+              signal?: AbortSignal
+            ) => {
+              storageStarted()
+              await new Promise<void>((resolve) => {
+                signal?.addEventListener(
+                  'abort',
+                  () => setTimeout(resolve, 35),
+                  { once: true }
+                )
+              })
+              storageSettled = true
+              throw new Error('storage write closed')
+            }
+          ),
+        } as unknown as StorageProvider,
+        maxBytes: 1024 * 1024,
+        quotaLimitBytes: 1024 * 1024,
+        resolveDestination: async () => ({
+          filePath: 'uploads/owner/1/active.bin',
+          urlPath: '/owner/active.bin',
+          displayName: 'active.bin',
+          urlSafeName: 'active.bin',
+        }),
+      })
+      await startedPromise
+      abortActive.abort(new Error('aborted mid-write'))
+      await expect(activeParse).rejects.toThrow('aborted mid-write')
+      expect(storageSettled).toBe(true)
+    } finally {
+      process.off('uncaughtException', onUncaught)
+    }
+  })
+
+  it('bounds stalled getFileSize calls under prepareTimeoutMs and releases stream slots', async () => {
+    const ip = '198.51.100.91'
+    let releaseStat!: () => void
+    mocks.getFileSize.mockImplementationOnce(
+      (_path: string, signal?: AbortSignal) =>
+        new Promise<number>((resolve, reject) => {
+          releaseStat = () => resolve(10)
+          signal?.addEventListener('abort', () => reject(signal.reason), {
+            once: true,
+          })
+        })
+    )
+    const started = Date.now()
+    await expect(
+      serveFile(
+        new Request('https://flare.test/flint/demo.png/raw', {
+          headers: { 'x-real-ip': ip },
+        }),
+        fixture,
+        { disposition: 'inline', prepareTimeoutMs: 60 }
+      )
+    ).rejects.toMatchObject({ name: 'TimeoutError' })
+    expect(Date.now() - started).toBeLessThan(500)
+    releaseStat()
+
+    // Verify all 64 slots for that IP are still available (none leaked).
+    const slots: (() => void)[] = []
+    try {
+      for (let i = 0; i < FILE_STREAM_LIMITS.perRequester; i++) {
+        const slot = await acquireFileStreamSlot(`ip:${ip}`)
+        expect(typeof slot).toBe('function')
+        slots.push(slot as () => void)
+      }
+    } finally {
+      for (const release of slots) release()
     }
   })
 })

@@ -96,6 +96,118 @@ const handlerLogger = {
   },
 }
 
+function attachImmediateBodySocketTimeout(
+  client: S3Client,
+  idleTimeoutMs: number
+) {
+  if (idleTimeoutMs <= 0) return
+  const handler = client.config.requestHandler as {
+    handle: (
+      request: unknown,
+      options?: unknown
+    ) => Promise<{ response?: { body?: unknown } }>
+  }
+  const baseHandle = handler.handle.bind(handler)
+  handler.handle = async (request, options) => {
+    const result = await baseHandle(request, options)
+    const body = result?.response?.body
+    if (body && typeof body === 'object' && 'socket' in body) {
+      const msg = body as IncomingMessage
+      const socket = msg.socket
+      if (
+        socket &&
+        !msg.complete &&
+        !msg.readableEnded &&
+        !msg.destroyed &&
+        !socket.destroyed
+      ) {
+        let cleared = false
+        const onSocketTimeout = () => {
+          clear()
+          msg.destroy(
+            Object.assign(
+              new Error(
+                `S3 response stream timed out after ${idleTimeoutMs} ms of inactivity`
+              ),
+              { name: 'TimeoutError' }
+            )
+          )
+        }
+        const clear = () => {
+          if (cleared) return
+          cleared = true
+          socket.removeListener('timeout', onSocketTimeout)
+          socket.setTimeout(0)
+        }
+        socket.setTimeout(idleTimeoutMs, onSocketTimeout)
+        msg.once('end', clear)
+        msg.once('close', clear)
+      }
+    }
+    return result
+  }
+}
+
+async function sendWithDeadline<T>(
+  send: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string,
+  callerSignal?: AbortSignal,
+  onLateResolve?: (value: T) => void
+): Promise<T> {
+  callerSignal?.throwIfAborted()
+  const deadlineAbort = new AbortController()
+  const timeoutError = Object.assign(new Error(timeoutMessage), {
+    name: 'TimeoutError',
+  })
+  let timedOut = false
+  let settled = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let onCallerAbort: (() => void) | undefined
+
+  const combined = callerSignal
+    ? AbortSignal.any([callerSignal, deadlineAbort.signal])
+    : deadlineAbort.signal
+
+  const raceAbort = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true
+      deadlineAbort.abort(timeoutError)
+      reject(timeoutError)
+    }, timeoutMs)
+    timer.unref?.()
+    if (callerSignal) {
+      onCallerAbort = () => reject(callerSignal.reason)
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true })
+    }
+  })
+
+  const sdkPromise = send(combined).then(
+    (value) => {
+      if (settled) {
+        onLateResolve?.(value)
+      }
+      return value
+    },
+    (error: unknown) => {
+      if (settled) return undefined as never
+      if (callerSignal?.aborted) throw callerSignal.reason
+      if (timedOut || deadlineAbort.signal.aborted) throw timeoutError
+      throw error
+    }
+  )
+  sdkPromise.catch(() => {})
+
+  try {
+    return await Promise.race([sdkPromise, raceAbort])
+  } finally {
+    settled = true
+    if (timer) clearTimeout(timer)
+    if (callerSignal && onCallerAbort)
+      callerSignal.removeEventListener('abort', onCallerAbort)
+  }
+}
+
 function createAgentPair(
   maxSockets: number,
   maxFreeSockets: number,
@@ -220,14 +332,30 @@ export class S3StorageProvider implements StorageProvider {
         logger: handlerLogger,
       },
     })
+    // Smithy defers socketTimeout installation by 3s and clears its timer when
+    // response headers arrive, leaving fast-header responses (including 4xx/5xx
+    // error XML bodies and checksum-wrapped streams) without an inactivity
+    // timeout. Attach an immediate socket timeout at the HTTP handler layer on
+    // all three pools so every incomplete body stays bounded.
+    attachImmediateBodySocketTimeout(this.client, this.limits.bodyIdleTimeoutMs)
+    attachImmediateBodySocketTimeout(
+      this.metaClient,
+      Math.min(this.limits.bodyIdleTimeoutMs, this.limits.metaHeadersTimeoutMs)
+    )
+    attachImmediateBodySocketTimeout(
+      this.readClient,
+      this.limits.bodyIdleTimeoutMs
+    )
   }
 
   /**
-   * Release idle keep-alive sockets after this provider is replaced while
-   * allowing any in-flight operations to finish cleanly.
+   * Release idle keep-alive sockets after this provider is replaced and stop
+   * retaining newly freed sockets while allowing in-flight operations to
+   * finish cleanly.
    */
   retire(): void {
     for (const agent of this.agents) {
+      agent.keepSocketAlive = () => false
       for (const sockets of Object.values(agent.freeSockets)) {
         for (const socket of sockets ?? []) socket.destroy()
       }
@@ -447,35 +575,19 @@ export class S3StorageProvider implements StorageProvider {
       Key: key,
       ...options,
     })
-    // Bound connect, retries, response headers, and error-body reads with one
-    // total deadline, then clear it as soon as the body stream arrives so long
-    // transfers keep streaming while bytes move.
-    const headerAbort = new AbortController()
-    const headerTimer = setTimeout(() => {
-      headerAbort.abort(
-        Object.assign(
-          new Error('S3 read timed out waiting for response headers'),
-          { name: 'TimeoutError' }
-        )
-      )
-    }, this.limits.readTotalTimeoutMs)
-    headerTimer.unref?.()
-    const sendSignal = signal
-      ? AbortSignal.any([signal, headerAbort.signal])
-      : headerAbort.signal
-    let response
-    try {
-      response = await this.readClient
-        .send(command, { abortSignal: sendSignal })
-        .catch((error: unknown) => {
-          // Report why the read was cancelled, not the client's abort error.
-          signal?.throwIfAborted()
-          if (headerAbort.signal.aborted) throw headerAbort.signal.reason
-          throw error
-        })
-    } finally {
-      clearTimeout(headerTimer)
-    }
+    // Bound connect, retry backoff, response headers, and error-body reads with
+    // one total deadline, destroying any late body that arrives after timeout
+    // or caller abort.
+    const response = await sendWithDeadline(
+      (abortSignal) => this.readClient.send(command, { abortSignal }),
+      this.limits.readTotalTimeoutMs,
+      'S3 read timed out waiting for response headers',
+      signal,
+      (late) => {
+        const lateBody = late?.Body as Readable | undefined
+        if (lateBody && !lateBody.destroyed) lateBody.destroy()
+      }
+    )
 
     if (!response.Body) {
       throw new Error('No file body returned from S3')
@@ -492,34 +604,6 @@ export class S3StorageProvider implements StorageProvider {
     if (signal?.aborted) {
       stream.destroy()
       signal.throwIfAborted()
-    }
-
-    // Smithy defers socketTimeout installation by 3s and clears its timer on
-    // headers, leaving fast-header responses without an inactivity timeout.
-    // Attach an immediate idle timeout directly to the socket without putting
-    // the stream into flowing mode, and restore the keep-alive socket on end.
-    const socket = (stream as IncomingMessage).socket
-    if (socket && this.limits.bodyIdleTimeoutMs > 0) {
-      const onSocketTimeout = () => {
-        stream.destroy(
-          Object.assign(
-            new Error(
-              `S3 response stream timed out after ${this.limits.bodyIdleTimeoutMs} ms of inactivity`
-            ),
-            { name: 'TimeoutError' }
-          )
-        )
-      }
-      let socketCleared = false
-      const clearSocketTimeout = () => {
-        if (socketCleared) return
-        socketCleared = true
-        socket.removeListener('timeout', onSocketTimeout)
-        socket.setTimeout(0)
-      }
-      socket.setTimeout(this.limits.bodyIdleTimeoutMs, onSocketTimeout)
-      stream.once('end', clearSocketTimeout)
-      stream.once('close', clearSocketTimeout)
     }
 
     // The consumer starts reading. Resuming before it attaches discards
@@ -596,22 +680,18 @@ export class S3StorageProvider implements StorageProvider {
         Bucket: this.bucket,
         Key: key,
       })
-      const deadline = setTimeout(() => {
-        controller.abort(
-          Object.assign(new Error('S3 HeadObject timed out'), {
-            name: 'TimeoutError',
-          })
-        )
-      }, this.limits.metaTotalTimeoutMs)
-      deadline.unref?.()
-      created.promise = this.metaClient
-        .send(command, {
-          abortSignal: controller.signal,
-          requestTimeout: this.limits.metaHeadersTimeoutMs,
-        })
+      created.promise = sendWithDeadline(
+        (abortSignal) =>
+          this.metaClient.send(command, {
+            abortSignal,
+            requestTimeout: this.limits.metaHeadersTimeoutMs,
+          }),
+        this.limits.metaTotalTimeoutMs,
+        'S3 HeadObject timed out',
+        controller.signal
+      )
         .then((response) => response.ContentLength || 0)
         .finally(() => {
-          clearTimeout(deadline)
           if (this.pendingSizes.get(key) === created)
             this.pendingSizes.delete(key)
         })

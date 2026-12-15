@@ -105,7 +105,7 @@ export async function directUpload(
       user,
       storage,
       ...upload,
-      signal: request.signal,
+      signal: AbortSignal.timeout(60_000),
       // Fixed options stand as resolved: the form's fields are never read.
       options: fixed
         ? selected

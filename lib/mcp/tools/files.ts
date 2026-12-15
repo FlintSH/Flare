@@ -400,8 +400,12 @@ async function readBytes(
   const storage = await getStorageProvider()
   const stream = await storage.getFileStream(path, { start, end }, signal)
   return (
-    (await readBoundedStream(stream, { idleMs: 30_000, signal })) ??
-    Buffer.alloc(0)
+    (await readBoundedStream(stream, {
+      idleMs: 30_000,
+      maxBytes: Math.max(0, end - start + 1),
+      truncate: true,
+      signal,
+    })) ?? Buffer.alloc(0)
   )
 }
 

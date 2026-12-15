@@ -893,4 +893,55 @@ describe('the export archive', () => {
       await rm(live, { recursive: true, force: true })
     }
   })
+
+  it('answers HEAD /api/profile/export without building a ZIP and does not hold stream slots while preparing', async () => {
+    const getFileStream = vi.fn()
+    state.provider = { kind: 's3', getFileStream }
+    const head = await GET(
+      new Request('https://flare.test/api/profile/export', { method: 'HEAD' })
+    )
+    expect(head.status).toBe(200)
+    expect(head.headers.get('content-type')).toBe('application/zip')
+    expect(getFileStream).not.toHaveBeenCalled()
+
+    // LocalStorageProvider.getFileSize must respect caller abort even on a hung stat().
+    const { LocalStorageProvider } =
+      await import('@/lib/storage/providers/local')
+    let releaseHang!: () => void
+    state.hangStat = new Promise<never>(() => {
+      releaseHang = () => {
+        state.hangStat = null
+      }
+    })
+    try {
+      const local = new LocalStorageProvider()
+      const started = Date.now()
+      await expect(
+        local.getFileSize('uploads/stuck.bin', AbortSignal.timeout(50))
+      ).rejects.toMatchObject({ name: 'TimeoutError' })
+      expect(Date.now() - started).toBeLessThan(500)
+    } finally {
+      releaseHang()
+    }
+
+    // Cancelled exportAccountData during preparation must not hold stream slots.
+    const { exportAccountData } = await import('@/lib/users/export')
+    const { FILE_STREAM_LIMITS, acquireFileStreamSlot } =
+      await import('@/lib/files/stream-guard')
+    const abort = new AbortController()
+    abort.abort(new Error('client left'))
+    await expect(
+      exportAccountData('export-owner', { signal: abort.signal })
+    ).rejects.toThrow('client left')
+    const slots: (() => void)[] = []
+    try {
+      for (let i = 0; i < FILE_STREAM_LIMITS.perRequester; i++) {
+        const slot = await acquireFileStreamSlot('user:export-owner')
+        expect(typeof slot).toBe('function')
+        slots.push(slot as () => void)
+      }
+    } finally {
+      for (const release of slots) release()
+    }
+  })
 })

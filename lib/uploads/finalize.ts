@@ -121,6 +121,8 @@ export async function prepareUpload(
     sample =
       (await readBoundedStream(head, {
         idleMs: 30_000,
+        maxBytes: TYPE_CHECK_BYTES,
+        truncate: true,
         signal: input.signal,
       })) ?? Buffer.alloc(0)
   }
