@@ -88,50 +88,16 @@ export function FileSheetHost() {
       }),
     []
   )
-  // The sheet's code comes on first use; if it can't, the sheet says so
-  // and can try again, rather than leaving its address with nothing shown.
-  // The failure belongs to the sheet and attempt it was for: another sheet,
-  // or Try again, starts without it, and a load that succeeds clears it.
-  const [attempt, setAttempt] = useState(0)
-  const loading = `${id ?? ''}|${linkId ?? ''}|${attempt}`
-  const [failedFor, setFailedFor] = useState<string | null>(null)
-  // Closing the sheet, however it closes, forgets its failure, so opening it
-  // again starts clean.
-  const shown = `${id ?? ''}|${linkId ?? ''}`
-  const [shownBefore, setShownBefore] = useState(shown)
-  if (shownBefore !== shown) {
-    setShownBefore(shown)
-    setFailedFor(null)
-  }
-  const codeFailed = failedFor === loading
-  useEffect(() => {
-    if (!id && !linkId) return
-    let live = true
-    ;(id ? FileSheet : LinkSheet)
-      .ready()
-      .then(() => live && setFailedFor(null))
-      .catch(() => live && setFailedFor(loading))
-    return () => {
-      live = false
-    }
-  }, [id, linkId, loading])
+  const { codeFailed, retry } = useSheetCode(id, linkId)
+  const { open, file, link, failed, setPanel } = useSheetPanel(
+    id,
+    linkId,
+    codeFailed
+  )
   // A sheet opened here sits on top of the page it opened from, so closing
   // it goes back to that page: Back afterwards doesn't reopen it. One opened
   // from its address (a reload, a pasted link) has nothing under it to go
   // back to, so closing swaps it for the page.
-  const open = Boolean(id || linkId)
-  // The URL changes immediately on Back or Escape. Keep only a mounted
-  // panel around for Radix's exit, never one whose code is still loading.
-  const [panel, setPanel] = useState<HTMLDivElement | null>(null)
-  const [last, setLast] = useState({ id, linkId, codeFailed })
-  if (
-    open &&
-    (last.id !== id || last.linkId !== linkId || last.codeFailed !== codeFailed)
-  ) {
-    setLast({ id, linkId, codeFailed })
-  }
-  const file = open ? id : panel && last.id
-  const link = open ? linkId : panel && last.linkId
   const openedHere = useRef(false)
   const wasOpen = useRef(open)
   useEffect(() => {
@@ -142,11 +108,6 @@ export function FileSheetHost() {
     if (!open) openedHere.current = false
     wasOpen.current = open
   }, [open])
-  useEffect(() => {
-    if (open || panel) return
-    const frame = requestAnimationFrame(returnToOpener)
-    return () => cancelAnimationFrame(frame)
-  }, [open, panel])
   const closing = useRef<string | null>(null)
   // A sheet shown (again) can be closed again.
   useEffect(() => {
@@ -166,7 +127,7 @@ export function FileSheetHost() {
       fileSheetHref({ pathname, search: `?${params.toString()}` }, null)
     )
   }
-  if ((file || link) && (open ? codeFailed : last.codeFailed))
+  if (failed)
     return (
       <Sheet
         open={open}
@@ -186,11 +147,7 @@ export function FileSheetHost() {
           <SheetDescription>
             The server didn’t answer. Check your connection and try again.
           </SheetDescription>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setAttempt((value) => value + 1)}
-          >
+          <Button variant="outline" size="sm" onClick={retry}>
             Try again
           </Button>
         </SheetContent>
@@ -220,4 +177,62 @@ export function FileSheetHost() {
       />
     )
   return null
+}
+
+function useSheetCode(id: string | null, linkId: string | null) {
+  // The sheet's code comes on first use; if it can't, the sheet says so
+  // and can try again, rather than leaving its address with nothing shown.
+  // The failure belongs to the sheet and attempt it was for: another sheet,
+  // or Try again, starts without it, and a load that succeeds clears it.
+  const [attempt, setAttempt] = useState(0)
+  const shown = `${id ?? ''}|${linkId ?? ''}`
+  const loading = `${shown}|${attempt}`
+  const [failedFor, setFailedFor] = useState<string | null>(null)
+  // Closing the sheet, however it closes, forgets its failure, so opening it
+  // again starts clean.
+  const [shownBefore, setShownBefore] = useState(shown)
+  if (shownBefore !== shown) {
+    setShownBefore(shown)
+    setFailedFor(null)
+  }
+  const codeFailed = failedFor === loading
+  useEffect(() => {
+    if (!id && !linkId) return
+    let live = true
+    ;(id ? FileSheet : LinkSheet)
+      .ready()
+      .then(() => live && setFailedFor(null))
+      .catch(() => live && setFailedFor(loading))
+    return () => {
+      live = false
+    }
+  }, [id, linkId, loading])
+  return { codeFailed, retry: () => setAttempt((value) => value + 1) }
+}
+
+function useSheetPanel(
+  id: string | null,
+  linkId: string | null,
+  codeFailed: boolean
+) {
+  const open = Boolean(id || linkId)
+  // The URL changes immediately on Back or Escape. Keep only a mounted
+  // panel around for Radix's exit, never one whose code is still loading.
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null)
+  const [last, setLast] = useState({ id, linkId, codeFailed })
+  if (
+    open &&
+    (last.id !== id || last.linkId !== linkId || last.codeFailed !== codeFailed)
+  ) {
+    setLast({ id, linkId, codeFailed })
+  }
+  const file = open ? id : panel && last.id
+  const link = open ? linkId : panel && last.linkId
+  useEffect(() => {
+    if (open || panel) return
+    const frame = requestAnimationFrame(returnToOpener)
+    return () => cancelAnimationFrame(frame)
+  }, [open, panel])
+  const failed = open ? codeFailed : Boolean(panel && last.codeFailed)
+  return { open, file, link, failed, setPanel }
 }
