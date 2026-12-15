@@ -21,7 +21,7 @@ export function returnToSelectionBar(
           `button[data-action="${action}"]:not(:disabled)`
         ) ??
         bar.querySelector<HTMLElement>(
-          'input:not(:disabled), button:not(:disabled)'
+          'input:not(:disabled), button:not(:disabled):not([aria-expanded])'
         ))
       : null
     if (free && control) control.focus({ preventScroll: true })

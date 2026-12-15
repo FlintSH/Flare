@@ -153,7 +153,7 @@ Extracted files add to your storage usage while the original archive remains sto
 ## Create an archive from selected files
 
 1. In **Files**, choose **Select** and select the files to include.
-2. Choose **Create archive**. The **Create archive** dialog shows a collapsible **Selected files (N)** summary with the combined size on the right.
+2. Choose **Create archive** (on phones, **Actions → Create archive**). The **Create archive** dialog shows a collapsible **Selected files (N)** summary with the combined size on the right.
 3. Set **Archive name** and choose **ZIP** or **TAR.GZ** under **Format**.
 4. Use the Upload-style option chips below them:
    - With `uploadProfiles.manage`, the profile chip starts on **Private**. Keep **Private**, or open it to pick an upload profile (or **Manage profiles** to open **Upload profiles** over the dialog). Choosing a profile that makes the archive public shows a warning: **This profile makes the archive public. Anyone with the link can open its contents, including private or password-protected files.**

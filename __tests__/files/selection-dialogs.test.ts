@@ -224,6 +224,7 @@ describe('returnToSelectionBar', () => {
     const element = document.createElement('div')
     element.innerHTML = `
       <input type="checkbox" aria-label="Select visible files" />
+      <button aria-expanded="true">Actions</button>
       <button data-action="access">Access and expiration</button>
       <button data-action="delete">Delete</button>
       <button>Done</button>`

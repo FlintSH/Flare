@@ -1159,7 +1159,16 @@ function addFilesRow(groups: FindGroup[], row: FindRow) {
 
 /** The rows that take the words to every file, when that shows more. */
 function addSearchAllRows(
-  { trimmed, reason, inLibrary, onFiles, filters, narrow, go }: RowContext,
+  {
+    trimmed,
+    reason,
+    inLibrary,
+    onFiles,
+    params,
+    filters,
+    narrow,
+    go,
+  }: RowContext,
   groups: FindGroup[],
   {
     lookup,
@@ -1181,41 +1190,48 @@ function addSearchAllRows(
       : null
   // "All files matching" only when the library has more than is listed,
   // and only for typed words: a link or secret would end up in its address.
-  // Not over Files, where it would rewrite the library behind the overlay:
-  // the library's own field is for that.
   const more = (found?.length ?? 0) >= FIND_LIMIT
-  if (canFiles && !reason && !inLibrary && !onFiles && more)
+  if (canFiles && !reason && !inLibrary && more) {
+    const current = onFiles
+      ? readLibraryFilters(new URLSearchParams(params))
+      : null
     addFilesRow(groups, {
       value: 'do:search-files',
       icon: <Search className="h-4 w-4" />,
       title: `All files matching “${trimmed}”`,
+      meta: current ? searchScopeChange(current, context) : undefined,
+      whole: true,
       run: () => go(libraryHref({ search: trimmed })),
     })
+  }
   // A folder or filter keeps some matches out of the library's grid: one
   // row takes the words to every file, named as the empty library's
   // button for it is. Only when that shows more.
   if (narrow && filters && keptOut) {
-    const leaves =
-      filters.folder === UNFILED ? 'Leaves Unfiled' : 'Leaves this folder'
-    const filtered = isNarrowed({ ...filters, search: '' })
-    const these =
-      filterTokens(filters, context, null).length === 1
-        ? 'the filter'
-        : 'the filters'
     addFilesRow(groups, {
       value: 'do:search-files',
       icon: <Search className="h-4 w-4" />,
       title: 'Search all files',
-      meta:
-        filters.folder && filtered
-          ? `${leaves} and clears ${these}`
-          : filters.folder
-            ? leaves
-            : `Clears ${these}`,
+      meta: searchScopeChange(filters, context),
       whole: true,
       run: () => narrow({ ...NOTHING_NARROWED, folder: null, search: trimmed }),
     })
   }
+}
+
+function searchScopeChange(
+  filters: LibraryFilters,
+  context: SuggestionContext
+) {
+  const leaves =
+    filters.folder === UNFILED ? 'Leaves Unfiled' : 'Leaves this folder'
+  const filtered = isNarrowed({ ...filters, search: '' })
+  if (!filtered) return filters.folder ? leaves : undefined
+  const these =
+    filterTokens(filters, context, null).length === 1
+      ? 'the filter'
+      : 'the filters'
+  return filters.folder ? `${leaves} and clears ${these}` : `Clears ${these}`
 }
 
 export type Find = ReturnType<typeof useFind>
