@@ -223,7 +223,7 @@ export function FindPalette({
                 event.preventDefault()
                 type(pasted)
               }}
-              placeholder="Search files, links, folders and settings"
+              placeholder="Search files, links and more"
               className="h-12 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:h-14"
             />
             {find.busy && (
@@ -232,7 +232,7 @@ export function FindPalette({
                 aria-label="Working"
               />
             )}
-            <kbd className="hidden rounded border border-border/70 px-1.5 font-sans text-[11px] text-muted-foreground sm:block">
+            <kbd className="hidden rounded border border-border/70 px-1.5 font-sans text-xs text-muted-foreground sm:block">
               Esc
             </kbd>
             <button

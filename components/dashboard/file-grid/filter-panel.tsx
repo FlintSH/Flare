@@ -102,7 +102,7 @@ function Section({
   return (
     <section aria-label={title} className="space-y-2">
       <div className="flex h-5 items-center justify-between gap-3">
-        <h3 className="text-[11px] font-medium uppercase tracking-[.14em] text-muted-foreground">
+        <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
           {title}
         </h3>
         {action}

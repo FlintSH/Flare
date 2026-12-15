@@ -212,7 +212,7 @@ function NewWebhook({
       <DialogHeader className="shrink-0">
         <DialogTitle>New webhook</DialogTitle>
         <DialogDescription>
-          The signing secret is shown once, after you create it.
+          You’ll see the signing secret only once.
         </DialogDescription>
       </DialogHeader>
       <form

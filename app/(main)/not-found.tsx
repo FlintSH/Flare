@@ -20,7 +20,7 @@ export default async function NotFound() {
   return (
     <PublicState
       title="Page not found"
-      description="The address may be wrong, or the link may have changed or expired."
+      description="Check the address or ask the sender for a new link."
       footer={showFooter ? <Footer /> : undefined}
     >
       <Button asChild className="h-11 w-full">

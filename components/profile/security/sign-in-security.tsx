@@ -596,16 +596,16 @@ function AuthenticatorSection({
         {/* Status badges follow the title on its line, at every
             width. Sub-section headings sit below the card title. */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <h3 id="authenticator-heading" className="text-sm font-medium">
+          <h4 id="authenticator-heading" className="text-sm font-medium">
             Authenticator app
-          </h3>
+          </h4>
           <Badge variant={status.twoFactorEnabled ? 'success' : 'outline'}>
             {status.twoFactorEnabled && <Check aria-hidden="true" />}
             {status.twoFactorEnabled ? 'Enabled' : 'Not enabled'}
           </Badge>
         </div>
         <p className="mt-1 max-w-xl text-sm text-muted-foreground">
-          Use a six-digit code after your password when you sign in.
+          Enter a six-digit code after your password.
         </p>
       </div>
       {status.twoFactorEnabled ? (
@@ -698,12 +698,12 @@ function PasskeysSection({
       className="space-y-4 border-t pt-6"
     >
       <div>
-        <h3 id="passkeys-heading" className="text-sm font-medium">
+        <h4 id="passkeys-heading" className="text-sm font-medium">
           Passkeys
-        </h3>
+        </h4>
         <p className="mt-1 max-w-xl text-sm text-muted-foreground">
-          Sign in with your fingerprint, face, device PIN, or security key. A
-          passkey replaces both your password and authenticator code.
+          Use your fingerprint, face, device PIN, or security key instead of a
+          password and authenticator code.
         </p>
       </div>
       {status.passkeys.length > 0 ? (
@@ -832,7 +832,7 @@ function RequirePasskeyPanel({
   return (
     <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <h4 className="text-sm font-medium">Require passkey to sign in</h4>
+        <h5 className="text-sm font-medium">Require passkey to sign in</h5>
         <Badge variant="outline">
           {status.passkeyRequired ? 'Required' : 'Optional'}
         </Badge>

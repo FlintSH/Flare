@@ -488,7 +488,7 @@ function LinkComposer({
         aria-invalid={Boolean(error)}
         aria-describedby={error ? 'link-error' : undefined}
         ref={field}
-        className="h-11 border-0 bg-transparent px-1 text-base shadow-none focus-visible:ring-0 sm:text-[15px]"
+        className="h-11 border-0 bg-transparent px-1 text-base shadow-none focus-visible:ring-0 md:text-base"
       />
       <div className="mt-2 flex flex-col gap-2 border-t border-border/60 pt-3 sm:flex-row sm:items-center">
         {/* The link being made: the instance, then the ending. */}
@@ -509,7 +509,7 @@ function LinkComposer({
           ) : null}
           {reuse ? 'Copy existing link' : 'Shorten'}
           {!busy && (
-            <kbd className="ml-1 hidden rounded border border-current/30 px-1 font-sans text-[11px] leading-4 opacity-70 [@media(pointer:fine)]:sm:inline">
+            <kbd className="opacity-80 ml-1 hidden rounded border border-current/30 px-1 font-sans text-xs [@media(pointer:fine)]:sm:inline">
               ↵
             </kbd>
           )}
@@ -622,8 +622,8 @@ function ComposerNotes({
         <span className="inline-flex flex-wrap items-center gap-x-1.5">
           <span>
             {tracking.names.length === 1
-              ? `It carries a tracking parameter, ${tracking.names[0]}.`
-              : `It carries ${tracking.names.length} tracking parameters.`}
+              ? `Tracking parameter: ${tracking.names[0]}`
+              : `${tracking.names.length} tracking parameters`}
           </span>
           <button
             type="button"
@@ -734,12 +734,8 @@ function EndingField({
         spellCheck={false}
         autoCapitalize="off"
         autoComplete="off"
-        className={cn(
-          'h-full min-w-0 flex-1 bg-transparent pr-2 outline-none',
-          suggestion
-            ? 'placeholder:text-muted-foreground/45'
-            : 'placeholder:text-muted-foreground/70'
-        )}
+        className="h-full min-w-0 flex-1 bg-transparent pr-2 outline-none placeholder:text-muted-foreground data-[suggested]:placeholder:italic"
+        data-suggested={suggestion ? true : undefined}
       />
       {suggestion && (
         <button
@@ -747,7 +743,7 @@ function EndingField({
           onClick={() => onCodeChange(suggestion)}
           aria-label={`Use ${suggestion}`}
           title={`Use ${suggestion}`}
-          className="mr-1.5 shrink-0 rounded border border-border/80 px-1.5 py-0.5 font-sans text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="mr-1.5 shrink-0 rounded border border-border/80 px-1.5 py-0.5 font-sans text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="[@media(pointer:coarse)]:hidden">Tab</span>
           <span className="hidden [@media(pointer:coarse)]:inline">Use</span>
@@ -755,7 +751,7 @@ function EndingField({
       )}
       <span id={suggestionId} className="sr-only">
         {suggestion
-          ? `Suggested ending: ${suggestion}. Press Tab to use it; left empty, the ending is random.`
+          ? `Suggested ending: ${suggestion}. Press Tab to use it or leave blank for a random ending.`
           : ''}
       </span>
     </div>
@@ -811,7 +807,7 @@ function LinkRow({
           className="block truncate rounded-sm font-mono text-sm outline-none underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="hidden text-muted-foreground sm:inline">{host}</span>
-          <span className="font-medium">/u/{link.shortCode}</span>
+          <span className="font-semibold">/u/{link.shortCode}</span>
         </a>
         <a
           href={link.targetUrl}

@@ -10,6 +10,7 @@ import {
 } from '@/components/shared/form-styles'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { cardTitleClassName } from '@/components/ui/card'
 import {
   Collapsible,
   CollapsibleContent,
@@ -124,7 +125,7 @@ export function RoleFields({
             )}
           >
             {positionProblem ??
-              'Higher numbers rank higher. Roles at the same position can’t manage one another.'}
+              'Higher numbers outrank lower ones. Equal ranks can’t manage each other.'}
           </p>
         </div>
       )}
@@ -224,8 +225,8 @@ function PermissionsHeader({
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold">Permissions</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <h2 className={cardTitleClassName}>Permissions</h2>
+          <p className="mt-1 text-sm tabular-nums text-muted-foreground">
             {administrator
               ? 'All permissions, including permissions added in the future.'
               : `${grantedCount} granted by this role`}
@@ -258,8 +259,8 @@ function PermissionsHeader({
             <strong className="font-medium">
               Administrator grants complete access.
             </strong>{' '}
-            Individual switches below do not restrict this role. Keep this
-            permission for people you trust to manage the whole instance.
+            The switches below can’t limit it. Grant it only to trusted
+            administrators.
           </AlertDescription>
         </Alert>
       )}

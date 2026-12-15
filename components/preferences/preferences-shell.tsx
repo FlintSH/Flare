@@ -143,7 +143,7 @@ export function PreferencesShell<T extends string>({
                   <section.icon className="h-3.5 w-3.5" aria-hidden="true" />
                 </span>
                 <span className="min-w-0 pt-0.5">
-                  <span className="flex items-center gap-2 whitespace-nowrap text-sm font-medium">
+                  <span className="flex items-center gap-2 whitespace-nowrap text-sm font-semibold">
                     {section.title}
                     {section.dirty && (
                       <span className="h-1.5 w-1.5 rounded-full bg-primary">
@@ -151,7 +151,7 @@ export function PreferencesShell<T extends string>({
                       </span>
                     )}
                   </span>
-                  <span className="mt-1 block text-pretty text-xs font-normal leading-relaxed text-muted-foreground">
+                  <span className="mt-0.5 block text-pretty text-xs font-normal leading-5 text-muted-foreground">
                     {section.description}
                   </span>
                 </span>
@@ -175,7 +175,7 @@ export function PreferencesShell<T extends string>({
             <h2
               ref={sectionHeading}
               tabIndex={-1}
-              className="scroll-mt-28 text-xl font-semibold tracking-tight outline-none max-lg:sr-only lg:mb-6"
+              className="scroll-mt-28 text-balance text-2xl font-semibold tracking-tight outline-none max-lg:sr-only lg:mb-6"
             >
               {selected.title}
             </h2>

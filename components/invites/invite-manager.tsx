@@ -38,7 +38,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { CardDescription } from '@/components/ui/card'
+import { CardDescription, cardTitleClassName } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -473,13 +473,10 @@ function InviteHeader({
   return (
     <div className="flex flex-col gap-3 pb-1 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 space-y-1.5">
-        <h2 className="font-semibold leading-none tracking-tight">
-          Invite links
-        </h2>
+        <h2 className={cardTitleClassName}>Invite links</h2>
         <CardDescription className="max-w-xl">
-          Anyone with an active link can create an account, even while
-          registration is closed. Links stop working when they are used up,
-          expire, or are revoked.
+          Invite links work even when registration is closed. They stop working
+          when used up, expired or revoked.
         </CardDescription>
       </div>
       <div className="flex shrink-0 flex-wrap gap-2 self-start">

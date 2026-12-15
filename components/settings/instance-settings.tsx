@@ -261,7 +261,7 @@ function settingsSections(
     {
       id: 'general',
       title: 'General',
-      description: 'Search, credits, version',
+      description: 'Version, search, credits',
       icon: Settings2,
       dirty:
         !deepEqual(
@@ -609,16 +609,16 @@ export function InstanceSettings({
       activeSection={activeSection}
       onSectionChange={setSection}
       actions={<DocumentationLink buildInfo={buildInfo} />}
-      asideNote="These settings apply to everyone on your instance. Personal preferences live in Profile."
+      asideNote="Settings apply to everyone. For personal preferences, open Profile."
     >
       {recovery && activeSection !== 'appearance' && <RecoveryNotice />}
       <EditablePanel
         active={activeSection === 'general'}
         editable={can('settings.general')}
       >
+        <InstanceInfoCard buildInfo={buildInfo} />
         <SearchCard form={form} />
         <CreditsCard form={form} />
-        <InstanceInfoCard buildInfo={buildInfo} />
       </EditablePanel>
       <EditablePanel
         active={activeSection === 'access'}
@@ -842,8 +842,8 @@ function SearchCard({ form }: { form: SettingsForm }) {
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-0.5">
             <Label>Read text in images</Label>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Lets search and tag rules find the words in uploaded images.
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+              Use text in uploaded images for search and tag rules.
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -867,11 +867,10 @@ function SearchCard({ form }: { form: SettingsForm }) {
             <Label htmlFor="visual-search">Visual search</Label>
             <p
               id="visual-search-description"
-              className="text-pretty text-sm text-muted-foreground"
+              className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground"
             >
-              Find images and videos by describing them, like &ldquo;dog on a
-              beach&rdquo;. Runs on this server; turning it on downloads a 156
-              MB model once.
+              Search images and videos by description, like “dog on a beach”.
+              Runs on this server after a one-time 156 MB download.
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -943,8 +942,7 @@ function CreditsCard({ form }: { form: SettingsForm }) {
         <Alert variant="info" role="status">
           <InfoIcon aria-hidden="true" />
           <AlertDescription>
-            If you disable credits, please consider sponsoring the project to
-            support its development.
+            If you hide credits, consider sponsoring Flare.
           </AlertDescription>
         </Alert>
       </CardContent>
@@ -1056,13 +1054,13 @@ function RegistrationCard({ form }: { form: SettingsForm }) {
                 'disabledMessage',
               ]) && <ChangeIndicator />}
             </div>
-            <p className="text-pretty text-sm text-muted-foreground">
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
               Shown on the sign-in page.
             </p>
           </div>
         )}
         {!workingConfig.settings.general.registrations.enabled && (
-          <p className="text-pretty text-sm text-muted-foreground">
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             People with an active invite link can still create an account.
           </p>
         )}
@@ -1100,9 +1098,9 @@ function InvitesCard({
             <Label htmlFor="everyone-can-invite">
               Let everyone create invites
             </Label>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Grants Create invites to the Everyone role. Administrators can
-              always invite. To allow only some people, use Roles.
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+              Grants Create invites to Everyone. For specific groups, use Roles.
+              Administrators can always invite.
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -1129,9 +1127,9 @@ function InvitesCard({
         <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
           <div className="space-y-1">
             <p className="text-sm font-medium">Limits for members</p>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Apply to people who can invite but cannot create accounts
-              directly. Changes affect invites created afterward.
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+              Limits apply to new invites from people who can’t create accounts
+              directly.
             </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
@@ -1271,7 +1269,7 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
                   <ChangeIndicator />
                 )}
               </div>
-              <p className="text-pretty text-sm text-muted-foreground">
+              <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                 Flare discovers the provider&apos;s endpoints from{' '}
                 <code>{'{issuer}'}/.well-known/openid-configuration</code>.
               </p>
@@ -1351,7 +1349,7 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <Label>Auto-provision users</Label>
-                <p className="text-pretty text-sm text-muted-foreground">
+                <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                   Create a new account automatically the first time someone
                   signs in through the provider.
                 </p>
@@ -1379,7 +1377,7 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
               </div>
             </div>
 
-            <p className="text-pretty text-sm text-muted-foreground">
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
               SSO identities are not automatically linked to existing accounts
               by email. Existing users must use local sign-in or their
               previously linked SSO identity.
@@ -1388,7 +1386,7 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <Label>Require verified email</Label>
-                <p className="text-pretty text-sm text-muted-foreground">
+                <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                   The provider must confirm the address first. Turn off only if
                   you trust every account your provider can create.
                 </p>
@@ -1422,7 +1420,7 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <Label>OIDC auto-login</Label>
-                <p className="text-pretty text-sm text-muted-foreground">
+                <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                   Skip the login form and redirect straight to the provider.
                   Visit <code>{LOCAL_SIGN_IN_PATH}</code> to reach the password
                   login if you get locked out.
@@ -1485,18 +1483,16 @@ function McpServerCard({
       <CardHeader>
         <CardTitle>MCP server</CardTitle>
         <CardDescription className="text-pretty">
-          Let AI agents such as Claude Code, Cursor and Codex work with the
-          files on this instance.
+          Connect AI agents like Claude Code, Cursor and Codex to Flare.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-0.5">
             <Label>Enable the MCP server</Label>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Agents can connect and act for an account, once its owner signs
-              them in or gives them a token. They can do only what that
-              connection and the account&apos;s role allow.
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+              Users sign in or provide a token. Agents can only do what both the
+              connection and the user’s role allow.
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -1526,7 +1522,7 @@ function McpServerCard({
               </Label>
               <p
                 id="mcp-administration-description"
-                className="text-pretty text-sm text-muted-foreground"
+                className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground"
               >
                 Agents can be given permission to manage users, roles, other
                 accounts&apos; content and instance settings, up to what the
@@ -1606,7 +1602,7 @@ function McpServerCard({
               />
             </div>
             {!reachableFromCloud(mcpUrl) && (
-              <p className="text-pretty text-sm text-muted-foreground">
+              <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                 Claude and ChatGPT on the web need a public HTTPS address. Local
                 clients such as Claude Code, Cursor and VS Code can use this
                 one. Links that Flare gives agents use it too.
@@ -1689,7 +1685,7 @@ function FileStorageCard({
           {providerChanged && (
             <p
               id="storage-provider-change"
-              className="text-pretty text-sm text-muted-foreground"
+              className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground"
             >
               Files already uploaded are not moved. Copy them to the new storage
               first, or they stop opening.{' '}
@@ -1867,7 +1863,7 @@ function S3Settings({ form }: { form: SettingsForm }) {
             <ChangeIndicator />
           )}
         </div>
-        <p className="text-pretty text-sm text-muted-foreground">
+        <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
           For S3-compatible services like MinIO or DigitalOcean Spaces.
         </p>
       </div>
@@ -1875,7 +1871,7 @@ function S3Settings({ form }: { form: SettingsForm }) {
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0 flex-1 space-y-0.5">
           <Label>Force path style</Label>
-          <p className="text-pretty text-sm text-muted-foreground">
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             For services that expect endpoint/bucket/key URLs instead of a
             bucket subdomain.
           </p>
@@ -2104,9 +2100,8 @@ function ExportLifetime({ form }: { form: SettingsForm }) {
           <ChangeIndicator />
         )}
       </div>
-      <p className="text-pretty text-sm text-muted-foreground">
-        Exports use storage space until they are deleted, but don&apos;t count
-        toward quotas.
+      <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+        Exports use storage until deleted and don’t count toward quotas.
       </p>
     </div>
   )
@@ -2258,7 +2253,7 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
               ]) && <ChangeIndicator />}
             </div>
           </div>
-          <p className="text-pretty text-sm text-muted-foreground">
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             Everyone gets this quota unless one of their roles has “Bypass
             storage quota”.
             {can('roles.manage') && (
@@ -2349,7 +2344,7 @@ function FaviconCard({
             <label className="relative flex h-32 w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-control bg-muted/20 transition-colors hover:border-primary hover:bg-primary/5 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background">
               <div className="flex flex-col items-center justify-center pt-5 pb-6">
                 <Upload className="h-8 w-8 mb-2 text-muted-foreground" />
-                <p className="text-pretty text-sm text-muted-foreground">
+                <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                   Upload favicon
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">

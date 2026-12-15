@@ -58,19 +58,19 @@ const sections = [
   {
     id: 'account',
     title: 'Account',
-    description: 'Name, photo, email',
+    description: 'Name, photo, email, vanity URL',
     icon: UserRound,
   },
   {
     id: 'security',
     title: 'Security',
-    description: 'Password, two-factor, sessions',
+    description: 'Passkeys, 2FA, password, sessions',
     icon: ShieldCheck,
   },
   {
     id: 'uploads',
     title: 'Uploads',
-    description: 'Default settings and profiles',
+    description: 'Defaults and profiles',
     icon: Upload,
   },
   {
@@ -88,7 +88,7 @@ const sections = [
   {
     id: 'invites',
     title: 'Invites',
-    description: 'Links that let people join',
+    description: 'Invite links',
     icon: UserPlus,
   },
   {
@@ -153,7 +153,7 @@ export function ProfileClient({
             <CardHeader>
               <CardTitle>Identity</CardTitle>
               <CardDescription>
-                The name and photo people see when you share.
+                Shared files may show your name and avatar.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
@@ -247,7 +247,7 @@ export function ProfileClient({
               <CardHeader>
                 <CardTitle>Export</CardTitle>
                 <CardDescription>
-                  A ZIP of your uploaded files and account information.
+                  Your files and account details in a ZIP.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -260,8 +260,8 @@ export function ProfileClient({
               <CardHeader>
                 <CardTitle>Delete your account</CardTitle>
                 <CardDescription>
-                  Permanently remove your account and its data. Export anything
-                  you want to keep first.
+                  This permanently deletes your account and its data. Export
+                  what you need first.
                 </CardDescription>
               </CardHeader>
               <CardContent>

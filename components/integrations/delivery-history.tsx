@@ -78,7 +78,7 @@ export function DeliveryHistory({
     <Card className="min-w-0">
       <ActionCardHeader
         title="Delivery history"
-        description="Your latest 50 deliveries. History is kept for 30 days."
+        description="Latest 50 deliveries from the past 30 days."
       >
         {/* Reloads connections and webhooks too; the list also updates on
             its own every few seconds. */}
@@ -101,7 +101,11 @@ export function DeliveryHistory({
         )}
         {data?.deliveries.length === 0 && (
           <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-            Send a test or upload a file to see deliveries here.
+            {data.webhooks.length === 0
+              ? 'Create a webhook to start receiving events.'
+              : data.webhooks.some((hook) => hook.enabled)
+                ? 'Send a test or upload a file to see deliveries here.'
+                : 'Enable a webhook to resume deliveries.'}
           </p>
         )}
         {!!data?.deliveries.length && (

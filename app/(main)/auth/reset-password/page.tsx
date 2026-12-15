@@ -28,8 +28,7 @@ export default async function ResetPasswordPage({
         <Alert variant="destructive">
           <AlertCircle aria-hidden="true" />
           <AlertDescription>
-            This reset link is incomplete. It may have been cut off when it was
-            copied.
+            This reset link is incomplete. Open the full link in your email.
           </AlertDescription>
         </Alert>
         <Button asChild className="mt-6 h-11 w-full">

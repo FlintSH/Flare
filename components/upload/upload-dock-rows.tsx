@@ -224,7 +224,7 @@ function DockRowBody({
           <UploadFilename name={file.name} />
         </p>
       )}
-      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         {failed ? (
           <span
             className="inline-flex min-w-0 items-center gap-1 truncate text-destructive"

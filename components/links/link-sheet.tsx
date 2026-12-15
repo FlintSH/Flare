@@ -62,9 +62,13 @@ function refusedFor(failure: unknown) {
  */
 export function LinkSheet({
   id,
+  open,
+  panelRef,
   onClose,
 }: {
   id: string
+  open: boolean
+  panelRef: React.Ref<HTMLDivElement>
   onClose: () => void
 }) {
   const [link, setLink] = useState<ShortLink | null>(null)
@@ -102,8 +106,10 @@ export function LinkSheet({
   }, [load])
 
   return (
-    <Sheet open onOpenChange={(open) => !open && onClose()}>
+    <Sheet open={open} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
+        ref={panelRef}
+        inert={!open}
         side="right"
         // A light scrim, no blur: the page you came from stays in view.
         overlayClassName="bg-[color-mix(in_srgb,var(--scrim)_60%,transparent)] backdrop-blur-none"

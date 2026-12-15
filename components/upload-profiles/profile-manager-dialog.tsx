@@ -45,7 +45,7 @@ export function ProfileManagerDialog({
             it. */}
         <DialogTitle className="sr-only">Upload profiles</DialogTitle>
         <DialogDescription className="sr-only">
-          Uploads use the Default unless they pick a profile.
+          Uploads use your Default unless you choose another profile.
         </DialogDescription>
         <DialogFooter>
           <Button onClick={() => onOpenChange(false)}>Done</Button>

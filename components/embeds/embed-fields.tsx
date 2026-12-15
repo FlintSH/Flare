@@ -56,7 +56,7 @@ export function EmbedModePicker<T extends string>({
           </span>
           <span className="min-w-0 flex-1">
             <span className="font-medium text-sm block">{option.title}</span>
-            <span className="text-xs text-muted-foreground mt-1 block">
+            <span className="mt-1 block text-pretty text-xs leading-relaxed text-muted-foreground">
               {option.description}
             </span>
           </span>

@@ -196,10 +196,14 @@ function SheetPlaceholder({
  */
 export function FileSheet({
   id,
+  open,
+  panelRef,
   onClose,
   onStep,
 }: {
   id: string
+  open: boolean
+  panelRef: React.Ref<HTMLDivElement>
   onClose: () => void
   /** Opens another file in this sheet: the one before or after in Files. */
   onStep: (id: string) => void
@@ -265,8 +269,10 @@ export function FileSheet({
   )
 
   return (
-    <Sheet open onOpenChange={(open) => !open && onClose()}>
+    <Sheet open={open} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
+        ref={panelRef}
+        inert={!open}
         side="right"
         overlayClassName={sheetOverlayClassName}
         // Esc in a field being edited closes that field, not the sheet.

@@ -65,7 +65,7 @@ function credentialOutcome(
         result?.error === SignInError.TooManyAttempts
           ? TOO_MANY_SIGN_IN_ATTEMPTS
           : twoFactorRequired
-            ? 'Unable to verify this code. Use a fresh authenticator code or an unused recovery code, or go back and check your password.'
+            ? 'That code didn’t work. Try a new authenticator code or an unused recovery code. If that fails, go back and check your password.'
             : 'Invalid email or password',
     }
   return 'signed-in'
@@ -76,7 +76,7 @@ function recoveryError(result: SignInResult) {
   if (result?.ok && !result.error) return null
   return result?.error === SignInError.TooManyAttempts
     ? TOO_MANY_SIGN_IN_ATTEMPTS
-    : 'Unable to sign in. Check your email address and use an unused passkey recovery code from your latest set.'
+    : 'Sign-in failed. Check your email and use an unused code from your latest set of passkey recovery codes.'
 }
 
 export function LoginForm({
@@ -192,7 +192,7 @@ export function LoginForm({
         pendingCredentials.current = null
         setTwoFactorRequired(false)
         setError(
-          'This account requires a passkey. Sign in with a registered passkey or use a dedicated passkey recovery code. Password and SSO sign-in are blocked.'
+          'Use a registered passkey or a passkey recovery code. This account blocks password and SSO sign-in.'
         )
       } else if (outcome === 'signed-in') {
         finishSignIn()
@@ -343,11 +343,11 @@ function PasskeyRecoveryFields({ busy }: { busy: boolean }) {
   return (
     <>
       <div className="space-y-2 rounded-xl border bg-muted/30 p-4">
-        <h2 className="font-medium">Recover passkey access</h2>
+        <h2 className="font-semibold tracking-tight">Recover passkey access</h2>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Use a dedicated recovery code saved when you required passkeys. Each
-          code grants full account access once with your email address alone.
-          Authenticator recovery codes will not work here.
+          When you require passkeys, Flare gives you recovery codes. Use an
+          unused code from your latest set for full access. Authenticator
+          recovery codes won’t work here.
         </p>
       </div>
       <div className="space-y-2">
@@ -395,10 +395,10 @@ function TwoFactorFields({
     <>
       <div className="space-y-2 rounded-xl border bg-muted/30 p-4">
         <ShieldCheck className="h-5 w-5 text-primary" aria-hidden="true" />
-        <h2 className="font-medium">Verify your identity</h2>
+        <h2 className="font-semibold tracking-tight">Verify your identity</h2>
         <p className="text-sm leading-relaxed text-muted-foreground">
           {useRecoveryCode
-            ? 'Enter one of the recovery codes you saved when you enabled two-factor authentication. Each code works once.'
+            ? 'Enter a recovery code from two-factor setup. Each code works once.'
             : 'Enter the six-digit code from your authenticator app.'}
         </p>
       </div>
@@ -508,7 +508,7 @@ function OtherSignIns({
   return (
     <div className="space-y-3 pt-5">
       {/* The rules sit on the card itself, so the label needs no fill. */}
-      <div className="flex items-center gap-3 pb-2 text-xs uppercase text-muted-foreground">
+      <div className="flex items-center gap-3 pb-2 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
         <span className="h-px flex-1 bg-border" aria-hidden="true" />
         Or
         <span className="h-px flex-1 bg-border" aria-hidden="true" />

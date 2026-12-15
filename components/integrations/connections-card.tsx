@@ -89,7 +89,7 @@ export function ConnectionsCard({
       <Card id="connections" className="min-w-0 scroll-mt-28">
         <ActionCardHeader
           title="Connections"
-          description="Screenshot tools, scripts and agents that upload or act for you."
+          description="Screenshot tools, API tokens and AI agents."
         >
           <AddTrigger buttonRef={addButton} disabled={!data}>
             New connection

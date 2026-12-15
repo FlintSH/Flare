@@ -29,15 +29,14 @@ const CardHeader = React.forwardRef<
 ))
 CardHeader.displayName = 'CardHeader'
 
+export const cardTitleClassName =
+  'text-lg font-semibold leading-snug tracking-tight text-balance'
+
 const CardTitle = React.forwardRef<
-  HTMLDivElement,
-  React.HTMLAttributes<HTMLDivElement>
->(({ className, ...props }, ref) => (
-  <div
-    ref={ref}
-    className={cn('font-semibold leading-none tracking-tight', className)}
-    {...props}
-  />
+  HTMLHeadingElement,
+  React.HTMLAttributes<HTMLHeadingElement> & { as?: 'h2' | 'h3' }
+>(({ as: Heading = 'h3', className, ...props }, ref) => (
+  <Heading ref={ref} className={cn(cardTitleClassName, className)} {...props} />
 ))
 CardTitle.displayName = 'CardTitle'
 
@@ -47,7 +46,10 @@ const CardDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn('text-pretty text-sm text-muted-foreground', className)}
+    className={cn(
+      'max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground',
+      className
+    )}
     {...props}
   />
 ))

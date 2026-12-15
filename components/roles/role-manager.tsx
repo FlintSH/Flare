@@ -32,6 +32,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { cardTitleClassName } from '@/components/ui/card'
 
 import { apiRequest } from '@/lib/client/request'
 import {
@@ -338,6 +339,7 @@ export function RoleManager() {
                 />
               </form>
             )}
+            <RoleGuidance className="lg:hidden" />
           </div>
         </div>
       )}
@@ -436,19 +438,28 @@ function RoleList({
           </button>
         ))}
       </nav>
-      {/* The same unboxed aside note as Settings and Profile. */}
-      <div className="border-t border-border/60 px-3.5 pt-6 text-xs leading-relaxed text-muted-foreground">
-        <ShieldCheck className="mb-3 h-5 w-5" aria-hidden="true" />
-        <p>
-          Roles only add permissions. Switching one off doesn&apos;t remove it
-          if Everyone or another role grants it.
-        </p>
-        <p className="mt-3">
-          Higher positions manage lower ones. Only administrators can grant more
-          than they have.
-        </p>
-      </div>
+      <RoleGuidance className="hidden lg:block" />
     </aside>
+  )
+}
+
+function RoleGuidance({ className }: { className: string }) {
+  return (
+    <div
+      className={cn(
+        className,
+        'border-t border-border/60 px-3.5 pt-6 text-xs leading-relaxed text-muted-foreground'
+      )}
+    >
+      <ShieldCheck className="mb-3 h-5 w-5" aria-hidden="true" />
+      <p>
+        Permissions add up. A permission stays active if Everyone or another
+        role grants it.
+      </p>
+      <p className="mt-3">
+        Higher roles manage lower ones. You can only grant permissions you have.
+      </p>
+    </div>
   )
 }
 
@@ -478,7 +489,7 @@ function RoleDetails({
   return (
     <section className={pagePanelClassName}>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
+        <h2 ref={headingRef} tabIndex={-1} className={cardTitleClassName}>
           {selected ? selected.name : 'New role'}
         </h2>
         {/* Other roles list their members below. */}

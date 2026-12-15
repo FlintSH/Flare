@@ -42,7 +42,7 @@ const TITLES: Record<FolderAction['kind'], string> = {
 function describe(kind: FolderAction['kind'], existing: FolderView | null) {
   switch (kind) {
     case 'create':
-      return 'Files in a folder still appear in All files.'
+      return 'Files here still appear in All files.'
     case 'rename':
       return `“${existing?.name}”`
     case 'move':

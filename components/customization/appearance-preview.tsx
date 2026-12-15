@@ -175,8 +175,8 @@ export function AppearancePreview({
         <Alert variant="info" role="status">
           <InfoIcon aria-hidden="true" />
           <AlertDescription>
-            The preview uses the studio palette. Turn on Use studio theme to
-            publish it. Custom CSS stays active on your live instance.
+            To publish these colors, enable Use studio theme. Any custom CSS
+            stays active.
           </AlertDescription>
         </Alert>
       )}

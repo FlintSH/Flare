@@ -22,7 +22,7 @@ To get here from another page, press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd
 
 While you compose, Flare reads the address in your browser, without visiting it:
 
-- **Tracking parameters** such as `utm_source`, `fbclid` or `gclid`, and `si` on YouTube and Spotify links, are named under the field with **Remove them**. Only those parameters are removed; the rest of the address stays exactly as you pasted it. **Undo** puts them back. Flare never removes them without asking.
+- **Tracking parameters** such as `utm_source`, `fbclid` or `gclid`, and `si` on YouTube and Spotify links, appear under the field. Choose **Remove it** for a single parameter or **Remove them** for several. Only those parameters are removed; the rest of the address stays exactly as you pasted it. **Undo** puts them back. Flare never removes them without asking.
 - **A link you already have** appears with its clicks. Flare ignores letter case only in the scheme and host. If the match requires removing tracking parameters, **Copy it** reuses the tracking-free link and **Shorten** keeps the original parameters.
 
 <Screenshot src="/screenshots/workspace/urls-reuse.webp" alt="Links offers Copy existing link and Create another for an address already in the list." caption="Reuse the existing link or give the same destination a separate link." />

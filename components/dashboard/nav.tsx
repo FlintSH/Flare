@@ -47,7 +47,7 @@ const activePillClassName =
 const sheetItemClassName =
   'h-10 w-full justify-start gap-2 rounded-lg border border-transparent text-muted-foreground hover:text-foreground'
 const sheetHeadingClassName =
-  'mb-2 px-4 text-[11px] font-medium uppercase tracking-[.2em] text-muted-foreground'
+  'mb-2 px-4 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground'
 
 function NavPill({
   item,
@@ -113,7 +113,10 @@ function AdminMenu({
           />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent {...barMenuProps}>
+      <DropdownMenuContent
+        {...barMenuProps}
+        className="w-72 max-w-[calc(100vw-2rem)] p-1.5"
+      >
         {items.map((item, index) => {
           const isActive = isCurrentPage(pathname, item.href)
           return (
@@ -146,7 +149,7 @@ function AdminMenu({
                   <span
                     id={`${hintId}-${index}`}
                     aria-hidden="true"
-                    className="truncate text-xs text-muted-foreground"
+                    className="text-pretty text-xs leading-snug text-muted-foreground"
                   >
                     {item.hint}
                   </span>
@@ -254,8 +257,7 @@ export function DashboardNav() {
             >
               <SheetTitle>Navigation</SheetTitle>
               <SheetDescription className="sr-only">
-                Navigate your files and tools, your account, and this
-                instance&apos;s administration.
+                Search or open a dashboard page.
               </SheetDescription>
               <div className="mt-4 space-y-6">
                 <div className="space-y-1">

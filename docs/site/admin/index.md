@@ -10,7 +10,7 @@ Flare gives administrators control over who can join, how files are stored, what
 
 | Section                   | What you can do                                                                                                                                                                                                  | Detailed guide                                                          |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| **Settings → General**    | Enable background image OCR, show credits, inspect installed version and update information                                                                                                                      | [General](#general)                                                     |
+| **Settings → General**    | Check the installed version and updates, configure image and video search, show credits                                                                                                                          | [General](#general)                                                     |
 | **Settings → Access**     | Open/close registration, set the closed-registration message, choose who can invite and member invite limits, configure OIDC, turn the MCP server for AI agents on or off                                        | [Users](/admin/users), [SSO](/admin/sso), [Agent access](/admin/agents) |
 | **Settings → Storage**    | Select local/S3 storage (a provider change warns that existing files are not moved), set maximum file size (in MB, GB, TB, or **No limit**), keep data exports, enable storage quotas and set the per-user quota | [Storage](/hosting/storage)                                             |
 | **Settings → Appearance** | Brand the instance, design light/dark themes and share pages, import/export packs, edit legacy colors/favicon and custom CSS/HTML                                                                                | [Appearance](/admin/appearance)                                         |
@@ -38,6 +38,10 @@ Stable builds open the archive for their installed release; rolling builds open 
 ## General
 
 Reading instance settings needs `settings.read`; changing General needs `settings.general`. Access, SSO, and the [MCP server](/admin/agents) switch use `settings.security`, while [administration through MCP](/admin/agents#administration-through-mcp) needs Administrator; Storage uses `settings.storage`, Email uses `settings.email`, and instance appearance uses `appearance.manage`. Custom CSS/head HTML requires Administrator because it can execute browser code. Give the read permission alongside the relevant edit permission when delegating dashboard settings work.
+
+### Version
+
+The first card in **General** shows the installed version. Choose **Check for updates** to check your release channel. On a phone, use the circular arrows beside the version. Official rolling images include a commit identity and check for newer rolling releases. A custom image needs the corresponding build metadata to show it accurately. Update notices are informational; deploy a new image through your hosting system to upgrade.
 
 ### Search
 
@@ -129,10 +133,6 @@ Starting and pausing indexing needs `settings.general` and is recorded in the [A
 ### Credits
 
 The dashboard shows credits as a compact footer line; public pages retain their footer panel. **Show credits footer** controls the instance's Flare credit footer. Share pages can inherit that choice or explicitly show/hide their footer through the appearance studio; shared folders, file password pages, and the not-found page follow the share pages. The studio's footer text is a separate design field.
-
-### Version
-
-View the installed version and release channel. Official rolling images include a commit identity and check for newer rolling releases. A custom image needs the corresponding build metadata to show it accurately. Update notices are informational; deploy a new image through your hosting system to upgrade.
 
 ## Save changes deliberately
 

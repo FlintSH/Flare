@@ -516,14 +516,14 @@ export function CustomizationStudio({
       )}
       {!recovery && (
         <p className="text-xs text-muted-foreground">
-          Trouble with a custom theme?{' '}
+          Theme issues?{' '}
           <RecoveryLink
             href="/dashboard/settings?section=appearance&recovery=1"
             className="underline underline-offset-4"
           >
             Open appearance recovery
           </RecoveryLink>{' '}
-          to restore your design using the original interface.
+          to edit with Flare’s default styles.
         </p>
       )}
     </div>
@@ -660,7 +660,7 @@ function SectionTabs({
           aria-current={section === item.id ? 'page' : undefined}
           title={item.description}
           className={cn(
-            'inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+            'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-medium transition-colors sm:gap-2 sm:px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
             section === item.id
               ? 'bg-secondary text-foreground'
               : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
@@ -695,9 +695,7 @@ function IdentitySection({
   return (
     <>
       <CardHeader>
-        <CardDescription>
-          What people see when they open one of your links.
-        </CardDescription>
+        <CardDescription>Branding for shared links.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="space-y-2">
@@ -724,7 +722,7 @@ function IdentitySection({
             }
           />
           <p className="text-xs text-muted-foreground">
-            The description in search results and some link previews.
+            Shown in search results and some link previews.
           </p>
         </div>
         <div>
@@ -808,7 +806,7 @@ function IdentitySection({
           {customStyles && (
             <>
               {' '}
-              Custom CSS and head HTML are under{' '}
+              Edit styles and head HTML in{' '}
               <a
                 href="#advanced-styles"
                 onClick={() => {
@@ -1204,8 +1202,7 @@ function SharingSection({
     <>
       <CardHeader>
         <CardDescription>
-          Applies to new and existing shares. Upload profiles can pick a
-          different layout.
+          Applies to all shares unless an upload profile overrides it.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -1249,7 +1246,7 @@ function SharingSection({
         <div>
           <SettingRow
             label="Show uploader"
-            description="Include the uploader’s name and avatar on the page, and attribution in embeds."
+            description="Show the name and avatar on the page and credit the uploader in embeds."
           >
             <Switch
               aria-label="Show uploader"
@@ -1283,7 +1280,7 @@ function SharingSection({
           </SettingRow>
           <SettingRow
             label="Show expiration"
-            description="How long a file with an expiration date has left."
+            description="Time left for expiring files."
           >
             <Switch
               aria-label="Show expiration"
@@ -1377,7 +1374,7 @@ function EmbedsSection({
         <div className="border-t">
           <SettingRow
             label="Let people design their own"
-            description="Accounts can choose their own mode and card in Profile. Turn this off to use this embed for every link."
+            description="Let users choose a mode and card in Profile. Turn off to use this embed for all links."
           >
             <Switch
               aria-label="Let people design their own"

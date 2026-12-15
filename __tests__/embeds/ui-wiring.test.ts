@@ -68,7 +68,7 @@ describe('appearance studio', () => {
     fireEvent.click(nav.getByRole('button', { name: 'Sharing' }))
     expect(screen.queryByText(/Social preview/i)).toBeNull()
     expect(screen.queryByText(/social previews/i)).toBeNull()
-    expect(screen.getByText(/attribution in embeds\./)).toBeTruthy()
+    expect(screen.getByText(/credit the uploader in embeds\./)).toBeTruthy()
     expect(screen.getByText('In the page heading and embeds.')).toBeTruthy()
     expect(
       screen.getByRole('region', { name: 'Appearance preview' })

@@ -13,9 +13,9 @@ The MCP server lets people connect AI agents such as Claude Code, Codex, Cursor,
 2. Turn on **Enable the MCP server**.
 3. Choose **Save settings**. **Settings saved** confirms it.
 
-<Screenshot src="/screenshots/agents/settings-mcp-server.webp" alt="MCP server card in Settings Access with Enable the MCP server switched on above the sentence Agents can connect and act for an account, once its owner signs them in or gives them a token, then Allow administration through MCP switched on above the sentence Agents can be given permission to manage users, roles, other accounts' content and instance settings, up to what the account's role allows, the Server URL http://localhost:3193/api/mcp beside a Copy URL button, a note that Claude and ChatGPT on the web need a public HTTPS address while local clients work with this address, and a link to the agents guide" caption="Both switches and the address agents connect to, on a local demonstration instance. The second switch appears once the server is on. The note under the address appears when it is not a public HTTPS one." />
+<Screenshot src="/screenshots/agents/settings-mcp-server.webp" alt="MCP server enabled in Access, with the administration switch and Server URL below it" caption="Enabling the server reveals the separate administration switch and the address to copy for local clients." />
 
-Under the switch the card says what it opens: **Agents can connect and act for an account, once its owner signs them in or gives them a token. They can do only what that connection and the account's role allow.** The card then shows the **Server URL** that agents connect to, with **Copy URL**. Once the switch is saved on, **Connect an agent** opens the **AI agent** setup directly in **Profile → Integrations**. The link shows only when your role has `tokens.manage`. **Read the agents guide** opens [Connect an agent](/guide/agents) for the version you run. Opening Settings needs `settings.read`; the switch itself needs `settings.security`, the permission that also governs registration and single sign-on, because it opens a new way to reach the instance.
+To connect an agent, the account owner signs in or provides a token. An agent can only do what both the connection and the user’s role allow. The card then shows the **Server URL** that agents connect to, with **Copy URL**. Once the switch is saved on, **Connect an agent** opens the **AI agent** setup directly in **Profile → Integrations**. The link shows only when your role has `tokens.manage`. **Read the agents guide** opens [Connect an agent](/guide/agents) for the version you run. Opening Settings needs `settings.read`; the switch itself needs `settings.security`, the permission that also governs registration and single sign-on, because it opens a new way to reach the instance.
 
 From the next request on:
 
@@ -160,7 +160,7 @@ Use a separate connection for administration, apart from the agent you use for y
 
 ## Decide who can connect agents
 
-Signing an agent in and creating a token for one both need **Manage API tokens** (`tokens.manage`). Everyone grants that permission on a new instance, which means every account can connect agents once the switch is on. Without it, the consent screen says **Your role does not allow connecting agents. Ask an administrator if you need this.** and offers only **Cancel**.
+Signing an agent in and creating a token for one both need **Manage API tokens** (`tokens.manage`). Everyone grants that permission on a new instance, which means every account can connect agents once the switch is on. Without it, the consent screen says **Ask an administrator for permission to connect agents.** and offers only **Cancel**.
 
 To limit it, remove `tokens.manage` from Everyone in [Roles](./roles) and grant it through a role you assign. The same permission covers ordinary API tokens, the account upload token, and screenshot tool connections, so those are limited with it.
 

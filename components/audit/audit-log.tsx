@@ -24,6 +24,7 @@ import { PersonSearch } from '@/components/roles/person-search'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { cardTitleClassName } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
@@ -529,7 +530,7 @@ function AccountAuditLog({ initialPerson }: Parameters<typeof AuditLog>[0]) {
     <div className="container space-y-7">
       <PageHeader
         title="Audit log"
-        description="Shows private filenames and past account names. Events stay after an account or file is deleted, and history starts when audit logging was installed."
+        description="Includes private filenames and past account names. History starts when logging was installed and survives file and account deletion."
         actions={
           <Button variant="outline" onClick={reload} disabled={loading}>
             <RefreshCw
@@ -1025,7 +1026,7 @@ function ActivitySection({
       aria-busy={loading}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-6 py-4">
-        <h2 className="text-base font-semibold">Activity</h2>
+        <h2 className={cardTitleClassName}>Activity</h2>
         <p className="text-xs text-muted-foreground" role="status">
           {loading
             ? 'Loading activity…'

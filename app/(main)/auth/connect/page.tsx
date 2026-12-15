@@ -47,7 +47,7 @@ export default async function ConnectPage({
     return (
       <AuthShell
         title="Start the connection again"
-        description="This request has expired or is not valid. Go back to your agent and connect again."
+        description="This request is invalid or expired. Reconnect from your agent."
       >
         <Button asChild className="h-11 w-full">
           <Link href="/dashboard">
@@ -69,7 +69,7 @@ export default async function ConnectPage({
       description={
         allowed
           ? 'Only allow a connection you started yourself.'
-          : 'Your role does not allow connecting agents. Ask an administrator if you need this.'
+          : 'Ask an administrator for permission to connect agents.'
       }
     >
       <ConnectForm

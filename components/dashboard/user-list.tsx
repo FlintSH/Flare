@@ -525,7 +525,7 @@ function UserIdentity({ user }: { user: User }) {
         </AvatarFallback>
       </Avatar>
       <div className="min-w-0 lg:max-w-[240px] xl:max-w-sm">
-        <p className="truncate font-medium" title={user.name}>
+        <p className="truncate font-semibold" title={user.name}>
           {user.name}
         </p>
         <p
@@ -852,8 +852,7 @@ function UserForm({
           <fieldset disabled={!can('users.roles')} className="space-y-2">
             <legend className="text-sm font-medium">Roles</legend>
             <p className="text-xs text-muted-foreground">
-              Everyone applies automatically. Assigned roles add their
-              permissions together.
+              All accounts get Everyone. Other roles add permissions.
             </p>
             {roleLoadError && (
               <p role="alert" className="text-sm text-destructive">
@@ -868,7 +867,7 @@ function UserForm({
             />
             {!can('users.roles') && (
               <p className="text-xs text-muted-foreground">
-                Your roles do not allow assigning roles.
+                You can’t assign roles.
               </p>
             )}
           </fieldset>
@@ -944,7 +943,7 @@ function PasswordField({
         aria-describedby="newPassword-help"
       />
       <p id="newPassword-help" className="text-xs text-muted-foreground">
-        Leave empty to keep the current password.
+        Leave blank to keep the current password.
       </p>
     </div>
   )
@@ -997,8 +996,8 @@ function PublicIdFields({
           aria-describedby="vanityId-help"
         />
         <p id="vanityId-help" className="text-xs text-muted-foreground">
-          {VANITY_ID_MIN_LENGTH}–{VANITY_ID_MAX_LENGTH} letters, numbers or
-          inner hyphens.
+          {VANITY_ID_MIN_LENGTH}–{VANITY_ID_MAX_LENGTH} letters or numbers.
+          Hyphens are allowed between them.
         </p>
       </div>
     </>

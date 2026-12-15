@@ -31,8 +31,7 @@ export default async function VerifyEmailPage({
         <Alert variant="info" role="status">
           <LogIn aria-hidden="true" />
           <AlertDescription>
-            Sign in to check your email status or request another confirmation
-            email.
+            Sign in to check your verification status or resend the email.
           </AlertDescription>
         </Alert>
         <Button asChild className="mt-6 h-11 w-full">

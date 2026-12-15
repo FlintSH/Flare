@@ -574,6 +574,7 @@ export function EmailSettings({
       />
       <ProviderCard
         kit={kit}
+        setup={setup}
         passwordConfigured={settings.passwordConfigured}
         clearPassword={clearPassword}
         onClearPasswordChange={(checked) => {
@@ -657,7 +658,7 @@ function EditorFooter({
       <SaveBar
         tone={dirty ? 'unsaved' : 'saved'}
         title={dirty ? 'Unsaved changes' : 'All changes saved'}
-        description="Email settings are saved separately from other instance settings."
+        description="Email settings save separately."
       >
         <Button
           type="button"
@@ -815,13 +816,13 @@ function FeaturesCard({
           label="Enable email"
           hint={
             !setup && config.verification.mode === 'off'
-              ? 'Turning it on doesn’t ask anyone to verify their address.'
+              ? 'Email verification stays off.'
               : undefined
           }
         />
         {!config.enabled && (
           <p className="text-pretty text-sm text-muted-foreground">
-            You can fill in and test the settings below before turning email on.
+            You can test these settings before enabling email.
           </p>
         )}
         {setup && config.enabled && (
@@ -839,6 +840,7 @@ function FeaturesCard({
 
 function ProviderCard({
   kit,
+  setup,
   passwordConfigured,
   clearPassword,
   onClearPasswordChange,
@@ -849,6 +851,7 @@ function ProviderCard({
   feedback,
 }: {
   kit: FormKit
+  setup: boolean
   passwordConfigured: boolean
   clearPassword: boolean
   onClearPasswordChange: (checked: boolean) => void
@@ -861,7 +864,7 @@ function ProviderCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Mail provider</CardTitle>
+        <CardTitle as={setup ? 'h2' : 'h3'}>Mail provider</CardTitle>
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">
@@ -896,14 +899,14 @@ function ProviderCard({
             path="publicUrl"
             label="Public Flare URL"
             type="url"
-            hint="The address users open, such as https://files.example.com. Links in emails use this URL."
+            hint="Email links use this address, e.g. https://files.example.com."
           />
         </div>
         <Toggle
           kit={kit}
           path="smtp.authentication"
           label="SMTP authentication"
-          hint="Turn off only if your mail server accepts messages from Flare without a username and password."
+          hint="Turn off only if your server accepts mail from Flare without credentials."
         />
         {kit.config.smtp.authentication && (
           <div className="grid gap-4 sm:grid-cols-2">
@@ -954,9 +957,8 @@ function ProviderCard({
           <div className="space-y-1">
             <p className="text-sm font-medium">Check your connection</p>
             <p className="text-pretty text-sm text-muted-foreground">
-              Tests use the details above without saving them. A successful
-              connection confirms the server and credentials; the test email
-              checks sending.
+              Check the server and credentials, then send a test email to verify
+              sending. Neither test saves changes.
             </p>
           </div>
           <div className="flex flex-col gap-3 sm:flex-row">
@@ -1023,7 +1025,7 @@ function AccountFeaturesCard({
           kit={kit}
           path="recovery.enabled"
           label="Email password recovery"
-          hint="Only for accounts with a confirmed address. Existing users confirm theirs from their profile."
+          hint="Requires a confirmed address. Users can confirm theirs in Profile."
         />
         <Choice
           kit={kit}
@@ -1095,7 +1097,7 @@ function AccountFeaturesCard({
           kit={kit}
           path="changes.enabled"
           label="Allow email address changes"
-          hint="Users confirm the new address before it replaces their current address."
+          hint="The address changes only after confirmation."
         />
         <Toggle
           kit={kit}
@@ -1367,8 +1369,8 @@ function DeliveryStatus({
       <CardHeader>
         <CardTitle>Delivery status</CardTitle>
         <CardDescription>
-          {labels[diagnostics.state]}. Sent messages have been accepted by your
-          mail server; inbox delivery can take longer.
+          {labels[diagnostics.state]}. Sent means the server accepted the
+          message. Inbox delivery may take longer.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -1378,13 +1380,15 @@ function DeliveryStatus({
               <dt className="text-sm capitalize text-muted-foreground">
                 {key}
               </dt>
-              <dd className="mt-1 text-xl font-semibold">{value}</dd>
+              <dd className="mt-1 text-xl font-semibold tabular-nums">
+                {value}
+              </dd>
             </div>
           ))}
         </dl>
         {diagnostics.recent.length > 0 && (
           <div className="space-y-3">
-            <h3 className="text-sm font-medium">Recent messages</h3>
+            <h4 className="text-sm font-medium">Recent messages</h4>
             {diagnostics.recent.map((entry) => (
               <div
                 key={entry.id}
@@ -1401,7 +1405,7 @@ function DeliveryStatus({
                     {entry.status.toLowerCase()}
                   </span>
                 </div>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs tabular-nums text-muted-foreground">
                   {/* react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- the delivery history is fetched in the browser, so this never renders on the server */}
                   {new Date(entry.createdAt).toLocaleString()} ·{' '}
                   {entry.attempts} delivery attempts

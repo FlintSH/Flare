@@ -92,7 +92,7 @@ export function EndFirst({ text }: { text: string }) {
 
 /** Over the picture, in the same style as the library's cards. */
 const overlayChip =
-  'inline-flex h-6 items-center gap-1 rounded-md border border-border/40 bg-background/90 px-1.5 text-[11px] font-medium tracking-normal tabular-nums backdrop-blur-sm'
+  'inline-flex h-6 items-center gap-1 rounded-md border border-border/40 bg-background/90 px-1.5 text-xs font-medium tracking-normal tabular-nums backdrop-blur-sm'
 
 export type TrayItemProps = {
   file: TrayFile
@@ -155,7 +155,7 @@ export function TrayTile({
         <TileName file={file} />
         {file.folderPath && (
           <p
-            className="flex items-center gap-1 truncate text-[11px] text-muted-foreground"
+            className="flex items-center gap-1 truncate text-xs text-muted-foreground"
             title={file.folderPath}
           >
             <Folder className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -245,7 +245,7 @@ function TileMedia({
     <div className="flex h-full flex-col items-center justify-center gap-2">
       <FileIcon className="h-9 w-9 text-muted-foreground" aria-hidden="true" />
       {ext && (
-        <span className="rounded-md border border-border bg-background/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+        <span className="rounded-md border border-border bg-background/60 px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
           {ext}
         </span>
       )}
@@ -396,12 +396,12 @@ export function TileName({ file }: { file: TrayFile }) {
         event.preventDefault()
         openFileSheet(sheetId)
       }}
-      className="block min-w-0 rounded-sm text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      className="block min-w-0 rounded-sm text-sm font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
     >
       <UploadFilename name={name} />
     </a>
   ) : (
-    <p className="truncate text-sm font-medium" title={name}>
+    <p className="truncate text-sm font-semibold" title={name}>
       <UploadFilename name={name} />
     </p>
   )

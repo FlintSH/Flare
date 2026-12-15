@@ -4,9 +4,6 @@ import {
   ADMIN_TOKEN_MAX_DAYS,
 } from '@/lib/oauth/constants'
 
-/** Card titles that are also headings, so each card is reachable by heading. */
-export const cardTitle = 'font-semibold leading-none tracking-tight'
-
 /**
  * One header layout for cards with actions, as on the other profile tabs:
  * title and description on the left, actions at the top right. On phones the

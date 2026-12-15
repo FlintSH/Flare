@@ -224,8 +224,7 @@ export function EmbedPreview({
         </div>
       </figure>
       <p className="text-pretty text-xs text-muted-foreground">
-        An approximation. Each app draws link previews its own way and keeps its
-        own copy for a while.
+        Previews vary by app.
       </p>
     </section>
   )

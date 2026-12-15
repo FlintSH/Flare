@@ -69,7 +69,7 @@ export function FindList({
       {/* Never echoes back a secret or a long text. */}
       {nothingFound && find.nothingFound && (
         <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-          Nothing for “{find.trimmed}”.
+          No results for “{find.trimmed}”.
         </p>
       )}
       {find.groups.map((group, at) => (
@@ -80,7 +80,7 @@ export function FindList({
         >
           <div
             id={`${id}-group-${at}`}
-            className="px-3 pb-1 pt-3 text-[11px] font-medium uppercase tracking-[.14em] text-muted-foreground"
+            className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground"
           >
             {group.heading}
           </div>
@@ -144,7 +144,7 @@ function Option({
         {row.meta && (
           <span
             className={cn(
-              'block text-xs text-muted-foreground',
+              'mt-0.5 block text-xs text-muted-foreground',
               row.whole ? 'text-balance' : 'truncate'
             )}
           >

@@ -10,6 +10,8 @@ Every account receives **Everyone**, the instance's shared starting permissions.
 
 <Screenshot src="/screenshots/roles/roles-overview.webp" alt="Roles screen with Admin, Moderator, and Everyone, an explanation of full administrator access, and collapsed permission groups" caption="Real demonstration instance: Everyone supplies the baseline; additional roles describe separate responsibilities." />
 
+On a phone, choose a role at the top to edit it directly below the list. The reminder about combining permissions follows **Save role**. On a larger screen, it sits under the role list beside the editor.
+
 ## Your first roles
 
 A new instance creates two roles automatically:

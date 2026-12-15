@@ -338,7 +338,7 @@ function NewForm({
         <DialogDescription>
           {tool
             ? TOOL_COPY[tool].about
-            : 'For your own apps and scripts. The token is shown once, after you create it.'}
+            : 'For apps and scripts. You’ll see the token only once.'}
         </DialogDescription>
       </DialogHeader>
       <form

@@ -39,7 +39,7 @@ export function VanityUrl({ user, onUpdate }: ProfileAccountProps) {
       <div className="min-w-0 space-y-1">
         <Label htmlFor="vanity-id">Vanity URL</Label>
         <p className="text-pretty text-sm text-muted-foreground">
-          Use a name instead of your ID in file links. Links look like{' '}
+          Use a name instead of your ID in file links like{' '}
           {/* One chip: it moves to the next line whole, and only wraps
               inside itself when it's longer than a line. */}
           <code className="inline-block max-w-full break-all rounded bg-muted px-1 py-0.5 text-xs">

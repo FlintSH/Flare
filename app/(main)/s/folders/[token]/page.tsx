@@ -89,13 +89,13 @@ export default async function SharedFolderPage({
                 />
               </div>
               <div className="min-w-0 space-y-1.5">
-                <p className="text-xs font-medium uppercase tracking-[.2em] text-muted-foreground">
+                <p className="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
                   Shared folder
                 </p>
                 <h1 className="break-words text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">
                   {folder.name}
                 </h1>
-                <p className="text-balance text-sm text-muted-foreground">
+                <p className="text-sm tabular-nums text-muted-foreground">
                   {folder.total} {folder.total === 1 ? 'file' : 'files'}
                 </p>
               </div>
@@ -159,7 +159,7 @@ export default async function SharedFolderPage({
                         </div>
                         <div className="space-y-1.5 p-3.5">
                           <h2
-                            className="truncate text-sm font-medium"
+                            className="truncate text-sm font-semibold"
                             title={sharing.showFilename ? file.name : undefined}
                           >
                             {sharing.showFilename || file.hasPassword
@@ -202,7 +202,7 @@ export default async function SharedFolderPage({
                 aria-label="Shared folder pages"
                 className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 px-6 py-4"
               >
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm tabular-nums text-muted-foreground">
                   Page {folder.page} of {folder.pageCount}
                 </p>
                 <div className="flex gap-2">

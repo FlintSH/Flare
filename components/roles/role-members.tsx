@@ -10,6 +10,7 @@ import { useSession } from 'next-auth/react'
 import { pagePanelClassName } from '@/components/layout/page-header'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { cardTitleClassName } from '@/components/ui/card'
 import {
   Popover,
   PopoverContent,
@@ -55,7 +56,7 @@ export function RoleMembers({
         <SavedRoleMembers key={role.id} role={role} onChanged={onChanged} />
       ) : (
         <>
-          <h2 id="role-members" className="text-base font-semibold">
+          <h2 id="role-members" className={cardTitleClassName}>
             Members
           </h2>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -168,7 +169,7 @@ function SavedRoleMembers({
   return (
     <>
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
-        <h2 id="role-members" className="text-base font-semibold">
+        <h2 id="role-members" className={cardTitleClassName}>
           Members{' '}
           <span className="font-normal tabular-nums text-muted-foreground">
             {total.toLocaleString()}

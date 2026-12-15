@@ -72,7 +72,7 @@ function giftTitle(gift: Gift) {
 }
 
 function textDetail(gift: Extract<Gift, { kind: 'text' }>, access: Access) {
-  if (!gift.secret) return 'Opens in Paste, where you choose how to share it.'
+  if (!gift.secret) return 'Review the text before sharing.'
   return access.privatePaste
     ? `Looks like ${gift.secret}. It opens in Paste as a private paste.`
     : `Looks like ${gift.secret}, so it isn’t shared from here.`
@@ -325,7 +325,7 @@ function PasteCard({
             {/* Text that seems to hold a secret isn't previewed at all: it may
                 hold more than the one the card names. */}
             {gift.kind === 'text' && !gift.secret && (
-              <pre className="mt-2 max-h-20 overflow-hidden whitespace-pre-wrap break-all rounded-md bg-muted/40 px-2 py-1.5 font-mono text-[11px] leading-4 text-muted-foreground [mask-image:linear-gradient(to_bottom,black_60%,transparent)]">
+              <pre className="mt-2 max-h-20 overflow-hidden whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-muted/40 px-2 py-1.5 font-mono text-xs text-muted-foreground [mask-image:linear-gradient(to_bottom,black_60%,transparent)]">
                 {gift.text.slice(0, 600)}
               </pre>
             )}
@@ -346,7 +346,7 @@ function PasteCard({
           <div className="mt-3 flex justify-end">
             <Button ref={actionRef} size="sm" onClick={onConfirm}>
               {label}
-              <kbd className="ml-1 hidden rounded border border-current/30 px-1 font-sans text-[10px] opacity-70 sm:inline">
+              <kbd className="opacity-80 ml-1 hidden rounded border border-current/30 px-1 font-sans text-xs sm:inline">
                 ↵
               </kbd>
             </Button>

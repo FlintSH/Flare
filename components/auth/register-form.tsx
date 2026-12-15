@@ -177,8 +177,11 @@ export function RegisterForm({
             minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
             aria-describedby="password-hint"
           />
-          <p id="password-hint" className="text-xs text-muted-foreground">
-            {`Use at least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters.`}
+          <p
+            id="password-hint"
+            className="text-xs leading-relaxed text-muted-foreground"
+          >
+            {`At least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters.`}
           </p>
         </div>
         <div className="space-y-2">

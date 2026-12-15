@@ -113,6 +113,8 @@ Files dropped or pasted while **Files** has a folder open go into that folder wh
 
 Clicking a file anywhere in the dashboard opens its sheet: a card in **Files**, a search result, **Manage** in the notice after an upload, a row on **Upload**, or **Manage** after creating a paste. **Manage** appears when your role can view your files (a role that can only upload gets **Open**, the share page, instead), and after shortening a link when it can view links. The sheet slides in beside the page (full screen on a phone), so you stay where you were. Its address is the page's own with `?file=` added, so **Back** closes it, closing it doesn't leave it in your history, and the address opens it again.
 
+When you open a file or link from the dashboard, press <kbd>Esc</kbd> or use **Back** to close its sheet. Focus returns to the item you opened if it’s still there. With reduced motion enabled on your device, the sheet appears and disappears without sliding.
+
 Choose **[Rename](./library#rename-a-file)** beside the filename to change the name people see and download. The address stays the same.
 
 <Screenshot src="/screenshots/continuity/file-sheet.webp" alt="A file sheet for canyon.jpg: the picture with Extract text on its corner, its link with Copy and Link, then Access with Public and Private, Password None with Add, Expires Goes private in 2 days with Change, Folder Wallpapers with Move, Tags None with Add, Activity 57 views, and Share page, Download and Delete" caption="Everything about a file, with each setting where you can change it." />

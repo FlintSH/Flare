@@ -826,7 +826,7 @@ function EmptyDropZone({
           ? `Scanning folder… ${scanning.found.toLocaleString()} found`
           : dragging
             ? 'Drop to upload'
-            : 'Drop, paste or choose files and folders'}
+            : 'Drop files or folders, or paste files'}
       </h2>
       {scanning ? (
         <Button
@@ -852,7 +852,7 @@ function EmptyDropZone({
       )}
       {maxSize !== null && (
         <p className="mt-2 text-xs text-muted-foreground">
-          Up to {formatBytes(maxSize)} each
+          Up to {formatBytes(maxSize)} per file
         </p>
       )}
       {tips}
@@ -1094,7 +1094,7 @@ function BatchActions({
             >
               <Copy className="h-4 w-4" aria-hidden="true" />
               {copyLabelFor(done.length, newest.length)}
-              <kbd className="ml-0.5 hidden font-sans text-[11px] font-normal leading-4 opacity-60 [@media(pointer:fine)]:sm:inline">
+              <kbd className="opacity-80 ml-0.5 hidden font-sans text-xs font-normal [@media(pointer:fine)]:sm:inline">
                 {copyKey}
               </kbd>
             </Button>

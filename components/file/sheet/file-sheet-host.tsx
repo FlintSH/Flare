@@ -120,6 +120,18 @@ export function FileSheetHost() {
   // from its address (a reload, a pasted link) has nothing under it to go
   // back to, so closing swaps it for the page.
   const open = Boolean(id || linkId)
+  // The URL changes immediately on Back or Escape. Keep only a mounted
+  // panel around for Radix's exit, never one whose code is still loading.
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null)
+  const [last, setLast] = useState({ id, linkId, codeFailed })
+  if (
+    open &&
+    (last.id !== id || last.linkId !== linkId || last.codeFailed !== codeFailed)
+  ) {
+    setLast({ id, linkId, codeFailed })
+  }
+  const file = open ? id : panel && last.id
+  const link = open ? linkId : panel && last.linkId
   const openedHere = useRef(false)
   const wasOpen = useRef(open)
   useEffect(() => {
@@ -127,12 +139,14 @@ export function FileSheetHost() {
       openedHere.current = pushed.current
       pushed.current = false
     }
-    // The sheet leaves with its address (and this host may be drawn anew
-    // with the page), so focus goes back from here, once.
-    if (!open) requestAnimationFrame(returnToOpener)
     if (!open) openedHere.current = false
     wasOpen.current = open
   }, [open])
+  useEffect(() => {
+    if (open || panel) return
+    const frame = requestAnimationFrame(returnToOpener)
+    return () => cancelAnimationFrame(frame)
+  }, [open, panel])
   const closing = useRef<string | null>(null)
   // A sheet shown (again) can be closed again.
   useEffect(() => {
@@ -152,16 +166,19 @@ export function FileSheetHost() {
       fileSheetHref({ pathname, search: `?${params.toString()}` }, null)
     )
   }
-  if ((id || linkId) && codeFailed)
+  if ((file || link) && (open ? codeFailed : last.codeFailed))
     return (
       <Sheet
-        open
-        onOpenChange={(open) =>
-          !open &&
-          (id ? close(FILE_SHEET_PARAM, id) : close(LINK_SHEET_PARAM, linkId!))
-        }
+        open={open}
+        onOpenChange={(next) => {
+          if (next) return
+          if (id) close(FILE_SHEET_PARAM, id)
+          else if (linkId) close(LINK_SHEET_PARAM, linkId)
+        }}
       >
         <SheetContent
+          ref={setPanel}
+          inert={!open}
           side="right"
           className="flex w-full flex-col items-center justify-center gap-2 p-8 text-center sm:max-w-[30rem]"
         >
@@ -179,23 +196,27 @@ export function FileSheetHost() {
         </SheetContent>
       </Sheet>
     )
-  if (id)
+  if (file)
     return (
       <FileSheet
-        id={id}
-        onClose={() => close(FILE_SHEET_PARAM, id)}
+        id={file}
+        open={open}
+        panelRef={setPanel}
+        onClose={() => close(FILE_SHEET_PARAM, file)}
         onStep={(next) => {
           retargetOpener(next)
           replaceAddress(fileSheetHref(window.location, next))
         }}
       />
     )
-  if (linkId)
+  if (link)
     return (
       <LinkSheet
-        key={linkId}
-        id={linkId}
-        onClose={() => close(LINK_SHEET_PARAM, linkId)}
+        key={link}
+        id={link}
+        open={open}
+        panelRef={setPanel}
+        onClose={() => close(LINK_SHEET_PARAM, link)}
       />
     )
   return null

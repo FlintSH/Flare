@@ -283,7 +283,7 @@ function SessionsCard({
                   },
                 ]}
               />
-              <dl className="space-y-1 text-xs text-muted-foreground">
+              <dl className="space-y-1 text-xs tabular-nums text-muted-foreground">
                 <div>
                   <dt className="inline">Signed in: </dt>
                   <dd className="inline">{date(session.createdAt)}</dd>
@@ -321,7 +321,7 @@ function SessionsCard({
         <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="max-w-lg text-xs text-muted-foreground">
             Sessions expire {BROWSER_SESSION_DAYS} days after sign-in. Signing
-            one out doesn’t affect API tokens. Browser and IP details may be
+            out doesn’t revoke API tokens. Browser and IP details may be
             inaccurate.
           </p>
           {others && (
@@ -448,7 +448,7 @@ function LoginHistoryCard({
               </Badge>
             </div>
             <MetaLine
-              className="text-xs text-muted-foreground"
+              className="text-xs tabular-nums text-muted-foreground"
               items={[
                 { key: 'date', text: date(attempt.createdAt) },
                 {
@@ -469,8 +469,7 @@ function LoginHistoryCard({
           </Button>
         )}
         <p className="text-xs text-muted-foreground">
-          A failed attempt means someone tried to sign in to your account; it
-          does not prove they had your password.
+          A failed sign-in doesn’t mean someone knew your password.
         </p>
       </CardContent>
     </Card>

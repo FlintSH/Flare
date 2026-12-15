@@ -131,7 +131,7 @@ export function LibraryActions({
       <span
         role="status"
         aria-live="polite"
-        className="text-xs text-muted-foreground"
+        className="text-xs tabular-nums text-muted-foreground"
       >
         {loading
           ? 'Loading…'

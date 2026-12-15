@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { cardTitleClassName } from '@/components/ui/card'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -330,7 +331,7 @@ function Profiles() {
     <div className="space-y-4">
       <ListHeading
         title="Upload profiles"
-        description="Uploads use the Default unless they pick a profile."
+        description="Uploads use your Default unless you choose another profile."
       >
         <Button
           ref={newProfile}
@@ -488,9 +489,9 @@ function ListHeading({
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 space-y-1.5">
-        <h3 className="font-semibold leading-none tracking-tight">{title}</h3>
+        <h3 className={cardTitleClassName}>{title}</h3>
         {description && (
-          <p className="text-pretty text-sm text-muted-foreground">
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             {description}
           </p>
         )}
