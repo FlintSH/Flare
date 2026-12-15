@@ -124,6 +124,32 @@ function useDetectedLanguage(content: string) {
   return detected
 }
 
+function usePasteResult() {
+  const { toast } = useToast()
+  const [created, setCreated] = useState<Created | null>(null)
+  const [copied, setCopied] = useState(false)
+  const copyLink = async () => {
+    if (!created) return
+    if (await copyText(created.url)) {
+      setCopied(true)
+    } else {
+      setCopied(false)
+      toast({
+        title: 'Couldn’t copy the link',
+        description: 'Select the link and copy it yourself.',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const status = (
+    <span className="sr-only" role="status">
+      {created && (copied ? 'Link copied' : 'Paste created')}
+    </span>
+  )
+  return { created, setCreated, copied, setCopied, copyLink, status }
+}
+
 /**
  * The Paste page: the text in the share page's own code view, read as it
  * arrives (its language, a name, a credential that shouldn't be public, a
@@ -158,7 +184,8 @@ export function PasteForm({
       setChoices((current) => ({ ...current, visibility: 'PRIVATE' }))
   }
   const handOffs = useRef(0)
-  const [created, setCreated] = useState<Created | null>(null)
+  const { created, setCreated, copied, setCopied, copyLink, status } =
+    usePasteResult()
   // Pastes on this page go into its editor, not the dashboard's card.
   useEffect(() => claimPaste(), [])
   const { toast } = useToast()
@@ -195,10 +222,9 @@ export function PasteForm({
     take()
     // Handed over while this page is open (Find used here).
     return onHandoff(take)
-  }, [owner, toast, setChoices])
+  }, [owner, toast, setChoices, setCreated])
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
-  const [copied, setCopied] = useState(false)
   const [passwordRequest, setPasswordRequest] = useState(0)
   const hintId = useId()
 
@@ -293,25 +319,6 @@ export function PasteForm({
     )
   }
 
-  const copyLink = async () => {
-    if (!created) return
-    if (await copyText(created.url)) {
-      setCopied(true)
-    } else {
-      setCopied(false)
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Select the link and copy it yourself.',
-        variant: 'destructive',
-      })
-    }
-  }
-
-  const status = (
-    <span className="sr-only" role="status">
-      {created && (copied ? 'Link copied' : 'Paste created')}
-    </span>
-  )
   if (created)
     return (
       <>

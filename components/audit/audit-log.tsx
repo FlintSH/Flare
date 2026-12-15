@@ -634,6 +634,134 @@ function describeCriteria(
   ].filter(Boolean)
 }
 
+function AdvancedFilters({
+  draft,
+  result,
+  update,
+  personName,
+  onPersonPicked,
+}: {
+  draft: Filters
+  result: AuditPage | null
+  update: (field: keyof Filters, value: string) => void
+  personName: (id: string) => string | null
+  onPersonPicked: (person: AuditPerson) => void
+}) {
+  const { can } = usePermissions()
+  // Finding a person by name lists accounts, which needs its own permission.
+  // Without it the exact ID field stays, as before.
+  const canFindPeople = can('users.read')
+  const idFilters = [
+    ...(canFindPeople ? [] : ([['actorId', 'Actor ID']] as const)),
+    ['targetId', 'Target ID'],
+    ['requestId', 'Request ID'],
+  ] as const
+  const categories = choices(result?.filters.categories, draft.category)
+  const actions = choices(result?.filters.actions, draft.action)
+  return (
+    <>
+      <FilterSelect
+        label="Category"
+        value={draft.category}
+        onChange={(value) => update('category', value)}
+      >
+        <option value="">All categories</option>
+        {categories.map((value) => (
+          <option key={value} value={value}>
+            {value}
+          </option>
+        ))}
+      </FilterSelect>
+      <FilterSelect
+        label="Outcome"
+        value={draft.outcome}
+        onChange={(value) => update('outcome', value)}
+      >
+        <option value="">All outcomes</option>
+        {AUDIT_OUTCOMES.map((outcome) => (
+          <option key={outcome} value={outcome}>
+            {OUTCOME_LABELS[outcome]}
+          </option>
+        ))}
+      </FilterSelect>
+      <FilterSelect
+        label="Action"
+        value={draft.action}
+        onChange={(value) => update('action', value)}
+      >
+        <option value="">All actions</option>
+        {actions.map((value) => (
+          <option key={value} value={value}>
+            {describeAction(value)}
+          </option>
+        ))}
+      </FilterSelect>
+      <FilterSelect
+        label="Time range"
+        value={draft.range}
+        onChange={(value) => update('range', value)}
+      >
+        <option value="all">All time</option>
+        <option value="1">Last 24 hours</option>
+        <option value="7">Last 7 days</option>
+        <option value="30">Last 30 days</option>
+        <option value="custom">Custom range</option>
+      </FilterSelect>
+      {canFindPeople && (
+        <PersonFilter
+          id={draft.actorId}
+          name={draft.actorId ? personName(draft.actorId) : null}
+          onChange={(person) => {
+            if (person?.name) onPersonPicked({ ...person, name: person.name })
+            update('actorId', person?.id ?? '')
+          }}
+        />
+      )}
+      {draft.range === 'custom' &&
+        (['from', 'to'] as const).map((field) => (
+          <div className="space-y-2" key={field}>
+            <Label htmlFor={`audit-${field}`}>
+              {field === 'from' ? 'From' : 'To'} (local time)
+            </Label>
+            <Input
+              id={`audit-${field}`}
+              type="datetime-local"
+              value={draft[field]}
+              onChange={(event) => update(field, event.target.value)}
+            />
+          </div>
+        ))}
+      <details
+        className="col-span-full"
+        open={idFilters.some(([field]) => draft[field]) || undefined}
+      >
+        <summary
+          data-flare-control
+          className="w-fit cursor-pointer rounded-sm text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          {canFindPeople
+            ? 'Filter by target or request ID'
+            : 'Filter by actor, target, or request ID'}
+        </summary>
+        <div className="mt-4 grid gap-4 sm:grid-cols-3">
+          {idFilters.map(([field, label]) => (
+            <div className="space-y-2" key={field}>
+              <Label htmlFor={`filter-${field}`}>{label}</Label>
+              <Input
+                id={`filter-${field}`}
+                value={draft[field]}
+                maxLength={200}
+                onChange={(event) => update(field, event.target.value)}
+                placeholder="Exact ID"
+              />
+            </div>
+          ))}
+        </div>
+      </details>
+    </>
+  )
+}
+
 function FilterForm({
   draft,
   active,
@@ -653,18 +781,7 @@ function FilterForm({
   personName: (id: string) => string | null
   onPersonPicked: (person: AuditPerson) => void
 }) {
-  const { can } = usePermissions()
-  // Finding a person by name lists accounts, which needs its own permission.
-  // Without it the exact ID field stays, as before.
-  const canFindPeople = can('users.read')
-  const idFilters = [
-    ...(canFindPeople ? [] : ([['actorId', 'Actor ID']] as const)),
-    ['targetId', 'Target ID'],
-    ['requestId', 'Request ID'],
-  ] as const
   const pendingFilters = JSON.stringify(draft) !== JSON.stringify(active)
-  const categories = choices(result?.filters.categories, draft.category)
-  const actions = choices(result?.filters.actions, draft.action)
   const activeCount = countActive(active)
   const [expanded, setExpanded] = useState(false)
   return (
@@ -756,105 +873,13 @@ function FilterForm({
           id="audit-advanced"
           className={expanded ? 'contents' : 'hidden sm:contents'}
         >
-          <FilterSelect
-            label="Category"
-            value={draft.category}
-            onChange={(value) => update('category', value)}
-          >
-            <option value="">All categories</option>
-            {categories.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </FilterSelect>
-          <FilterSelect
-            label="Outcome"
-            value={draft.outcome}
-            onChange={(value) => update('outcome', value)}
-          >
-            <option value="">All outcomes</option>
-            {AUDIT_OUTCOMES.map((outcome) => (
-              <option key={outcome} value={outcome}>
-                {OUTCOME_LABELS[outcome]}
-              </option>
-            ))}
-          </FilterSelect>
-          <FilterSelect
-            label="Action"
-            value={draft.action}
-            onChange={(value) => update('action', value)}
-          >
-            <option value="">All actions</option>
-            {actions.map((value) => (
-              <option key={value} value={value}>
-                {describeAction(value)}
-              </option>
-            ))}
-          </FilterSelect>
-          <FilterSelect
-            label="Time range"
-            value={draft.range}
-            onChange={(value) => update('range', value)}
-          >
-            <option value="all">All time</option>
-            <option value="1">Last 24 hours</option>
-            <option value="7">Last 7 days</option>
-            <option value="30">Last 30 days</option>
-            <option value="custom">Custom range</option>
-          </FilterSelect>
-          {canFindPeople && (
-            <PersonFilter
-              id={draft.actorId}
-              name={draft.actorId ? personName(draft.actorId) : null}
-              onChange={(person) => {
-                if (person?.name)
-                  onPersonPicked({ ...person, name: person.name })
-                update('actorId', person?.id ?? '')
-              }}
-            />
-          )}
-          {draft.range === 'custom' &&
-            (['from', 'to'] as const).map((field) => (
-              <div className="space-y-2" key={field}>
-                <Label htmlFor={`audit-${field}`}>
-                  {field === 'from' ? 'From' : 'To'} (local time)
-                </Label>
-                <Input
-                  id={`audit-${field}`}
-                  type="datetime-local"
-                  value={draft[field]}
-                  onChange={(event) => update(field, event.target.value)}
-                />
-              </div>
-            ))}
-          <details
-            className="col-span-full"
-            open={idFilters.some(([field]) => draft[field]) || undefined}
-          >
-            <summary
-              data-flare-control
-              className="w-fit cursor-pointer rounded-sm text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-            >
-              {canFindPeople
-                ? 'Filter by target or request ID'
-                : 'Filter by actor, target, or request ID'}
-            </summary>
-            <div className="mt-4 grid gap-4 sm:grid-cols-3">
-              {idFilters.map(([field, label]) => (
-                <div className="space-y-2" key={field}>
-                  <Label htmlFor={`filter-${field}`}>{label}</Label>
-                  <Input
-                    id={`filter-${field}`}
-                    value={draft[field]}
-                    maxLength={200}
-                    onChange={(event) => update(field, event.target.value)}
-                    placeholder="Exact ID"
-                  />
-                </div>
-              ))}
-            </div>
-          </details>
+          <AdvancedFilters
+            draft={draft}
+            result={result}
+            update={update}
+            personName={personName}
+            onPersonPicked={onPersonPicked}
+          />
         </div>
       </div>
       {pendingFilters && (
