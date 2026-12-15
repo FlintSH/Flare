@@ -16,24 +16,24 @@ Connect an AI agent to your Flare account and ask it in plain words to find, rea
 ## Connect your client
 
 1. Open **Profile → Integrations** and choose **New connection**. Under **What to connect**, choose **AI agent**. Search opens it straight on **AI agent** with phrases such as `connect an ai agent` or `connect claude`.
-2. Under **Client**, pick your client. The dialog shows that client's steps, which are also [listed below](#steps-for-each-client).
+2. Pick your client. On a phone, tap **Claude Code** to change the client or **AI agent** to switch connection types. On a larger screen, choose a name under **Client**. The dialog shows that client's steps, which are also [listed below](#steps-for-each-client).
 3. Follow the steps. The client opens Flare in your browser.
 4. Sign in if Flare asks you to, then [check the request and choose what the agent may do](#allow-the-connection-in-your-browser).
 5. Choose **Allow**. Your browser returns to the client, which is now connected.
-6. Back in the dialog, choose **Done**. The agent is listed under [**Connections**](#manage-connected-agents) the next time the page loads its lists, within a few seconds.
+6. Choose **Close** to dismiss the instructions. Closing them does not verify the connection. The agent is listed under [**Connections**](#manage-connected-agents) the next time the page loads its lists, within a few seconds.
 
 Nothing in these steps is a secret: no token is created, shown, or copied, so you can share the commands with a teammate, who then signs in as themselves.
 
 [Watch the recorded walkthrough](/demos#connect-an-agent) of the whole flow with the Codex CLI.
 
 <div style="max-width: 576px; margin-inline: auto">
-<Screenshot src="/screenshots/agents/connect-dialog.webp" alt="New connection dialog with AI agent chosen under What to connect and Claude Code selected under Client beside Claude, ChatGPT, Cursor, VS Code, Codex, Gemini CLI and Other, two numbered steps with the claude mcp add command for https://files.example.com/api/mcp and a copy button, and Use a token instead beside Done" caption="The dialog opens on the steps for signing in. Use a token instead is at the bottom left." />
+<Screenshot src="/screenshots/agents/connect-dialog.webp" alt="New connection dialog with AI agent chosen under What to connect and Claude Code selected under Client beside Claude, ChatGPT, Cursor, VS Code, Codex, Gemini CLI and Other, two numbered steps with the claude mcp add command for the local instance and a copy button, and Use a token instead beside Close" caption="The dialog opens on the steps for signing in. Use a token instead is at the bottom left." />
 </div>
 
 ::: details The same dialog on a phone
 
 <div style="max-width: 390px; margin-inline: auto">
-<Screenshot src="/screenshots/agents/connect-dialog-mobile.webp" alt="New connection dialog on AI agent on a 390-pixel phone screen, with the eight client choices wrapped over three rows, the two steps for Claude Code with the command wrapped over four lines, and Done above Use a token instead" caption="On a phone the client choices wrap, and long commands break across lines." />
+<Screenshot src="/screenshots/agents/connect-dialog-mobile.webp" alt="New connection dialog on AI agent on a 390-pixel phone screen, with AI agent and Claude Code selected above the command and its copy button, then Close and Use a token instead" caption="Tap either menu to change the selection. The command wraps so you can read it before copying." />
 </div>
 
 :::
@@ -56,18 +56,20 @@ The **Connect an agent** screen then shows what is asking:
 
 **Returns to is the line to check.** It should match the client you are setting up: `this device` for a client you just started on this computer, or the website you just came from. A host you do not recognize means someone else's program would receive the access.
 
-Under **Allowed actions**, [choose what the agent may do](#choose-what-the-agent-may-do). **Read and upload** is selected to begin with. A client can ask for less than everything, and the screen then offers only what it asked for. Claude Code and Codex ask for every action, so you see every choice your role allows.
+Under **Allowed actions**, [choose what the agent may do](#choose-what-the-agent-may-do). Flare selects **Read and upload** when available. A client can ask for less than everything, and the screen then offers only what it asked for. Claude Code and Codex ask for every action, so you see every choice your role allows.
+
+**Check for private file access before choosing Allow.** An agent with **Read file contents** can read and download private files. To share only the file list and metadata, choose **Custom**, leave **Read files** checked and clear every other action.
 
 **Only allow a connection you started yourself.** If this screen appears when you were not connecting a client, choose **Cancel** or close the tab: nothing is granted until you choose **Allow**. **Allow** turns on about half a second after the page is in front of you, and turns off while the page is hidden or another window has the focus, so a click meant for another page cannot grant access.
 
 <div style="max-width: 448px; margin-inline: auto">
-<Screenshot src="/screenshots/agents/consent.webp" alt="Connect an agent screen reading Only allow a connection you started yourself, with Agent Codex, Returns to this device and Account Alex, the Allowed actions choices Read only, Read and upload (selected), Everything in my account and Custom, and Cancel and Allow buttons" caption="The Codex CLI asking to connect to the demonstration account Alex. It returns to this device because Codex runs on the same computer as the browser." />
+<Screenshot src="/screenshots/agents/consent.webp" alt="Connect an agent screen reading Only allow a connection you started yourself, with Agent Local demo, Returns to this device and Account Alex Morgan, the Allowed actions choices Read only, Read and upload (selected), Everything in my account and Custom, and Cancel and Allow buttons" caption="A local demonstration client requesting access to Alex Morgan’s account. Check the return destination and the selected actions before you allow access." />
 </div>
 
 ::: details The same screen on a phone
 
 <div style="max-width: 390px; margin-inline: auto">
-<Screenshot src="/screenshots/agents/consent-mobile.webp" alt="Connect an agent screen on a 390-pixel phone screen with the same three lines, the four Allowed actions choices stacked, and Cancel beside Allow" caption="The screen fits a phone without scrolling." />
+<Screenshot src="/screenshots/agents/consent-mobile.webp" alt="Connect an agent screen on a 390-pixel phone screen with the same three lines, the four Allowed actions choices stacked, and Cancel beside Allow" caption="Scroll down if needed to review all the actions before choosing Allow." />
 </div>
 
 :::
@@ -86,19 +88,19 @@ What can stop you here:
 Every client except Claude and ChatGPT can connect with a named API token in place of signing in. Use one for a client that cannot open a browser, such as an agent on a server, or when you want the connection to end on a date you choose.
 
 1. In **New connection**, with **AI agent** chosen, pick your client, then choose **Use a token instead**.
-2. Under **Allowed actions**, [choose what the agent may do](#choose-what-the-agent-may-do). **Read and upload** is selected to begin with.
+2. Under **Allowed actions**, [choose what the agent may do](#choose-what-the-agent-may-do). Flare selects **Read and upload** when available.
 3. Check **Name**, which starts as the client's name (**Agent** for **Other**), and **Token expires**, which starts at **In 90 days**. The other choices are **In 30 days**, **In 1 year**, and **Never**. While an [administration action](#administer-the-instance) is ticked, **In 1 year** and **Never** are unavailable.
 4. Choose **Create token**. Flare creates a token for the agent and shows the steps for your client with the token already filled in. **Back** returns to the sign-in steps without creating anything.
-5. Follow the steps, then choose **Done**.
+5. Follow the steps, then choose **Close**.
 
 <div style="max-width: 576px; margin-inline: auto">
 <Screenshot src="/screenshots/agents/connect-token.webp" alt="New connection dialog on AI agent after Use a token instead, with Claude Code selected among six clients, Read and upload selected under Allowed actions, the Name Claude Code, Token expires set to In 90 days, and Back beside Create token" caption="The token form lists only the clients that can take a token." />
 </div>
 
-The token is shown only this once, in a step titled **Connect …** (**Connect your client** for **Other**), which closes only when you choose **Done** and stays readable even if an administrator turns the MCP server off while it is open. Copy what you need before you close the dialog: under **Other ways to set it up** it also offers a configuration file for your client and the token on its own. If you lose it, open its row under **Connections** and choose **Replace token**, then put the new token where your client keeps it, or [delete it](#disconnect-an-agent) and connect again.
+The token is shown only this once, in a step titled **Connect …** (**Connect your client** for **Other**), which closes only when you choose **Close** and stays readable even if an administrator turns the MCP server off while it is open. Copy what you need before you close the dialog: under **Other ways to set it up** it also offers a configuration file for your client and the token on its own. If you lose it, open its row under **Connections** and choose **Replace token**, then put the new token where your client keeps it, or [delete it](#disconnect-an-agent) and connect again.
 
 <div style="max-width: 576px; margin-inline: auto">
-<Screenshot src="/screenshots/agents/connect-steps.webp" alt="Connect Claude Code dialog with two numbered steps, the claude mcp add command with its token blurred, the claude mcp list command, each with a copy button, and a collapsed Other ways to set it up section" caption="The token steps for Claude Code. The token is blurred in this screenshot." />
+<Screenshot src="/screenshots/agents/connect-steps.webp" alt="Connect Claude Code dialog with two numbered steps, the claude mcp add command with its token hidden, the claude mcp list command, each with a copy button, and a collapsed Other ways to set it up section" caption="The token steps for Claude Code. The token is hidden in this screenshot." />
 </div>
 
 ## Steps for each client
@@ -367,30 +369,30 @@ The steps for Cursor, VS Code, and Gemini CLI follow each vendor's documentation
 
 ## Choose what the agent may do
 
-**Allowed actions** offers three presets and **Custom**. The consent screen, the token form, and [**Edit permissions**](#manage-connected-agents) all show the same choices:
+**Allowed actions** offers three presets and **Custom**. The consent screen, the token form, and [**Edit permissions**](#manage-connected-agents) share these choices. The table shows the full presets. Flare skips a preset if your role leaves it empty or gives it the same actions as the previous choice. If your role limits a preset, its description lists only the actions you can grant. If uploading is the only action left in **Read and upload**, it appears as **Upload only**.
 
-| Preset                       | The agent can                                                        | Actions it includes                                                                                                                                       |
-| ---------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Read only**                | Find and read files, and list short links.                           | Read files, Read file contents, Read short links                                                                                                          |
-| **Read and upload**          | Read only, plus uploading files and pastes.                          | Read files, Read file contents, Read short links, Upload files                                                                                            |
-| **Everything in my account** | All file, short link and account setting actions, deleting included. | Upload files, Read files, Read file contents, Organize files, Change sharing, Delete files, Read short links, Manage short links, Change account settings |
+| Preset                       | The agent can                                                                                     | Actions it includes                                                                                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Read only**                | List files and short links and read private file contents.                                        | Read files, Read file contents, Read short links                                                                                                          |
+| **Read and upload**          | Read private file contents, list files and short links, and upload files.                         | Read files, Read file contents, Read short links, Upload files                                                                                            |
+| **Everything in my account** | Read private file contents, manage and delete files and short links, and change account settings. | Upload files, Read files, Read file contents, Organize files, Change sharing, Delete files, Read short links, Manage short links, Change account settings |
 
 **Custom** shows each action as a checkbox:
 
-| Action                      | Lets the agent                                                                                                                                                         |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Read files**              | List and search your files, folders, and tags, and see names, sizes, links, and sharing state                                                                          |
-| **Read file contents**      | Read text, see images and the text in them, look inside archives, and get download links, private files included                                                       |
-| **Upload files**            | Upload files and create pastes, choosing each new file's visibility, password, expiry, folder, and tags. With **Read file contents**, extract archives and create them |
-| **Organize files**          | Create, rename, and remove folders and tags, move and tag files, and schedule or cancel an expiry                                                                      |
-| **Change sharing**          | Make files public or private, set or remove their passwords, and create or revoke a folder's public link                                                               |
-| **Delete files**            | Delete files permanently, now or through a scheduled expiry                                                                                                            |
-| **Read short links**        | List your short links and their click counts                                                                                                                           |
-| **Manage short links**      | Create short links, change where they lead, and delete them                                                                                                            |
-| **Change account settings** | Change your display name, vanity URL, default upload settings, theme, link embed, and avatar, and create, change, and delete upload profiles                           |
-| **Manage invites**          | List your invite links, create new ones, and revoke them. Not in any preset                                                                                            |
+| Action                      | Lets the agent                                                                                                                                                                                |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Read files**              | List and search your files, folders, and tags, and see names, sizes, links, and sharing state                                                                                                 |
+| **Read file contents**      | Read text, see images and the text in them, look inside archives, and get download links, private files included                                                                              |
+| **Upload files**            | Upload files and, with `pastes.create`, create pastes, choosing each new file's visibility, password, expiry, folder, and tags. With **Read file contents**, extract archives and create them |
+| **Organize files**          | Create, rename, and remove folders and tags, move and tag files, and schedule or cancel an expiry                                                                                             |
+| **Change sharing**          | Make files public or private, set or remove their passwords, and create or revoke a folder's public link                                                                                      |
+| **Delete files**            | Delete files permanently, now or through a scheduled expiry                                                                                                                                   |
+| **Read short links**        | List your short links and their click counts                                                                                                                                                  |
+| **Manage short links**      | Create short links, change where they lead, and delete them                                                                                                                                   |
+| **Change account settings** | Change your display name, vanity URL, default upload settings, theme, link embed, and avatar, and create, change, and delete upload profiles                                                  |
+| **Manage invites**          | List your invite links, create new ones, and revoke them. Not in any preset                                                                                                                   |
 
-**Read files**, **Read file contents**, and **Read short links** together also let an agent [export your account](#export-your-account). All three are in every preset, **Read only** included.
+**Read files**, **Read file contents**, and **Read short links** together also let an agent [export your account](#export-your-account). All three are in every full preset, **Read only** included. Your role also needs `profile.export`.
 
 **Manage invites** is in no preset. It appears under **Custom** when your role may create or manage invites, and lets an agent list, create, and revoke your invite links; see [invites](#invite-people). Administrators can also see administration actions there, when the instance allows them; see [administer the instance](#administer-the-instance).
 
@@ -431,7 +433,7 @@ Choose an agent's row to open **Edit permissions**:
 - **Disconnect** asks **Disconnect …?** first. Confirm with **Disconnect**, and **Agent disconnected** confirms it. The agent's next call is refused, and upload and download links it was given stop working. A change to your settings that the agent had asked for and Flare had not saved yet is not saved either. To use it again, sign in again from the client.
 
 <div style="max-width: 512px; margin-inline: auto">
-<Screenshot src="/screenshots/agents/edit-permissions.webp" alt="Edit permissions dialog for Claude Code (flare) with Read only selected among Read only, Read and upload, Everything in my account and Custom, a note that a removed permission applies on the agent's next call and an added one appears once the client reloads its tools, and Cancel and Save buttons" caption="Changing what a connected agent may do needs no new sign-in." />
+<Screenshot src="/screenshots/agents/edit-permissions.webp" alt="Edit permissions dialog for Local demo with Read only selected among Read only, Read and upload, Everything in my account and Custom, a note that a removed permission applies on the agent's next call and an added one appears once the client reloads its tools, and Cancel and Save buttons" caption="Changing what a connected agent may do needs no new sign-in." />
 </div>
 
 An agent connected with a token is in the same list as an **Agent token**. Choose its row to open **Edit connection**, where you can rename it, change its **Allowed actions** and **Token expires**, choose **Replace token**, or **Delete** it. An administration action the token doesn't hold can't be added afterwards: create a new token with it.

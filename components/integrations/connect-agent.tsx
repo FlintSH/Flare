@@ -170,37 +170,45 @@ export function ConnectAgent({
   const blocked = withToken ? null : outOfReach(client, url)
   return (
     <>
-      <DialogHeader className="shrink-0">
-        <DialogTitle>New connection</DialogTitle>
-        <DialogDescription>
-          {withToken
-            ? 'Creates a token for the agent and shows the steps for your client.'
-            : 'Add this server to your client, then sign in through your browser.'}
-        </DialogDescription>
-      </DialogHeader>
+      <ConnectionHeader withToken={withToken} />
       <form
         onSubmit={create}
         noValidate
         className="flex min-h-0 flex-1 flex-col"
       >
         <div ref={scrollFadeRef} className={formDialogBodyClassName}>
-          {lead}
-          <div className="space-y-2">
-            <p id={`${id}-client`} className="text-sm font-medium leading-none">
-              Client
-            </p>
-            <ChipRadio
-              labelledBy={`${id}-client`}
-              value={clientId}
-              onValueChange={(value) => {
-                setClientId(value as AgentClientId)
-                setError('')
-              }}
-              options={(withToken ? TOKEN_CLIENTS : AGENT_CLIENTS).map(
-                (candidate) => ({ value: candidate.id, label: candidate.label })
-              )}
-              disabled={busy}
-            />
+          <div
+            className={
+              lead
+                ? 'grid grid-cols-[43%_1fr] gap-2 sm:block sm:space-y-5'
+                : undefined
+            }
+          >
+            {lead}
+            <div className="min-w-0 sm:space-y-2">
+              <p
+                id={`${id}-client`}
+                className="sr-only text-sm font-medium leading-none sm:not-sr-only"
+              >
+                Client
+              </p>
+              <ChipRadio
+                compact
+                labelledBy={`${id}-client`}
+                value={clientId}
+                onValueChange={(value) => {
+                  setClientId(value as AgentClientId)
+                  setError('')
+                }}
+                options={(withToken ? TOKEN_CLIENTS : AGENT_CLIENTS).map(
+                  (candidate) => ({
+                    value: candidate.id,
+                    label: candidate.label,
+                  })
+                )}
+                disabled={busy}
+              />
+            </div>
           </div>
           {withToken ? (
             <>
@@ -252,7 +260,6 @@ export function ConnectAgent({
         ) : (
           <SignInFooter
             tokenOffered={client.method === 'token'}
-            blocked={!!blocked}
             onUseToken={() => setWithToken(true)}
             onClose={onClose}
           />
@@ -293,7 +300,7 @@ function CreatedSteps({
           />
         </div>
         <DialogFooter className={formDialogFooterClassName}>
-          <Button onClick={onClose}>Done</Button>
+          <Button onClick={onClose}>Close</Button>
         </DialogFooter>
       </div>
     </>
@@ -325,12 +332,10 @@ function TokenFooter({
 
 function SignInFooter({
   tokenOffered,
-  blocked,
   onUseToken,
   onClose,
 }: {
   tokenOffered: boolean
-  blocked: boolean
   onUseToken: () => void
   onClose: () => void
 }) {
@@ -347,7 +352,7 @@ function SignInFooter({
         </Button>
       )}
       <Button type="button" onClick={onClose}>
-        {blocked ? 'Close' : 'Done'}
+        Close
       </Button>
     </DialogFooter>
   )
@@ -501,7 +506,12 @@ function SetupSteps({ setup, token }: { setup: AgentSetup; token?: string }) {
                   {index + 1}
                 </span>
               )}
-              <div className="min-w-0 flex-1 space-y-2">
+              <div
+                className={cn(
+                  'min-w-0 flex-1 space-y-2',
+                  numbered && snippet && 'max-sm:[&>div]:-ml-9'
+                )}
+              >
                 <p className="text-pretty text-sm leading-6">
                   <Prose text={step.text} />
                 </p>
@@ -557,5 +567,22 @@ function SetupSteps({ setup, token }: { setup: AgentSetup; token?: string }) {
         </Collapsible>
       )}
     </>
+  )
+}
+
+function ConnectionHeader({ withToken }: { withToken: boolean }) {
+  return (
+    <DialogHeader className="shrink-0">
+      <DialogTitle>New connection</DialogTitle>
+      <DialogDescription
+        className={
+          withToken ? undefined : 'max-sm:[@media(max-height:640px)]:sr-only'
+        }
+      >
+        {withToken
+          ? 'Creates a token for the agent and shows the steps for your client.'
+          : 'Add this server to your client, then sign in through your browser.'}
+      </DialogDescription>
+    </DialogHeader>
   )
 }
