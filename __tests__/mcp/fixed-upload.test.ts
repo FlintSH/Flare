@@ -302,7 +302,8 @@ describe('an upload whose options its caller fixed', () => {
     expect(mocks.uploadStream).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
       created().path,
-      'text/plain'
+      'text/plain',
+      expect.any(AbortSignal)
     )
   })
 

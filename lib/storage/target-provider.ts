@@ -1,6 +1,6 @@
 import { getConfig } from '@/lib/config'
 
-import { createStorageProvider, savedStorageProvider } from './index'
+import { savedS3Provider, savedStorageProvider } from './index'
 import { LocalStorageProvider } from './providers/local'
 import { s3StorageTarget, sameStorageTarget } from './targets'
 import type { StorageTarget } from './targets'
@@ -17,8 +17,8 @@ export async function getStorageProviderForTarget(
   if (!sameStorageTarget(s3StorageTarget(storage.s3), target))
     throw new StorageTargetChangedError()
   // After a switch to local storage, the saved S3 details still reach the
-  // files recorded there.
+  // files recorded there through the same pooled S3 client cache.
   return storage.provider === 's3'
     ? savedStorageProvider(storage)
-    : createStorageProvider({ ...storage, provider: 's3' })
+    : savedS3Provider(storage)
 }

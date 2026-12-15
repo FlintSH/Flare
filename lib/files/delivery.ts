@@ -23,6 +23,14 @@ import {
   retryAfterMinutes,
 } from './access'
 import { contentDisposition } from './content-disposition'
+import {
+  FILE_STREAM_LIMITS,
+  acquireFileStreamSlot,
+  busyStreamResponse,
+  fileRequester,
+  isStreamAbort,
+  toGuardedWebStream,
+} from './stream-guard'
 
 const logger = loggers.files
 
@@ -251,19 +259,147 @@ export async function checkPageAccess(
   return { session, access }
 }
 
-async function count(id: string, total: 'views' | 'downloads') {
-  await prisma.file.update({
-    where: { id },
-    data:
-      total === 'views'
-        ? { views: { increment: 1 } }
-        : { downloads: { increment: 1 } },
+type CounterWaiter = {
+  resolve: () => void
+  reject: (error: unknown) => void
+  cleanup: () => void
+}
+
+type PendingCount = {
+  views: number
+  downloads: number
+  waiters: Set<CounterWaiter>
+}
+
+type CounterEntry = {
+  inFlight: Promise<void>
+  pending?: PendingCount
+}
+
+// Route bundles share one per-file counter coalescer so a burst of concurrent
+// reads or downloads on one hot file uses at most one database row update at a
+// time across both counters. Waiters live in detachable sets so timed-out or
+// disconnected callers release their callbacks immediately.
+const counterKey = Symbol.for('flare.files.counter-batches')
+const counterState = globalThis as typeof globalThis & {
+  [counterKey]?: Map<string, CounterEntry>
+}
+const counterBatches = (counterState[counterKey] ??= new Map())
+
+function settleCounterWaiters(waiters: Set<CounterWaiter>, error?: unknown) {
+  const snapshot = [...waiters]
+  waiters.clear()
+  for (const waiter of snapshot) {
+    waiter.cleanup()
+    if (error !== undefined) waiter.reject(error)
+    else waiter.resolve()
+  }
+}
+
+function waitForCounter(
+  waiters: Set<CounterWaiter>,
+  signal?: AbortSignal,
+  onDetach?: () => void
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      if (!waiters.delete(waiter)) return
+      onDetach?.()
+      reject(signal!.reason)
+    }
+    const waiter: CounterWaiter = {
+      resolve,
+      reject,
+      cleanup: () => signal?.removeEventListener('abort', onAbort),
+    }
+    waiters.add(waiter)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function writeCount(
+  id: string,
+  views: number,
+  downloads: number
+): Promise<void> {
+  const data: Prisma.FileUpdateInput = {}
+  if (views > 0) data.views = { increment: views }
+  if (downloads > 0) data.downloads = { increment: downloads }
+  await prisma.file.update({ where: { id }, data })
+}
+
+async function count(
+  id: string,
+  total: 'views' | 'downloads',
+  signal?: AbortSignal
+): Promise<void> {
+  signal?.throwIfAborted()
+  const existing = counterBatches.get(id)
+  if (!existing) {
+    const entry: CounterEntry = { inFlight: Promise.resolve() }
+    const advance = () => {
+      const next = entry.pending
+      if (!next) {
+        if (counterBatches.get(id) === entry) counterBatches.delete(id)
+        return
+      }
+      entry.pending = undefined
+      if (next.views <= 0 && next.downloads <= 0) {
+        settleCounterWaiters(next.waiters)
+        advance()
+        return
+      }
+      entry.inFlight = writeCount(id, next.views, next.downloads).then(
+        () => {
+          settleCounterWaiters(next.waiters)
+          advance()
+        },
+        (error: unknown) => {
+          settleCounterWaiters(next.waiters, error)
+          advance()
+        }
+      )
+    }
+    const firstWaiters = new Set<CounterWaiter>()
+    const wait = waitForCounter(firstWaiters, signal)
+    entry.inFlight = writeCount(
+      id,
+      total === 'views' ? 1 : 0,
+      total === 'downloads' ? 1 : 0
+    ).then(
+      () => {
+        settleCounterWaiters(firstWaiters)
+        advance()
+      },
+      (error: unknown) => {
+        settleCounterWaiters(firstWaiters, error)
+        advance()
+      }
+    )
+    counterBatches.set(id, entry)
+    return await wait
+  }
+
+  let pending = existing.pending
+  if (!pending) {
+    pending = { views: 0, downloads: 0, waiters: new Set() }
+    existing.pending = pending
+  }
+  pending[total]++
+  const batch = pending
+
+  return await waitForCounter(batch.waiters, signal, () => {
+    if (existing.pending === batch) batch[total] = Math.max(0, batch[total] - 1)
   })
 }
 
 /** A share page adds a view only when its visitor may see the file. */
 export function countView(id: string) {
-  return count(id, 'views')
+  return count(
+    id,
+    'views',
+    AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs)
+  )
 }
 
 export type Delivery = {
@@ -280,8 +416,9 @@ export type Delivery = {
    */
   publicCache?: string
   /**
-   * The total this response adds to. A download counts as soon as the request
-   * is authorized; a view counts only a GET whose bytes are about to be sent.
+   * The total this response adds to. A download counts once a signed redirect
+   * or local stream is ready to send (not on 404, 416, or 503); a view counts
+   * only a GET whose bytes are about to be sent.
    */
   count?: 'views' | 'downloads'
   /** Let storage send a download from a signed URL when it has one (S3). */
@@ -290,6 +427,13 @@ export type Delivery = {
   whole?: boolean
   /** More headers for full and partial content. */
   headers?: Record<string, string>
+  /**
+   * Who this stream counts against for per-requester fairness (`user:<id>` or
+   * `ip:<addr>`). Derived from client IP headers when omitted.
+   */
+  requester?: string | null
+  /** Maximum time opening a local stream and writing its counter may hold a slot. */
+  prepareTimeoutMs?: number
 }
 
 /**
@@ -318,9 +462,12 @@ export async function serveFile(
   file: DeliveredFile,
   delivery: Delivery
 ): Promise<Response> {
+  if (request.signal.aborted) return new Response(null, { status: 204 })
   const cacheControl = cacheHeaders(file, delivery.publicCache)
-  if (delivery.count === 'downloads') await count(file.id, 'downloads')
-  const storage = await getStorageProvider()
+  const requester =
+    delivery.requester !== undefined
+      ? delivery.requester
+      : fileRequester(request)
   const guard: Record<string, string> = {
     ...(delivery.sandbox ? { 'Content-Security-Policy': 'sandbox' } : {}),
     'X-Content-Type-Options': 'nosniff',
@@ -328,14 +475,22 @@ export async function serveFile(
   // The header keeps a `..` in a name, as archive members need, but stored
   // files have always been sent without one.
   const name = sanitizeDisplayName(file.name)
+  const prepareTimeoutMs =
+    delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
+  const boundedSignal = () =>
+    AbortSignal.any([request.signal, AbortSignal.timeout(prepareTimeoutMs)])
   try {
+    const storage = await getStorageProvider()
     if (delivery.signedRedirect) {
       const url = await storage.getDownloadUrl(file.path, name, file.mimeType)
-      if (url)
+      if (url) {
+        if (delivery.count === 'downloads' && request.method !== 'HEAD')
+          await count(file.id, 'downloads', boundedSignal())
         return new Response(null, {
           status: 302,
           headers: { Location: url, ...cacheControl },
         })
+      }
     }
     const contentHeaders = {
       'Content-Type': file.mimeType,
@@ -346,48 +501,116 @@ export async function serveFile(
       ...delivery.headers,
       ...cacheControl,
     }
-    if (delivery.whole)
+    // Next.js answers HEAD by calling GET and dropping the response body
+    // without cancelling it. Never open a storage stream for HEAD.
+    if (request.method === 'HEAD') {
+      const size = await storage.getFileSize(file.path, boundedSignal())
+      if (delivery.whole)
+        return new Response(null, {
+          headers: { ...contentHeaders, 'Content-Length': String(size) },
+        })
+      const range = parseByteRange(request.headers.get('range'), size)
+      if (range === 'unsatisfiable')
+        return new Response(null, {
+          status: 416,
+          headers: {
+            'Content-Range': `bytes */${size}`,
+            'Accept-Ranges': 'bytes',
+            ...guard,
+          },
+        })
+      if (!range)
+        return new Response(null, {
+          headers: {
+            ...contentHeaders,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(size),
+          },
+        })
+      return new Response(null, {
+        status: 206,
+        headers: {
+          ...contentHeaders,
+          'Accept-Ranges': 'bytes',
+          'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+          'Content-Length': String(range.end - range.start + 1),
+        },
+      })
+    }
+
+    // Reserve a stream slot before calling HeadObject/GetObject or counting
+    // downloads so overload never sends unbounded metadata requests to S3 or
+    // increments counters for rejected requests.
+    const release = await acquireFileStreamSlot(requester, request.signal)
+    if (release === 'aborted') return new Response(null, { status: 204 })
+    if (release === 'busy') return busyStreamResponse()
+
+    if (delivery.whole) {
+      let body: Readable
+      try {
+        body = await storage.getFileStream(file.path, undefined, request.signal)
+      } catch (error) {
+        release()
+        throw error
+      }
       return await respond(
         request,
         file,
         delivery,
-        await storage.getFileStream(file.path),
-        { headers: contentHeaders }
+        body,
+        { headers: contentHeaders },
+        release
       )
-    const size = await storage.getFileSize(file.path)
-    // HTTP defines ranges for GET only; Next.js answers HEAD with GET.
-    const range =
-      request.method === 'POST'
-        ? null
-        : parseByteRange(request.headers.get('range'), size)
-    if (range === 'unsatisfiable')
-      return new Response(null, {
-        status: 416,
-        headers: {
-          'Content-Range': `bytes */${size}`,
-          'Accept-Ranges': 'bytes',
-          ...guard,
-        },
-      })
+    }
+
+    let size: number
+    let range: ReturnType<typeof parseByteRange>
+    let body: Readable
+    try {
+      size = await storage.getFileSize(file.path, boundedSignal())
+      // HTTP defines ranges for GET only; Next.js answers HEAD with GET.
+      range =
+        request.method === 'POST'
+          ? null
+          : parseByteRange(request.headers.get('range'), size)
+      if (range === 'unsatisfiable') {
+        release()
+        return new Response(null, {
+          status: 416,
+          headers: {
+            'Content-Range': `bytes */${size}`,
+            'Accept-Ranges': 'bytes',
+            ...guard,
+          },
+        })
+      }
+      body = range
+        ? await storage.getFileStream(file.path, range, request.signal)
+        : await storage.getFileStream(file.path, undefined, request.signal)
+    } catch (error) {
+      release()
+      throw error
+    }
     if (!range)
       return await respond(
         request,
         file,
         delivery,
-        await storage.getFileStream(file.path),
+        body,
         {
           headers: {
             ...contentHeaders,
             'Accept-Ranges': 'bytes',
             'Content-Length': String(size),
           },
-        }
+        },
+        release
       )
     return await respond(
       request,
       file,
       delivery,
-      await storage.getFileStream(file.path, range),
+      body,
       {
         status: 206,
         headers: {
@@ -396,9 +619,12 @@ export async function serveFile(
           'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
           'Content-Length': String(range.end - range.start + 1),
         },
-      }
+      },
+      release
     )
   } catch (error) {
+    if (request.signal.aborted || isStreamAbort(error))
+      return new Response(null, { status: 204 })
     if (!isMissingObject(error)) throw error
     logger.error('File serve error:', error as Error)
     return new Response(null, { status: 404 })
@@ -407,41 +633,46 @@ export async function serveFile(
 
 /**
  * Answer with `body`, which this function owns until the response does: if
- * anything fails first, the stream is destroyed. Local files open
- * asynchronously, so a missing one fails here, before a view is counted.
+ * anything fails, stalls past `prepareTimeoutMs`, or closes first, the stream
+ * is destroyed and `release` frees its slot. Local files open asynchronously,
+ * so a missing one fails here, before a view or download is counted.
  */
 async function respond(
   request: Request,
   file: DeliveredFile,
   delivery: Delivery,
   body: Readable,
-  init: ResponseInit
+  init: ResponseInit,
+  release: () => void
 ): Promise<Response> {
   let failure: Error | null = body.errored
+  const prepareAbort = new AbortController()
+  const prepareTimeoutMs =
+    delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
+  const prepareTimer = setTimeout(() => {
+    prepareAbort.abort(
+      Object.assign(new Error('File response preparation timed out'), {
+        name: 'TimeoutError',
+      })
+    )
+  }, prepareTimeoutMs)
+  prepareTimer.unref?.()
+
   const onError = (error: Error) => {
     failure = error
+    prepareAbort.abort(error)
   }
-  // Keep errors handled and bytes paused until the open and the count finish.
-  body.on('error', onError)
-  body.pause()
-  try {
-    if (body.destroyed)
-      throw failure ?? new Error('Storage stream closed before serving')
-    if (body instanceof ReadStream && body.pending) await once(body, 'open')
-    if (failure) throw failure
-    // Invalid headers throw here, before a view is counted.
-    const checkedHeaders = new Headers(init.headers)
-    if (delivery.count === 'views' && request.method === 'GET')
-      await count(file.id, 'views')
-    if (failure) throw failure
-    const response = new Response(
-      Readable.toWeb(body) as ReadableStream<Uint8Array>,
-      { ...init, headers: checkedHeaders }
+  const onBodyClosedEarly = () => {
+    prepareAbort.abort(
+      failure ?? new Error('Storage stream closed before serving')
     )
-    // The response body now owns errors and cancellation.
-    body.off('error', onError)
-    return response
-  } catch (error) {
+  }
+  const cleanupPrepare = () => {
+    clearTimeout(prepareTimer)
+    body.off('close', onBodyClosedEarly)
+  }
+  const destroyBody = () => {
+    cleanupPrepare()
     if (body.closed) {
       body.off('error', onError)
     } else {
@@ -449,6 +680,55 @@ async function respond(
       body.once('close', () => body.off('error', onError))
       body.destroy()
     }
+    release()
+  }
+  // Keep errors handled and bytes paused until the open and the count finish.
+  body.on('error', onError)
+  body.once('close', onBodyClosedEarly)
+  body.pause()
+  const prepareSignal = AbortSignal.any([request.signal, prepareAbort.signal])
+  try {
+    if (request.signal.aborted) {
+      destroyBody()
+      return new Response(null, { status: 204 })
+    }
+    if (body.destroyed)
+      throw failure ?? new Error('Storage stream closed before serving')
+    if (body instanceof ReadStream && body.pending)
+      await once(body, 'open', { signal: prepareSignal })
+    if (failure) throw failure
+    // Invalid headers throw here, before a view or download is counted.
+    const checkedHeaders = new Headers(init.headers)
+    if (request.signal.aborted) {
+      destroyBody()
+      return new Response(null, { status: 204 })
+    }
+    if (delivery.count === 'views' && request.method === 'GET')
+      await count(file.id, 'views', prepareSignal)
+    else if (delivery.count === 'downloads' && request.method !== 'HEAD')
+      await count(file.id, 'downloads', prepareSignal)
+    if (failure) throw failure
+    if (body.destroyed || body.closed)
+      throw failure ?? new Error('Storage stream closed before serving')
+    if (request.signal.aborted) {
+      destroyBody()
+      return new Response(null, { status: 204 })
+    }
+    cleanupPrepare()
+    const stream = toGuardedWebStream(body, {
+      signal: request.signal,
+      onClose: release,
+    })
+    // The guarded response body now owns errors, cancellation, and `release`.
+    body.off('error', onError)
+    return new Response(stream, { ...init, headers: checkedHeaders })
+  } catch (error) {
+    destroyBody()
+    if (failure) throw failure
+    if (prepareAbort.signal.aborted && !request.signal.aborted)
+      throw prepareAbort.signal.reason instanceof Error
+        ? prepareAbort.signal.reason
+        : new Error('File response preparation aborted')
     throw error
   }
 }

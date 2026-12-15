@@ -49,10 +49,38 @@ type ProviderSlot = { settings: string } & (
 )
 
 // Route bundles each load their own copy of this module; the process keeps
-// one provider for the saved settings.
+// one active provider slot and one shared S3 client slot across switches.
 const slotKey = Symbol.for('flare.storage.provider')
+const s3SlotKey = Symbol.for('flare.storage.s3-provider')
 const processState = globalThis as typeof globalThis & {
   [slotKey]?: ProviderSlot
+  [s3SlotKey]?: { settings: string; provider: StorageProvider }
+}
+
+/**
+ * Reuse one pooled S3 provider per exact saved S3 configuration across both
+ * active storage and historical-target lookups, retiring idle sockets when the
+ * configuration changes.
+ */
+export function savedS3Provider(storage: SavedStorage): StorageProvider {
+  const settings = JSON.stringify(storage.s3)
+  let slot = processState[s3SlotKey]
+  if (slot?.settings !== settings) {
+    const previous = slot?.provider
+    const provider = createStorageProvider({ ...storage, provider: 's3' })
+    slot = { settings, provider }
+    processState[s3SlotKey] = slot
+    const active = processState[slotKey]
+    if (
+      previous &&
+      active &&
+      'provider' in active &&
+      active.provider === previous
+    )
+      processState[slotKey] = undefined
+    previous?.retire?.()
+  }
+  return slot.provider
 }
 
 /**
@@ -64,8 +92,13 @@ export function savedStorageProvider(storage: SavedStorage): StorageProvider {
   const settings = JSON.stringify([storage.provider, storage.s3])
   let slot = processState[slotKey]
   if (slot?.settings !== settings) {
+    const previous = slot && 'provider' in slot ? slot.provider : undefined
     try {
-      slot = { settings, provider: createStorageProvider(storage) }
+      const provider =
+        storage.provider === 's3'
+          ? savedS3Provider(storage)
+          : createStorageProvider(storage)
+      slot = { settings, provider }
       logger.info(`Using ${storage.provider} storage`, {
         ...(storage.provider === 's3' && {
           bucket: storage.s3.bucket,
@@ -73,6 +106,11 @@ export function savedStorageProvider(storage: SavedStorage): StorageProvider {
           endpoint: storage.s3.endpoint,
         }),
       })
+      if (previous && previous !== provider) {
+        if (processState[s3SlotKey]?.provider === previous)
+          processState[s3SlotKey] = undefined
+        previous.retire?.()
+      }
     } catch (error) {
       logger.error('Storage is unavailable until its settings are fixed', error)
       slot = { settings, error }

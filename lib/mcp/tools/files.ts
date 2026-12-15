@@ -20,6 +20,7 @@ import { fileKind, isTextKind } from '@/lib/files/file-kind'
 import { fileListItem, fileListSelect } from '@/lib/files/gallery-navigation'
 import { accountFileTypes, fileListPage } from '@/lib/files/list'
 import { accountFilesPage } from '@/lib/files/manage'
+import { readBoundedStream } from '@/lib/files/stream-guard'
 import { resizedThumbnail } from '@/lib/files/thumbnail'
 import { fileUrls } from '@/lib/files/urls'
 import { videoPoster } from '@/lib/files/video-poster'
@@ -390,12 +391,22 @@ export function utf8Window(bytes: Buffer, offset: number, atFileEnd: boolean) {
   }
 }
 
-async function readBytes(path: string, start: number, end: number) {
+async function readBytes(
+  path: string,
+  start: number,
+  end: number,
+  signal?: AbortSignal
+) {
   const storage = await getStorageProvider()
-  const chunks: Buffer[] = []
-  for await (const chunk of await storage.getFileStream(path, { start, end }))
-    chunks.push(Buffer.from(chunk))
-  return Buffer.concat(chunks)
+  const stream = await storage.getFileStream(path, { start, end }, signal)
+  return (
+    (await readBoundedStream(stream, {
+      idleMs: 30_000,
+      maxBytes: Math.max(0, end - start + 1),
+      truncate: true,
+      signal,
+    })) ?? Buffer.alloc(0)
+  )
 }
 
 /** The entries of an archive one call lists. */
@@ -821,7 +832,12 @@ const readFile = defineTool({
       )
       const bytes =
         wanted > 0
-          ? await readBytes(file.path, offset, offset + wanted - 1)
+          ? await readBytes(
+              file.path,
+              offset,
+              offset + wanted - 1,
+              request.signal
+            )
           : Buffer.alloc(0)
       if (bytes.includes(0))
         missing =

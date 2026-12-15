@@ -498,4 +498,19 @@ describe('favicon upload, serving and page links', () => {
     state.favicon = null
     expect((await generateMetadata()).icons).toEqual({ icon: svg })
   })
+
+  it('answers HEAD for a versioned favicon without opening a storage stream', async () => {
+    const { url } = await (await upload(png)).json()
+    const streamSpy = vi.spyOn(provider, 'getFileStream')
+    const response = await serve(
+      new Request(`http://localhost${url}`, { method: 'HEAD' })
+    )
+    expect(response.status).toBe(200)
+    expect(response.body).toBeNull()
+    expect(response.headers.get('content-length')).toBe(String(png.length))
+    expect(response.headers.get('cache-control')).toBe(
+      'public, max-age=31536000, immutable'
+    )
+    expect(streamSpy).not.toHaveBeenCalled()
+  })
 })

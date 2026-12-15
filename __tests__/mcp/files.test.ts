@@ -1137,7 +1137,8 @@ describe('read_file', () => {
       })
       expect(mocks.stream).toHaveBeenCalledWith(
         'uploads/user-1/file-1/notes.txt',
-        { start: 0, end: 17 }
+        { start: 0, end: 17 },
+        expect.any(AbortSignal)
       )
     })
 

@@ -89,6 +89,9 @@ export async function directUpload(
       storageProvider: storage,
       maxBytes: capacity.fileBytes,
       quotaLimitBytes: capacity.quotaBytes,
+      onLateCleanup: (latePath) => {
+        void cleanupUncommittedUpload(storage, latePath)
+      },
       resolveDestination: async ({ filename }) => {
         const destination = await prepareUploadDestination(
           user,
@@ -105,6 +108,7 @@ export async function directUpload(
       user,
       storage,
       ...upload,
+      signal: AbortSignal.timeout(60_000),
       // Fixed options stand as resolved: the form's fields are never read.
       options: fixed
         ? selected

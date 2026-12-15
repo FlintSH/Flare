@@ -145,6 +145,7 @@ async function sendFile(request: Request, transfer: Transfer) {
   // Not a visit: nothing is counted, and no session or password is asked.
   const response = await serveFile(request, file, {
     disposition: 'attachment',
+    requester: `user:${principal.user.id}`,
   })
   // A stored object that is gone answers like a file that is.
   if (response.status === 404) return notFound()

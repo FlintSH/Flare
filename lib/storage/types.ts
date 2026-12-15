@@ -48,7 +48,7 @@ export interface StorageProvider {
    * files by name. Only local storage has one.
    */
   localPath?(path: string): string
-  getFileSize(path: string): Promise<number>
+  getFileSize(path: string, signal?: AbortSignal): Promise<number>
   initializeMultipartUpload(path: string, mimeType: string): Promise<string>
   getPresignedPartUploadUrl(
     path: string,
@@ -112,6 +112,8 @@ export interface StorageProvider {
     /** When `expiresIn` counts from; now when not given. */
     signedAt?: Date
   ): Promise<string | null>
+  /** Close idle pooled connections after this provider is replaced. */
+  retire?(): void
 }
 
 export interface S3Config {

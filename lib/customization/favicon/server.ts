@@ -1,10 +1,18 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { Readable } from 'node:stream'
-import { buffer } from 'node:stream/consumers'
+import type { Readable } from 'node:stream'
 
 import { applyConfigUpdate, getConfig, readConfig } from '@/lib/config'
 import { lockSettings } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import {
+  FILE_STREAM_LIMITS,
+  acquireFileStreamSlot,
+  busyStreamResponse,
+  fileRequester,
+  isStreamAbort,
+  readBoundedStream,
+  toGuardedWebStream,
+} from '@/lib/files/stream-guard'
 import { loggers } from '@/lib/logger'
 import { getStorageProvider } from '@/lib/storage'
 import { queueStorageDeletion } from '@/lib/storage/deletion'
@@ -123,33 +131,98 @@ export async function removeFavicon(): Promise<void> {
   await replaceSavedFavicon(null)
 }
 
-async function readIcon(key: string): Promise<Buffer | Readable | null> {
+type ReadIconResult =
+  | { kind: 'buffer'; bytes: Buffer }
+  | { kind: 'stream'; stream: Readable; release: () => void }
+  | { kind: 'head'; size: number }
+  | { kind: 'busy' }
+  | { kind: 'aborted' }
+
+async function readIcon(
+  key: string,
+  request: Request,
+  headWithoutBytes: boolean
+): Promise<ReadIconResult | null> {
   const storage = await getStorageProvider()
   try {
+    const size = await storage.getFileSize(
+      key,
+      AbortSignal.any([
+        request.signal,
+        AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
+      ])
+    )
+    if (
+      headWithoutBytes ||
+      (request.method === 'HEAD' && size > FAVICON_MAX_BYTES)
+    )
+      return { kind: 'head', size }
     // Earlier versions accepted any size; stream those instead of buffering.
-    return (await storage.getFileSize(key)) > FAVICON_MAX_BYTES
-      ? await storage.getFileStream(key)
-      : await buffer(await storage.getFileStream(key))
+    if (size > FAVICON_MAX_BYTES) {
+      const release = await acquireFileStreamSlot(
+        fileRequester(request),
+        request.signal
+      )
+      if (release === 'aborted') return { kind: 'aborted' }
+      if (release === 'busy') return { kind: 'busy' }
+      try {
+        const stream = await storage.getFileStream(
+          key,
+          undefined,
+          request.signal
+        )
+        return { kind: 'stream', stream, release }
+      } catch (error) {
+        release()
+        throw error
+      }
+    }
+    const stream = await storage.getFileStream(key, undefined, request.signal)
+    const bytes = await readBoundedStream(stream, {
+      idleMs: 30_000,
+      maxBytes: FAVICON_MAX_BYTES,
+      signal: request.signal,
+    })
+    if (!bytes) return null
+    return { kind: 'buffer', bytes }
   } catch (error) {
+    if (request.signal.aborted || isStreamAbort(error))
+      return { kind: 'aborted' }
     if (isMissingObject(error)) return null
     throw error
   }
 }
 
-function iconResponse(icon: Buffer | Readable, current: boolean) {
-  return new Response(
-    Buffer.isBuffer(icon)
-      ? new Uint8Array(icon)
-      : (Readable.toWeb(icon) as ReadableStream<Uint8Array>),
-    {
-      headers: {
-        'Content-Type': FAVICON_TYPE,
-        'Cache-Control': current
-          ? 'public, max-age=31536000, immutable'
-          : 'no-cache',
-      },
-    }
-  )
+function iconResponse(
+  icon: ReadIconResult,
+  current: boolean,
+  request: Request
+) {
+  if (icon.kind === 'aborted') return new Response(null, { status: 204 })
+  if (icon.kind === 'busy') return busyStreamResponse()
+  const headers: Record<string, string> = {
+    'Content-Type': FAVICON_TYPE,
+    'Cache-Control': current
+      ? 'public, max-age=31536000, immutable'
+      : 'no-cache',
+  }
+  if (icon.kind === 'head')
+    return new Response(null, {
+      headers: { ...headers, 'Content-Length': String(icon.size) },
+    })
+  if (icon.kind === 'buffer')
+    return new Response(
+      request.method === 'HEAD' ? null : new Uint8Array(icon.bytes),
+      {
+        headers: { ...headers, 'Content-Length': String(icon.bytes.length) },
+      }
+    )
+  icon.stream.pause()
+  const body = toGuardedWebStream(icon.stream, {
+    signal: request.signal,
+    onClose: icon.release,
+  })
+  return new Response(body, { headers })
 }
 
 /**
@@ -160,18 +233,26 @@ function iconResponse(icon: Buffer | Readable, current: boolean) {
  * even where the storage address isn't reachable.
  */
 export async function faviconResponse(request: Request): Promise<Response> {
+  if (request.signal.aborted) return new Response(null, { status: 204 })
   const saved = (await getConfig()).settings.appearance.favicon
   if (!faviconUrl(saved)) return new Response(null, { status: 404 })
   const requested = new URL(request.url).searchParams.get('v')
   const version = faviconVersion(saved)
-  const uploaded = version ? await readIcon(uploadKey(version)) : null
-  if (uploaded) return iconResponse(uploaded, requested === version)
+  const uploaded = version
+    ? await readIcon(uploadKey(version), request, request.method === 'HEAD')
+    : null
+  if (uploaded) return iconResponse(uploaded, requested === version, request)
   // Saved by an earlier version: its address carries a hash of the shared
   // object's content, if anything.
-  const legacy = await readIcon(LEGACY_KEY)
+  const legacy = await readIcon(
+    LEGACY_KEY,
+    request,
+    request.method === 'HEAD' && !requested
+  )
   if (!legacy) return new Response(null, { status: 404 })
   return iconResponse(
     legacy,
-    Buffer.isBuffer(legacy) && requested === contentVersion(legacy)
+    legacy.kind === 'buffer' && requested === contentVersion(legacy.bytes),
+    request
   )
 }

@@ -37,6 +37,11 @@ interface ParseUploadOptions {
     filename: string
     mimeType: string
   }) => Promise<ResolvedDestination>
+  // Called if an aborted or over-limit storage write finishes settling after
+  // the bounded response grace window so late-opened files are still removed.
+  onLateCleanup?: (filePath: string) => void
+  /** Bounded grace period to wait for an aborted storage write to settle. */
+  settleGraceMs?: number
 }
 
 /**
@@ -50,6 +55,8 @@ export async function parseSingleFileUpload({
   maxBytes,
   quotaLimitBytes,
   resolveDestination,
+  onLateCleanup,
+  settleGraceMs = 10_000,
 }: ParseUploadOptions): Promise<ParseUploadResult> {
   const contentType = req.headers.get('content-type') || ''
   const effectiveLimit = Math.min(maxBytes, quotaLimitBytes)
@@ -58,6 +65,7 @@ export async function parseSingleFileUpload({
   if (!req.body) {
     throw new Error('Request has no body')
   }
+  req.signal.throwIfAborted()
 
   const nodeStream = Readable.fromWeb(
     req.body as unknown as Parameters<typeof Readable.fromWeb>[0]
@@ -76,35 +84,102 @@ export async function parseSingleFileUpload({
     })
 
     const fields: Record<string, string> = {}
+    const uploadAbort = new AbortController()
+    const openFileStreams = new Set<Readable>()
     let upload: ParsedUpload | null = null
     let filePromise: Promise<void> = Promise.resolve()
+    let uploadSettled = true
+    let resolvedFilePath = ''
+    let lateCleanupScheduled = false
     let limitHit: UploadLimit = null
     let settled = false
+
+    const stopStreams = (reason: Error) => {
+      if (!uploadAbort.signal.aborted) uploadAbort.abort(reason)
+      for (const stream of openFileStreams) {
+        if (!stream.destroyed) stream.destroy(reason)
+      }
+      openFileStreams.clear()
+      nodeStream.unpipe(bb)
+      if (!nodeStream.destroyed) nodeStream.destroy()
+      if (!bb.destroyed) bb.destroy()
+    }
+
+    // Wait briefly for an active storage write to close its file descriptor or
+    // abort its S3 upload before returning/rejecting so caller cleanup never
+    // races a still-opening write stream. If the write still settles after the
+    // grace window (e.g. a slow local open), run `onLateCleanup` once it does.
+    const settleActiveUpload = async () => {
+      if (uploadSettled) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
+        filePromise.catch(() => {}),
+        new Promise<void>((done) => {
+          timer = setTimeout(done, settleGraceMs)
+          timer.unref?.()
+        }),
+      ])
+      if (timer) clearTimeout(timer)
+      if (!uploadSettled && !lateCleanupScheduled) {
+        lateCleanupScheduled = true
+        void filePromise
+          .catch(() => {})
+          .finally(() => {
+            if (resolvedFilePath) onLateCleanup?.(resolvedFilePath)
+          })
+      }
+    }
+
+    const cleanup = () => {
+      req.signal.removeEventListener('abort', onRequestAbort)
+    }
 
     const finish = (result: ParseUploadResult) => {
       if (settled) return
       settled = true
+      cleanup()
       resolve(result)
     }
 
     const fail = (error: Error) => {
       if (settled) return
+      settled = true
+      cleanup()
+      stopStreams(error)
       // A stream/parse error after we already detected an oversized upload is
-      // expected (we abort the request on purpose), so surface the limit instead.
+      // expected (we abort the request on purpose), so wait for the write to
+      // settle and surface the limit instead.
       if (limitHit) {
-        settled = true
-        resolve({ upload: null, fields, limitHit })
+        const hit = limitHit
+        void settleActiveUpload().then(() =>
+          resolve({ upload: null, fields, limitHit: hit })
+        )
         return
       }
-      settled = true
-      reject(error)
+      void settleActiveUpload().then(() => reject(error))
     }
+
+    const onRequestAbort = () => {
+      const reason =
+        req.signal.reason instanceof Error
+          ? req.signal.reason
+          : Object.assign(new Error('Upload aborted'), { name: 'AbortError' })
+      fail(reason)
+    }
+    req.signal.addEventListener('abort', onRequestAbort, { once: true })
 
     bb.on('field', (name, value) => {
       fields[name] = value
     })
 
     bb.on('file', (name, fileStream, info) => {
+      // Attach an error listener immediately before checking the field name so
+      // destroying Busboy on client disconnect can never emit an uncaught error
+      // on an ignored or unread file stream.
+      fileStream.on('error', () => {})
+      openFileStreams.add(fileStream)
+      fileStream.once('close', () => openFileStreams.delete(fileStream))
+
       if (name !== 'file') {
         fileStream.resume()
         return
@@ -114,35 +189,44 @@ export async function parseSingleFileUpload({
 
       // Listen before any await: busboy can reach the limit while the
       // destination is still being resolved, and a missed event would store
-      // the cut-off file as if it were complete. The stream can also be
-      // destroyed before storage listens, so it always has an error listener;
-      // failures surface through the limit, busboy, or storage instead.
-      fileStream.on('error', () => {})
+      // the cut-off file as if it were complete.
       fileStream.on('limit', () => {
         limitHit = quotaIsBinding ? 'quota' : 'size'
         // Abort the in-progress storage write and stop reading the client.
-        fileStream.destroy(new Error('FILE_SIZE_LIMIT'))
+        const limitError = new Error('FILE_SIZE_LIMIT')
+        if (!uploadAbort.signal.aborted) uploadAbort.abort(limitError)
+        fileStream.destroy(limitError)
         nodeStream.unpipe(bb)
         nodeStream.destroy()
-        filePromise
-          .catch(() => {})
-          .then(() => finish({ upload: null, fields, limitHit }))
+        void settleActiveUpload().then(() =>
+          finish({ upload: null, fields, limitHit })
+        )
       })
 
+      uploadSettled = false
       filePromise = (async () => {
-        const destination = await resolveDestination({
-          filename: uploadDisplayName(info.filename) ?? 'file',
-          mimeType,
-        })
-        if (limitHit || settled) return
+        try {
+          const destination = await resolveDestination({
+            filename: uploadDisplayName(info.filename) ?? 'file',
+            mimeType,
+          })
+          resolvedFilePath = destination.filePath
+          if (limitHit || settled || uploadAbort.signal.aborted) {
+            fileStream.destroy()
+            return
+          }
 
-        const { size } = await storageProvider.uploadStream(
-          fileStream,
-          destination.filePath,
-          mimeType
-        )
+          const { size } = await storageProvider.uploadStream(
+            fileStream,
+            destination.filePath,
+            mimeType,
+            uploadAbort.signal
+          )
 
-        upload = { ...destination, mimeType, size }
+          upload = { ...destination, mimeType, size }
+        } finally {
+          uploadSettled = true
+        }
       })()
 
       // An unread file stream stalls the whole request, so a failure before or

@@ -8,7 +8,12 @@ import { auditedModels } from './models'
 import { auditText, sanitizeAuditDetails } from './sanitize'
 import type { AuditInput } from './types'
 
-export { setAuditActor, setAuditTarget, setAuditOutcome } from './context'
+export {
+  markAuditOverload,
+  setAuditActor,
+  setAuditOutcome,
+  setAuditTarget,
+} from './context'
 export type { AuditInput, AuditOutcome } from './types'
 
 /** An event, and when it happened if it is written later than that. */
@@ -24,13 +29,26 @@ const AUDIT_BATCH_SIZE = 500
  * every request once did, which slows requests down to what it can take.
  */
 const AUDIT_QUEUE_LIMIT = 2_000
+/**
+ * Cap individual overload-shed events well below `AUDIT_QUEUE_LIMIT` so a
+ * burst of `503` responses cannot fill the shared deferred queue and push
+ * healthy reads back onto synchronous database inserts.
+ */
+const OVERLOAD_AUDIT_QUEUE_LIMIT = 500
 const globalAudit = globalThis as typeof globalThis & {
   flareAuditWriter?: AuditWriter
   flareAuditBatchWriter?: AuditBatchWriter
-  flareAuditDeferred?: { events: QueuedEvent[]; draining?: Promise<void> }
+  flareAuditDeferred?: {
+    events: QueuedEvent[]
+    draining?: Promise<void>
+    omittedOverload?: number
+  }
 }
 // Route bundles each load their own copy of this module; they share one queue.
-const deferred = (globalAudit.flareAuditDeferred ??= { events: [] })
+const deferred = (globalAudit.flareAuditDeferred ??= {
+  events: [],
+  omittedOverload: 0,
+})
 
 /** The base Prisma client is injected to avoid recursive audit interception. */
 export function configureAuditWriter(
@@ -171,9 +189,29 @@ async function drainDeferred() {
     // Start after the current turn, so the response that queued the first
     // event is on its way and events queued beside it share the write.
     await new Promise((resolve) => setImmediate(resolve))
-    while (deferred.events.length) {
-      const events = deferred.events.splice(0, AUDIT_BATCH_SIZE)
-      await writeEvents(events, events.length > 1)
+    while (deferred.events.length || (deferred.omittedOverload ?? 0) > 0) {
+      if (deferred.events.length) {
+        const events = deferred.events.splice(0, AUDIT_BATCH_SIZE)
+        await writeEvents(events, events.length > 1)
+        continue
+      }
+      const omitted = deferred.omittedOverload ?? 0
+      deferred.omittedOverload = 0
+      if (omitted > 0)
+        await writeEvents(
+          [
+            {
+              action: 'system.overload_audit_summarized',
+              category: 'system',
+              outcome: 'failure',
+              actorName: 'System',
+              status: 503,
+              details: { omitted },
+              createdAt: new Date(),
+            },
+          ],
+          false
+        )
     }
   } finally {
     // Whatever happened, the next event starts a new drain.
@@ -189,6 +227,20 @@ async function drainDeferred() {
  */
 function recordAuditLater(input: AuditInput) {
   deferred.events.push({ ...inRequest(input), createdAt: new Date() })
+  deferred.draining ??= auditContext.exit(drainDeferred)
+}
+
+/**
+ * Capacity-shed responses never block on synchronous database writes: while
+ * the deferred queue has room they batch normally, and past the limit they
+ * roll into one summary counter flushed when the queue drains.
+ */
+function recordOverloadAudit(input: AuditInput) {
+  if (deferred.events.length < OVERLOAD_AUDIT_QUEUE_LIMIT) {
+    recordAuditLater(input)
+    return
+  }
+  deferred.omittedOverload = (deferred.omittedOverload ?? 0) + 1
   deferred.draining ??= auditContext.exit(drainDeferred)
 }
 
@@ -311,10 +363,12 @@ export async function auditRequest(
             status: response.status,
             details: { durationMs: Date.now() - started },
           }
+          // Capacity-shed responses never block on per-request DB inserts.
           // A read that succeeded answers without waiting for its own log
           // entry, unless too many already wait. Changes, refusals and
           // failures are recorded first.
-          if (
+          if (auditContext.getStore()?.deferOverload) recordOverloadAudit(event)
+          else if (
             outcome === 'success' &&
             (options.read ?? (method === 'GET' || method === 'HEAD')) &&
             deferred.events.length < AUDIT_QUEUE_LIMIT

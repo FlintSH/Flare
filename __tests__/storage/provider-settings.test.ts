@@ -138,4 +138,38 @@ describe('reaching a recorded S3 target', () => {
       StorageTargetChangedError
     )
   })
+
+  it('evicts retired S3 providers from the shared cache when switching to local storage', async () => {
+    save({ provider: 's3', s3 })
+    const initial = await getStorageProvider()
+    save({ provider: 'local', s3 })
+    expect((await getStorageProvider()).kind).toBe('local')
+
+    // Switching back to the same S3 config or doing a historical lookup must
+    // get a fresh, non-retired provider with keep-alive intact.
+    const historical = await getStorageProviderForTarget(target)
+    expect(historical).not.toBe(initial)
+    save({ provider: 's3', s3 })
+    const restored = await getStorageProvider()
+    expect(restored).toBe(historical)
+    expect(restored).not.toBe(initial)
+  })
+
+  it('invalidates the active S3 cache when a historical S3 lookup retires it under changed credentials', async () => {
+    save({ provider: 's3', s3 })
+    const initialA = await getStorageProvider()
+
+    // Switch to local with different S3 config B without calling getStorageProvider(),
+    // then run a historical lookup for B (which retires A in savedS3Provider).
+    const s3B = { ...s3, bucket: 'other-files' }
+    const targetB = { ...target, bucket: 'other-files' }
+    save({ provider: 'local', s3: s3B })
+    const historicalB = await getStorageProviderForTarget(targetB)
+    expect(historicalB).not.toBe(initialA)
+
+    // Restoring original S3 config A must build a fresh provider, never return retired A.
+    save({ provider: 's3', s3 })
+    const restoredA = await getStorageProvider()
+    expect(restoredA).not.toBe(initialA)
+  })
 })
