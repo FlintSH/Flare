@@ -154,6 +154,32 @@ async function clearPointer(page) {
   )
 }
 
+async function verifyGlobalSearch(page) {
+  const scoped = origin + '/dashboard?folder=unfiled&visibility=public'
+  await page.goto(scoped)
+  await ready(page)
+  const field = page.getByRole('combobox', { name: 'Search', exact: true })
+  const all = page.getByRole('option', { name: /^All files matching/ })
+  await page.keyboard.press('Control+k')
+  await field.fill('Alpine')
+  await expect(all).toContainText('Leaves Unfiled and clears the filter')
+  await expect(page).toHaveURL(scoped)
+  await field.fill('https://example.test/')
+  await expect(all).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(field).toBeHidden()
+  await expect(page).toHaveURL(scoped)
+  await page.keyboard.press('Control+k')
+  await field.fill('Alpine')
+  await all.click()
+  await expect(page).toHaveURL(origin + '/dashboard?search=Alpine')
+  await ready(page)
+  passed(
+    'Global search leaves Files unchanged until All files matching is chosen'
+  )
+}
+
 async function verifyArchiveSelection(page) {
   const selectedNames = [
     'Alpine morning 00001.webp',
@@ -194,6 +220,15 @@ async function verifyArchiveSelection(page) {
     await expect(
       page.getByText('2 selected · up to 100', { exact: true })
     ).toBeInViewport()
+    if (page.viewportSize().width < 640) {
+      const actions = page.getByRole('button', { name: 'Actions', exact: true })
+      await expect(actions).toHaveAttribute('aria-expanded', 'false')
+      await expect(
+        page.getByRole('button', { name: 'Create archive' })
+      ).toBeHidden()
+      await actions.click()
+      await expect(actions).toHaveAttribute('aria-expanded', 'true')
+    }
     await page
       .getByRole('button', { name: 'Create archive', exact: true })
       .click()
@@ -230,7 +265,7 @@ async function verifyArchiveSelection(page) {
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(dialog).toBeHidden()
     await expect(
-      page.getByText('0 selected · up to 100', { exact: true })
+      page.getByText('2 selected · up to 100', { exact: true })
     ).toBeInViewport()
     assert.deepEqual(
       archiveRequests,
@@ -245,7 +280,7 @@ async function verifyArchiveSelection(page) {
     await page.getByRole('button', { name: 'Done', exact: true }).click()
     await top(page)
     passed(
-      `Create archive retains both unmounted selections at ${page.viewportSize().width}px; Cancel clears selection without creating a file`
+      `Create archive retains both unmounted selections at ${page.viewportSize().width}px; Cancel keeps selection without creating a file`
     )
   } finally {
     page.off('request', onRequest)
@@ -504,6 +539,7 @@ async function main() {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await page.waitForURL('**/dashboard')
     await ready(page)
+    await verifyGlobalSearch(page)
     const storageState = await login.ctx.storageState()
     await login.ctx.close()
 
@@ -805,7 +841,9 @@ async function main() {
       .getByRole('button', { name: 'Cancel', exact: true })
       .click()
     await expect(
-      page.getByText('0 selected · up to 100', { exact: true })
+      page.getByText(`${archiveSelection.length} selected · up to 100`, {
+        exact: true,
+      })
     ).toBeVisible()
     await page.getByRole('button', { name: 'Done', exact: true }).click()
     passed('Create archive retains every selected file after its card unmounts')

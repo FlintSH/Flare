@@ -25,9 +25,11 @@ What search lists follows your roles: a page or setting your role can't open isn
 
 Earlier builds put search in the dashboard bar: a magnifier at the end of the bar's buttons turned the bar into the search field, and Files had no field of its own. The bar is navigation only now, and <kbd>Ctrl</kbd>+<kbd>K</kbd> opens the same search.
 
-When five or more files match, **All files matching “…”**, after the files, opens **Files** with your words as its search.
+When five or more files match, choose **All files matching “…”** after the files to see the full list. This works from **Files** too. The row tells you if it will leave a folder or clear filters. Links, detected secrets and long or multiline text never get this option.
 
-On **Files**, <kbd>Ctrl</kbd>+<kbd>K</kbd> works as it does everywhere else: it searches your whole account, and <kbd>Enter</kbd> opens the best match in its sheet. The library behind it keeps the search and filters it had, so the rows that would change them, **Filters** and **All files matching “…”**, are left out there. Choosing **Files** in the list closes it and leaves the library as it is, and a folder opens with the library's filters still on and its search words taken out, as a folder chosen in the library's own field does. The folder that's already open works like **Files**: choosing it closes the list and changes nothing, your search words included. To search or filter the library itself, use its own field.
+<Screenshot src="/screenshots/timeline/files-global-search.webp" alt="Global search on Files with five Highland results and a row to see all matches that warns it will leave Unfiled and clear the filter" caption="Choose the last row to search across folders." />
+
+On **Files**, typing in <kbd>Ctrl</kbd>+<kbd>K</kbd> or dismissing it leaves the library unchanged. Pressing <kbd>Enter</kbd> on a file opens its sheet. Use the library’s own field for **Filters**. Choosing **Files** in the list closes it and leaves the library as it is, and a folder opens with the library's filters still on and its search words taken out, as a folder chosen in the library's own field does. The folder that's already open works like **Files**: choosing it closes the list and changes nothing, your search words included. To search or filter the library itself, use its own field.
 
 ### Start something from search
 

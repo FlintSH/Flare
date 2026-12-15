@@ -224,6 +224,7 @@ describe('returnToSelectionBar', () => {
     const element = document.createElement('div')
     element.innerHTML = `
       <input type="checkbox" aria-label="Select visible files" />
+      <button aria-expanded="true">Actions</button>
       <button data-action="access">Access and expiration</button>
       <button data-action="delete">Delete</button>
       <button>Done</button>`
@@ -247,6 +248,26 @@ describe('returnToSelectionBar', () => {
   it('puts the keys on the button for the action that closed', async () => {
     returnToSelectionBar(bar(), 'access')
     await waitFor(() => expect(focused()).toBe('Access and expiration'))
+  })
+
+  it('returns to Actions when a narrower layout hides the trigger', async () => {
+    const element = bar()
+    element
+      .querySelector('[aria-expanded]')!
+      .setAttribute('aria-expanded', 'false')
+    element.querySelector<HTMLButtonElement>('[data-action="access"]')!.focus =
+      () => {}
+    returnToSelectionBar(element, 'access')
+    await waitFor(() => expect(focused()).toBe('Actions'))
+  })
+
+  it('lets the next dialog return to its own button', async () => {
+    const element = bar()
+    returnToSelectionBar(element, 'access')
+    await waitFor(() => expect(focused()).toBe('Access and expiration'))
+    ;(document.activeElement as HTMLElement).blur()
+    returnToSelectionBar(element, 'delete')
+    await waitFor(() => expect(focused()).toBe('Delete'))
   })
 
   // Nothing is selected after a delete: the bar's actions wait for a file.

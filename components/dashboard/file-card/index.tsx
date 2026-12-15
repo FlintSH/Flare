@@ -47,6 +47,31 @@ const labelClassName =
   'inline-flex h-5 min-w-0 items-center gap-1 overflow-hidden rounded-md border border-border/60 bg-muted/70 px-1.5 text-[11px] leading-4 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none'
 const compactCount = new Intl.NumberFormat(undefined, { notation: 'compact' })
 
+const graphemes =
+  typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null
+
+// Only the first part shrinks. Keep revision numbers and extensions together
+// and split on graphemes where available, or code points in older browsers.
+function CardName({ name }: { name: string }) {
+  const parts = graphemes
+    ? Array.from(graphemes.segment(name), (part) => part.segment)
+    : Array.from(name)
+  // Prefer a complete trailing word like "v12.txt" when one fits.
+  const end = parts.slice(-Math.min(11, Math.ceil(parts.length / 2)))
+  const boundary = end.findIndex(
+    (part, i) => i <= end.length - 7 && part === ' '
+  )
+  const tail = boundary < 0 ? end.length : end.length - boundary
+  return (
+    <>
+      <span className="truncate">{parts.slice(0, -tail).join('')}</span>
+      <span className="flex max-w-[70%] shrink-0 justify-end overflow-hidden">
+        {parts.slice(-tail).join('')}
+      </span>
+    </>
+  )
+}
+
 interface FileCardProps {
   file: FileType
   onDelete?: (id: string) => void
@@ -166,11 +191,12 @@ export function FileCard({
             prefetch={false}
             href={urls.page}
             title={file.name}
+            aria-label={file.name}
             aria-haspopup="dialog"
             onClick={openSheet}
-            className="min-w-0 max-w-full basis-full truncate rounded-sm text-sm font-medium sm:basis-auto hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-w-0 max-w-full basis-full whitespace-pre rounded-sm text-sm font-medium sm:basis-auto hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {file.name}
+            <CardName name={file.name} />
           </Link>
           <span className="shrink-0 text-xs text-muted-foreground">
             {formatFileSize(file.size)}

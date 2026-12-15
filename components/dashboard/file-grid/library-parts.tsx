@@ -3,6 +3,7 @@ import {
   type Dispatch,
   type RefObject,
   type SetStateAction,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -15,6 +16,7 @@ import { format } from 'date-fns'
 import {
   AlertCircle,
   CheckSquare,
+  ChevronDown,
   FolderOpen,
   RefreshCw,
   SearchX,
@@ -175,6 +177,8 @@ export function SelectionBar({
   onAction: (action: BatchAction) => void
   onDone: () => void
 }) {
+  const [expanded, setExpanded] = useState(false)
+  const actionsId = useId()
   const selectedIds = new Set(selectedFiles.map((file) => file.id))
   const allVisibleSelected =
     files.length > 0 && files.every((file) => selectedIds.has(file.id))
@@ -192,11 +196,12 @@ export function SelectionBar({
     <div
       ref={barRef}
       aria-busy={refreshing}
-      className="sticky top-24 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-overlay px-4 py-3 shadow-lg shadow-black/20 dark:shadow-black/60"
+      className="sticky top-24 z-30 grid grid-cols-[1fr_auto] items-center gap-x-2 rounded-xl border border-border bg-overlay px-3 py-1 sm:flex sm:flex-wrap sm:gap-x-3 sm:gap-y-2 sm:px-4 sm:py-3 shadow-lg shadow-black/20 dark:shadow-black/60"
     >
-      <label className="flex cursor-pointer items-center gap-2 text-sm">
+      <label className="flex cursor-pointer items-center gap-2 text-sm max-sm:min-h-10">
         <input
           type="checkbox"
+          aria-label="Select visible files"
           className="h-4 w-4 accent-primary"
           checked={allVisibleSelected}
           ref={selectVisibleRef}
@@ -215,15 +220,30 @@ export function SelectionBar({
             })
           }
         />
-        Select visible files
+        <span>
+          Select visible<span className="hidden sm:inline"> files</span>
+        </span>
       </label>
-      <span className="text-xs text-muted-foreground" role="status">
+      <span className="row-start-2 text-xs text-muted-foreground" role="status">
         {selectedFiles.length} selected · up to {BATCH_LIMIT}
         {refreshing && ' · Refreshing selection…'}
       </span>
-      {/* Phones lay the actions out in two equal columns, so wrapped
-          rows share their edges. */}
-      <div className="grid w-full grid-cols-2 gap-2 sm:ml-auto sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+      <Button
+        size="sm"
+        className="col-start-2 row-start-2 mb-1 sm:hidden"
+        aria-expanded={expanded}
+        aria-controls={actionsId}
+        onClick={() => setExpanded(!expanded)}
+      >
+        Actions
+        <ChevronDown
+          className={expanded ? 'ml-1 size-4 rotate-180' : 'ml-1 size-4'}
+        />
+      </Button>
+      <div
+        id={actionsId}
+        className={`${expanded ? 'grid' : 'hidden'} col-span-2 w-full grid-cols-2 gap-2 max-sm:py-2 sm:ml-auto sm:flex sm:w-auto sm:flex-wrap sm:items-center`}
+      >
         {BATCH_ACTIONS.map((action) => {
           if (!fileActionAllowed(user, action)) return null
           const {
@@ -263,11 +283,15 @@ export function SelectionBar({
             </Button>
           )
         })}
-        {/* The bar stays in view while the header scrolls away. */}
-        <Button variant="ghost" size="sm" onClick={onDone}>
-          Done
-        </Button>
       </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="col-start-2 row-start-1"
+        onClick={onDone}
+      >
+        Done
+      </Button>
     </div>
   )
 }

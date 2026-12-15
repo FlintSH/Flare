@@ -28,7 +28,7 @@ The **Tags** chip on **Upload** and **Paste**, and on your Default, profiles and
 
 ## Tag several files together
 
-Choose **Select**, select individual files or **Select visible files**, and open **Edit tags**. The editor is titled **Tag 12 files** for several files, or **Edit tags** for one. Flare first refreshes the selected files’ details, including files outside the visible window. If that check fails, the editor stays closed; retry the action, or choose **Done** and select again if a file is no longer available.
+Choose **Select**, select individual files or **Select visible files**, and open **Edit tags** (on phones, **Actions → Edit tags**). The editor is titled **Tag 12 files** for several files, or **Edit tags** for one. Flare first refreshes the selected files’ details, including files outside the visible window. If that check fails, the editor stays closed; retry the action, or choose **Done** and select again if a file is no longer available.
 
 <Screenshot src="/screenshots/timeline/library-refreshed-tags.webp" alt="Edit tags for the selected Alpine morning file showing Favorites unchecked after reloading its current tag membership" caption="After another client removes Favorites, opening Edit tags shows its current unchecked state, including when the selected card is outside the visible window." />
 
