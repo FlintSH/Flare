@@ -5,7 +5,9 @@ description: Investigate file activity, processing failures, account actions, ro
 
 # Investigate activity in the audit log
 
-Choose **Admin → Audit log** in the dashboard bar, or visit `/dashboard/audit`. You need `audit.read`; Administrator includes it. If `audit.read` is your only administration permission, **Audit log** sits in the bar by itself instead of in the **Admin** menu. The log brings recorded application activity into one view, with the time, actor, action, outcome, target, and available request or change details. It is useful for answering “who deleted this file?”, “why did processing fail?”, or “which account changed that role?”. The header says **Shows private filenames and past account names. Events stay after an account or file is deleted, and history starts when audit logging was installed.** Events are kept until the server operator sets a [retention period](#retention-and-operational-limits).
+Choose **Admin → Audit log** or visit `/dashboard/audit`. You need `audit.read`, which Administrator includes. If it’s your only administration permission, **Audit log** appears directly in the dashboard bar. Each event shows the time, actor, action, outcome, target and available request or change details.
+
+The header warns that the log includes private filenames and past account names. History starts when logging was installed. Deleting a file or account leaves its events in the log. The server operator can set a [retention period](#retention-and-operational-limits).
 
 <Screenshot src="/screenshots/audit/audit-desktop.webp" alt="Flare Audit log on desktop showing investigation presets, search, filters, and compact recorded HTTP request events" caption="Choose Requests to focus on recorded HTTP activity, or another preset to investigate account and instance activity." />
 

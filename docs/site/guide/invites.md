@@ -22,7 +22,7 @@ Your invites live in **Profile → Invites**. If you can also open **Users**, th
 4. Choose **Expires after**. A shorter lifetime limits the damage if the link is forwarded.
 5. If you can assign roles, optionally select **Roles for new accounts**. Everyone applies automatically, so leave this empty for an ordinary account.
 6. Choose **Create invite**.
-7. In **Your invite link is ready**, review the expiry and roles, then choose **Copy and close**. If your browser blocks copying, the dialog stays open so you can select the link and copy it manually. You can also use **Share…** when your browser offers system sharing. Send the link privately to the person you are inviting.
+7. In **Your invite link is ready**, review the expiry and roles, then choose **Copy and close**. If your browser blocks copying, the dialog stays open so you can select the link and copy it manually. You can also use **Share…** when your browser offers system sharing. If you close the dialog, use **Copy link** in the list while the invite is active or paused. Send the link privately to the person you are inviting.
 
 <Screenshot src="/screenshots/invites/create-invite.webp" alt="New invite dialog with the note For Sam Rivera, Uses set to 1 person, Expires after set to 7 days, and the Moderator role selected" caption="Choose uses, an expiry, and optional roles before creating the link." />
 

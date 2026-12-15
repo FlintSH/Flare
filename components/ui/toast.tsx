@@ -97,10 +97,7 @@ const ToastTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ToastPrimitives.Title
     ref={ref}
-    className={cn(
-      'text-sm font-semibold [&+div]:text-xs relative z-10',
-      className
-    )}
+    className={cn('text-sm font-semibold leading-5 relative z-10', className)}
     {...props}
   />
 ))
@@ -112,7 +109,10 @@ const ToastDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ToastPrimitives.Description
     ref={ref}
-    className={cn('relative z-10 text-sm text-muted-foreground', className)}
+    className={cn(
+      'relative z-10 text-pretty text-sm leading-5 text-muted-foreground',
+      className
+    )}
     {...props}
   />
 ))

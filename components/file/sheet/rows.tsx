@@ -47,7 +47,7 @@ export function Row({
         className
       )}
     >
-      <dt className="flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground [@media(pointer:coarse)]:min-h-11">
+      <dt className="flex min-h-8 items-center gap-1.5 text-sm font-medium text-muted-foreground [@media(pointer:coarse)]:min-h-11">
         {label}
         {busy && (
           <Loader2 className="h-3 w-3 animate-spin" aria-label="Saving" />
@@ -138,7 +138,7 @@ export function Segments<Value extends string>({
               // narrow they can get: a little less where a dialog is tight.
               'inline-flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-2 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 sm:px-2.5',
               on &&
-                'border-border bg-background text-foreground shadow-sm dark:border-border/60'
+                'border-border bg-background font-medium text-foreground shadow-sm dark:border-border/60'
             )}
           >
             {Icon && (

@@ -38,6 +38,7 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react'
+import { useTheme } from 'next-themes'
 import { createPortal } from 'react-dom'
 
 import { CustomizationStudio } from '@/components/customization/customization-studio'
@@ -398,7 +399,7 @@ async function saveFavicon(file: File | null): Promise<string | null> {
   if (!file) {
     await apiRequest('/api/settings/favicon', {
       method: 'DELETE',
-      fallback: 'Failed to remove favicon',
+      fallback: 'Couldn’t remove the favicon.',
     })
     return null
   }
@@ -406,7 +407,7 @@ async function saveFavicon(file: File | null): Promise<string | null> {
   formData.append('file', file)
   const { url } = await apiRequest<{ url: string }>('/api/settings/favicon', {
     body: formData,
-    fallback: 'Failed to upload favicon',
+    fallback: 'Couldn’t upload the favicon.',
     whole: true,
   })
   return url
@@ -506,7 +507,7 @@ export function InstanceSettings({
         await apiRequest('/api/settings', {
           method: 'PATCH',
           body: { settings },
-          fallback: 'Please try again.',
+          fallback: 'Try again.',
         })
         // Appearance publication and email own their own saves. Preserve any
         // changes they completed while the general settings request was running.
@@ -524,7 +525,7 @@ export function InstanceSettings({
         await apiRequest('/api/settings/invites', {
           method: 'PUT',
           body: { everyoneCanInvite: requested },
-          fallback: 'Who can create invites wasn’t saved. Please try again.',
+          fallback: 'Who can create invites wasn’t saved. Try again.',
         })
         setSavedEveryoneCanInvite(requested)
       }
@@ -535,8 +536,7 @@ export function InstanceSettings({
     } catch (error) {
       toast({
         title: 'Couldn’t save settings',
-        description:
-          error instanceof Error ? error.message : 'Please try again.',
+        description: error instanceof Error ? error.message : 'Try again.',
         variant: 'destructive',
       })
     }
@@ -1128,8 +1128,8 @@ function InvitesCard({
           <div className="space-y-1">
             <p className="text-sm font-medium">Limits for members</p>
             <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-              Limits apply to new invites from people who can’t create accounts
-              directly.
+              These limits apply to new invites from members without permission
+              to create accounts.
             </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
@@ -1350,8 +1350,7 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
               <div className="min-w-0 flex-1 space-y-0.5">
                 <Label>Auto-provision users</Label>
                 <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-                  Create a new account automatically the first time someone
-                  signs in through the provider.
+                  Create an account on the first SSO sign-in.
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -1378,9 +1377,8 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
             </div>
 
             <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-              SSO identities are not automatically linked to existing accounts
-              by email. Existing users must use local sign-in or their
-              previously linked SSO identity.
+              Matching email addresses won’t link accounts. Existing users must
+              sign in locally or use their linked SSO account.
             </p>
 
             <div className="flex items-center justify-between gap-4">
@@ -1421,9 +1419,8 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
               <div className="min-w-0 flex-1 space-y-0.5">
                 <Label>OIDC auto-login</Label>
                 <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-                  Skip the login form and redirect straight to the provider.
-                  Visit <code>{LOCAL_SIGN_IN_PATH}</code> to reach the password
-                  login if you get locked out.
+                  Go straight to the provider. For password sign-in, visit{' '}
+                  <code className="break-all">{LOCAL_SIGN_IN_PATH}</code>.
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -1524,9 +1521,9 @@ function McpServerCard({
                 id="mcp-administration-description"
                 className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground"
               >
-                Agents can be given permission to manage users, roles, other
-                accounts&apos; content and instance settings, up to what the
-                account&apos;s role allows.
+                Agents can manage users, roles, other users’ content and
+                settings only with permission from both the connection and the
+                account’s role.
                 {!can('administrator') &&
                   ' Only an administrator can change this.'}
               </p>
@@ -1565,9 +1562,8 @@ function McpServerCard({
                     Turn off administration through MCP?
                   </AlertDialogTitle>
                   <AlertDialogDescription>
-                    When you save, every agent connection and token loses its
-                    administration permissions. Turning this on again does not
-                    give them back.
+                    Saving removes admin permissions from all agent connections
+                    and tokens. Turning this back on won’t restore them.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -2172,7 +2168,7 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
           </div>
         </div>
         <div className="space-y-2">
-          <Label className={cn(!quotasOn && 'opacity-50')}>
+          <Label className={cn(!quotasOn && 'text-muted-foreground')}>
             Data quota per user
           </Label>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -2254,8 +2250,7 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
             </div>
           </div>
           <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-            Everyone gets this quota unless one of their roles has “Bypass
-            storage quota”.
+            Applies to everyone except users with “Bypass storage quota”.
             {can('roles.manage') && (
               <>
                 {' '}
@@ -2413,13 +2408,13 @@ function ClassicColors({ form }: { form: SettingsForm }) {
 
   return (
     <details className="rounded-xl border bg-card p-5" id="classic-colors">
-      <summary className="cursor-pointer text-sm font-medium">
+      <summary className="cursor-pointer text-lg font-semibold tracking-tight">
         Classic color controls
       </summary>
       <p className="my-4 text-sm text-muted-foreground">
         {workingConfig.settings.customization.published.theme.enabled
           ? 'The published studio theme sets the colors. To use these, turn off Use studio theme and publish.'
-          : 'One palette for light and dark. For separate light and dark designs, use the studio theme above.'}
+          : 'Classic colors use one palette. Use the studio theme for separate light and dark palettes.'}
       </p>
       <fieldset
         disabled={workingConfig.settings.customization.published.theme.enabled}
@@ -2431,9 +2426,9 @@ function ClassicColors({ form }: { form: SettingsForm }) {
           initialColors={workingConfig.settings.appearance.customColors}
         />
       </fieldset>
-      <p className="mt-4 text-xs text-muted-foreground">
-        These apply when you save settings. Studio changes publish separately
-        above.
+      <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
+        Choose Save settings to apply classic colors. Publish studio changes
+        separately.
       </p>
     </details>
   )
@@ -2452,6 +2447,7 @@ function CustomStyles({
   htmlEditorOpen: boolean
   setHtmlEditorOpen: Dispatch<SetStateAction<boolean>>
 }) {
+  const { resolvedTheme } = useTheme()
   const { can, handleSettingChange, isFieldChanged, workingConfig } = form
   return (
     <>
@@ -2460,15 +2456,15 @@ function CustomStyles({
           id="advanced-styles"
           className="scroll-mt-28 rounded-xl border bg-card p-5"
         >
-          <summary className="cursor-pointer text-sm font-medium">
+          <summary className="cursor-pointer text-lg font-semibold tracking-tight">
             Custom CSS and HTML
           </summary>
           <p className="mt-2 text-sm text-muted-foreground">
-            These apply when you save settings.
+            Save settings to apply your code. Recovery mode skips custom code.
           </p>
           <div className="mt-5 space-y-6">
             <Card>
-              <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
+              <CardHeader className="items-start gap-3 space-y-0 sm:flex-row sm:justify-between">
                 <div className="min-w-0 space-y-1.5">
                   <CardTitle className="flex items-center gap-2">
                     Custom CSS
@@ -2490,29 +2486,27 @@ function CustomStyles({
               </CardHeader>
               {cssEditorOpen && (
                 <CardContent>
-                  <Card
-                    className={`rounded-xl ${isFieldChanged('advanced', ['customCSS']) ? 'border-primary' : ''}`}
-                  >
-                    <CardContent className="pt-6">
-                      <CodeMirror
-                        value={workingConfig.settings.advanced.customCSS}
-                        height="200px"
-                        extensions={[css()]}
-                        onChange={(value) => {
-                          handleSettingChange('advanced', {
-                            customCSS: value,
-                          })
-                        }}
-                        theme="dark"
-                        className="border rounded-md"
-                      />
-                    </CardContent>
-                  </Card>
+                  <CodeMirror
+                    value={workingConfig.settings.advanced.customCSS}
+                    height="200px"
+                    extensions={[css()]}
+                    onChange={(value) => {
+                      handleSettingChange('advanced', {
+                        customCSS: value,
+                      })
+                    }}
+                    theme={resolvedTheme === 'light' ? 'light' : 'dark'}
+                    className={cn(
+                      'overflow-hidden rounded-md border text-sm',
+                      isFieldChanged('advanced', ['customCSS']) &&
+                        'border-primary'
+                    )}
+                  />
                 </CardContent>
               )}
             </Card>
             <Card>
-              <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
+              <CardHeader className="items-start gap-3 space-y-0 sm:flex-row sm:justify-between">
                 <div className="min-w-0 space-y-1.5">
                   <CardTitle className="flex items-center gap-2">
                     Head HTML
@@ -2521,7 +2515,7 @@ function CustomStyles({
                     )}
                   </CardTitle>
                   <CardDescription className="text-pretty">
-                    Added to the head of every page.
+                    Inserted in the page head before custom CSS.
                   </CardDescription>
                 </div>
                 <Button
@@ -2537,24 +2531,22 @@ function CustomStyles({
               </CardHeader>
               {htmlEditorOpen && (
                 <CardContent>
-                  <Card
-                    className={`rounded-xl ${isFieldChanged('advanced', ['customHead']) ? 'border-primary' : ''}`}
-                  >
-                    <CardContent className="pt-6">
-                      <CodeMirror
-                        value={workingConfig.settings.advanced.customHead}
-                        height="200px"
-                        extensions={[html()]}
-                        onChange={(value) => {
-                          handleSettingChange('advanced', {
-                            customHead: value,
-                          })
-                        }}
-                        theme="dark"
-                        className="border rounded-md"
-                      />
-                    </CardContent>
-                  </Card>
+                  <CodeMirror
+                    value={workingConfig.settings.advanced.customHead}
+                    height="200px"
+                    extensions={[html()]}
+                    onChange={(value) => {
+                      handleSettingChange('advanced', {
+                        customHead: value,
+                      })
+                    }}
+                    theme={resolvedTheme === 'light' ? 'light' : 'dark'}
+                    className={cn(
+                      'overflow-hidden rounded-md border text-sm',
+                      isFieldChanged('advanced', ['customHead']) &&
+                        'border-primary'
+                    )}
+                  />
                 </CardContent>
               )}
             </Card>

@@ -173,7 +173,7 @@ Earlier versions put every action in this menu and in a row of buttons over the 
 
 The sheet shows **Access**, **Folder**, **Tags** and **Activity** to everyone who can see the file and lets you change each only with the permission it needs; **Password** and **Expires** appear only to roles that can change them. **Access** and **Password** require `files.share`; **Expires** requires `files.update`. Neither grant implies the other: a person allowed to share can manage passwords without file-edit permission, and a person allowed to edit can change expiration without sharing permission. Scheduling **Then delete** still additionally requires `files.delete`, and **Then make private** requires `files.share`; the sheet starts on the one your role can use. **Move** needs `files.update` and `folders.manage`, and tags need `files.update` and `tags.manage`.
 
-If a visibility, password, expiration, or delete action fails, its message gives Flare's reason when there is one, for example **File not found** for a file deleted in another tab, or **Permission denied** after your role changed. Without a reason, for example when the connection drops, it says **Please try again.** Earlier versions said **Please try again.** for every failure. After any of these actions succeeds, the library reloads to show the changed file.
+If a visibility, password, expiration, or delete action fails, its message gives Flare's reason when there is one, for example **File not found** for a file deleted in another tab, or **Permission denied** after your role changed. Without a reason, for example when the connection drops, it says **Try again.** Earlier versions said **Please try again.** for every failure. After any of these actions succeeds, the library reloads to show the changed file.
 
 When you confirm **Delete file**, the file's size stops counting toward your storage use in **Profile → Your data** at once. Flare removes the stored copy in the same step. If the storage service fails at that moment, the file is still deleted from your library and you see **File deleted**; Flare records the failure for your administrator, who may need to remove the leftover copy.
 
@@ -185,7 +185,7 @@ On phones, **Select visible** is the same checkbox. Open **Actions** to see the 
 
 <Screenshot src="/screenshots/timeline/files-compact.webp" alt="Phone selection bar with Select visible, the selection count, Done and Actions above file cards showing the revision numbers and .txt endings" caption="Tap a preview to select it. Open Actions when you’re ready." />
 
-You can select up to **100 files** at a time, then choose **Create archive**, **Move**, **Edit tags**, **Access and expiration**, or **Delete** where your permissions allow. Deselect individual files to make room, or finish the current batch before starting another.
+The selection bar shows how many files you’ve selected and the **100-file limit**. Choose **Create archive**, **Move**, **Edit tags**, **Access and expiration**, or **Delete** where your permissions allow. Deselect individual files to make room, or finish the current batch before starting another.
 
 The selection bar counts your selection against that limit, for example **2 selected · up to 100**. **Select visible files** shows a dash when only some of the files on screen are selected; choose it to add the others. When it is checked, choosing it again removes the files on screen from your selection and keeps the rest.
 
@@ -212,7 +212,7 @@ With `files.read` and `files.upload`, **Create archive** packages up to 100 sele
 3. Choose **Public** or **Private** under **Access**. When the files differ, neither is selected and the row says how many are which, such as **3 public, 9 private**.
 4. Or choose **Change** beside **Expires** and pick a time and what happens then, as for one file. The row says **Never** when none expire, **4 of 12 expire** when some do, or **At different times**.
 
-Each choice applies at once, file by file, and the row counts through them, as in **Saving 3 of 12…**. **12 files now private**, **Expiration set for 12 files** or **12 files no longer expire** confirms it. If some files couldn't be changed, the others still are, and the sheet names the ones that failed and why, for example **Changed 10 of 12. 2 files couldn’t be changed (…): Check your connection.** when no answer arrived for them, or **Please try again.** for another unexpected failure; files that were deleted meanwhile leave the selection. Closing the sheet keeps the selection, and <kbd>Esc</kbd> while the **Expires** choices are open closes only the choices. The sheet works on up to 100 files, the selection limit. **Access** needs `files.share`, and **Expires** needs `files.update` plus the permission for what happens then (`files.delete` or `files.share`).
+Each choice applies at once, file by file, and the row counts through them, as in **Saving 3 of 12…**. **12 files now private**, **Expiration set for 12 files** or **12 files no longer expire** confirms it. If some files couldn't be changed, the others still are, and the sheet names the ones that failed and why, for example **Changed 10 of 12. 2 files couldn’t be changed (…): Check your connection.** when no answer arrived for them, or **Try again.** if Flare gives no reason; files that were deleted meanwhile leave the selection. Closing the sheet keeps the selection, and <kbd>Esc</kbd> while the **Expires** choices are open closes only the choices. The sheet works on up to 100 files, the selection limit. **Access** needs `files.share`, and **Expires** needs `files.update` plus the permission for what happens then (`files.delete` or `files.share`).
 
 ### Delete several files
 
@@ -220,7 +220,7 @@ Select the files, then choose **Delete** in the selection bar. The confirmation 
 
 While Flare works, the button counts through the files, for example **Deleting 2 of 3…**, and the dialog stays open until it finishes. Signing out or switching accounts in another tab stops the run: files already deleted stay deleted, and files it hadn’t started on are kept. Each file is deleted the same way as **Delete file** on a single card, so storage use drops for each one and a storage-service failure is handled as described above. When every file is gone you see **3 files deleted** and the selection clears.
 
-If some files can't be deleted, the rest still are. The dialog stays open with the files that are left, says how many were deleted and why the others failed (for example **Deleted 2 of 3. This file couldn’t be deleted: Please try again.**), and keeps only those files selected. Choose **Try again** to retry them, or **Keep file** to leave them. Earlier versions could only delete files one at a time from each card's menu or sheet.
+If some files can't be deleted, the rest still are. The dialog stays open with the files that are left, says how many were deleted and why the others failed (for example **Deleted 2 of 3. Couldn’t delete this file: Try again.**), and keeps only those files selected. Choose **Try again** to retry them, or **Keep file** to leave them. Earlier versions could only delete files one at a time from each card's menu or sheet.
 
 ## Read text in images with OCR
 
@@ -239,7 +239,7 @@ Flare reads one image at a time, and requests and automatic processing share tha
 | Flare is busy reading other images        | Ten new images are already waiting to be read, or 30 requests are already waiting for results. Choose **Try again** in a minute.                                    |
 | You’ve asked Flare to read several images | Each account, or each address for visitors who aren't signed in, can start 20 readings per 10 minutes. Saved text doesn't count. The message says how long to wait. |
 | Flare couldn’t read text from this image  | The last attempt failed. Flare waits 5 minutes before reading that image again; the message says when. Try a clearer, larger PNG or JPEG if it keeps failing.       |
-| Couldn’t extract text. Please try again.  | The request didn't reach Flare, for example because the connection dropped. Choose **Try again**.                                                                   |
+| Couldn’t extract text. Try again.         | The request didn't reach Flare, for example because the connection dropped. Choose **Try again**.                                                                   |
 
 <Screenshot src="/screenshots/workspace/files-ocr.png" alt="The sheet for harbor-dusk.jpg open beside the library, with an Extract text button on the corner of its preview, the file link with Copy, and Access, Password, Expires, Folder, Tags and Activity rows" caption="Choose Extract text on an image's corner in its sheet. Once the text is read, it can be copied and searched." />
 

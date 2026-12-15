@@ -21,13 +21,15 @@ import { apiRequest } from '@/lib/client/request'
 
 import { useSignOut } from '@/hooks/use-sign-out'
 
-export function ProfileDeleteAccount() {
+export function ProfileDeleteAccount({ canExport }: { canExport: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
   const failed = (cause: unknown) =>
     setError(
-      cause instanceof Error ? cause.message : 'Unable to delete your account.'
+      cause instanceof Error
+        ? cause.message
+        : 'Couldn’t delete your account. Try again.'
     )
   const signOut = useSignOut({ onError: failed })
 
@@ -37,7 +39,7 @@ export function ProfileDeleteAccount() {
     try {
       await apiRequest('/api/profile', {
         method: 'DELETE',
-        fallback: 'Your account could not be deleted.',
+        fallback: 'Couldn’t delete your account. Try again.',
       })
       await signOut()
     } catch (cause) {
@@ -58,8 +60,8 @@ export function ProfileDeleteAccount() {
         <AlertDialogHeader>
           <AlertDialogTitle>Delete your account?</AlertDialogTitle>
           <AlertDialogDescription>
-            This permanently removes your account and its files and links.
-            Export anything you want to keep first.
+            Your account, files and links will be deleted permanently.
+            {canExport && ' Export what you need first.'}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error && (

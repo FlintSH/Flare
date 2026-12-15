@@ -226,7 +226,7 @@ function useNewFolder({
         setError(
           failure instanceof Error
             ? failure.message
-            : 'Couldn’t create this folder.'
+            : 'Couldn’t create this folder. Try again.'
         )
     }
     if (signal.aborted) return

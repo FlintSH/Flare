@@ -111,9 +111,7 @@ export function ImageViewer({
   const { failed, shown, setLoaded, setFailedUrl } = useImageState(image, src)
 
   if (failed) {
-    return (
-      <ErrorState error="This image couldn’t be displayed in your browser." />
-    )
+    return <ErrorState error="Couldn’t display this image in your browser." />
   }
 
   const cover = sharing.imageFit === 'cover'

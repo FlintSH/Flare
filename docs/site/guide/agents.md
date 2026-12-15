@@ -397,7 +397,7 @@ The steps for Cursor, VS Code, and Gemini CLI follow each vendor's documentation
 **Manage invites** is in no preset. It appears under **Custom** when your role may create or manage invites, and lets an agent list, create, and revoke your invite links; see [invites](#invite-people). Administrators can also see administration actions there, when the instance allows them; see [administer the instance](#administer-the-instance).
 
 <div style="max-width: 576px; margin-inline: auto">
-<Screenshot src="/screenshots/agents/connect-custom.webp" alt="Token form of the New connection dialog on AI agent with Custom selected, showing checkboxes under Files, Short links, Account and Administration: Upload files, Read files, Read file contents and Read short links are checked; Organize files, Change sharing, Delete files, Manage short links, Change account settings, Manage invites, and the four administration actions View administration, Manage users and roles, Moderate content and Change instance settings are not. The Administration group says These let the agent act on other accounts and the instance itself" caption="Custom starts from the preset you had selected, here Read and upload. An administrator on an instance that allows administration through MCP also sees the Administration group." />
+<Screenshot src="/screenshots/agents/connect-custom.webp" alt="Token form of the New connection dialog on AI agent with Custom selected, showing checkboxes under Files, Short links, Account and Administration: Upload files, Read files, Read file contents and Read short links are checked; Organize files, Change sharing, Delete files, Manage short links, Change account settings, Manage invites, and the four administration actions View administration, Manage users and roles, Moderate content and Change instance settings are not. The Administration group warns that these actions affect other accounts and the instance." caption="Custom starts from the preset you had selected, here Read and upload. An administrator on an instance that allows administration through MCP also sees the Administration group." />
 </div>
 
 **Read and upload** leaves out deleting, sharing changes, managing short links, and changing account settings, because each of those can remove something, expose it, or change how your account behaves. Start there, and give an agent more only for work that needs it.
@@ -429,7 +429,7 @@ Agents that signed in are listed under **Connections** in **Profile → Integrat
 
 Choose an agent's row to open **Edit permissions**:
 
-- It offers the same choices as the consent screen. Choose **Save**, and **Permissions saved** confirms it. A removed permission applies on the agent's next call. An added one appears once the client reloads its tools, which most clients do when they start or reconnect. An agent always keeps at least one action.
+- It offers the same choices as the consent screen. Choose **Save**, and **Permissions saved** confirms it. Removed permissions take effect on the next call. If a new action is missing, reconnect or restart the client to reload its tools. An agent always keeps at least one action.
 - **Disconnect** asks **Disconnect …?** first. Confirm with **Disconnect**, and **Agent disconnected** confirms it. The agent's next call is refused, and upload and download links it was given stop working. A change to your settings that the agent had asked for and Flare had not saved yet is not saved either. To use it again, sign in again from the client.
 
 <div style="max-width: 512px; margin-inline: auto">
@@ -498,13 +498,13 @@ Read [agent access](/admin/agents#administration-through-mcp) before you allow a
 
 Where to find them:
 
-- **On the consent screen**, choose **Custom**. The **Administration** group comes after **Account**, and nothing in it is ticked to begin with. It says **These let the agent act on other accounts and the instance itself, and a connection that holds one ends after 30 days.** Once you tick one, the screen says **This connection ends on** and the date.
-- **For a token**, under **Custom** in **Use a token instead**, or in **New connection → API token** with **Agent access** ticked. The group says **These let the agent act on other accounts and the instance itself.** While one is ticked, **Token expires** says **Tokens with administration permissions must expire within 90 days.**, and a longer choice moves to **In 90 days**.
+- **On the consent screen**, choose **Custom**. Under **Administration**, after **Account**, all permissions start unchecked. The group warns that these permissions cover other accounts and the instance. Granting any of them limits the connection to 30 days. **This connection ends on** shows the date.
+- **For a token**, choose **Custom** in **Use a token instead**, or select **Agent access** in **New connection → API token**. The **Administration** group warns that the agent can act on other accounts and the instance. Selecting any administration permission limits **Token expires** to 90 days. A longer choice changes to **In 90 days**.
 - **In Edit permissions** you can untick an administration action an agent holds, but not add one: those it does not hold are locked with **Connect the agent again to grant this.** Disconnect the agent and sign it in again to grant one.
 - **In the Connections list**, such an agent shows **Ends** and the date, 30 days after you allowed it. After that date it is disconnected and has to sign in again.
 
 <div style="max-width: 378px; margin-inline: auto">
-<Screenshot src="/screenshots/agents/consent-administration.webp" alt="Lower part of the Connect an agent screen under Custom: the Account group with Change account settings and Manage invites unticked, the Administration group with its sentence These let the agent act on other accounts and the instance itself, and a connection that holds one ends after 30 days, View administration ticked, Manage users and roles, Moderate content and Change instance settings unticked, the line This connection ends on December 22, 2026, and Cancel and Allow buttons" caption="A real Claude Code sign-in with View administration ticked. The end date is 30 days from the day of the sign-in." />
+<Screenshot src="/screenshots/agents/consent-administration.webp" alt="Lower part of the Connect an agent screen under Custom: the Account group with Change account settings and Manage invites unticked, the Administration group with a warning about the 30-day connection limit, View administration ticked, Manage users and roles, Moderate content and Change instance settings unticked, the line This connection ends on December 22, 2026, and Cancel and Allow buttons" caption="A real Claude Code sign-in with View administration ticked. The end date is 30 days from the day of the sign-in." />
 </div>
 
 <div style="max-width: 490px; margin-inline: auto">

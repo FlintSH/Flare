@@ -63,7 +63,7 @@ A line that comes out longer than its limit once the placeholders are filled in 
 
 ### Placeholders
 
-Write placeholders into any line and each file fills them in. Select a placeholder under the fields to insert it where you were typing.
+Select a line, then choose a placeholder under the fields to insert it at the cursor. **Add to title** changes to name the selected line. If you haven’t picked a line, the placeholder goes at the end of the title.
 
 | Placeholder        | Becomes                                           |
 | ------------------ | ------------------------------------------------- |

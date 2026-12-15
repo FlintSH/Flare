@@ -120,7 +120,7 @@ describe('useUploadQueue', () => {
 
     const failure = lastToast()
     expect(failure).toMatchObject({
-      title: 'Upload failed',
+      title: 'Couldn’t finish uploading',
       description:
         '1 file uploaded. Network error occurred. Retry the remaining files.',
       variant: 'destructive',

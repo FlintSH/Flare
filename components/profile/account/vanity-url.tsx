@@ -77,7 +77,7 @@ export function VanityUrl({ user, onUpdate }: ProfileAccountProps) {
           onClick={() =>
             save(
               vanityId.trim() || null,
-              'Couldn’t save the vanity URL. Please try again.'
+              'Couldn’t save the vanity URL. Try again.'
             )
           }
         >
@@ -89,7 +89,7 @@ export function VanityUrl({ user, onUpdate }: ProfileAccountProps) {
             variant="ghost"
             disabled={isLoading}
             onClick={() =>
-              save(null, 'Couldn’t remove the vanity URL. Please try again.')
+              save(null, 'Couldn’t remove the vanity URL. Try again.')
             }
           >
             Clear

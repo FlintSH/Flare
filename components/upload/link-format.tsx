@@ -62,9 +62,9 @@ export function useLinkFormat() {
 }
 
 const DESCRIPTIONS: Record<LinkFormat, string> = {
-  link: 'The share page, with its preview in chats',
-  direct: 'The file itself, for embedding',
-  markdown: 'Images show, other files link',
+  link: 'Share page with chat preview',
+  direct: 'Raw file for embedding',
+  markdown: 'Embeds images and links other files',
 }
 
 export function LinkFormatMenu({
@@ -113,8 +113,10 @@ export function LinkFormatMenu({
               className="items-start"
             >
               <span>
-                <span className="block">{LINK_FORMAT_NAMES[choice]}</span>
-                <span className="block text-xs text-muted-foreground">
+                <span className="block font-medium">
+                  {LINK_FORMAT_NAMES[choice]}
+                </span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">
                   {DESCRIPTIONS[choice]}
                 </span>
               </span>

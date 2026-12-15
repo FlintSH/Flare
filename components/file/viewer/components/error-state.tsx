@@ -9,7 +9,7 @@ interface ErrorStateProps {
 
 export function ErrorState({
   error,
-  fallbackMessage = 'You can still download the original file.',
+  fallbackMessage = 'Try downloading the original file.',
 }: ErrorStateProps) {
   return (
     <div className="w-full p-4 sm:p-5">

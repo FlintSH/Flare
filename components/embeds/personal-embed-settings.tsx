@@ -118,7 +118,7 @@ export function PersonalEmbedSettings({
       await apiRequest('/api/profile/embed', {
         method: 'PATCH',
         body: draft,
-        fallback: 'Embed settings could not be saved.',
+        fallback: 'Couldn’t save embed settings. Try again.',
       })
       setSaved(draft)
       toast({ title: 'Your embed is saved' })
@@ -126,7 +126,7 @@ export function PersonalEmbedSettings({
       setError(
         cause instanceof Error
           ? cause.message
-          : 'Embed settings could not be saved.'
+          : 'Couldn’t save embed settings. Try again.'
       )
     }
     setBusy(false)

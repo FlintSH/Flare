@@ -363,7 +363,7 @@ describe('the consent form in the browser', () => {
     await settle()
     expect(assign).not.toHaveBeenCalled()
     expect(screen.getByRole('alert').textContent).toBe(
-      'Could not finish the connection. Try again.'
+      'Couldn’t finish the connection. Try again.'
     )
     expect(screen.queryByRole('status')).toBeNull()
   })

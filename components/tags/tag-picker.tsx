@@ -228,7 +228,7 @@ export function TagPicker({
   const toggle = (tag: TagView) => {
     const on = ticked.has(tag.id) && !dashed.has(tag.id)
     if (!on && full) return
-    void run('Couldn’t update tags.', (signal) =>
+    void run('Couldn’t update tags. Try again.', (signal) =>
       apply(tag, on ? 'remove' : 'add', signal)
     )
   }
@@ -242,7 +242,7 @@ export function TagPicker({
       return
     }
     if (full) return
-    void run('Couldn’t create this tag.', async (signal) => {
+    void run('Couldn’t create this tag. Try again.', async (signal) => {
       const tag = exact ?? (await createTag(name, signal))
       if (signal.aborted) return
       // Listed from the answer before it is ticked, so its row and name are
@@ -325,7 +325,7 @@ export function TagPicker({
       </div>
       {full && (
         <p className="px-2 text-xs text-muted-foreground">
-          {limit} tags is the most you can choose.
+          Choose up to {limit} {limit === 1 ? 'tag' : 'tags'}.
         </p>
       )}
       {error && (
@@ -419,9 +419,11 @@ function TagRow({
           />
         )}
       </span>
-      <span className="min-w-0 flex-1 truncate">{name}</span>
+      <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
       {detail && (
-        <span className="text-xs text-muted-foreground">{detail}</span>
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {detail}
+        </span>
       )}
     </button>
   )
@@ -463,7 +465,7 @@ function ListEnd({
     return (
       <div className="px-2 py-5 text-center text-sm text-muted-foreground">
         <Tag className="mx-auto mb-2 h-5 w-5" aria-hidden="true" />
-        Type a name to create your first tag.
+        Name your first tag.
       </div>
     )
   if (noMatches)

@@ -170,7 +170,7 @@ export function ExpiryRow({
             // outcome. If it isn't saved, the dialog stays with the date.
             const chosen = (action as ExpiryOutcome | undefined) ?? then
             if (!(await save(date, chosen)))
-              throw new Error('The expiry wasn’t saved.')
+              throw new Error('Couldn’t save the expiration.')
             setPicked(chosen)
             setPickingDate(false)
             closeExpiry()

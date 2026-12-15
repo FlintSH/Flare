@@ -82,7 +82,7 @@ const LINES = {
 type Line = keyof typeof LINES
 const LINE_KEYS = Object.keys(LINES) as Line[]
 
-const errorClassName = 'text-[0.8rem] font-medium text-destructive'
+const errorClassName = 'text-pretty text-sm text-destructive'
 
 const HEX_COLOR = /^#?[0-9a-fA-F]{6}$/
 // What the swatch holds while no color is set; a color input can't be empty.
@@ -270,7 +270,7 @@ export function EmbedCardFields({
               variant="outline"
               size="sm"
               title={label}
-              className="h-7 px-2 font-mono text-[11px]"
+              className="h-7 px-2 font-mono text-xs"
               // The line being written keeps focus, and with it its caret
               // and the phone's keyboard.
               onMouseDown={(event) => event.preventDefault()}
@@ -281,7 +281,7 @@ export function EmbedCardFields({
           ))}
         </div>
         <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
-          Details this instance hides from share pages stay hidden here too.
+          Details hidden on share pages also stay hidden in embeds.
         </p>
       </div>
       <AccentColorField

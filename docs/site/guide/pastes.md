@@ -45,7 +45,7 @@ Everything here happens in your browser. Nothing about the text leaves the page 
 
 <Screenshot src="/screenshots/continuity/url-as-text.webp" alt="Paste editor containing a web address on the first line with Create paste available" caption="A web address stays in the editor as text." />
 
-- **A file.** Pasting a copied file or screenshot into the editor offers **Upload it**, which opens [Upload](./uploading) with the file waiting there until you check the options and choose **Upload**. Your draft stays as it was.
+- **A file.** If you paste a file or screenshot, **Paste accepts text** appears. Choose **Upload it** or **Upload them** to review the files on [Upload](./uploading). Uploads wait until you choose **Upload**. Your draft stays intact.
 
 Hand-offs between pages keep the text or file in the tab's memory, never in the address bar.
 

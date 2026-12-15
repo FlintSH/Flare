@@ -80,7 +80,7 @@ import {
   settingsRows,
 } from './settings-list'
 
-const SAVE_FAILED = 'Could not save your changes.'
+const SAVE_FAILED = 'Couldn’t save your changes. Try again.'
 
 /**
  * Upload settings as one list: the Default first, then the saved profiles.
@@ -534,7 +534,7 @@ function SettingsList({
             onClick={(event) => onOpen(row, event.currentTarget)}
             className="min-w-0 flex-1 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <span className="flex items-center gap-2 text-sm font-medium">
+            <span className="flex items-center gap-2 text-sm font-semibold">
               <span className="min-w-0 break-words">{row.name}</span>
               {row.isDefault && row.name !== DEFAULT_PROFILE_NAME && (
                 <Badge variant="outline" className="shrink-0">
@@ -543,7 +543,7 @@ function SettingsList({
               )}
             </span>
             <MetaLine
-              className="mt-1 text-sm text-muted-foreground"
+              className="mt-1 text-xs leading-relaxed text-muted-foreground"
               items={summary(row.settings).map((text) => ({ key: text, text }))}
             />
           </button>

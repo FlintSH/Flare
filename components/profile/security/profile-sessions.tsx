@@ -61,7 +61,7 @@ type LoginAttempt = {
 }
 type HistoryPage = { attempts: LoginAttempt[]; nextCursor: string | null }
 
-const activityFailed = 'Unable to load account activity. Please try again.'
+const activityFailed = 'Couldn’t load account activity. Try again.'
 /** Sign-in attempts the history shows before it is asked for more. */
 const RECENT_ATTEMPTS = 5
 /** How many more each press shows: one page of the history. */
@@ -142,7 +142,7 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
     if (lifetime.current.signal.aborted) return
     toast({
       title: 'Couldn’t sign out',
-      description: error instanceof Error ? error.message : 'Please try again.',
+      description: error instanceof Error ? error.message : 'Try again.',
       variant: 'destructive',
     })
     void sessions.refetch()
@@ -156,7 +156,7 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
       target === 'others'
         ? '/api/profile/sessions?except=current'
         : `/api/profile/sessions/${encodeURIComponent(target.id)}`,
-      { method: 'DELETE', signal, fallback: 'Please try again.' }
+      { method: 'DELETE', signal, fallback: 'Try again.' }
     )
     // Only this browser's own session answers so, and its row has no button.
     if (result.signedOut) return signOutHere()
@@ -268,13 +268,13 @@ function SessionsCard({
                   aria-hidden="true"
                 />
                 {/* Row titles and metadata use one size on every tab. */}
-                <span className="text-sm font-medium">
+                <span className="text-sm font-semibold">
                   {deviceName(session.userAgent)}
                 </span>
                 {session.current && <Badge>This browser</Badge>}
               </div>
               <MetaLine
-                className="text-xs text-muted-foreground"
+                className="text-xs tabular-nums text-muted-foreground"
                 items={[
                   { key: 'method', text: methodName(session.authMethod) },
                   {

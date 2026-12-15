@@ -56,7 +56,7 @@ export function useUploadProfiles(refreshKey = 0) {
     error: !failure
       ? ''
       : failure instanceof RefusedRequest
-        ? 'Could not load upload profiles.'
+        ? 'Couldn’t load upload profiles. Try again.'
         : failure.message,
   }
 }
@@ -132,7 +132,7 @@ function describeProfile({
   if (error) return error
   if (!profile)
     return data
-      ? 'This profile is no longer available. Choose another profile or private output.'
+      ? 'Profile unavailable. Choose another or use private output.'
       : 'Loading the selected upload profile…'
   const effective = effectiveOptions(selectedId, data, profile)
   const tagCount = effective.tagIds?.length || 0
@@ -236,7 +236,7 @@ export function ProfilePicker({
       </Select>
       {data && !canShare && (
         <p className="text-xs text-muted-foreground">
-          Your uploads are private because your roles do not allow sharing.
+          Your role can’t share files, so uploads are private.
         </p>
       )}
       <p
@@ -250,14 +250,13 @@ export function ProfilePicker({
         canShare &&
         effective.visibility === 'PUBLIC' && (
           <p className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs leading-relaxed text-foreground">
-            This profile makes the output public. Anyone with its link can
-            access content from your selected files, including content that was
-            private.
+            This profile makes the output public. Anyone with the link can read
+            the selected content, even from private files.
           </p>
         )}
       {error && !selectedId && (
         <p className="text-xs text-muted-foreground">
-          {error} You can still continue with private output.
+          {error} Private output is still available.
         </p>
       )}
     </div>

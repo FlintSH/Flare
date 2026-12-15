@@ -190,7 +190,7 @@ function RowThumb({
           className="object-cover"
         />
       ) : ext ? (
-        <span className="text-[10px] font-semibold tracking-tight text-muted-foreground">
+        <span className="max-w-full truncate text-xs font-semibold tracking-tight text-muted-foreground">
           {ext}
         </span>
       ) : (

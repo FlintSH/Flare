@@ -60,7 +60,8 @@ describe('account upload token', () => {
     )
     expect(harness.toast).toHaveBeenCalledWith({
       title: 'Upload token replaced',
-      description: 'Download fresh configurations to reconnect your tools.',
+      description:
+        'Update older tools with the new token. Named connections keep working.',
     })
   })
 
@@ -85,12 +86,12 @@ describe('account upload token', () => {
     expect(harness.toast.mock.calls.map(([notice]) => notice)).toEqual([
       {
         title: 'Couldn’t load upload token',
-        description: 'Please try again.',
+        description: 'Try again.',
         variant: 'destructive',
       },
       {
         title: 'Couldn’t replace upload token',
-        description: 'Please try again.',
+        description: 'Try again.',
         variant: 'destructive',
       },
     ])

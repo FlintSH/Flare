@@ -109,7 +109,7 @@ export function UploadSettingsField({
       aria-labelledby={id}
       className="space-y-2"
     >
-      <p id={id} className="text-sm font-medium leading-none">
+      <p id={id} className="text-sm font-semibold leading-snug">
         Upload settings
       </p>
       {unread ? (

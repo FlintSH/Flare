@@ -125,7 +125,7 @@ export function RoleFields({
             )}
           >
             {positionProblem ??
-              'Higher numbers outrank lower ones. Equal ranks can’t manage each other.'}
+              'Higher numbers rank first. Only administrators can manage roles at or above their own rank.'}
           </p>
         </div>
       )}
@@ -257,16 +257,16 @@ function PermissionsHeader({
           <Shield aria-hidden="true" />
           <AlertDescription>
             <strong className="font-medium">
-              Administrator grants complete access.
+              Administrator grants full access.
             </strong>{' '}
-            The switches below can’t limit it. Grant it only to trusted
+            Other switches can’t limit it. Grant it only to trusted
             administrators.
           </AlertDescription>
         </Alert>
       )}
       {noMatches && (
         <p className="py-8 text-center text-sm text-muted-foreground">
-          No permissions match your search.
+          No matching permissions. Try a shorter search.
         </p>
       )}
     </>

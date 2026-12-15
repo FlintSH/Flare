@@ -11,7 +11,7 @@ import { fileKind } from '@/lib/files/file-kind'
 
 /** What an archive request that gives no reason fails with. */
 export const ARCHIVE_REQUEST_FAILED =
-  'The archive request could not be completed. Please try again.'
+  'Couldn’t complete the archive request. Try again.'
 
 /** File-library metadata uses MiB; archive contracts use bytes. */
 export function archiveSelectionSize(files: { size: number }[]) {

@@ -18,7 +18,7 @@ export const PERMISSION_GROUPS = [
       {
         key: 'files.update',
         label: 'Edit files',
-        description: 'Organize files and manage their expiration schedules.',
+        description: 'Organize files and set expirations.',
       },
       {
         key: 'files.delete',
@@ -28,13 +28,12 @@ export const PERMISSION_GROUPS = [
       {
         key: 'files.share',
         label: 'Share files',
-        description:
-          'Change file visibility and sharing protection, and choose how your links embed.',
+        description: 'Set visibility, password protection and link previews.',
       },
       {
         key: 'pastes.create',
         label: 'Create pastes',
-        description: 'Create text and code pastes; also requires Upload files.',
+        description: 'Save text and code. Also requires Upload files.',
       },
       {
         key: 'folders.manage',
@@ -49,8 +48,7 @@ export const PERMISSION_GROUPS = [
       {
         key: 'tags.manage',
         label: 'Manage tags',
-        description:
-          'Create tags and tagging rules and organize your files with them.',
+        description: 'Create tags and rules to organize your files.',
       },
     ],
   },
@@ -68,13 +66,13 @@ export const PERMISSION_GROUPS = [
         key: 'links.create',
         label: 'Create links',
         description:
-          'Create shortened URLs. Changing where a link leads also requires Delete links.',
+          'Create shortened URLs. Changing a destination also requires Delete links.',
       },
       {
         key: 'links.delete',
         label: 'Delete links',
         description:
-          'Permanently delete your shortened URLs. Changing where a link leads also requires Create links.',
+          'Permanently delete your shortened URLs. Changing a destination also requires Create links.',
       },
     ],
   },
@@ -122,7 +120,7 @@ export const PERMISSION_GROUPS = [
   {
     id: 'invites',
     label: 'Invitations',
-    description: 'Bring new people to this instance with invite links.',
+    description: 'Invite people to join Flare.',
     permissions: [
       {
         key: 'invites.create',
@@ -211,7 +209,7 @@ export const PERMISSION_GROUPS = [
   {
     id: 'instance',
     label: 'Instance management',
-    description: 'Configure and administer the instance.',
+    description: 'Manage settings and access to Flare.',
     permissions: [
       {
         key: 'audit.read',

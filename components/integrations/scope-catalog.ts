@@ -13,8 +13,9 @@ export type ScopeCredential = 'token' | 'connection'
  * its expiry, where it applies; a connection has no expiry to choose.
  */
 export const ADMINISTRATION_NOTE: Record<ScopeCredential, string> = {
-  token: 'These let the agent act on other accounts and the instance itself.',
-  connection: `These let the agent act on other accounts and the instance itself, and a connection that holds one ends after ${ADMIN_CONNECTION_DAYS} days.`,
+  token:
+    'These permissions let the agent act on other accounts and the instance.',
+  connection: `These permissions cover other accounts and the instance. Granting any of them limits the connection to ${ADMIN_CONNECTION_DAYS} days.`,
 }
 
 /** Why a scope the connection does not hold cannot be ticked in Edit permissions. */

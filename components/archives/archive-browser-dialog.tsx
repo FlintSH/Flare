@@ -68,10 +68,8 @@ export function ArchiveBrowserDialog({
           <>
             <DialogHeader>
               <DialogTitle>Browse archive</DialogTitle>
-              <DialogDescription className="break-words">
-                Contents of{' '}
-                <span className="font-medium text-foreground">{file.name}</span>
-                .
+              <DialogDescription className="break-words font-medium text-foreground">
+                {file.name}
               </DialogDescription>
             </DialogHeader>
           </>

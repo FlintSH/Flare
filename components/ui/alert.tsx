@@ -39,11 +39,14 @@ Alert.displayName = 'Alert'
 
 const AlertTitle = React.forwardRef<
   HTMLParagraphElement,
-  React.HTMLAttributes<HTMLHeadingElement>
+  React.HTMLAttributes<HTMLParagraphElement>
 >(({ className, ...props }, ref) => (
-  <h5
+  <p
     ref={ref}
-    className={cn('mb-1 font-medium leading-5 tracking-tight', className)}
+    className={cn(
+      'mb-1 font-semibold leading-5 [overflow-wrap:anywhere]',
+      className
+    )}
     {...props}
   />
 ))
@@ -55,7 +58,10 @@ const AlertDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn('text-pretty text-sm [&_p]:leading-relaxed', className)}
+    className={cn(
+      'text-pretty text-sm leading-relaxed [overflow-wrap:anywhere]',
+      className
+    )}
     {...props}
   />
 ))

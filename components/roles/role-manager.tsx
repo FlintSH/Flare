@@ -201,11 +201,11 @@ export function RoleManager() {
       toast({
         title: 'Role saved',
         description:
-          'Permissions apply immediately, including existing sessions and integrations.',
+          'Existing sessions and integrations use the new permissions immediately.',
       })
     } catch (error) {
       setError(
-        error instanceof Error ? error.message : 'Could not save this role.'
+        error instanceof Error ? error.message : 'Couldn’t save this role.'
       )
     }
     setBusy(false)
@@ -217,7 +217,7 @@ export function RoleManager() {
     try {
       await apiRequest(`/api/roles/${selected.id}`, {
         method: 'DELETE',
-        fallback: 'Could not delete this role.',
+        fallback: 'Couldn’t delete this role.',
       })
       const loaded = await load()
       if (loaded[0]) select(loaded[0])
@@ -232,7 +232,7 @@ export function RoleManager() {
       })
     } catch (error) {
       setError(
-        error instanceof Error ? error.message : 'Could not delete this role.'
+        error instanceof Error ? error.message : 'Couldn’t delete this role.'
       )
     }
     setBusy(false)
@@ -310,7 +310,7 @@ export function RoleManager() {
                         setError(
                           error instanceof Error
                             ? error.message
-                            : 'Could not load roles.'
+                            : 'Couldn’t load roles.'
                         )
                       )
                     }
@@ -504,8 +504,9 @@ function RoleDetails({
         <Alert variant="info" role="status" className="mb-5">
           <Lock aria-hidden="true" />
           <AlertDescription>
-            This role is at or above your highest role. You can review its
-            permissions; an administrator can change them.
+            {selected?.permissions.includes('administrator')
+              ? 'Only an administrator can edit this role.'
+              : 'This role is at or above your rank. Ask an administrator to edit it.'}
           </AlertDescription>
         </Alert>
       )}
@@ -599,7 +600,7 @@ function DeleteRoleDialog({
           <AlertDialogTitle>Delete {selected?.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             {members > 0 &&
-              `This removes the role from ${members.toLocaleString()} ${members === 1 ? 'member' : 'members'}. They keep permissions from Everyone and their other roles. `}
+              `This removes the role from ${members.toLocaleString('en-US')} ${members === 1 ? 'member' : 'members'}. They keep permissions from Everyone and their other roles. `}
             This cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -643,7 +644,7 @@ function DiscardChangesDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
           <AlertDialogDescription>
-            Your changes to this role have not been saved.
+            You’ll lose your edits to this role.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

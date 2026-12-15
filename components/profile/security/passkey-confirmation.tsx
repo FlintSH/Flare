@@ -45,10 +45,9 @@ export function PasskeyConfirmation({
   return (
     <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
       <p className="text-sm text-muted-foreground">
-        Confirm with a passkey for this account to continue. Confirmation lasts
-        five minutes.
+        Use this account’s passkey. Confirmation lasts five minutes.
         {allowRecovery &&
-          ' If your passkey is unavailable, sign out and use a saved passkey recovery code to restore access.'}
+          ' If you can’t use your passkey, sign out and use a saved passkey recovery code.'}
       </p>
       <Button type="button" variant="outline" disabled={busy} onClick={confirm}>
         <Fingerprint className="mr-2 h-4 w-4" aria-hidden="true" />

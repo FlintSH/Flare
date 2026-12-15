@@ -178,7 +178,7 @@ function DockRowThumb({
           className="object-cover"
         />
       ) : ext ? (
-        <span className="text-[9px] font-semibold tracking-tight text-muted-foreground">
+        <span className="max-w-full truncate text-[10px] font-semibold tracking-tight text-muted-foreground">
           {ext}
         </span>
       ) : (
@@ -212,13 +212,13 @@ function DockRowBody({
           type="button"
           onClick={openUploaded}
           title={file.name}
-          className="block w-full text-left text-xs font-medium text-foreground outline-none hover:underline focus-visible:underline"
+          className="block w-full text-left text-xs font-semibold text-foreground outline-none hover:underline focus-visible:underline"
         >
           <UploadFilename name={file.name} />
         </button>
       ) : (
         <p
-          className="truncate text-xs font-medium text-foreground"
+          className="truncate text-xs font-semibold text-foreground"
           title={file.name}
         >
           <UploadFilename name={file.name} />

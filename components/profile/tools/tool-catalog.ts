@@ -18,50 +18,46 @@ type ToolCopy = {
 export const TOOL_COPY: Record<UploaderClientId, ToolCopy> = {
   sharex: {
     name: 'ShareX',
-    about: 'Windows. Open the downloaded .sxcu file to import it into ShareX.',
+    about: 'On Windows, open the .sxcu file in ShareX.',
     download: () => 'Download config',
     downloaded: {
       title: 'ShareX config downloaded',
-      description:
-        'Open the downloaded .sxcu file in ShareX and confirm the import.',
+      description: 'Open the .sxcu file in ShareX and confirm the import.',
     },
   },
   itake: {
     name: 'iTake',
-    about:
-      'macOS 15 or newer. Imports a config that uploads and copies the link.',
+    about: 'On macOS 15 or later, import the .itup file into iTake.',
     download: () => 'Download config',
     downloaded: {
       title: 'iTake config downloaded',
-      description:
-        'Open the downloaded .itup file and confirm Import in iTake.',
+      description: 'Open the .itup file and confirm Import in iTake.',
     },
   },
   flameshot: {
     name: 'Flameshot',
-    about: 'Linux. Run the downloaded script with Bash.',
+    about: 'On Linux, run the script with Bash.',
     download: () => 'Download script',
     downloaded: {
       title: 'Flameshot script downloaded',
       description:
-        'Run the downloaded script with Bash to capture and upload. Setup instructions are included in the script.',
+        'Run with Bash to capture and upload. The script includes setup instructions.',
     },
   },
   spectacle: {
     name: 'Spectacle',
-    about:
-      'KDE Plasma, screenshots and recordings. Run the downloaded script with Bash.',
+    about: 'On KDE Plasma, run the screenshot or recording script with Bash.',
     download: ({ spectacle }) =>
       `Download ${spectacle.scriptType === 'recording' ? 'recording' : 'screenshot'} script`,
     downloaded: {
       title: 'Spectacle script downloaded',
       description:
-        'Run the downloaded script with Bash to capture and upload. Setup instructions are included in the script.',
+        'Run with Bash to capture and upload. The script includes setup instructions.',
     },
   },
   bash: {
     name: 'Bash script',
-    about: 'Upload from a terminal: bash <script.sh> <file>.',
+    about: 'Pass a file path to the script, as in bash upload.sh photo.png.',
     download: () => 'Download script',
     downloaded: {
       title: 'Bash script downloaded',

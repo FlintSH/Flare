@@ -290,7 +290,7 @@ function SimpleThemeCustomizer({
         {invalid && (
           <p
             id={`${key}-error`}
-            className="text-[0.8rem] font-medium text-destructive"
+            className="text-sm font-medium text-destructive"
           >
             {LEGACY_COLOR_MESSAGE} This value isn&apos;t saved.
           </p>
@@ -305,18 +305,19 @@ function SimpleThemeCustomizer({
         {PRESET_HUES.map(({ hue, name, saturation, lightness }) => (
           <button
             key={hue}
+            aria-pressed={baseHue === hue}
             onClick={() => handleHueChange(hue)}
-            className={`relative h-14 w-full overflow-hidden rounded-md border transition-[border,opacity] ${
+            className={`relative h-14 w-full overflow-hidden rounded-md border transition-colors ${
               baseHue === hue
-                ? 'border-2 border-primary opacity-100'
-                : 'border-transparent opacity-80 hover:opacity-100'
+                ? 'border-2 border-primary'
+                : 'border-transparent hover:border-foreground/60'
             }`}
             style={{
               background: `hsl(${hue}, ${saturation}%, ${lightness}%)`,
             }}
           >
             <div
-              className="absolute inset-0 flex items-center justify-center text-[13px] font-medium tracking-wide"
+              className="absolute inset-0 flex items-center justify-center text-sm font-medium tabular-nums tracking-wide"
               style={{ color: swatchLabelColor(hue, saturation, lightness) }}
             >
               {name}

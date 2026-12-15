@@ -43,7 +43,7 @@ import { type DialogState, SecretDialog, useCloseGuard } from './secret-dialog'
 import { SecretStep } from './secret-step'
 import type { Hook, Snapshot } from './types'
 
-const SAVE_FAILED = 'Could not save the webhook.'
+const SAVE_FAILED = 'Couldn’t save the webhook. Try again.'
 
 /** A webhook's two fields: what it is called, and where its events go. */
 function WebhookFields({
@@ -311,7 +311,7 @@ function WebhookRow({
           onClick={() =>
             void run(
               { action: 'test-webhook', id: hook.id },
-              'Test queued. Its delivery shows below.'
+              'Test queued. Check Delivery history.'
             )
           }
         >
@@ -434,8 +434,8 @@ function EditWebhook({
         <DialogHeader className="shrink-0">
           <DialogTitle>Replace secret</DialogTitle>
           <DialogDescription>
-            Events are signed with the new secret at once, so your receiver
-            rejects them until it has it.
+            Flare starts signing events with the new secret immediately. Update
+            your receiver or it will reject them.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={replace} className="flex min-h-0 flex-1 flex-col">
@@ -486,7 +486,7 @@ function EditWebhook({
             <ConfirmButton
               label="Delete"
               title={`Delete ${hook.name}?`}
-              description="It stops getting events, and its delivery history is deleted."
+              description="This stops deliveries and deletes the webhook’s history."
               disabled={dialog.busy}
               onConfirm={() => void remove()}
             />

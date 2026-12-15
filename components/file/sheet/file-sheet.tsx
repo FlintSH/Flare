@@ -81,7 +81,7 @@ import { useToast } from '@/hooks/use-toast'
 const problem = (failure: unknown) =>
   failure instanceof RefusedRequest || failure instanceof Error
     ? failure.message
-    : 'Please try again.'
+    : 'Try again.'
 
 type SheetStatus = 'loading' | 'ready' | 'missing' | 'failed'
 
@@ -162,16 +162,16 @@ function SheetPlaceholder({
     >
       <SheetTitle className="text-base">
         {status === 'missing'
-          ? 'This file isn’t here'
+          ? 'File unavailable'
           : status === 'failed'
-            ? 'Couldn’t open it'
+            ? 'Couldn’t open this file'
             : 'Opening…'}
       </SheetTitle>
       <SheetDescription>
         {status === 'missing'
-          ? 'It may have been deleted, or it belongs to another account.'
+          ? 'This file may have been deleted or belong to another account.'
           : status === 'failed'
-            ? 'The server didn’t answer. Check your connection and try again.'
+            ? 'Check your connection and try again.'
             : ' '}
       </SheetDescription>
       {status === 'failed' && (
@@ -362,7 +362,7 @@ function FileSheetHeader({
           >
             {file.name}
           </SheetTitle>
-          <SheetDescription className="text-xs">
+          <SheetDescription className="mt-1 text-xs tabular-nums">
             {fileTypeDescription(file)} · {formatFileSize(file.size)} ·{' '}
             {formatDistanceToNowStrict(new Date(file.uploadedAt), {
               addSuffix: true,
@@ -398,7 +398,7 @@ function FileSheetHeader({
                   {
                     method: 'PATCH',
                     body: { name: draft.trim() + extension },
-                    fallback: 'Please try again.',
+                    fallback: 'Try again.',
                   }
                 )
                 return { name: updated.name }
@@ -426,7 +426,7 @@ function FileSheetHeader({
           </div>
           <div className="flex items-center gap-2">
             <p className="mr-auto text-xs text-muted-foreground">
-              The link stays the same.
+              The link won’t change.
             </p>
             <Button
               type="button"
@@ -508,7 +508,7 @@ function FileSheetBody({
       .catch((failure: unknown) => {
         if (!done) throw failure
         toast({
-          title: 'That didn’t save',
+          title: 'Couldn’t save changes',
           description: problem(failure),
           variant: 'destructive',
         })
@@ -528,7 +528,7 @@ function FileSheetBody({
         >(`/api/files/${file.id}`, {
           method: 'PATCH',
           body,
-          fallback: 'Please try again.',
+          fallback: 'Try again.',
         })
         return {
           visibility: updated.visibility,
@@ -608,9 +608,9 @@ function FileSheetBody({
                 'tabular-nums text-muted-foreground'
               )}
             >
-              {file.views.toLocaleString()}{' '}
+              {file.views.toLocaleString('en-US')}{' '}
               {file.views === 1 ? 'view' : 'views'} ·{' '}
-              {file.downloads.toLocaleString()}{' '}
+              {file.downloads.toLocaleString('en-US')}{' '}
               {file.downloads === 1 ? 'download' : 'downloads'}
             </p>
           </Row>
@@ -756,7 +756,7 @@ function LinkBar({ file, link }: { file: FileType; link: string }) {
     } else
       toast({
         title: 'Couldn’t copy the link',
-        description: 'Select it and copy it yourself.',
+        description: 'Select the link and copy it manually.',
         variant: 'destructive',
       })
   }
@@ -822,7 +822,7 @@ function FileExpiryRow({
               ...(at
                 ? { body: { expiresAt: at.toISOString(), action } }
                 : { method: 'DELETE' }),
-              fallback: 'Please try again.',
+              fallback: 'Try again.',
             })
             return at
               ? {
@@ -866,7 +866,7 @@ function FolderRow({
       async () => {
         await apiRequest('/api/files/folders', {
           body: { fileIds: [file.id], folderId },
-          fallback: 'Please try again.',
+          fallback: 'Try again.',
         })
         return { folderId }
       },
@@ -949,7 +949,7 @@ function TagsRow({
         await apiRequest('/api/files/tags', {
           method: 'PATCH',
           body: { fileIds: [file.id], tagId: tag.id, action },
-          fallback: 'Please try again.',
+          fallback: 'Try again.',
         })
         // The file's tags as they now are, shown before the reload.
         return {
@@ -964,7 +964,7 @@ function TagsRow({
       null
     )
     // Another change to this file was still saving.
-    if (saved === undefined) throw new Error('Please try again.')
+    if (saved === undefined) throw new Error('Try again.')
   }
   return (
     <Row label="Tags" busy={busy === 'tags'}>

@@ -11,7 +11,7 @@ describe('OCR dialog state', () => {
       text: null,
       confidence: null,
       notice: null,
-      error: 'Couldn’t extract text. Please try again.',
+      error: 'Couldn’t extract text. Try again.',
       canRetry: true,
     })
   })

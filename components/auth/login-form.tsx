@@ -76,7 +76,7 @@ function recoveryError(result: SignInResult) {
   if (result?.ok && !result.error) return null
   return result?.error === SignInError.TooManyAttempts
     ? TOO_MANY_SIGN_IN_ATTEMPTS
-    : 'Sign-in failed. Check your email and use an unused code from your latest set of passkey recovery codes.'
+    : 'Couldn’t sign in. Check your email and use an unused code from your latest set of passkey recovery codes.'
 }
 
 export function LoginForm({
@@ -139,7 +139,7 @@ export function LoginForm({
     try {
       await signIn('oidc', { callbackUrl: '/dashboard' })
     } catch {
-      setError('Unable to start sign-in. Please try again.')
+      setError('Couldn’t start sign-in. Try again.')
       setLoading(null)
     }
   }

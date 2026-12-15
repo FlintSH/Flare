@@ -200,8 +200,7 @@ function useOpenSelection(
       if (signal.aborted) return
       toast({
         title: 'Couldn’t open selected files',
-        description:
-          error instanceof Error ? error.message : 'Please try again.',
+        description: error instanceof Error ? error.message : 'Try again.',
         variant: 'destructive',
       })
     }

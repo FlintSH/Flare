@@ -16,7 +16,8 @@ export async function checkManagementProof(
 ): Promise<string | null> {
   const result = await refresh()
   if (result.error) throw result.error
-  if (!result.data) throw new Error('Unable to refresh your security settings.')
+  if (!result.data)
+    throw new Error('Couldn’t refresh your security settings. Try again.')
   const status = result.data
   const recent = requirePasskey
     ? status.canUseRecentPasskey

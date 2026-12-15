@@ -142,7 +142,7 @@ describe('the administration through MCP switch', () => {
     const dialog = screen.getByRole('alertdialog')
     expect(dialog.textContent).toContain('Turn off administration through MCP?')
     expect(dialog.textContent).toContain(
-      'When you save, every agent connection and token loses its administration permissions. Turning this on again does not give them back.'
+      'Saving removes admin permissions from all agent connections and tokens. Turning this back on won’t restore them.'
     )
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('alertdialog')).toBeNull()

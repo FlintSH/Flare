@@ -99,7 +99,7 @@ describe('appearance studio links', () => {
   it('gives delegated designers no link to editors they cannot see', () => {
     const html = studio(['settings.read', 'appearance.manage'])
     expect(html).not.toContain('advanced-styles')
-    expect(html).toContain('Restore a previous appearance below.')
+    expect(html).toContain('Restore a previous appearance.')
     expect(html).toContain('Your favicon is below.</p>')
   })
 })

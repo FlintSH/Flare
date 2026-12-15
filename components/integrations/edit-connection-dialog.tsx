@@ -54,10 +54,10 @@ import { SecretStep, UploadExample } from './secret-step'
 import type { ConnectionsEnv, Token, ToolDownload } from './types'
 import { useOrigin } from './use-origin'
 
-const SAVE_FAILED = 'Could not save the connection.'
-const REPLACE_FAILED = 'Could not replace the token.'
-const DOWNLOAD_FAILED = 'Could not make a new file.'
-const DELETE_FAILED = 'Could not delete the connection.'
+const SAVE_FAILED = 'Couldn’t save the connection. Try again.'
+const REPLACE_FAILED = 'Couldn’t replace the token. Try again.'
+const DOWNLOAD_FAILED = 'Couldn’t make a new file. Try again.'
+const DELETE_FAILED = 'Couldn’t delete the connection. Try again.'
 const NO_SCOPES = 'Choose at least one allowed action.'
 
 /**
@@ -405,7 +405,7 @@ function EditForm({
           />
           {!forTool && (
             <fieldset disabled={busy}>
-              <legend className="mb-2 text-sm font-medium">
+              <legend className="mb-2 text-sm font-semibold">
                 Allowed actions
               </legend>
               <ScopePicker

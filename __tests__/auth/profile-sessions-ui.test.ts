@@ -122,7 +122,7 @@ async function open() {
 /** Each session's name with the buttons on its row. */
 const rows = (card: HTMLElement) =>
   [...card.querySelectorAll('.rounded-xl.border')].map((node) => [
-    node.querySelector('.font-medium')?.textContent,
+    node.querySelector('svg + span')?.textContent,
     ...within(node as HTMLElement)
       .queryAllByRole('button')
       .map((button) => button.textContent),

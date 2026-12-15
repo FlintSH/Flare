@@ -156,7 +156,7 @@ export function MediaSlider({
       />
       {hint && hover && !disabled && (
         <div
-          className="pointer-events-none absolute bottom-full mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md bg-black/85 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white shadow"
+          className="pointer-events-none absolute bottom-full mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md bg-black/85 px-1.5 py-0.5 text-xs font-medium tabular-nums text-white shadow"
           // Kept inside the slider, so the player's edge doesn't clip it.
           style={{ left: Math.min(Math.max(hover.x, 20), hover.width - 20) }}
           aria-hidden="true"

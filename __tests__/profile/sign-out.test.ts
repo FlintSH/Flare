@@ -73,7 +73,7 @@ describe('useSignOut', () => {
     await useSignOut()()
     expect(harness.toast).toHaveBeenCalledWith({
       title: 'Couldn’t sign out',
-      description: 'Please try again.',
+      description: 'Try again.',
       variant: 'destructive',
     })
   })
@@ -107,7 +107,7 @@ function find(
 
 function render() {
   harness.cursor = 0
-  return ProfileDeleteAccount()
+  return ProfileDeleteAccount({ canExport: false })
 }
 
 const confirmButton = () =>

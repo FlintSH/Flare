@@ -45,7 +45,7 @@ import { cn, formatFileSize, getRelativeTime } from '@/lib/utils'
 // 1,000 are abbreviated (1.4K) so large numbers leave room for the labels.
 const labelClassName =
   'inline-flex h-5 min-w-0 items-center gap-1 overflow-hidden rounded-md border border-border/60 bg-muted/70 px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none'
-const compactCount = new Intl.NumberFormat(undefined, { notation: 'compact' })
+const compactCount = new Intl.NumberFormat('en-US', { notation: 'compact' })
 
 const graphemes =
   typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null
@@ -61,14 +61,17 @@ function CardName({ name }: { name: string }) {
   const boundary = end.findIndex(
     (part, i) => i <= end.length - 7 && part === ' '
   )
-  const tail = boundary < 0 ? end.length : end.length - boundary
+  // Keep the separator on the shrinking side so it disappears with the
+  // omitted text and survives intact when the whole name fits.
+  let split = parts.length - end.length + (boundary < 0 ? 0 : boundary + 1)
+  while (parts[split] === ' ') split++
   return (
     <>
       <span className="overflow-hidden text-ellipsis whitespace-pre">
-        {parts.slice(0, -tail).join('')}
+        {parts.slice(0, split).join('')}
       </span>
       <span className="flex max-w-[70%] shrink-0 justify-end overflow-hidden">
-        {parts.slice(-tail).join('')}
+        {parts.slice(split).join('')}
       </span>
     </>
   )
@@ -392,7 +395,7 @@ function CardCounts({
       <span
         className="inline-flex items-center gap-1"
         aria-label={`${views} views`}
-        title={`${views.toLocaleString()} views`}
+        title={`${views.toLocaleString('en-US')} views`}
       >
         <Eye className="h-3 w-3" />
         {compactCount.format(views)}
@@ -400,7 +403,7 @@ function CardCounts({
       <span
         className="inline-flex items-center gap-1"
         aria-label={`${downloads} downloads`}
-        title={`${downloads.toLocaleString()} downloads`}
+        title={`${downloads.toLocaleString('en-US')} downloads`}
       >
         <Download className="h-3 w-3" />
         {compactCount.format(downloads)}

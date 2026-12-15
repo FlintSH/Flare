@@ -25,7 +25,7 @@ export function useSignOut({
       console.error('Logout error:', error)
       toast({
         title: 'Couldn’t sign out',
-        description: 'Please try again.',
+        description: 'Try again.',
         variant: 'destructive',
       })
     }

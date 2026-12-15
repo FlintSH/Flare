@@ -39,7 +39,7 @@ export function CopyButton({
   }
 
   const status =
-    state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : null
+    state === 'copied' ? 'Copied' : state === 'failed' ? 'Couldn’t copy' : null
   return (
     <>
       <Button

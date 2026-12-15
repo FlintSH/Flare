@@ -97,19 +97,19 @@ function actionDescription(
     case 'allow-other-methods':
       return 'Your saved password or SSO method will be allowed again, with any existing authenticator requirement. Dedicated passkey recovery codes will stop working. Registered passkeys stay saved, and all browser sessions will end.'
     case 'passkey-codes':
-      return 'All previous passkey recovery codes will stop working immediately. Save the new set before signing in again. Each code grants full access with only your email address.'
+      return 'Old passkey recovery codes stop working immediately. Save the new codes before signing in again. Each grants full access with just your email address.'
     case 'setup':
       return setup
         ? 'Scan the QR code with your authenticator app, then enter the code it generates.'
-        : 'First, confirm your identity. You will connect your app in the next step.'
+        : 'Confirm your identity before connecting your app.'
     case 'codes':
-      return 'Your old recovery codes will stop working immediately. Save the new set before signing in again.'
+      return 'Old codes stop working immediately. Save the new codes before signing in again.'
     case 'disable':
       return status?.passkeyRequired
-        ? 'Your saved authenticator and its recovery codes will be removed. Your passkey requirement stays on, so password sign-in will remain blocked.'
-        : 'Your password will no longer need an authenticator code. Existing recovery codes will also stop working.'
+        ? 'This removes your authenticator and its recovery codes. A passkey is still required, so password sign-in stays blocked.'
+        : 'Password sign-in will no longer require a code. Existing recovery codes will stop working.'
     case 'add-passkey':
-      return 'Give your passkey a name you will recognize, then follow your browser’s instructions.'
+      return 'Name this passkey, then follow your browser’s instructions.'
     case 'remove-passkey':
       return `“${selectedPasskey?.name}” will no longer sign you in. This does not delete it from your device or password manager.`
     default:
@@ -150,10 +150,9 @@ function dialogDescription(
   status: SecurityStatus | undefined,
   selectedPasskey: AccountPasskey | null
 ) {
-  if (codes)
-    return 'These codes are shown only once. Save them before continuing.'
+  if (codes) return 'Save these codes now. You won’t see them again.'
   if (complete)
-    return 'For your protection, all previous sessions have ended. Sign in again to continue.'
+    return 'All previous sessions have ended. Sign in again to continue.'
   return actionDescription(action, setup, status, selectedPasskey)
 }
 
@@ -332,7 +331,7 @@ function AccountSignInSecurity() {
   const signOut = useSignOut({
     onError: () => {
       if (lifetime.current.signal.aborted) return
-      setError('Unable to open sign-in. Open the login page to sign in again.')
+      setError('Couldn’t open sign-in. Go to the login page and sign in again.')
       setBusy(false)
     },
   })
@@ -363,7 +362,7 @@ function AccountSignInSecurity() {
       .then((result) => {
         if (!signal.aborted && result.error)
           setError(
-            'Unable to refresh your security settings. Try again or sign in again.'
+            'Couldn’t refresh your security settings. Try again or sign in again.'
           )
       })
       .finally(() => {
@@ -466,8 +465,8 @@ function AccountSignInSecurity() {
         {loadError && (
           <div role="alert" className="space-y-3">
             <p className="text-sm text-destructive">
-              Unable to load your security settings. Sign in again if your
-              session has expired.
+              Couldn’t load security settings. If your session expired, sign in
+              again.
             </p>
             <Button type="button" variant="outline" onClick={() => refetch()}>
               Try again
@@ -596,7 +595,7 @@ function AuthenticatorSection({
         {/* Status badges follow the title on its line, at every
             width. Sub-section headings sit below the card title. */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <h4 id="authenticator-heading" className="text-sm font-medium">
+          <h4 id="authenticator-heading" className="text-sm font-semibold">
             Authenticator app
           </h4>
           <Badge variant={status.twoFactorEnabled ? 'success' : 'outline'}>
@@ -621,8 +620,8 @@ function AuthenticatorSection({
         </Button>
       ) : (
         <p className="rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground">
-          Your account signs in through SSO. Manage two-factor authentication
-          with your identity provider. You can also add a passkey below.
+          Manage two-factor authentication with your SSO provider. You can also
+          add a passkey below.
         </p>
       )}
     </section>
@@ -640,8 +639,8 @@ function AuthenticatorEnabled({
     <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
       {status.passkeyRequired && (
         <p className="text-sm text-muted-foreground">
-          Your authenticator is saved, but password and authenticator sign-in
-          are blocked while a passkey is required.
+          Your authenticator stays saved. Requiring a passkey blocks password
+          and authenticator sign-in.
         </p>
       )}
       <div className="flex items-center gap-2 text-sm font-medium">
@@ -652,8 +651,8 @@ function AuthenticatorEnabled({
       {status.recoveryCodesRemaining <= 2 && (
         <p className="text-sm text-destructive">
           {status.recoveryCodesRemaining === 0
-            ? 'You have no recovery codes left. Replace them now to keep a way back in.'
-            : 'Replace your recovery codes soon so you always have a way back in.'}
+            ? 'No recovery codes left. Replace them now to keep a way back in.'
+            : 'Replace your codes soon to keep a way back in.'}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
@@ -698,7 +697,7 @@ function PasskeysSection({
       className="space-y-4 border-t pt-6"
     >
       <div>
-        <h4 id="passkeys-heading" className="text-sm font-medium">
+        <h4 id="passkeys-heading" className="text-sm font-semibold">
           Passkeys
         </h4>
         <p className="mt-1 max-w-xl text-sm text-muted-foreground">
@@ -746,8 +745,8 @@ function PasskeysSection({
       )}
       {lastRequired && (
         <p className="text-xs text-muted-foreground">
-          Add a second passkey before removing your last one, or explicitly
-          allow other sign-in methods.
+          Add another passkey or allow other sign-in methods before removing
+          your last passkey.
         </p>
       )}
       {(status.passkeys.length > 0 || status.passkeyRequired) && (
@@ -839,8 +838,8 @@ function RequirePasskeyPanel({
       </div>
       <p className="text-sm text-muted-foreground">
         {status.passkeyRequired
-          ? 'Only a passkey or a dedicated passkey recovery code can sign in. Password, authenticator, and SSO sign-in are blocked until you explicitly allow them again.'
-          : 'Require a passkey and block password, authenticator, and SSO sign-in. You will save a separate set of emergency passkey recovery codes.'}
+          ? 'Sign in with a passkey or passkey recovery code. Password, authenticator and SSO sign-in stay blocked until you allow them again.'
+          : 'Requiring a passkey blocks password, authenticator and SSO sign-in. You’ll save separate passkey recovery codes.'}
       </p>
       {status.passkeyRequired ? (
         <>
@@ -880,8 +879,8 @@ function RequirePasskeyPanel({
         <>
           {!hasEmail && (
             <p className="text-sm text-muted-foreground">
-              Add an email address to your account first. Your email identifies
-              the account when using emergency recovery codes.
+              Add an email address first. Passkey recovery codes need it to
+              identify your account.
             </p>
           )}
           <Button
@@ -1052,8 +1051,8 @@ function TotpSetupFields({ setup, busy }: { setup: Setup; busy: boolean }) {
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
           Keep this key private. Setup expires after{' '}
-          {SECURITY_CHALLENGE_MINUTES} minutes; cancel and start again if
-          needed.
+          {SECURITY_CHALLENGE_MINUTES} minutes. If it expires, cancel and start
+          again.
         </p>
       </div>
       <div className="space-y-2">

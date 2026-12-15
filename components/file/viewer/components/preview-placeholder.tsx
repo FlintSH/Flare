@@ -35,9 +35,9 @@ export function PreviewPlaceholder({
       {...props}
     >
       <Icon className="mb-1 h-5 w-5 text-muted-foreground" aria-hidden="true" />
-      <Title className="text-pretty text-sm font-medium">{title}</Title>
+      <Title className="text-balance text-sm font-semibold">{title}</Title>
       {description && (
-        <p className="max-w-xs text-pretty text-xs leading-relaxed text-muted-foreground">
+        <p className="max-w-xs text-pretty text-sm leading-relaxed text-muted-foreground">
           {description}
         </p>
       )}

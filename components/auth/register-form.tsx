@@ -5,7 +5,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
-import { AlertCircle, MailCheck, TriangleAlert } from 'lucide-react'
+import { AlertCircle, Info, MailCheck, TriangleAlert } from 'lucide-react'
 import { signIn } from 'next-auth/react'
 
 import { AuthFooter, authLinkClassName } from '@/components/auth/auth-shell'
@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
+import { LOCAL_SIGN_IN_PATH, SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-policy'
 
@@ -29,7 +29,7 @@ async function registerAndSignIn(account: {
 }) {
   const { nextAction } = await apiRequest<{ nextAction?: string }>(
     '/api/auth/register',
-    { body: account, fallback: 'Failed to register' }
+    { body: account, fallback: 'Couldn’t create your account. Try again.' }
   )
 
   // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- signing in needs the account the request above creates
@@ -37,12 +37,9 @@ async function registerAndSignIn(account: {
     email: account.email,
     password: account.password,
     redirect: false,
-  })
+  }).catch(() => null)
 
-  if (result?.error) {
-    throw new Error('Failed to sign in after registration')
-  }
-  return nextAction
+  return { nextAction, signedIn: Boolean(result?.ok && !result.error) }
 }
 
 function registerError(error: unknown) {
@@ -50,7 +47,7 @@ function registerError(error: unknown) {
     ? `${error.message} Ask the person who invited you for a new link.`
     : error instanceof Error
       ? error.message
-      : 'Something went wrong'
+      : 'Couldn’t create your account. Try again.'
 }
 
 export function RegisterForm({
@@ -67,6 +64,7 @@ export function RegisterForm({
 }) {
   const router = useRouter()
   const [isLoading, setIsLoading] = useState(false)
+  const [needsSignIn, setNeedsSignIn] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -81,26 +79,29 @@ export function RegisterForm({
     const name = formData.get('name') as string
 
     if (password !== confirmPassword) {
-      setError('Passwords do not match')
+      setError('Enter the same password in both fields.')
       setIsLoading(false)
       return
     }
 
     if (password.length < ACCOUNT_PASSWORD_MIN_LENGTH) {
-      setError(
-        `Password must be at least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters long`
-      )
+      setError(`Use at least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters.`)
       setIsLoading(false)
       return
     }
 
     try {
-      const nextAction = await registerAndSignIn({
+      const { nextAction, signedIn } = await registerAndSignIn({
         email,
         password,
         name,
         ...(invite ? { invite } : {}),
       })
+      if (!signedIn) {
+        setNeedsSignIn(true)
+        setIsLoading(false)
+        return
+      }
       router.push(
         nextAction === 'verify_email' ? '/auth/verify-email' : '/dashboard'
       )
@@ -108,6 +109,22 @@ export function RegisterForm({
       setError(registerError(error))
     }
     setIsLoading(false)
+  }
+
+  if (needsSignIn) {
+    return (
+      <div className="space-y-5">
+        <Alert variant="info" role="status">
+          <Info aria-hidden="true" />
+          <AlertDescription>
+            Account created. Sign in with your email and password.
+          </AlertDescription>
+        </Alert>
+        <Button asChild className="h-11 w-full">
+          <Link href={LOCAL_SIGN_IN_PATH}>Sign in</Link>
+        </Button>
+      </div>
+    )
   }
 
   return (

@@ -74,7 +74,7 @@ export function MoveFilesDialog({
         setError(
           failure instanceof Error
             ? failure.message
-            : 'Couldn’t move these files.'
+            : 'Couldn’t move these files. Try again.'
         )
     }
     if (!signal.aborted) setMoving(false)
@@ -93,7 +93,7 @@ export function MoveFilesDialog({
           </DialogTitle>
           <DialogDescription className="break-words">
             <MoveDescription files={files} />
-            Links, tags, and file privacy stay the same.
+            Links, tags and access stay the same.
           </DialogDescription>
         </DialogHeader>
         {/* The same list as the archive destination picker. New folders go
@@ -115,8 +115,8 @@ export function MoveFilesDialog({
           <Alert variant="info" role="status">
             <Link2 aria-hidden="true" />
             <AlertDescription>
-              This folder has a share link. Public files you move here will
-              appear on its shared page.
+              This folder is shared. Its link will show public files you move
+              here.
             </AlertDescription>
           </Alert>
         )}
@@ -169,8 +169,7 @@ function MoveNotices({
     <>
       {unavailable && (
         <p role="alert" className="text-sm text-destructive">
-          The selected folder is no longer available. Choose another
-          destination.
+          Folder unavailable. Choose another destination.
         </p>
       )}
       {error && (

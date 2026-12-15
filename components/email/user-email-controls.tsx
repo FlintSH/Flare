@@ -30,7 +30,7 @@ export function UserEmailControls({ userId }: { userId: string }) {
         await refresh()
       })
       .catch(() => {
-        if (active) setError('Unable to load email controls.')
+        if (active) setError('Couldn’t load email controls.')
       })
     return () => {
       active = false
@@ -49,9 +49,7 @@ export function UserEmailControls({ userId }: { userId: string }) {
       await refresh()
     } catch (error) {
       setError(
-        error instanceof Error
-          ? error.message
-          : 'Unable to update email policy.'
+        error instanceof Error ? error.message : 'Couldn’t update email policy.'
       )
     }
     setBusy(false)
@@ -97,10 +95,10 @@ function EmailStatusControls({
       <p className="text-sm text-muted-foreground">
         {status.verified ? 'Address verified.' : 'Address not verified.'}{' '}
         {status.exempt
-          ? 'Exempt from required verification.'
+          ? 'Verification exemption active.'
           : status.required
             ? 'Verification is required.'
-            : 'Following the instance policy.'}
+            : 'Uses the instance policy.'}
       </p>
       {status.pendingEmail && (
         <p className="text-sm break-all">

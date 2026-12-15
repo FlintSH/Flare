@@ -549,7 +549,7 @@ function useSaveTheme(
         await apiRequest('/api/customization/preferences', {
           method: 'PATCH',
           body: { themeMode },
-          fallback: 'Your theme couldn’t be saved.',
+          fallback: 'Try again.',
         })
         await refreshAppearance()
         close()
@@ -666,7 +666,7 @@ function useLookup(trimmed: string, held: boolean) {
       apiRequest<FindResults>('/api/search', {
         body: { q: trimmed },
         signal: controller.signal,
-        fallback: 'Search failed.',
+        fallback: 'Couldn’t search. Try again.',
       }).then(
         (results) => {
           if (latest.current === trimmed)
@@ -821,7 +821,7 @@ function heldGroups(
           icon: <FileText className="h-4 w-4" />,
           title: 'Open this text in Paste',
           meta: textSecret
-            ? `It holds ${textSecret}, so it opens as a private paste`
+            ? `May contain ${textSecret}. Opens as a private paste.`
             : 'Long text isn’t searched',
           run: () => {
             handOff({ kind: 'text', text: query, private: !!textSecret })

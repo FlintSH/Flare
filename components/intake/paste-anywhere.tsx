@@ -74,8 +74,8 @@ function giftTitle(gift: Gift) {
 function textDetail(gift: Extract<Gift, { kind: 'text' }>, access: Access) {
   if (!gift.secret) return 'Review the text before sharing.'
   return access.privatePaste
-    ? `Looks like ${gift.secret}. It opens in Paste as a private paste.`
-    : `Looks like ${gift.secret}, so it isn’t shared from here.`
+    ? `May contain ${gift.secret}. Opens as a private paste.`
+    : `May contain ${gift.secret}. Sharing is unavailable here.`
 }
 
 function GiftIcon({ gift, warn }: { gift: Gift; warn: boolean }) {

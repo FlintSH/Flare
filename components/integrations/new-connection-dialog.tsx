@@ -61,8 +61,8 @@ import { useOrigin } from './use-origin'
 /** What a new connection can be: a plain token, a screenshot tool, or an agent. */
 export type NewKind = 'token' | 'agent' | UploaderClientId
 
-const CREATE_FAILED = 'Could not create the token.'
-const CONNECT_FAILED = 'Could not connect the tool.'
+const CREATE_FAILED = 'Couldn’t create the token. Try again.'
+const CONNECT_FAILED = 'Couldn’t connect the tool. Try again.'
 const NO_SCOPES = 'Choose at least one allowed action.'
 
 /** The kinds this account can start, in the order the dialog offers them. */
@@ -371,14 +371,14 @@ function NewForm({
                 profiles={env.profiles}
                 disabled={busy}
               />
-              <p className="text-pretty text-xs text-muted-foreground">
+              <p className="text-pretty text-sm text-muted-foreground">
                 The file includes this connection’s token. Keep it private.
               </p>
             </>
           ) : (
             <>
               <fieldset disabled={busy}>
-                <legend className="mb-2 text-sm font-medium">
+                <legend className="mb-2 text-sm font-semibold">
                   Allowed actions
                 </legend>
                 <ScopePicker

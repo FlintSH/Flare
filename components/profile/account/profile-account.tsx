@@ -38,7 +38,7 @@ async function uploadAvatar(file: File) {
   formData.append('file', file)
   await apiRequest('/api/profile/avatar', {
     body: formData,
-    fallback: 'Please try again.',
+    fallback: 'Try again.',
   })
 }
 
@@ -93,8 +93,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
       console.error('Avatar upload error:', error)
       toast({
         title: 'Couldn’t update avatar',
-        description:
-          error instanceof Error ? error.message : 'Please try again.',
+        description: error instanceof Error ? error.message : 'Try again.',
         variant: 'destructive',
       })
     }
@@ -108,7 +107,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
     if (mutationStarted) void refreshSecurity()
     toast({
       title: 'Couldn’t save profile',
-      description: error instanceof Error ? error.message : 'Please try again.',
+      description: error instanceof Error ? error.message : 'Try again.',
       variant: 'destructive',
     })
   }
@@ -139,7 +138,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
         ...(emailStatus?.enabled ? {} : { email: emailRef.current?.value }),
         ...(changesEmail ? proof : {}),
       },
-      'Please try again.'
+      'Try again.'
     )
 
     if (changesEmail) {
@@ -357,7 +356,7 @@ function EmailChangeProof({
               data-sensitive="true"
             />
             <p className="text-xs text-muted-foreground">
-              Needed to change your sign-in email.
+              Required to change your email.
             </p>
           </div>
           {security.twoFactorEnabled && (
@@ -387,8 +386,7 @@ function EmailChangeProof({
         !security.canUseRecentSso && (
           <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
             <p className="text-sm text-muted-foreground">
-              Confirm your identity with a fresh SSO sign-in, then return here
-              to change your email.
+              Sign in with SSO again, then return here to change your email.
             </p>
             <Button
               type="button"
@@ -411,8 +409,8 @@ function EmailChangeProof({
       )}
       {security && recentProof && (
         <p className="text-sm text-muted-foreground">
-          Your recent {recentSecurityProofName(security)} sign-in confirms your
-          identity for this email change.
+          Your recent {recentSecurityProofName(security)} sign-in confirms this
+          email change.
         </p>
       )}
     </>

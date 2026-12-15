@@ -84,7 +84,7 @@ export function UploadExample({
       snippet={{
         id: 'upload',
         title: 'Upload a file',
-        note: `Any uploader works: send the file as \`file\` with this header. The link is \`${SHARE_LINK_PATH}\` in the response.`,
+        note: `Send the file as \`file\` with the authorization header. Find the link at \`${SHARE_LINK_PATH}\` in the response.`,
         language: 'shell',
         code: `curl -H "Authorization: Bearer ${token}" -F "file=@photo.png" ${origin}/api/files`,
       }}

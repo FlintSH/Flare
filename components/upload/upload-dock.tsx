@@ -448,14 +448,14 @@ function DockBody({
             active={filter === 'all'}
             onClick={() => onFilterChange('all')}
           >
-            All {summary.newest.length.toLocaleString()}
+            All {summary.newest.length.toLocaleString('en-US')}
           </FilterChip>
           <FilterChip
             active={filter === 'failed'}
             destructive
             onClick={() => onFilterChange('failed')}
           >
-            Failed {summary.failedCount.toLocaleString()}
+            Failed {summary.failedCount.toLocaleString('en-US')}
           </FilterChip>
         </div>
       )}
@@ -541,9 +541,9 @@ function DockDisclosure({
       className="flex min-w-0 flex-1 items-center gap-2 max-sm:min-h-11 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
     >
       <DockStatusGlyph icon={heading.icon} />
-      <span className="min-w-0 flex-1 text-sm font-medium tracking-tight tabular-nums text-balance">
+      <span className="min-w-0 flex-1 text-sm font-semibold tracking-tight tabular-nums text-balance">
         {completeCount
-          ? `${completeCount.toLocaleString()} uploaded`
+          ? `${completeCount.toLocaleString('en-US')} uploaded`
           : heading.title}
       </span>
       {!completeCount && heading.detail && (

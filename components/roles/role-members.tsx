@@ -148,7 +148,7 @@ function SavedRoleMembers({
     {
       whole: true,
       enabled: canRead,
-      fallback: 'Could not load members.',
+      fallback: 'Couldn’t load members.',
       placeholderData: (previous) => previous,
     }
   )
@@ -172,7 +172,7 @@ function SavedRoleMembers({
         <h2 id="role-members" className={cardTitleClassName}>
           Members{' '}
           <span className="font-normal tabular-nums text-muted-foreground">
-            {total.toLocaleString()}
+            {total.toLocaleString('en-US')}
           </span>
         </h2>
         {canRead && !refusal && (
@@ -210,7 +210,7 @@ function SavedRoleMembers({
         />
       ) : (
         <p className="mt-2 text-sm text-muted-foreground">
-          Seeing who holds a role needs the “View users” permission.
+          You need “View users” to see members.
         </p>
       )}
       <p className="sr-only" role="status">
@@ -293,7 +293,9 @@ function MemberList({
                   <AvatarFallback>{initials(person.name)}</AvatarFallback>
                 </Avatar>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{person.name}</p>
+                  <p className="truncate text-sm font-semibold">
+                    {person.name}
+                  </p>
                   <p className="truncate text-xs text-muted-foreground">
                     {blocked || person.email}
                   </p>
@@ -335,7 +337,7 @@ function MemberList({
           >
             Previous
           </Button>
-          <span className="text-muted-foreground">
+          <span className="tabular-nums text-muted-foreground">
             Page {shownPage} of {pages}
           </span>
           <Button

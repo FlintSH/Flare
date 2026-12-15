@@ -13,7 +13,7 @@ import { PreviewPlaceholder } from '../components/preview-placeholder'
 import { usePreviewText } from '../preview-text'
 import { parseTable } from './parse-table'
 
-const failedSpreadsheet = () => 'This spreadsheet couldn’t be loaded.'
+const failedSpreadsheet = () => 'Couldn’t load this spreadsheet.'
 
 const count = (value: number, noun: string) =>
   `${value.toLocaleString('en-US')} ${noun}${value === 1 ? '' : 's'}`
@@ -77,14 +77,14 @@ export function CsvViewer({
         aria-label="Spreadsheet data"
         tabIndex={0}
       >
-        <table className="w-full border-collapse text-sm">
+        <table className="w-full border-collapse text-sm tabular-nums">
           <thead className="sticky top-0 z-10 bg-muted">
             <tr>
               {csvData[0]?.map((header, index) => (
                 <th
                   key={index}
                   scope="col"
-                  className="whitespace-nowrap border-b border-r border-border px-3 py-2 text-left font-medium last:border-r-0"
+                  className="whitespace-nowrap border-b border-r border-border px-3 py-2 text-left font-semibold last:border-r-0"
                 >
                   {header || `Column ${index + 1}`}
                 </th>
@@ -114,7 +114,7 @@ export function CsvViewer({
         </table>
       </div>
       {/* The first row is shown as the header, so it isn't counted. */}
-      <p className="shrink-0 border-t border-border/60 px-4 py-2 text-xs text-muted-foreground sm:px-5">
+      <p className="shrink-0 border-t border-border/60 px-4 py-2 text-xs tabular-nums text-muted-foreground sm:px-5">
         {count(csvData.length - 1, 'row')} · {count(columns, 'column')}
       </p>
     </div>

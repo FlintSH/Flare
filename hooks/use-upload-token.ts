@@ -16,7 +16,7 @@ export function useUploadToken(): UploadToken {
 
   // Loads the token; the flag is already up, from the start or from a reload.
   const loadToken = useCallback(() => {
-    const failed = 'Please try again.'
+    const failed = 'Try again.'
     return apiRequest<{ uploadToken: string }>(TOKEN_PATH, {
       fallback: failed,
     })
@@ -42,7 +42,7 @@ export function useUploadToken(): UploadToken {
   }, [loadToken])
 
   const handleRefreshToken = async () => {
-    const failed = 'Please try again.'
+    const failed = 'Try again.'
     setIsLoadingToken(true)
     try {
       const data = await apiRequest<{ uploadToken: string }>(TOKEN_PATH, {
@@ -52,7 +52,8 @@ export function useUploadToken(): UploadToken {
       setUploadToken(data.uploadToken)
       toast({
         title: 'Upload token replaced',
-        description: 'Download fresh configurations to reconnect your tools.',
+        description:
+          'Update older tools with the new token. Named connections keep working.',
       })
     } catch (error) {
       console.error('Error refreshing upload token:', error)

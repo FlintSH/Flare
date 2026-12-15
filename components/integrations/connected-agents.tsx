@@ -49,8 +49,8 @@ export type AgentConnection = {
   lastUsedAt: string | null
 }
 
-const SAVE_FAILED = 'Could not save the permissions.'
-const DISCONNECT_FAILED = 'Could not disconnect the agent.'
+const SAVE_FAILED = 'Couldn’t save the permissions. Try again.'
+const DISCONNECT_FAILED = 'Couldn’t disconnect the agent. Try again.'
 
 /**
  * When a connection that holds an administration scope ends: 30 days after
@@ -260,8 +260,8 @@ function EditPermissions({
             disabled={busy}
           />
           <p className="text-pretty text-xs text-muted-foreground">
-            A removed permission applies on the agent’s next call. An added one
-            appears once the client reloads its tools.
+            Removed permissions take effect on the next call. New ones appear
+            when the client reloads its tools.
           </p>
           <FormError error={error} />
         </div>
@@ -271,7 +271,7 @@ function EditPermissions({
           <ConfirmButton
             label="Disconnect"
             title={`Disconnect ${name}?`}
-            description="It stops working with your account until it signs in again."
+            description="The agent loses access until it signs in again."
             disabled={busy}
             onConfirm={disconnect}
           />

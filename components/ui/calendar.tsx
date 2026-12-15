@@ -43,7 +43,7 @@ function Calendar({
         table: 'flare-calendar-table w-full border-collapse space-y-1',
         head_row: 'flare-calendar-week flex',
         head_cell:
-          'flare-calendar-weekday text-muted-foreground rounded-md w-8 font-normal text-[0.8rem]',
+          'flare-calendar-weekday text-muted-foreground rounded-md w-8 text-xs font-medium',
         row: 'flare-calendar-week flex w-full mt-2',
         cell: cn(
           'flare-calendar-cell relative p-0 text-center text-sm focus-within:relative focus-within:z-20 [&:has([aria-selected])]:bg-accent [&:has([aria-selected].day-outside)]:bg-accent/50 [&:has([aria-selected].day-range-end)]:rounded-r-md',
@@ -53,7 +53,7 @@ function Calendar({
         ),
         day: cn(
           buttonVariants({ variant: 'ghost' }),
-          'flare-calendar-day h-8 w-8 p-0 font-normal aria-selected:opacity-100'
+          'flare-calendar-day h-8 w-8 p-0 font-normal tabular-nums aria-selected:opacity-100'
         ),
         weeknumber: 'flare-calendar-day h-8 w-8 text-xs text-muted-foreground',
         day_range_start: 'day-range-start',

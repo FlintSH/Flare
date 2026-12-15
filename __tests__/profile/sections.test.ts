@@ -74,9 +74,6 @@ vi.mock('@/components/invites/invite-manager', async () => ({
 vi.mock('@/components/profile/export', async () => ({
   ProfileExport: await mocks.card('export'),
 }))
-vi.mock('@/components/profile/profile-delete-account', async () => ({
-  ProfileDeleteAccount: await mocks.card('delete account'),
-}))
 
 const MEMBER = [
   'profile.update',
@@ -205,6 +202,57 @@ describe('profile sections', () => {
     ).toBe(true)
     expect(document.getElementById('profile-identity')).toBeNull()
   })
+
+  it('describes the cards a limited account can actually use', () => {
+    mocks.permissions = ['files.read', 'invites.create', 'webhooks.manage']
+    open('')
+    const nav = within(
+      screen.getByRole('navigation', { name: 'Profile sections' })
+    )
+    for (const summary of [
+      'Your roles',
+      'Passkeys, 2FA, sessions',
+      'Webhooks and delivery history',
+      'Storage',
+    ]) {
+      expect(nav.getByText(summary)).toBeTruthy()
+    }
+  })
+
+  it('distinguishes plain upload defaults and token-only connections', () => {
+    mocks.permissions = ['profile.update', 'files.upload', 'tokens.manage']
+    open('')
+    const nav = within(
+      screen.getByRole('navigation', { name: 'Profile sections' })
+    )
+    expect(nav.getByText('Upload defaults')).toBeTruthy()
+    expect(nav.getByText('Tools, tokens')).toBeTruthy()
+    expect(nav.getByText('Storage, delete account')).toBeTruthy()
+  })
+
+  it.each([null, 'profile.export', 'files.read', 'links.read'])(
+    'matches both deletion warnings to export access with %s missing',
+    (missing) => {
+      mocks.permissions = [
+        'profile.update',
+        'profile.export',
+        'files.read',
+        'links.read',
+      ].filter((permission) => permission !== missing)
+      open('?section=data', { initialSection: 'data' })
+      const canExport = !missing
+      expect(cards().includes('export')).toBe(canExport)
+      const reminder = 'Export what you need first.'
+      const card = screen.getByText(/^This permanently deletes your account/)
+      expect(card.textContent?.includes(reminder)).toBe(canExport)
+      fireEvent.click(screen.getByRole('button', { name: 'Delete account' }))
+      const dialog = screen.getByRole('alertdialog')
+      expect(dialog.textContent).toContain(
+        'Your account, files and links will be deleted permanently.'
+      )
+      expect(dialog.textContent?.includes(reminder)).toBe(canExport)
+    }
+  )
 
   it('shows only what the role may change', () => {
     mocks.permissions = []

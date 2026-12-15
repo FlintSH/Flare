@@ -7,7 +7,7 @@ import { apiRequest } from '@/lib/client/request'
 import type { UploadSettingsOptions } from '@/lib/uploads/choices'
 import type { UploadProfileView } from '@/lib/uploads/schema'
 
-const SAVE_FAILED = 'Could not save your changes.'
+const SAVE_FAILED = 'Couldn’t save your changes.'
 
 /** The profile made to hold the Default when the account has none. */
 export const DEFAULT_PROFILE_NAME = 'Default'

@@ -125,7 +125,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           console.error('Error fetching users:', error)
           toast({
             title: 'Couldn’t load users',
-            description: 'Please try again.',
+            description: 'Try again.',
             variant: 'destructive',
           })
         }
@@ -141,7 +141,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
         try {
           const newUser = await apiRequest<User>('/api/users', {
             body: formData,
-            fallback: 'Please try again.',
+            fallback: 'Try again.',
           })
 
           await fetchUsers(1)
@@ -159,8 +159,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           console.error('Error creating user:', error)
           toast({
             title: 'Couldn’t create user',
-            description:
-              error instanceof Error ? error.message : 'Please try again.',
+            description: error instanceof Error ? error.message : 'Try again.',
             variant: 'destructive',
           })
           throw error
@@ -183,7 +182,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
                 : {}),
               id: userId,
             },
-            fallback: 'Please try again.',
+            fallback: 'Try again.',
           })
 
           await fetchUsers(currentPage)
@@ -201,8 +200,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           console.error('Error updating user:', error)
           toast({
             title: 'Couldn’t update user',
-            description:
-              error instanceof Error ? error.message : 'Please try again.',
+            description: error instanceof Error ? error.message : 'Try again.',
             variant: 'destructive',
           })
           throw error
@@ -217,7 +215,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
         try {
           await apiRequest(`/api/users/${userId}`, {
             method: 'DELETE',
-            fallback: 'Please try again.',
+            fallback: 'Try again.',
           })
 
           await fetchUsers(currentPage)
@@ -235,8 +233,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           console.error('Error deleting user:', error)
           toast({
             title: 'Couldn’t delete user',
-            description:
-              error instanceof Error ? error.message : 'Please try again.',
+            description: error instanceof Error ? error.message : 'Try again.',
             variant: 'destructive',
           })
           throw error
@@ -251,7 +248,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
         try {
           await apiRequest(`/api/users/${userId}/avatar`, {
             method: 'DELETE',
-            fallback: 'Please try again.',
+            fallback: 'Try again.',
           })
 
           setUsers((prevUsers) =>
@@ -267,8 +264,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           console.error('Error removing avatar:', error)
           toast({
             title: 'Couldn’t remove the avatar',
-            description:
-              error instanceof Error ? error.message : 'Please try again.',
+            description: error instanceof Error ? error.message : 'Try again.',
             variant: 'destructive',
           })
         }

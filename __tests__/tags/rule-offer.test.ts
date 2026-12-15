@@ -327,6 +327,7 @@ describe('TagManager UI', () => {
       await screen.findByText('Used by the Default and ShareX.')
     ).toBeTruthy()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     fireEvent.click(await screen.findByRole('button', { name: /plain/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete tag…' }))

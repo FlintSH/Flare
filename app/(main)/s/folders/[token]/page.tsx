@@ -96,7 +96,8 @@ export default async function SharedFolderPage({
                   {folder.name}
                 </h1>
                 <p className="text-sm tabular-nums text-muted-foreground">
-                  {folder.total} {folder.total === 1 ? 'file' : 'files'}
+                  {folder.total.toLocaleString('en-US')}{' '}
+                  {folder.total === 1 ? 'file' : 'files'}
                 </p>
               </div>
             </div>
@@ -203,7 +204,8 @@ export default async function SharedFolderPage({
                 className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 px-6 py-4"
               >
                 <p className="text-sm tabular-nums text-muted-foreground">
-                  Page {folder.page} of {folder.pageCount}
+                  Page {folder.page.toLocaleString('en-US')} of{' '}
+                  {folder.pageCount.toLocaleString('en-US')}
                 </p>
                 <div className="flex gap-2">
                   {folder.page > 1 && (

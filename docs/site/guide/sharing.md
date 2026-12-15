@@ -108,7 +108,9 @@ Earlier builds also showed **Preview not available** for video, audio, and text 
 
 Text, code, and CSV previews load at most 1 MiB of a file. A larger file shows **Preview unavailable** with a note that it's too large to preview; **Download** and **Copy text** still give you the whole file. Earlier builds capped only CSV files and loaded text and code of any size into the page.
 
-Before a video plays, the page asks Flare where to play it from. If that fails, for example because the file was deleted or the connection dropped, the page shows **Preview unavailable** with **This video couldn’t be loaded.**, or Flare's own message when it sends one. Earlier builds showed the request's status instead, such as **Failed to fetch direct URL: 404**.
+A file named like text can still contain binary data. If Flare detects it, **Preview unavailable** replaces the text view. Choose **Download** and open the file in an app that supports its format. Empty text files show **This file is empty**.
+
+Before a video plays, the page asks Flare where to play it from. If that fails, for example because the file was deleted or the connection dropped, the page shows **Preview unavailable** with **Couldn’t load this video.**, or Flare's own message when it sends one. Earlier builds showed the request's status instead, such as **Failed to fetch direct URL: 404**.
 
 ### The video and audio player
 

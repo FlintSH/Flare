@@ -46,7 +46,7 @@ function FolderScanToast({
             aria-hidden="true"
           />
           <ToastTitle className="truncate tabular-nums">
-            Scanning folder… {found.toLocaleString()} found
+            Scanning folder… {found.toLocaleString('en-US')} found
           </ToastTitle>
         </div>
         <Button
@@ -101,7 +101,7 @@ function progressHeading(
 ) {
   if (paused) return 'Upload paused'
   if (batch && batch.total > 1) {
-    return `Uploading ${batch.done.toLocaleString()} of ${batch.total.toLocaleString()}`
+    return `Uploading ${batch.done.toLocaleString('en-US')} of ${batch.total.toLocaleString('en-US')}`
   }
   return 'Uploading…'
 }

@@ -42,7 +42,7 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
     if (mutationStarted) void refreshSecurity()
     toast({
       title: 'Couldn’t update password',
-      description: error instanceof Error ? error.message : 'Please try again.',
+      description: error instanceof Error ? error.message : 'Try again.',
       variant: 'destructive',
     })
   }
@@ -66,7 +66,7 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
     stage.mutationStarted = true
     await updateProfile(
       { ...proof, newPassword: newPasswordRef.current?.value },
-      'Please try again.'
+      'Try again.'
     )
 
     onUpdate()
@@ -166,8 +166,8 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
           {(security?.twoFactorEnabled || security?.passkeyRequired) &&
             recentProof && (
               <p className="text-sm text-muted-foreground">
-                Your recent {recentSecurityProofName(security)} sign-in confirms
-                your second factor for this change.
+                Your recent {recentSecurityProofName(security)} sign-in counts
+                as your second factor.
               </p>
             )}
           {security?.passkeyRequired && !recentProof && (

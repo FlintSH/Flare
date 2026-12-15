@@ -174,7 +174,7 @@ function EditorBody({
       setMessage(
         failure instanceof Error
           ? failure.message
-          : 'Could not save your changes.'
+          : 'Couldn’t save the profile. Try again.'
       )
     }
     onBusyChange(false)
@@ -220,7 +220,9 @@ function EditorBody({
             }}
             onUnreadable={() => {
               setLeftOut('')
-              setMessage('That file isn’t an exported upload profile.')
+              setMessage(
+                `Choose an exported profile JSON file up to ${RECIPE_MAX_BYTES / 1024} KiB.`
+              )
             }}
           />
         )}

@@ -85,7 +85,7 @@ async function fetchLinks(signal?: AbortSignal) {
 
 const loadProblem = (failure: unknown) =>
   failure instanceof RefusedRequest || !(failure instanceof Error)
-    ? 'Could not load your links. Try again.'
+    ? 'Couldn’t load your links.'
     : failure.message
 
 /**
@@ -313,7 +313,7 @@ function AccountLinks() {
           )
         ) : shown.length === 0 ? (
           <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
-            No links match “{query.trim()}”.
+            No links match “<span className="break-all">{query.trim()}</span>”.
           </p>
         ) : (
           <>
@@ -428,7 +428,7 @@ function LinkComposer({
     setBusy(true)
     const creating = apiRequest<ShortLink>('/api/urls', {
       body,
-      fallback: 'Could not create the link. Try again.',
+      fallback: 'Couldn’t create the link. Try again.',
     })
     // Asked for now, while the key press still allows it; written once the
     // link exists.
@@ -451,7 +451,7 @@ function LinkComposer({
         onCreated(link, copying)
       },
       (failure) => {
-        setError(problem(failure, 'Could not create the link. Try again.'))
+        setError(problem(failure, 'Couldn’t create the link. Try again.'))
         setBusy(false)
       }
     )
@@ -612,7 +612,8 @@ function ComposerNotes({
       key: 'carries',
       note: (
         <span className="font-medium text-warning">
-          It carries {carries}. Anyone with the short link could use it.
+          This address contains {carries}. Anyone with the short link could use
+          it.
         </span>
       ),
     },
@@ -656,12 +657,12 @@ function ComposerNotes({
       note: (
         <span className="inline-flex flex-wrap items-center gap-x-1.5">
           <span>
-            You already have{' '}
-            <span className="font-mono text-foreground">
+            Existing link{' '}
+            <span className="break-all font-mono text-foreground">
               /u/{existing.shortCode}
             </span>{' '}
-            for this{withoutTracking ? ' without tracking parameters' : ''} (
-            {clicks(existing.clicks)}).
+            {withoutTracking && 'without tracking parameters '}·{' '}
+            {clicks(existing.clicks)}
           </span>
           {onCopyExisting && (
             <button
@@ -887,7 +888,7 @@ function LinkRow({
 }
 
 const clicks = (count: number) =>
-  `${count.toLocaleString()} ${count === 1 ? 'click' : 'clicks'}`
+  `${count.toLocaleString('en-US')} ${count === 1 ? 'click' : 'clicks'}`
 
 const when = (date: Date) =>
   format(date, isSameYear(date, new Date()) ? 'MMM d' : 'MMM d, yyyy')
@@ -921,7 +922,7 @@ function DeleteLinkDialog({
         description:
           failure instanceof RefusedRequest
             ? failure.message
-            : 'Couldn’t confirm the delete. Refresh your links to check.',
+            : 'Deletion unconfirmed. Refresh your links to check.',
         variant: 'destructive',
       })
     }
@@ -940,8 +941,7 @@ function DeleteLinkDialog({
             <span className="break-all font-mono text-foreground">
               {link && shortLinkUrl(link.shortCode, origin)}
             </span>{' '}
-            will stop working, and anyone on this instance can then use its
-            ending for a link of their own.
+            will stop working. Anyone on this instance can reuse its ending.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

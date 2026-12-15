@@ -212,7 +212,7 @@ describe('changing several files in their sheet', () => {
       onClose.mock.invocationCallOrder[0]
     )
     expect(harness.toast).toHaveBeenCalledWith({
-      title: 'That didn’t save',
+      title: 'Couldn’t save changes',
       description: '2 files couldn’t be changed (a.png, b.png): File not found',
       variant: 'destructive',
     })

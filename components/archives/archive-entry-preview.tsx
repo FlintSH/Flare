@@ -65,7 +65,7 @@ function ImagePreview({
     return (
       <div className="space-y-3">
         <Unavailable>
-          This image is {formatBytes(size)}. Large images can be slow to open.
+          This {formatBytes(size)} image may take a while to load.
         </Unavailable>
         <Button size="sm" variant="outline" onClick={() => setRequested(true)}>
           Load preview
@@ -75,7 +75,7 @@ function ImagePreview({
   if (state === 'failed')
     return (
       <Unavailable>
-        Your browser couldn’t display this image. Download the entry to open it.
+        Couldn’t preview this image. Download the entry to open it.
       </Unavailable>
     )
   return (
@@ -123,8 +123,7 @@ function MediaPreview({
   if (failed)
     return (
       <Unavailable>
-        Your browser can’t play this file. Download the entry to open it on your
-        device.
+        Couldn’t play this file in your browser. Download the entry to open it.
       </Unavailable>
     )
   // Range requests let the browser stream and seek without the whole member.
@@ -168,10 +167,7 @@ async function fetchTextChunk(
     },
   })
   if (!response.ok)
-    throw await refusal(
-      response,
-      'This entry could not be loaded. Please try again.'
-    )
+    throw await refusal(response, 'Couldn’t load this entry. Try again.')
   const { bytes } = await readPreviewBytes(response, TEXT_PREVIEW_BYTES)
   return bytes
 }
@@ -238,15 +234,14 @@ function TextPreview({ src, size }: { src: string; size: number }) {
   if (shown === 'binary')
     return (
       <Unavailable>
-        This file looks like binary data, so it isn’t shown as text. Download
-        the entry to open it.
+        This entry looks like binary data. Download it to open it.
       </Unavailable>
     )
   return (
     <div className="space-y-3">
       {(loaded > 0 || shown !== 'failed') && (
         <pre
-          className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 font-mono text-xs leading-relaxed"
+          className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 font-mono text-sm leading-relaxed"
           aria-label="Entry text"
         >
           {text || (loaded ? '' : '(Empty file)')}
@@ -315,8 +310,8 @@ export function ArchiveEntryPreview({
     >
       <div className="flex flex-col items-start gap-3 border-b p-4 sm:flex-row sm:justify-between">
         <div className="min-w-0 flex-1">
-          <h3 className="break-words text-sm font-medium">{name}</h3>
-          <p className="mt-1 break-words text-xs text-muted-foreground">
+          <h3 className="break-words text-sm font-semibold">{name}</h3>
+          <p className="mt-1 break-words text-xs tabular-nums text-muted-foreground">
             {folder ? `${folder} · ` : ''}
             {formatBytes(entry.size)}
           </p>
@@ -346,8 +341,7 @@ export function ArchiveEntryPreview({
           <TextPreview key={download} src={download} size={entry.size} />
         ) : (
           <Unavailable>
-            Preview isn’t available for this file type. Download the entry to
-            open it on your device.
+            No preview for this file type. Download the entry to open it.
           </Unavailable>
         )}
       </div>

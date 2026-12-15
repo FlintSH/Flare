@@ -454,7 +454,7 @@ function ProfileNameForm({
       setError(
         failure instanceof Error
           ? failure.message
-          : 'Could not save your changes.'
+          : 'Couldn’t save your changes. Try again.'
       )
       setBusy(false)
     }

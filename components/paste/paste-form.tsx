@@ -135,7 +135,7 @@ function usePasteResult() {
       setCopied(false)
       toast({
         title: 'Couldn’t copy the link',
-        description: 'Select the link and copy it yourself.',
+        description: 'Select the link to copy it manually.',
         variant: 'destructive',
       })
     }
@@ -310,7 +310,7 @@ export function PasteForm({
         setError(
           failure instanceof Error
             ? failure.message
-            : 'Could not create the paste. Your text is still here; try again.'
+            : 'Couldn’t create the paste. Your draft is still here. Try again.'
         )
         setSubmitting(false)
       }
@@ -489,7 +489,7 @@ function afterPublishing(kept: PasteDraft, submitted: PasteDraft) {
 /** A copied file or screenshot is an upload, not text. */
 function uploadInstead(files: File[], router: ReturnType<typeof useRouter>) {
   return {
-    title: files.length === 1 ? 'That’s a file' : 'Those are files',
+    title: 'Paste accepts text',
     action: (
       <Button
         size="sm"

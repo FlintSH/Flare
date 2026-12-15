@@ -460,9 +460,7 @@ describe('preparing a data export on the profile page', () => {
   it('says why an export is waiting, and when it is trying again', async () => {
     server.export = prepared({ status: 'queued', stage: null, waiting: true })
     await show()
-    expect(
-      screen.getByText('Waiting for other exports to finish…')
-    ).toBeTruthy()
+    expect(screen.getByText('Waiting for other exports…')).toBeTruthy()
     server.export = prepared({ status: 'queued', stage: null, retrying: true })
     await nextCheck()
     expect(screen.getByText('Trying again…')).toBeTruthy()

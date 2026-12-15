@@ -89,7 +89,7 @@ For different behavior on different tasks, connect ShareX more than once, each w
 
 1. Install iTake using its [installation instructions](https://github.com/SerStars/iTake#installing), open it, and allow screen-recording access when prompted.
 2. In Flare, [connect a tool](#connect-a-tool), choose **iTake**, and choose **Download config**.
-3. Open the `.itup` download and confirm **Import** in iTake. Replacing an older config? Remove its uploader in iTake first.
+3. If you’re replacing a config, remove its uploader in iTake first. Open the downloaded `.itup` file and confirm **Import**.
 4. In **Preferences → Uploader**, select **Flare — ** followed by the connection's name, such as **Flare — iTake**.
 5. Enable **Upload Automatically** and keep **Auto Copy Link** enabled for automatic sharing.
 6. Capture a screenshot or finish a recording. If iTake requests access to its uploader credential in Keychain, approve it so uploading can proceed.
@@ -164,7 +164,7 @@ To move an older setup to its own connection:
 2. Remove the old uploader from the tool, or delete the old script.
 3. Once every older setup is replaced, choose **Replace token** under **Older setups** so the old files stop working.
 
-If Flare can't load or replace the token, **Couldn’t load upload token** or **Couldn’t replace upload token** shows the server's reason when it gives one. For example, **Too many requests** means requests from your address replaced the token, or created or revoked invites, more than 60 times within a minute; wait a minute and try again. Otherwise it says **Please try again.**
+If Flare can't load or replace the token, **Couldn’t load upload token** or **Couldn’t replace upload token** shows the server's reason when it gives one. For example, **Too many requests** means requests from your address replaced the token, or created or revoked invites, more than 60 times within a minute; wait a minute and try again. Otherwise it says **Try again.**
 
 ## Ember on Android
 

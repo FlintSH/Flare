@@ -280,7 +280,7 @@ function ManagerHeading({
     <DialogHeader>
       <DialogTitle>Tags</DialogTitle>
       <DialogDescription>
-        Tags group related files across folders. A file can have several.
+        Group files across folders. Each file can have several tags.
       </DialogDescription>
     </DialogHeader>
   )
@@ -349,7 +349,7 @@ function RuleOfferActions({
       lifetime,
       setBusy,
       setError,
-      'Couldn’t apply this rule.',
+      'Couldn’t apply this rule. Try again.',
       async (signal) => {
         const result = await applyRule(offer.tag, signal)
         if (signal.aborted) return
@@ -415,14 +415,15 @@ function TagEditor({
   const [source, setSource] = useState<RuleSource>(initial.source)
   const [phrase, setPhrase] = useState(initial.phrase)
   const [error, setError] = useState('')
-  const [confirmDelete, setConfirmDelete] = useState(false)
+  // Only return focus to Delete after cancelling, never on first open.
+  const [confirmDelete, setConfirmDelete] = useState<boolean | null>(null)
   const [confirmApply, setConfirmApply] = useState(false)
   const run = (
     fallback: string,
     work: (signal: AbortSignal) => Promise<void>
   ) => runTagRequest(lifetime, setBusy, setError, fallback, work)
   const save = () =>
-    run('Couldn’t save this tag.', async (signal) => {
+    run('Couldn’t save this tag. Try again.', async (signal) => {
       const draft = { name, automatic, source, phrase }
       const saved = await saveTag(existing, draft, signal)
       if (signal.aborted) return
@@ -435,7 +436,7 @@ function TagEditor({
       toast({ title: existing ? 'Tag saved' : 'Tag created' })
     })
   const remove = (tag: TagView) =>
-    run('Couldn’t delete this tag.', async (signal) => {
+    run('Couldn’t delete this tag. Try again.', async (signal) => {
       await apiRequest(`/api/tags/${tag.id}`, {
         method: 'DELETE',
         signal,
@@ -448,7 +449,7 @@ function TagEditor({
       toast({ title: 'Tag deleted' })
     })
   const apply = (tag: TagView) =>
-    run('Couldn’t apply this rule.', async (signal) => {
+    run('Couldn’t apply this rule. Try again.', async (signal) => {
       const result = await applyRule(tag, signal)
       if (signal.aborted) return
       void changed()
@@ -459,7 +460,7 @@ function TagEditor({
     <form
       onSubmit={(event) => {
         event.preventDefault()
-        if (!busy) void save()
+        if (!busy && !confirmDelete) void save()
       }}
       className="space-y-5"
     >
@@ -484,7 +485,7 @@ function TagEditor({
               Add automatically
             </Label>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              Tag new uploads when they match a rule.
+              Tag matching uploads.
             </p>
           </div>
           <Switch
@@ -504,7 +505,7 @@ function TagEditor({
           />
         )}
       </div>
-      {existing && (
+      {existing && !confirmDelete && (
         <SavedRuleActions
           existing={existing}
           automatic={automatic}
@@ -522,38 +523,52 @@ function TagEditor({
           {error}
         </p>
       )}
-      {confirmDelete && existing && (
+      {confirmDelete && existing ? (
         <DeleteTagConfirm
           tag={existing}
           usedBy={usedBy}
           busy={busy}
           onDelete={() => void remove(existing)}
-          onCancel={() => setConfirmDelete(false)}
+          onCancel={() => {
+            setError('')
+            setConfirmDelete(false)
+          }}
         />
-      )}
-      <DialogFooter className="border-t pt-4">
-        {existing && (
+      ) : (
+        <DialogFooter className="border-t pt-4">
+          {existing && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="text-muted-foreground sm:mr-auto"
+              autoFocus={confirmDelete === false}
+              disabled={busy}
+              onClick={() => {
+                setError('')
+                setConfirmApply(false)
+                setConfirmDelete(true)
+              }}
+            >
+              Delete tag…
+            </Button>
+          )}
           <Button
             type="button"
             variant="ghost"
-            className="text-muted-foreground sm:mr-auto"
+            onClick={onLeave}
             disabled={busy}
-            onClick={() => setConfirmDelete(true)}
           >
-            Delete tag…
+            {leaveLabel}
           </Button>
-        )}
-        <Button type="button" variant="ghost" onClick={onLeave} disabled={busy}>
-          {leaveLabel}
-        </Button>
-        <Button
-          type="submit"
-          disabled={busy || !name.trim() || (automatic && !phrase.trim())}
-        >
-          {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          {existing ? 'Save tag' : 'Create tag'}
-        </Button>
-      </DialogFooter>
+          <Button
+            type="submit"
+            disabled={busy || !name.trim() || (automatic && !phrase.trim())}
+          >
+            {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {existing ? 'Save tag' : 'Create tag'}
+          </Button>
+        </DialogFooter>
+      )}
     </form>
   )
 }
@@ -585,7 +600,7 @@ function SavedRuleActions({
   if (!ruleUnchanged) {
     return (
       <p className="text-xs text-muted-foreground">
-        Save your rule first to apply it to existing files.
+        Save the rule before applying it to existing files.
       </p>
     )
   }
@@ -644,9 +659,9 @@ function TagRuleFields({
       />
       <p className="text-xs leading-5 text-muted-foreground">
         {source === 'ocr'
-          ? 'Looks for this phrase in text read from an image: automatically when your instance reads text in images, or after you open an image and choose Extract text.'
-          : 'Looks for this phrase anywhere in the uploaded file’s name.'}{' '}
-        Capitalization doesn’t matter.
+          ? 'Matches text read from images automatically or with Extract text.'
+          : 'Matches any part of the filename.'}{' '}
+        Ignores case.
       </p>
     </div>
   )
@@ -668,8 +683,8 @@ function ApplyRuleControl({
       {confirming ? (
         <div className="rounded-lg bg-muted/50 p-3 text-sm">
           <p>
-            Also check existing files for this rule? Files keep their other
-            tags, and tags you removed stay removed.
+            Apply this rule to existing files? Other tags stay in place. Removed
+            tags stay removed.
           </p>
           <div className="mt-3 flex gap-2">
             <Button type="button" size="sm" onClick={onApply} disabled={busy}>
@@ -734,6 +749,7 @@ function DeleteTagConfirm({
           size="sm"
           variant="ghost"
           disabled={busy}
+          autoFocus
           onClick={onCancel}
         >
           Cancel
@@ -819,8 +835,7 @@ function TagListBody({
         <Tag className="mx-auto mb-3 h-7 w-7 text-muted-foreground" />
         <p className="text-sm font-medium">No tags yet</p>
         <p className="mx-auto mt-2 max-w-xs text-sm leading-6 text-muted-foreground">
-          Add tags to files yourself, or give a tag a rule that adds it to new
-          uploads.
+          Tag files by hand or set a rule for new uploads.
         </p>
       </div>
     )
@@ -837,11 +852,12 @@ function TagListBody({
           >
             <Tag className="h-4 w-4 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium">
+              <span className="block truncate text-sm font-semibold">
                 {tag.name}
               </span>
-              <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                {tag.fileCount} {tag.fileCount === 1 ? 'file' : 'files'}
+              <span className="mt-0.5 flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
+                {tag.fileCount.toLocaleString('en-US')}{' '}
+                {tag.fileCount === 1 ? 'file' : 'files'}
                 {tag.ruleSource && (
                   <>
                     <span>·</span>

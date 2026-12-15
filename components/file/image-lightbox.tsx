@@ -170,11 +170,11 @@ export function ImageLightbox({
         >
           <header className="flex shrink-0 items-center gap-3 px-4 py-3 sm:px-6 sm:py-4">
             <div className="min-w-0 flex-1">
-              <Dialog.Title className="truncate text-sm font-medium">
+              <Dialog.Title className="truncate text-sm font-semibold">
                 {current.name}
               </Dialog.Title>
               <div
-                className="mt-1 flex items-center gap-2 text-xs text-white/50"
+                className="mt-1 flex items-center gap-2 text-xs tabular-nums text-white/75"
                 aria-live="polite"
                 aria-atomic="true"
               >
@@ -634,9 +634,11 @@ function StageStatus({
       role="status"
     >
       {failed ? (
-        <div className="px-6 text-center text-white/60">
+        <div className="px-6 text-center text-white/80">
           <ImageOff className="mx-auto mb-3 h-8 w-8" />
-          <p className="text-sm">This image couldn’t be displayed.</p>
+          <p className="text-sm font-semibold text-white">
+            Couldn’t display this image.
+          </p>
           <p className="mt-1 text-xs">
             {canDownload
               ? 'Try downloading the original file.'

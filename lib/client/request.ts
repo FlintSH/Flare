@@ -1,4 +1,4 @@
-const UNEXPLAINED = 'Unable to complete this request. Please try again.'
+const UNEXPLAINED = 'Couldn’t complete the request. Try again.'
 
 /**
  * The server refused a request, or answered with something other than JSON.

@@ -99,7 +99,7 @@ async function readSettings(): Promise<SettingsRead> {
       error:
         error instanceof Error
           ? error.message
-          : 'Unable to load email settings.',
+          : 'Couldn’t load email settings.',
     }
   }
 }
@@ -204,7 +204,7 @@ function usePolicyImpact(config: EmailConfig | null, clearPassword: boolean) {
           if (active) setCounted({ config, clearPassword, impact: result })
         })
         .catch(() => {
-          if (active) setCounted(null)
+          if (active) setCounted({ config, clearPassword, impact: null })
         })
     }, 300)
     return () => {
@@ -214,7 +214,8 @@ function usePolicyImpact(config: EmailConfig | null, clearPassword: boolean) {
   }, [config, clearPassword])
 
   return {
-    impact: counted && current(counted) ? counted.impact : null,
+    // Undefined while the current draft is being checked, null after a failed check.
+    impact: counted && current(counted) ? counted.impact : undefined,
     setImpact: (impact: Impact | null) =>
       setCounted({ config, clearPassword, impact }),
     applyToExisting: applied && current(applied) ? applied.checked : false,
@@ -321,7 +322,9 @@ function Toggle({
       <div className="min-w-0 flex-1 space-y-0.5">
         <Label htmlFor={`${kit.id}-${path}`}>{label}</Label>
         {hint && (
-          <p className="text-pretty text-sm text-muted-foreground">{hint}</p>
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+            {hint}
+          </p>
         )}
         <FieldNote kit={kit} path={path} />
       </div>
@@ -504,9 +507,7 @@ export function EmailSettings({
       onComplete?.(result.config)
     } catch (error) {
       setError(
-        error instanceof Error
-          ? error.message
-          : 'Unable to save email settings.'
+        error instanceof Error ? error.message : 'Couldn’t save email settings.'
       )
     }
     setBusy(null)
@@ -821,12 +822,12 @@ function FeaturesCard({
           }
         />
         {!config.enabled && (
-          <p className="text-pretty text-sm text-muted-foreground">
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             You can test these settings before enabling email.
           </p>
         )}
         {setup && config.enabled && (
-          <p className="text-pretty text-sm text-muted-foreground">
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             {config.verification.mode === 'new_users'
               ? 'New users will confirm their address before using Flare. Your administrator account keeps access.'
               : 'Users can sign in as usual. Email recovery becomes available after they confirm their address.'}{' '}
@@ -906,7 +907,7 @@ function ProviderCard({
           kit={kit}
           path="smtp.authentication"
           label="SMTP authentication"
-          hint="Turn off only if your server accepts mail from Flare without credentials."
+          hint="Turn off only if Flare can send mail without signing in."
         />
         {kit.config.smtp.authentication && (
           <div className="grid gap-4 sm:grid-cols-2">
@@ -944,7 +945,7 @@ function ProviderCard({
             path="fromAddress"
             label="Sender email address"
             type="email"
-            hint="Use an address your provider permits you to send from."
+            hint="Use a sender address your provider allows."
           />
           <Field
             kit={kit}
@@ -955,10 +956,10 @@ function ProviderCard({
         </div>
         <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
           <div className="space-y-1">
-            <p className="text-sm font-medium">Check your connection</p>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Check the server and credentials, then send a test email to verify
-              sending. Neither test saves changes.
+            <p className="text-sm font-semibold">Check your connection</p>
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+              Test the connection first, then send a test email. Neither test
+              saves changes.
             </p>
           </div>
           <div className="flex flex-col gap-3 sm:flex-row">
@@ -1005,7 +1006,7 @@ function AccountFeaturesCard({
 }: {
   kit: FormKit
   busy: boolean
-  impact: Impact | null
+  impact: Impact | null | undefined
   onRefreshImpact: () => void
   enablingAll: boolean
   applyToExisting: boolean
@@ -1017,7 +1018,7 @@ function AccountFeaturesCard({
       <CardHeader>
         <CardTitle>Account features</CardTitle>
         <CardDescription>
-          Existing accounts keep access unless you include them.
+          Choose who must verify their email and how users recover access.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -1039,7 +1040,7 @@ function AccountFeaturesCard({
           ]}
         />
         {config.verification.mode === 'new_users' && (
-          <p className="text-pretty text-sm text-muted-foreground">
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             Accounts created before this policy is enabled keep access. They can
             verify from their profile when ready.
           </p>
@@ -1047,16 +1048,18 @@ function AccountFeaturesCard({
         {config.verification.mode === 'all_users' && (
           <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
             {config.verification.graceEndsAt && (
-              <p className="text-pretty text-sm text-muted-foreground">
+              <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                 The current grace period ends{' '}
                 {/* react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- the settings are fetched in the browser, so this never renders on the server */}
                 {new Date(config.verification.graceEndsAt).toLocaleString()}.
               </p>
             )}
-            <p className="text-sm">
-              {impact
-                ? `${impact.unverifiedUsers} users have not verified their address. ${impact.affectedUsers} users would be affected by applying this policy.`
-                : 'The affected-user count is unavailable. Refresh the preview before applying this policy to existing users.'}
+            <p role="status" className="text-sm tabular-nums">
+              {impact === undefined
+                ? 'Checking how many users this affects…'
+                : impact === null
+                  ? 'Count unavailable. Choose Refresh affected-user count to try again.'
+                  : `Unverified accounts: ${impact.unverifiedUsers.toLocaleString('en-US')} · Affected by this policy: ${impact.affectedUsers.toLocaleString('en-US')}`}
             </p>
             <Field
               kit={kit}
@@ -1113,7 +1116,7 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
   const { id, config } = kit
   return (
     <details className="rounded-xl border bg-card">
-      <summary className="cursor-pointer rounded-xl px-6 py-5 text-sm font-medium">
+      <summary className="cursor-pointer rounded-xl px-6 py-5 text-lg font-semibold tracking-tight">
         Advanced email settings
       </summary>
       <div className="space-y-7 border-t p-6">
@@ -1144,14 +1147,14 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
                 ['inherit', 'Follow the instance verification policy'],
                 ['exempt', 'Exempt from required verification'],
               ]}
-              hint="Exempt keeps their access without marking the address verified."
+              hint="Exempt users keep access. Their email stays unverified."
             />
           </div>
           <Toggle
             kit={kit}
             path="verification.trustOidc"
             label="Accept verified addresses from SSO"
-            hint="Trust the configured identity provider when it explicitly confirms email ownership. Matching an email never links accounts."
+            hint="Trust addresses the provider confirms. Matching addresses never link accounts."
           />
           <Toggle
             kit={kit}
@@ -1262,7 +1265,7 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
         </section>
         <section className="space-y-4">
           <h3 className="font-medium">Email appearance</h3>
-          <p className="text-pretty text-sm text-muted-foreground">
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             Text is escaped, and Flare adds the security links.
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -1353,7 +1356,7 @@ function DeliveryStatus({
       setError(
         error instanceof Error
           ? error.message
-          : 'Unable to refresh delivery status.'
+          : 'Couldn’t refresh delivery status.'
       )
     }
     setBusy(false)
@@ -1388,7 +1391,7 @@ function DeliveryStatus({
         </dl>
         {diagnostics.recent.length > 0 && (
           <div className="space-y-3">
-            <h4 className="text-sm font-medium">Recent messages</h4>
+            <h4 className="text-sm font-semibold">Recent messages</h4>
             {diagnostics.recent.map((entry) => (
               <div
                 key={entry.id}
@@ -1408,10 +1411,15 @@ function DeliveryStatus({
                 <p className="text-xs tabular-nums text-muted-foreground">
                   {/* react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- the delivery history is fetched in the browser, so this never renders on the server */}
                   {new Date(entry.createdAt).toLocaleString()} ·{' '}
-                  {entry.attempts} delivery attempts
+                  {entry.attempts}{' '}
+                  {entry.attempts === 1
+                    ? 'delivery attempt'
+                    : 'delivery attempts'}
                 </p>
                 {entry.lastError && (
-                  <p className="text-xs text-destructive">{entry.lastError}</p>
+                  <p className="text-sm text-destructive [overflow-wrap:anywhere]">
+                    {entry.lastError}
+                  </p>
                 )}
                 {entry.status.toLowerCase() === 'failed' && (
                   <Button

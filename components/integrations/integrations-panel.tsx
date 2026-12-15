@@ -45,7 +45,7 @@ export function IntegrationsPanel({
       enabled: active,
       refetchInterval: 5000,
       retry: false,
-      fallback: 'Could not load integrations.',
+      fallback: 'Couldn’t load integrations. Try again.',
     }
   )
   const data = snapshot.data

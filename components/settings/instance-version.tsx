@@ -85,7 +85,7 @@ export function InstanceVersion({ buildInfo }: { buildInfo: BuildInfo }) {
           </div>
           {isRolling && (
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Pre-release. May be unstable or break.
+              Pre-release builds may be unstable.
             </p>
           )}
         </div>

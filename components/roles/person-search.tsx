@@ -55,7 +55,7 @@ export function PersonSearch({
     `/api/users?${new URLSearchParams({ search: query, page: '1', limit: '8' })}`,
     {
       whole: true,
-      fallback: 'Could not search people.',
+      fallback: 'Couldn’t search people.',
       placeholderData: (previous) => previous,
     }
   )
@@ -155,7 +155,7 @@ export function PersonSearch({
                 <AvatarFallback>{initials(person.name)}</AvatarFallback>
               </Avatar>
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">
+                <span className="block truncate font-semibold">
                   {person.name}
                 </span>
                 <span className="block truncate text-xs text-muted-foreground">
@@ -190,7 +190,7 @@ export function PersonSearch({
         )}
         {found.isSuccess && people.length === 0 && (
           <div className="space-y-2 p-3 text-sm text-muted-foreground">
-            <p role="status">No one matches.</p>
+            <p role="status">No matching people. Try another name or email.</p>
             {query && empty?.(query)}
           </div>
         )}

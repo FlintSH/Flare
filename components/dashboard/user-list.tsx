@@ -382,7 +382,7 @@ export function UserList() {
               <span className="font-medium text-foreground">
                 {userToDelete?.name}
               </span>{' '}
-              and all of their files and data will be permanently deleted.
+              and all their files and data will be permanently deleted.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -455,7 +455,7 @@ function UsersResults({
         role="alert"
         className="rounded-xl border bg-card px-4 py-8 text-center"
       >
-        <p className="font-medium">Couldn’t load users</p>
+        <p className="font-semibold">Couldn’t load users</p>
         <Button
           variant="outline"
           size="sm"
@@ -471,9 +471,9 @@ function UsersResults({
   if (users.length === 0)
     return (
       <div className="rounded-xl border bg-card px-4 py-8 text-center">
-        <p className="font-medium">No users found</p>
+        <p className="font-semibold">No users found</p>
         <p className="mt-1 text-sm text-muted-foreground">
-          Try another name, email address, or role.
+          Try a different name, email or role.
         </p>
       </div>
     )
@@ -483,6 +483,11 @@ function UsersResults({
       aria-busy={isLoading}
     >
       <Table className="table-fixed lg:table-auto" aria-label="Users">
+        {/* The screen-reader-only header cannot size mobile columns. */}
+        <colgroup className="sm:hidden">
+          <col />
+          <col className="w-[136px]" />
+        </colgroup>
         <TableHeader className="sr-only bg-muted/30 sm:not-sr-only sm:table-header-group">
           <TableRow>
             <TableHead className="pl-3 sm:pl-4">User</TableHead>
@@ -562,7 +567,7 @@ function UserIdentity({ user }: { user: User }) {
               · {formatFileSize(user.storageUsed)}
             </span>{' '}
             <span className="whitespace-nowrap">
-              · {countOf(user._count.shortenedUrls, 'URL')}
+              · {countOf(user._count.shortenedUrls, 'link')}
             </span>
           </p>
         </div>
@@ -617,13 +622,13 @@ function UserRow({
         </div>
       </TableCell>
       <TableCell className="hidden text-right tabular-nums lg:table-cell">
-        {user._count.files.toLocaleString()}
+        {user._count.files.toLocaleString('en-US')}
       </TableCell>
       <TableCell className="hidden whitespace-nowrap text-right tabular-nums lg:table-cell">
         {formatFileSize(user.storageUsed)}
       </TableCell>
       <TableCell className="hidden text-right tabular-nums lg:table-cell">
-        {user._count.shortenedUrls.toLocaleString()}
+        {user._count.shortenedUrls.toLocaleString('en-US')}
       </TableCell>
       <TableCell className="pr-3 sm:pr-4">
         <div className="flex items-center justify-end gap-1.5">
@@ -852,7 +857,7 @@ function UserForm({
           <fieldset disabled={!can('users.roles')} className="space-y-2">
             <legend className="text-sm font-medium">Roles</legend>
             <p className="text-xs text-muted-foreground">
-              All accounts get Everyone. Other roles add permissions.
+              Everyone applies to all accounts. Other roles add permissions.
             </p>
             {roleLoadError && (
               <p role="alert" className="text-sm text-destructive">
@@ -1023,7 +1028,7 @@ function SignOutDialog({
     try {
       await apiRequest(`/api/users/${user.id}/sessions`, {
         method: 'DELETE',
-        fallback: 'Please try again.',
+        fallback: 'Try again.',
       })
       toast({
         title: 'Sessions revoked',
@@ -1033,8 +1038,7 @@ function SignOutDialog({
     } catch (error) {
       toast({
         title: 'Couldn’t revoke sessions',
-        description:
-          error instanceof Error ? error.message : 'Please try again.',
+        description: error instanceof Error ? error.message : 'Try again.',
         variant: 'destructive',
       })
     }
@@ -1052,9 +1056,8 @@ function SignOutDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Sign out {user?.name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Revoke every browser session for this account. They can sign in
-            again with their existing credentials. Their API tokens are
-            unchanged.
+            This ends all browser sessions. They can sign in again with the same
+            credentials. API tokens still work.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

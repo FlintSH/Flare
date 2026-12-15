@@ -53,7 +53,7 @@ import { type DialogState, useCloseGuard } from './secret-dialog'
 import { DEFAULT_TOKEN_LIFETIME, allowedLifetime, tokenExpiry } from './shared'
 import { TokenLifetime } from './token-lifetime'
 
-const CREATE_FAILED = 'Could not create the token.'
+const CREATE_FAILED = 'Couldn’t create the token. Try again.'
 
 /** A token named "Other" would say nothing in the token list. */
 const tokenName = (client: { id: string; label: string }) =>
@@ -331,8 +331,7 @@ function CreatedSteps({
             : `Connect ${created.client.label}`}
         </DialogTitle>
         <DialogDescription>
-          The token won’t be shown again. Copy what you need before you close
-          this.
+          Copy the token before closing. You won’t see it again.
         </DialogDescription>
       </DialogHeader>
       <div className="flex min-h-0 flex-1 flex-col">
@@ -620,8 +619,8 @@ function ConnectionHeader({ withToken }: { withToken: boolean }) {
         }
       >
         {withToken
-          ? 'Creates a token for the agent and shows the steps for your client.'
-          : 'Add this server to your client, then sign in through your browser.'}
+          ? 'Create a token, then follow the steps for your client.'
+          : 'Add this server to your client, then sign in from your browser.'}
       </DialogDescription>
     </DialogHeader>
   )

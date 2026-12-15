@@ -197,10 +197,7 @@ async function createInstance(
     body: JSON.stringify(data),
   })
   if (!response.ok)
-    throw await refusal(
-      response,
-      'We couldn’t create your instance. Please try again.'
-    )
+    throw await refusal(response, 'Couldn’t create your instance. Try again.')
   onCreated()
   try {
     const session = await signIn('credentials', {
@@ -306,7 +303,7 @@ export function SetupWizard({
           showValidation(
             cause instanceof Error
               ? cause.message
-              : 'Setup couldn’t be saved. Please try again.'
+              : 'Couldn’t save setup. Try again.'
           )
         }
       )
@@ -1024,7 +1021,7 @@ function AccessStep({
                 id="setup-customize-help"
                 className="text-sm text-muted-foreground"
               >
-                Leave off to set up both later in Settings.
+                You can set up both later in Settings.
               </p>
             </div>
             <Switch

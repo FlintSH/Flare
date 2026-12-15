@@ -284,13 +284,13 @@ export function ProfileChip({
               className="items-start"
             >
               <span className="min-w-0">
-                <span className="block truncate">{row.name}</span>
+                <span className="block truncate font-medium">{row.name}</span>
                 {/* Phones list the names alone, so the menu stays short. */}
-                <span className="block text-xs leading-snug text-muted-foreground max-sm:hidden">
+                <span className="mt-0.5 block text-xs leading-snug text-muted-foreground max-sm:hidden">
                   {row.summary.map((part, index) => (
                     <Fragment key={part}>
                       {index > 0 && ' · '}
-                      <span className="whitespace-nowrap">{part}</span>
+                      <span className="break-words">{part}</span>
                     </Fragment>
                   ))}
                 </span>
@@ -435,7 +435,11 @@ function VisibilityOptions({
       {(
         [
           ['PUBLIC', 'Public', 'Anyone with the link'],
-          ['PRIVATE', 'Private', 'Only you'],
+          [
+            'PRIVATE',
+            'Private',
+            'You and accounts with permission to read all files',
+          ],
         ] as const
       ).map(([option, label, detail]) => (
         <Label
@@ -482,7 +486,7 @@ function PasswordField({
       <FilePasswordHint id={hintId} password={password.value} />
       {!password.problem && (
         <p className="text-xs text-muted-foreground">
-          People opening the link must enter it.
+          Visitors need the password to open the link.
         </p>
       )}
     </div>
@@ -925,8 +929,8 @@ export function MoreChip({
 /** What a public file in a shared folder also does, under the chips. */
 export function SharedFolderNote({ name }: { name: string }) {
   return (
-    <p className="text-xs text-muted-foreground">
-      Public files in {name} also appear on its shared link.
+    <p className="break-words text-xs text-muted-foreground">
+      The shared folder “{name}” lists public files.
     </p>
   )
 }

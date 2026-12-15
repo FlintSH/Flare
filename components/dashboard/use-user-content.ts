@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import type { StoredFileAccess } from '@/components/dashboard/user-list-utils'
 
@@ -63,7 +63,15 @@ const failureMessage = (error: unknown, fallback: string) =>
 export function useUserFiles(user: User | null) {
   const { toast } = useToast()
   const request = useRef(0)
+  // Multiple writes in the same view can each refresh it. Navigation
+  // invalidates their refreshes, even before a debounced search runs.
+  const view = useRef(0)
+  const leaveView = useCallback(() => {
+    view.current++
+    request.current++
+  }, [])
   const [loading, setLoading] = useState(false)
+  const [failedPage, setFailedPage] = useState<number | null>(null)
   const [files, setFiles] = useState<AccountFile[]>([])
   const [filters, setFilters] = useState<FileFilters>(NO_FILTERS)
   const [page, setPage] = useState(1)
@@ -77,6 +85,7 @@ export function useUserFiles(user: User | null) {
     const requestId = ++request.current
     const current = () => requestId === request.current
     setLoading(true)
+    setFailedPage(null)
     void requestUserFiles(userId, nextPage, filters)
       .then((data) => {
         if (!current()) return
@@ -88,10 +97,9 @@ export function useUserFiles(user: User | null) {
       .catch((error: unknown) => {
         if (!current()) return
         console.error('Error fetching user files:', error)
-        toast({
-          title: 'Couldn’t load their files',
-          variant: 'destructive',
-        })
+        setFiles([])
+        setPagination(null)
+        setFailedPage(nextPage)
       })
       .finally(() => {
         if (current()) setLoading(false)
@@ -104,11 +112,15 @@ export function useUserFiles(user: User | null) {
   useEffect(() => {
     if (!user) return
     const timer = setTimeout(() => fetchFirstPage(user.id), 300)
-    return () => clearTimeout(timer)
-  }, [filters, user])
+    return () => {
+      clearTimeout(timer)
+      leaveView()
+    }
+  }, [filters, user, leaveView])
 
   return {
     loading,
+    failedPage,
     files,
     filters,
     page,
@@ -119,42 +131,47 @@ export function useUserFiles(user: User | null) {
       // Retries previews that failed, as when frames were busy or storage
       // was briefly unreachable.
       setFailedPreviews(new Set())
-      request.current++
+      leaveView()
       setFiles([])
       setPagination(null)
+      setFailedPage(null)
       setLoading(true)
       setFilters(NO_FILTERS)
     },
     /** A request still on its way no longer answers. */
-    cancel() {
-      request.current++
-    },
+    cancel: leaveView,
     filter(change: Partial<FileFilters>) {
+      leaveView()
+      setLoading(true)
+      setFailedPage(null)
       setFilters({ ...filters, ...change })
     },
     previewFailed(fileId: string) {
       setFailedPreviews((failed) => new Set(failed).add(fileId))
     },
     showPage(nextPage: number) {
+      view.current++
       if (user) fetchPage(user.id, nextPage)
     },
     async remove(fileId: string) {
       if (!user) return
+      const startedIn = view.current
 
       try {
         await apiRequest(`/api/users/${user.id}/files/${fileId}`, {
           method: 'DELETE',
-          fallback: 'Please try again.',
+          fallback: 'Try again.',
         })
 
         toast({ title: 'File deleted' })
 
+        if (startedIn !== view.current) return
         fetchPage(user.id, files.length === 1 ? Math.max(1, page - 1) : page)
       } catch (error) {
         console.error('Error deleting file:', error)
         toast({
           title: 'Couldn’t delete the file',
-          description: failureMessage(error, 'Please try again.'),
+          description: failureMessage(error, 'Try again.'),
           variant: 'destructive',
         })
       }
@@ -169,6 +186,7 @@ export function useUserFiles(user: User | null) {
       done: string
     ): Promise<StoredFileAccess | undefined> {
       if (!user) return
+      const startedIn = view.current
 
       try {
         const updated = await apiRequest<StoredFileAccess>(
@@ -176,12 +194,13 @@ export function useUserFiles(user: User | null) {
           {
             method: 'PATCH',
             body: changes,
-            fallback: 'Please try again.',
+            fallback: 'Try again.',
           }
         )
 
         toast({ title: done })
 
+        if (startedIn !== view.current) return
         fetchPage(user.id, page)
         return {
           visibility: updated.visibility,
@@ -190,8 +209,8 @@ export function useUserFiles(user: User | null) {
       } catch (error) {
         console.error('Error updating file settings:', error)
         toast({
-          title: 'That didn’t save',
-          description: failureMessage(error, 'Please try again.'),
+          title: 'Couldn’t update the file',
+          description: failureMessage(error, 'Try again.'),
           variant: 'destructive',
         })
       }
@@ -203,7 +222,15 @@ export function useUserFiles(user: User | null) {
 export function useUserUrls(user: User | null) {
   const { toast } = useToast()
   const request = useRef(0)
+  // Multiple writes in the same view can each refresh it. Navigation
+  // invalidates their refreshes, even before a debounced search runs.
+  const view = useRef(0)
+  const leaveView = useCallback(() => {
+    view.current++
+    request.current++
+  }, [])
   const [loading, setLoading] = useState(false)
+  const [failedPage, setFailedPage] = useState<number | null>(null)
   const [urls, setUrls] = useState<AccountShortLink[]>([])
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
@@ -213,6 +240,7 @@ export function useUserUrls(user: User | null) {
     const requestId = ++request.current
     const current = () => requestId === request.current
     setLoading(true)
+    setFailedPage(null)
     void requestUserUrls(userId, nextPage, search)
       .then((data) => {
         if (!current()) return
@@ -223,10 +251,9 @@ export function useUserUrls(user: User | null) {
       .catch((error: unknown) => {
         if (!current()) return
         console.error('Error fetching user URLs:', error)
-        toast({
-          title: 'Couldn’t load their links',
-          variant: 'destructive',
-        })
+        setUrls([])
+        setPagination(null)
+        setFailedPage(nextPage)
       })
       .finally(() => {
         if (current()) setLoading(false)
@@ -239,48 +266,60 @@ export function useUserUrls(user: User | null) {
   useEffect(() => {
     if (!user) return
     const timer = setTimeout(() => fetchFirstPage(user.id), 300)
-    return () => clearTimeout(timer)
-  }, [search, user])
+    return () => {
+      clearTimeout(timer)
+      leaveView()
+    }
+  }, [search, user, leaveView])
 
   return {
     loading,
+    failedPage,
     urls,
     search,
     page,
     pagination,
     /** Opening the list again starts it afresh. */
     reset() {
-      request.current++
+      leaveView()
       setUrls([])
       setPagination(null)
+      setFailedPage(null)
       setLoading(true)
       setSearch('')
     },
     /** A request still on its way no longer answers. */
-    cancel() {
-      request.current++
+    cancel: leaveView,
+    setSearch(next: string) {
+      if (next === search) return
+      leaveView()
+      setLoading(true)
+      setFailedPage(null)
+      setSearch(next)
     },
-    setSearch,
     showPage(nextPage: number) {
+      view.current++
       if (user) fetchPage(user.id, nextPage)
     },
     async remove(urlId: string) {
       if (!user) return
+      const startedIn = view.current
 
       try {
         await apiRequest(`/api/users/${user.id}/urls/${urlId}`, {
           method: 'DELETE',
-          fallback: 'Please try again.',
+          fallback: 'Try again.',
         })
 
         toast({ title: 'Link deleted' })
 
+        if (startedIn !== view.current) return
         fetchPage(user.id, urls.length === 1 ? Math.max(1, page - 1) : page)
       } catch (error) {
         console.error('Error deleting URL:', error)
         toast({
           title: 'Couldn’t delete the link',
-          description: failureMessage(error, 'Please try again.'),
+          description: failureMessage(error, 'Try again.'),
           variant: 'destructive',
         })
       }

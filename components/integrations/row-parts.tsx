@@ -33,7 +33,7 @@ export function RowText({
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span
           className={cn(
-            'min-w-0 break-words text-sm font-medium',
+            'min-w-0 break-words text-sm font-semibold',
             muted && 'text-muted-foreground'
           )}
         >
@@ -42,7 +42,10 @@ export function RowText({
         {badge}
       </span>
       {meta.length > 0 && (
-        <MetaLine className="mt-1 text-xs text-muted-foreground" items={meta} />
+        <MetaLine
+          className="mt-1 text-xs tabular-nums text-muted-foreground"
+          items={meta}
+        />
       )}
       {uploads && (
         // Named, so "Never expires" here reads as the files and not the
