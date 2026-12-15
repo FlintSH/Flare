@@ -83,7 +83,7 @@ Turning visual search off stops new indexing and searches by what files show at 
 
 #### Index existing files
 
-Under **Search**, open **Existing files** to start or pause indexing and see progress across accounts. It starts collapsed. Flare remembers your choice for your account in this browser. Closing the row leaves indexing running and keeps the remaining count or a download failure visible. Expand it again for details.
+Under **Search**, open **Existing files** to start or pause indexing and see progress across accounts. It starts collapsed. Flare remembers your choice for your account in this browser. Closing the row leaves indexing running and keeps the remaining count or a download failure visible. Reopening checks the queue immediately, including work another administrator started or paused.
 
 <Screenshot src="/screenshots/workspace/index-collapsed.webp" alt="The Search settings show Existing files collapsed with 48 left." caption="The remaining count stays visible when you close Existing files. This example uses a simulated queue." />
 

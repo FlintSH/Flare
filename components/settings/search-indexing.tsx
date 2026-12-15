@@ -412,25 +412,36 @@ function useSearchIndex(
   const [busy, setBusy] = useState(false)
   const enabled = saved.visualSearch || saved.ocr
 
-  const { data: live } = useQuery({
+  const { data: cachedLive, dataUpdatedAt: liveUpdatedAt } = useQuery({
     queryKey: LIVE_KEY,
     queryFn: () =>
       apiRequest<SearchIndexLive>('/api/settings/search-index/live'),
     enabled: enabled && expanded,
+    // Opening the panel always checks for work started or paused elsewhere.
+    staleTime: 0,
     // Every second while files wait, so the view follows the work; slowly
     // otherwise, so indexing another administrator starts shows up here and
     // finished files leave the list.
     refetchInterval: (query) =>
       (query.state.data?.queued ?? 0) > 0 ? 1000 : 15_000,
   })
-  const running = expanded && (live?.queued ?? 0) > 0
 
-  const { data: status } = useQuery({
+  const { data: status, dataUpdatedAt: statusUpdatedAt } = useQuery({
     queryKey: STATUS_KEY,
     queryFn: () => apiRequest<SearchIndexStatus>('/api/settings/search-index'),
     enabled,
-    refetchInterval: (query) => statusInterval(query.state.data, running),
+    refetchInterval: (query) =>
+      statusInterval(query.state.data, expanded && Boolean(cachedLive?.queued)),
   })
+
+  // The summary keeps polling while closed. Don't let an older live snapshot
+  // reverse its Start/Pause decision while the new request is in flight.
+  const live =
+    statusUpdatedAt > liveUpdatedAt &&
+    Boolean(status?.queued) !== Boolean(cachedLive?.queued)
+      ? undefined
+      : cachedLive
+  const running = expanded && (live?.queued ?? status?.queued ?? 0) > 0
 
   // Refresh the summary when work ends or the live panel closes.
   const wasRunning = useRef(false)
