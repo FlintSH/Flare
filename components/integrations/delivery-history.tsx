@@ -78,7 +78,7 @@ export function DeliveryHistory({
     <Card className="min-w-0">
       <ActionCardHeader
         title="Delivery history"
-        description="Latest 50 deliveries from the past 30 days."
+        description="Up to 50 deliveries, newest first."
       >
         {/* Reloads connections and webhooks too; the list also updates on
             its own every few seconds. */}

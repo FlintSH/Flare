@@ -157,7 +157,9 @@ There are **five total attempts**, with delays after failures of **1 minute, 5 m
 | `failed`     | A permanent failure or the attempt limit was reached.                                           |
 | `cancelled`  | Paused destination or an invalidated source-file event.                                         |
 
-In **Profile → Integrations**, **Delivery history** shows the latest 50 deliveries from the past 30 days. Each row lists the webhook, event (**Test event** or **File ready**), status, attempts out of five, creation time, and sanitized last error. Failed deliveries offer **Retry** while their webhook is enabled; paused webhooks hide **Retry**. The list reloads every five seconds while **Integrations** is the open Profile section and the browser tab is visible; **Refresh** in the card's header reloads it immediately. Terminal history (`delivered`, `failed`, `cancelled`) is removed after **30 days**, with cleanup checked hourly by the worker.
+In **Profile → Integrations**, **Delivery history** shows up to 50 deliveries, newest first. Each row lists the webhook, event (**Test event** or **File ready**), status, attempts out of five, creation time, and sanitized last error. Failed deliveries offer **Retry** while their webhook is enabled; paused webhooks hide **Retry**. The list reloads every five seconds while **Integrations** is the open Profile section and the browser tab is visible; **Refresh** in the card's header reloads it immediately.
+
+The worker checks hourly and removes delivered, failed, and cancelled deliveries whose last update was more than **30 days** ago. A retry updates the delivery, so it can still appear more than 30 days after creation.
 
 ### Retry, pause, or remove a destination
 
