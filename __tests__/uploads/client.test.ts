@@ -311,7 +311,7 @@ describe('whole-file uploads', () => {
       502,
       '<html>Bad gateway</html>',
       'Bad Gateway',
-      'Upload failed: Bad Gateway',
+      'Couldn’t upload the file. Bad Gateway',
     ],
   ])('report %s', async (_case, status, body, statusText, message) => {
     FakeRequest.server = (request) => request.respond(status, body, statusText)
@@ -651,7 +651,7 @@ describe('chunked uploads', () => {
     [
       'a refused start',
       { init: (request: FakeRequest) => request.respond(500, '', 'Error') },
-      'Failed to initialize upload',
+      'Couldn’t start the upload.',
     ],
     [
       'a start without an upload ID',
@@ -659,19 +659,19 @@ describe('chunked uploads', () => {
         init: (request: FakeRequest) =>
           request.respond(200, { data: { fileKey: 'k' } }),
       },
-      'Failed to initialize upload',
+      'Couldn’t start the upload.',
     ],
     [
       'a part answer without an ETag',
       {
         part: (request: FakeRequest) => request.respond(200, { data: {} }),
       },
-      'Failed to parse response',
+      'Couldn’t read the upload response.',
     ],
     [
       'a refused completion',
       { complete: (request: FakeRequest) => request.respond(500, '', 'Error') },
-      'Failed to complete upload',
+      'Couldn’t finish the upload.',
     ],
     [
       'a completion refused with a reason',
@@ -714,11 +714,7 @@ describe('pastes', () => {
   })
 
   it.each([
-    [
-      500,
-      '<html>oops</html>',
-      'Could not create your paste. Please try again.',
-    ],
+    [500, '<html>oops</html>', 'Couldn’t create the paste. Try again.'],
     [
       403,
       { error: 'You do not have permission to create pastes.' },

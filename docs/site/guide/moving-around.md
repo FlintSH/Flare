@@ -84,7 +84,7 @@ Pages and settings are matched in your browser. Your own files, links and folder
 
 Search never reads the contents of pastes. Some things you type are not sent at all, and on **Files** they don't become the library's search either:
 
-- **Something that looks like a secret**, such as an API key or token. Search warns you and keeps the value in your browser.
+- **Something that looks like a secret**, such as an API key or token. Search warns you that it skipped the search. The value stays in your browser.
 - **A web address** such as `https://example.com`, `www.example.com` or `example.com/page`. You can still search for filenames such as `canyon.jpg` or `notes.md`.
 - **Text on several lines, or longer than 200 characters**: search offers **Open this text in Paste**.
 
@@ -103,7 +103,7 @@ Copy files or text and press <kbd>Ctrl</kbd>+<kbd>V</kbd> (<kbd>⌘</kbd>+<kbd>V
 
 Press <kbd>Enter</kbd> or choose the action, or press <kbd>Esc</kbd> or **×** to dismiss the card. Nothing you pasted leaves the page until you choose the action. The settings it shows are your [Default](./upload-profiles#account-upload-defaults) as it is now, read again as the card opens (until they arrive it shows only the folder); the server applies the Default in effect when each upload starts, so a change made in another tab at that moment still wins. To stop a stray paste and Enter from doing something you didn't mean, Enter does nothing for the first moment after the card appears.
 
-**Text is never shared from the card.** It always opens in Paste first, where you choose who can open it. If it looks like it holds a secret (a key, a token, or a link that carries one), the card says what it found, for example **Looks like a GitHub token**, shows no preview, and opens it in Paste as a private paste; that needs `pastes.create` and `files.share`, and without them the card only warns. Search does the same for long text.
+**Text is never shared from the card.** It always opens in Paste first, where you choose who can open it. If it looks like it holds a secret (a key, a token, or a link that carries one), the card says what it found, for example **May contain a GitHub token**, shows no preview, and opens it in Paste as a private paste; that needs `pastes.create` and `files.share`, and without them the card only warns. Search does the same for long text.
 
 Files dropped or pasted while **Files** has a folder open go into that folder when your role can organize folders (`folders.manage`), as dropping does. Anywhere else, they go where your Default says: its folder, or unfiled. Pasted text needs `pastes.create`.
 
@@ -112,6 +112,8 @@ Files dropped or pasted while **Files** has a folder open go into that folder wh
 ## A sheet for every file and link
 
 Clicking a file anywhere in the dashboard opens its sheet: a card in **Files**, a search result, **Manage** in the notice after an upload, a row on **Upload**, or **Manage** after creating a paste. **Manage** appears when your role can view your files (a role that can only upload gets **Open**, the share page, instead), and after shortening a link when it can view links. The sheet slides in beside the page (full screen on a phone), so you stay where you were. Its address is the page's own with `?file=` added, so **Back** closes it, closing it doesn't leave it in your history, and the address opens it again.
+
+When you open a file or link from the dashboard, press <kbd>Esc</kbd> or use **Back** to close its sheet. Once the sheet closes, focus returns to the item you opened if it’s still there. This also works if the sheet shows an error. With reduced motion enabled on your device, the sheet appears and disappears without sliding.
 
 Choose **[Rename](./library#rename-a-file)** beside the filename to change the name people see and download. The address stays the same.
 
@@ -186,5 +188,6 @@ Flare has no single-key shortcuts outside fields, so typing never triggers one b
 
 - **Nothing happens when I paste.** For a web address, open **Links**. For files or text, a field, menu or dialog may have focus. Paste and Links handle pastes themselves. Click an empty part of the page and paste again. Your role may also not allow what you pasted.
 - **Search shows "Couldn't search."** The search request failed; pages and settings still appear. Choose **Try again**. A very fast typist can reach the limit of 120 searches a minute; wait a moment.
-- **A sheet says "Couldn't open it".** The sheet's code didn't reach your browser, usually because the connection dropped. Choose **Try again**, or close the sheet and open the file or link again; either starts a fresh attempt.
-- **A sheet says "This file isn't here".** It was deleted, or the address names another account's file.
+- **A sheet says "Couldn’t open it".** The sheet's code didn't reach your browser, usually because the connection dropped. Choose **Try again**, or close the sheet and open the file or link again; either starts a fresh attempt.
+- **A sheet says "Couldn’t open this file".** Check your connection and choose **Try again**.
+- **A sheet says "File unavailable".** The file may have been deleted or belong to another account. Check the link and the account you’re signed in to.

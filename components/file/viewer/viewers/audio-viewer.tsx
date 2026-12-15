@@ -14,7 +14,7 @@ export function AudioViewer({
   const [failedUrl, setFailedUrl] = useState<string>()
 
   if (src && failedUrl === src) {
-    return <ErrorState error="This audio couldn’t be played in your browser." />
+    return <ErrorState error="Couldn’t play this audio in your browser." />
   }
 
   return (

@@ -94,7 +94,7 @@ function accountLabel(account: NonNullable<LiveFile['account']>) {
 }
 
 function stageLabel(work: LiveWork) {
-  if (work.stage === 'looking') return 'Looking at the picture'
+  if (work.stage === 'looking') return 'Analyzing image'
   if (work.stage === 'finding') return 'Finding text'
   if (work.lines === 0) return 'No text'
   return `Found ${count(work.lines ?? 0)} ${work.lines === 1 ? 'line' : 'lines'}`
@@ -129,7 +129,7 @@ export function NowIndexing({ work }: { work: LiveWork[] }) {
         >
           <Kind file={item} size="large" scanning />
           <div className="min-w-0 flex-1 space-y-1">
-            <p className="truncate text-sm font-medium">{fileLabel(item)}</p>
+            <p className="truncate text-sm font-semibold">{fileLabel(item)}</p>
             {item.account && (
               <p className="truncate text-xs text-muted-foreground">
                 {accountLabel(item.account)}
@@ -143,7 +143,7 @@ export function NowIndexing({ work }: { work: LiveWork[] }) {
               <span key={item.stage} className="truncate">
                 {stageLabel(item)}
               </span>
-              <span className="ml-auto shrink-0 text-xs">
+              <span className="ml-auto shrink-0 text-xs tabular-nums">
                 <Elapsed since={item.startedAt} />
               </span>
             </p>
@@ -158,7 +158,7 @@ function resultSummary(result: LiveResult) {
   // The reason stays in the server log: it can name paths and internals.
   if (result.outcome === 'retrying') return 'Will try again'
   if (result.outcome === 'paused') return 'Paused'
-  if (result.outcome === 'failed') return 'Could not be indexed'
+  if (result.outcome === 'failed') return 'Indexing failed'
   const parts: string[] = []
   if (result.lines !== null)
     parts.push(
@@ -183,7 +183,7 @@ export function JustFinished({ recent }: { recent: LiveResult[] }) {
   if (recent.length === 0) return null
   return (
     <div className="space-y-1.5">
-      <h4 className="text-sm font-medium">Just finished</h4>
+      <h4 className="text-sm font-semibold">Just finished</h4>
       <ul className="divide-y overflow-hidden rounded-md border text-sm">
         {recent.map((result) => (
           <li

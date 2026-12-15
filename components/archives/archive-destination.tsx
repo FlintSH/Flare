@@ -63,8 +63,7 @@ export function ArchiveDestination({
             />
           </div>
           <p className="text-xs text-muted-foreground">
-            You can save to Unfiled. Saving inside a folder requires permission
-            to manage folders.
+            Only Unfiled is available without permission to manage folders.
           </p>
         </>
       )}

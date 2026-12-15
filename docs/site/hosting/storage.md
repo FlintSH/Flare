@@ -104,7 +104,7 @@ Switching storage between local and S3 doesn't move finished exports. They stay 
 
 ## User quotas
 
-Quotas are **disabled by default**. Turn on **User quotas** in **Settings → Storage** to apply a shared per-user allowance; its starting value is **10 GB**. The **Data quota per user** field and its MB/GB unit can be edited only while **User quotas** is on. Under it, the card says **Everyone gets this quota unless one of their roles has “Bypass storage quota”.**, with **Manage roles** for someone who has `roles.manage`. Each account's recorded storage usage is checked against that allowance unless its roles grant `quotas.bypass` or Administrator. Grant quota bypass independently of administration when appropriate.
+Quotas are **disabled by default**. Turn on **User quotas** in **Settings → Storage** to apply a shared per-user allowance; its starting value is **10 GB**. The **Data quota per user** field and its MB/GB unit can be edited only while **User quotas** is on. Under it, the card says **Applies to everyone except users with “Bypass storage quota”.**, with **Manage roles** for someone who has `roles.manage`. Each account's recorded storage usage is checked against that allowance unless its roles grant `quotas.bypass` or Administrator. Grant quota bypass independently of administration when appropriate.
 
 This is one default quota for accounts without bypass. Flare does not currently expose separate per-account or per-role numeric quota values, shared group quotas, or reserved disk capacity. If you lower the allowance below a user's existing usage, their files remain, but further uploads are blocked until enough space is freed or the limit is raised.
 

@@ -54,11 +54,14 @@ export function AuthCard({
       )}
       <div className="mb-6 space-y-2 text-center">
         {eyebrow && (
-          <p className="text-xs font-medium uppercase tracking-[.2em] text-muted-foreground">
+          <p className="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
             {eyebrow}
           </p>
         )}
-        <h1 id={titleId} className="text-2xl font-semibold tracking-tight">
+        <h1
+          id={titleId}
+          className="text-balance text-2xl font-semibold tracking-tight"
+        >
           {title}
         </h1>
         {description && (

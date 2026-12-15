@@ -139,7 +139,7 @@ export function useUploadQueue({
     else {
       const { message, remaining } = batch.failure
       toast({
-        title: 'Upload failed',
+        title: 'Couldn’t finish uploading',
         description: message,
         variant: 'destructive',
         ...(retry && {

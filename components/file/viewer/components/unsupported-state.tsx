@@ -3,7 +3,7 @@
  * Download button, so this only says what to do with it.
  */
 export function UnsupportedState({
-  children = 'This file type can’t be previewed here. Download it to open it with an app on your device.',
+  children = 'This file type can’t be previewed here. Download it to open it on your device.',
 }: {
   children?: React.ReactNode
 }) {

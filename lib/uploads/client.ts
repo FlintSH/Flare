@@ -471,7 +471,7 @@ async function uploadWhole(
           })
         }
         if (!succeeded(reply))
-          throw failure(reply, `Upload failed: ${reply.statusText}`)
+          throw failure(reply, `Couldn’t upload the file. ${reply.statusText}`)
         const uploaded = parseUploadResponse(reply.body)
         onProgress?.(file.size)
         return uploaded
@@ -529,11 +529,11 @@ async function startChunkedUpload(
     undefined,
     signal
   )
-  if (!succeeded(reply)) throw failure(reply, 'Failed to initialize upload')
+  if (!succeeded(reply)) throw failure(reply, 'Couldn’t start the upload.')
   const session = field(reply.body, 'data')
   const uploadId = field(session, 'uploadId')
   if (typeof uploadId !== 'string' || !uploadId || !field(session, 'fileKey'))
-    throw new Error('Failed to initialize upload')
+    throw new Error('Couldn’t start the upload.')
 
   const rawProvider = field(session, 'storageProvider')
   const storageProvider =
@@ -716,7 +716,7 @@ async function tryDirectS3Part(
       presign.status === 404 ||
       presign.status === 409
     ) {
-      throw failure(presign, `Upload failed: ${presign.statusText}`)
+      throw failure(presign, `Couldn’t upload the file. ${presign.statusText}`)
     }
     return null
   }
@@ -780,10 +780,10 @@ async function uploadSinglePart(
     signal
   )
   if (!succeeded(reply))
-    throw failure(reply, `Upload failed: ${reply.statusText}`)
+    throw failure(reply, `Couldn’t upload the file. ${reply.statusText}`)
   const etag = field(field(reply.body, 'data'), 'etag')
   if (typeof etag !== 'string' || !etag)
-    throw new Error('Failed to parse response')
+    throw new Error('Couldn’t read the upload response.')
   return etag
 }
 
@@ -934,7 +934,7 @@ async function uploadInParts(
     }
   }
 
-  throw new Error('Failed to complete upload')
+  throw new Error('Couldn’t finish the upload.')
 }
 
 async function sendParts(
@@ -1068,7 +1068,7 @@ async function sendParts(
         undefined,
         signal
       )
-      if (!succeeded(reply)) throw failure(reply, 'Failed to complete upload')
+      if (!succeeded(reply)) throw failure(reply, 'Couldn’t finish the upload.')
       return parseUploadResponse(reply.body)
     },
     // A lost completion reply can mean the file is already saved. Stay in
@@ -1099,6 +1099,6 @@ export async function uploadPaste(
     ...selectionHeaders(options),
   })
   if (!succeeded(reply))
-    throw failure(reply, 'Could not create your paste. Please try again.')
+    throw failure(reply, 'Couldn’t create the paste. Try again.')
   return parseUploadResponse(reply.body)
 }

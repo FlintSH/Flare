@@ -17,7 +17,7 @@ export async function checkProfileProof(
   const result = await refresh()
   if (result.error) throw result.error
   if (!result.data)
-    throw new Error('Unable to confirm your identity. Please try again.')
+    throw new Error('Couldn’t confirm your identity. Try again.')
   const status = result.data
   const recent = hasRecentSecurityProof(status)
 

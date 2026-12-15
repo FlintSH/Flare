@@ -24,6 +24,7 @@ import { PersonSearch } from '@/components/roles/person-search'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { cardTitleClassName } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
@@ -280,7 +281,7 @@ function RequestSummary({
           {actor}
         </span>
         <EventTime
-          className="whitespace-nowrap lg:col-start-3 lg:row-start-1"
+          className="whitespace-nowrap tabular-nums lg:col-start-3 lg:row-start-1"
           value={event.createdAt}
         />
       </div>
@@ -312,10 +313,10 @@ function EventSummary({
           <OutcomeIcon outcome={event.outcome} />
         </div>
         <div className="min-w-0">
-          <p className="break-words text-sm font-medium">
+          <p className="break-words text-sm font-semibold">
             {describeAction(event.action)}
           </p>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <p className="mt-1 text-xs tabular-nums text-muted-foreground">
             <EventTime value={event.createdAt} />
           </p>
         </div>
@@ -363,22 +364,30 @@ function EventDetails({
     <div className="space-y-4 border-t bg-muted/20 px-6 py-5">
       <dl className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
         <div>
-          <dt className="text-xs text-muted-foreground">Outcome</dt>
-          <dd className="mt-1 text-xs">{OUTCOME_LABELS[event.outcome]}</dd>
+          <dt className="text-xs font-semibold text-muted-foreground">
+            Outcome
+          </dt>
+          <dd className="mt-1 text-sm tabular-nums [overflow-wrap:anywhere]">
+            {OUTCOME_LABELS[event.outcome]}
+          </dd>
         </div>
         <div>
-          <dt className="text-xs text-muted-foreground">Event</dt>
+          <dt className="text-xs font-semibold text-muted-foreground">Event</dt>
           <dd className="mt-1 break-all font-mono text-xs">{event.action}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted-foreground">Timestamp (UTC)</dt>
-          <dd className="mt-1 text-xs">
+          <dt className="text-xs font-semibold text-muted-foreground">
+            Timestamp (UTC)
+          </dt>
+          <dd className="mt-1 text-sm tabular-nums [overflow-wrap:anywhere]">
             {new Date(event.createdAt).toISOString()}
           </dd>
         </div>
         {event.route && (
           <div>
-            <dt className="text-xs text-muted-foreground">Request</dt>
+            <dt className="text-xs font-semibold text-muted-foreground">
+              Request
+            </dt>
             <dd className="mt-1 break-words font-mono text-xs">
               {event.method} {wrapAfterSlashes(event.route)}
               {event.status ? ` · ${event.status}` : ''}
@@ -395,7 +404,9 @@ function EventDetails({
           ([field, label]) =>
             event[field] && (
               <div key={field}>
-                <dt className="text-xs text-muted-foreground">{label}</dt>
+                <dt className="text-xs font-semibold text-muted-foreground">
+                  {label}
+                </dt>
                 <dd>
                   <button
                     data-flare-control
@@ -529,7 +540,7 @@ function AccountAuditLog({ initialPerson }: Parameters<typeof AuditLog>[0]) {
     <div className="container space-y-7">
       <PageHeader
         title="Audit log"
-        description="Shows private filenames and past account names. Events stay after an account or file is deleted, and history starts when audit logging was installed."
+        description="Includes private filenames and past account names. History starts when logging was installed and survives file and account deletion."
         actions={
           <Button variant="outline" onClick={reload} disabled={loading}>
             <RefreshCw
@@ -582,7 +593,7 @@ async function loadAudit(
     const query = auditQuery(active, page)
     const events = await apiRequest<AuditPage>(`/api/audit?${query}`, {
       signal,
-      fallback: 'Unable to load audit events',
+      fallback: 'Couldn’t load audit events.',
     })
     return { ok: true, page: events }
   } catch (cause) {
@@ -591,7 +602,7 @@ async function loadAudit(
       refused:
         cause instanceof RefusedRequest && [401, 403].includes(cause.status),
       message:
-        cause instanceof Error ? cause.message : 'Unable to load audit events',
+        cause instanceof Error ? cause.message : 'Couldn’t load audit events.',
     }
   }
 }
@@ -875,7 +886,7 @@ function FilterForm({
       </div>
       {pendingFilters && (
         <p role="status" className="text-xs text-warning">
-          These filters aren’t applied yet.
+          Apply filters to update the results.
         </p>
       )}
       {(pendingFilters || activeCount > 0) && (
@@ -998,6 +1009,12 @@ function AuditError({
   )
 }
 
+function activityStatus(loading: boolean, error: string | null, total = 0) {
+  if (loading) return 'Loading activity…'
+  if (error) return 'Activity unavailable'
+  return `${total.toLocaleString('en-US')} matching ${total === 1 ? 'event' : 'events'} · newest first`
+}
+
 function ActivitySection({
   result,
   loading,
@@ -1025,13 +1042,9 @@ function ActivitySection({
       aria-busy={loading}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-6 py-4">
-        <h2 className="text-base font-semibold">Activity</h2>
-        <p className="text-xs text-muted-foreground" role="status">
-          {loading
-            ? 'Loading activity…'
-            : error
-              ? 'Activity unavailable'
-              : `${(result?.total ?? 0).toLocaleString()} matching events · newest first`}
+        <h2 className={cardTitleClassName}>Activity</h2>
+        <p className="text-xs tabular-nums text-muted-foreground" role="status">
+          {activityStatus(loading, error, result?.total)}
         </p>
       </div>
       {activeCriteria.length > 0 && (
@@ -1059,9 +1072,15 @@ function ActivitySection({
             className="mx-auto mb-3 h-8 w-8 text-muted-foreground"
             aria-hidden="true"
           />
-          <p className="font-medium">No activity matches these filters</p>
+          <p className="font-semibold">
+            {activeCriteria.length
+              ? 'No activity matches these filters'
+              : 'No activity yet'}
+          </p>
           <p className="mt-2 text-sm text-muted-foreground">
-            Try a wider time range or clear the filters.
+            {activeCriteria.length
+              ? 'Try a wider time range or clear the filters.'
+              : 'Sign-ins, account changes and requests will appear here.'}
           </p>
         </div>
       )}

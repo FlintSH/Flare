@@ -47,7 +47,7 @@ export function dockHeading(
     return {
       icon: 'scan',
       title: 'Scanning folder…',
-      detail: `${scan.found.toLocaleString()} found`,
+      detail: `${scan.found.toLocaleString('en-US')} found`,
     }
   }
 
@@ -64,7 +64,9 @@ export function dockHeading(
     return {
       icon: 'offline',
       title: 'Offline · waiting',
-      detail: remainingCount ? `${remainingCount.toLocaleString()} left` : null,
+      detail: remainingCount
+        ? `${remainingCount.toLocaleString('en-US')} left`
+        : null,
     }
   }
 
@@ -74,9 +76,9 @@ export function dockHeading(
       title: 'Uploads paused',
       detail:
         doneCount > 0
-          ? `${doneCount.toLocaleString()} of ${totalCount.toLocaleString()}`
+          ? `${doneCount.toLocaleString('en-US')} of ${totalCount.toLocaleString('en-US')}`
           : remainingCount > 0
-            ? `${remainingCount.toLocaleString()} left`
+            ? `${remainingCount.toLocaleString('en-US')} left`
             : null,
     }
   }
@@ -86,8 +88,8 @@ export function dockHeading(
       icon: 'failed',
       title: 'Uploads paused',
       detail: remainingCount
-        ? `${remainingCount.toLocaleString()} waiting`
-        : `${failedCount.toLocaleString()} failed`,
+        ? `${remainingCount.toLocaleString('en-US')} waiting`
+        : `${failedCount.toLocaleString('en-US')} failed`,
     }
   }
 
@@ -98,7 +100,7 @@ export function dockHeading(
       title:
         totalCount === 1
           ? 'Uploading'
-          : `Uploading ${current.toLocaleString()}/${totalCount.toLocaleString()}`,
+          : `Uploading ${current.toLocaleString('en-US')}/${totalCount.toLocaleString('en-US')}`,
       detail: null,
     }
   }
@@ -109,7 +111,7 @@ export function dockHeading(
       title:
         summary.held.length === 1
           ? '1 item waiting'
-          : `${summary.held.length.toLocaleString()} items waiting`,
+          : `${summary.held.length.toLocaleString('en-US')} items waiting`,
       detail: null,
     }
   }
@@ -120,7 +122,7 @@ export function dockHeading(
       title:
         failedCount === 1
           ? 'Upload failed'
-          : `${failedCount.toLocaleString()} uploads failed`,
+          : `${failedCount.toLocaleString('en-US')} uploads failed`,
       detail: null,
     }
   }
@@ -128,7 +130,7 @@ export function dockHeading(
   if (failedCount > 0) {
     return {
       icon: 'failed',
-      title: `${doneCount.toLocaleString()} uploaded · ${failedCount.toLocaleString()} failed`,
+      title: `${doneCount.toLocaleString('en-US')} uploaded · ${failedCount.toLocaleString('en-US')} failed`,
       detail: null,
     }
   }
@@ -138,7 +140,7 @@ export function dockHeading(
     title:
       doneCount === 1
         ? '1 upload complete'
-        : `${doneCount.toLocaleString()} uploads complete`,
+        : `${doneCount.toLocaleString('en-US')} uploads complete`,
     detail: summary.total > 0 ? formatBytes(summary.total) : null,
   }
 }

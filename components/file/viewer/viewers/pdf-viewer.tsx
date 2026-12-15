@@ -31,7 +31,7 @@ export function PdfViewer({ name, src }: { name: string; src?: string }) {
       <div className="w-full p-4 sm:p-5">
         <PreviewPlaceholder
           icon={FileText}
-          title="This browser opens PDFs in their own tab"
+          title="Open this PDF in a new tab"
           titleAs="h2"
           className="py-10"
         >

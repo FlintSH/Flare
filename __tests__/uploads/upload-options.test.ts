@@ -92,7 +92,7 @@ describe('the Default’s folder while the folder list is unavailable', () => {
   it('does not block the upload when the list failed to load', () => {
     harness.folders = { folders: [], loading: false, error: true }
     const { result } = renderHook(() => useUploadOptions(saved()))
-    // Not "Folders could not be loaded": the upload goes ahead.
+    // Not "Couldn’t load folders": the upload goes ahead.
     expect(result.current.problem).toBeNull()
     expect(result.current.pending).toBe(false)
     expect(result.current.folders.missing).toBe(false)
@@ -115,7 +115,7 @@ describe('the Default’s folder while the folder list is unavailable', () => {
     // A link to Upload names the folder, so the request would too.
     const { result } = renderHook(() => useUploadOptions(saved(), { id: 'f9' }))
     expect(result.current.problem).toBe(
-      'Folders could not be loaded. Refresh the page and try again.'
+      'Couldn’t load folders. Refresh the page and try again.'
     )
   })
 

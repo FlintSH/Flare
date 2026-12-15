@@ -650,7 +650,8 @@ function SubfolderCard({
             {folder.name}
           </span>
           <span className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
-            {folder.fileCount} {folder.fileCount === 1 ? 'file' : 'files'}
+            {folder.fileCount.toLocaleString('en-US')}{' '}
+            {folder.fileCount === 1 ? 'file' : 'files'}
             {hasSubfolders && ' · Subfolders'}
             {folder.shareToken && (
               <Link2 className="h-3 w-3" aria-label="Link sharing enabled" />

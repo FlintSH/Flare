@@ -180,7 +180,9 @@ export function UserContentDialog({
         >
           <DialogHeader className="shrink-0">
             <DialogTitle>{user?.name}&apos;s content</DialogTitle>
-            <DialogDescription>{user?.email}</DialogDescription>
+            <DialogDescription className="break-all">
+              {user?.email}
+            </DialogDescription>
           </DialogHeader>
 
           {/* The tables scroll under the title, with a fade while more
@@ -189,10 +191,16 @@ export function UserContentDialog({
             <Tabs defaultValue="files" className="w-full">
               <TabsList className="grid w-full grid-cols-2 sm:inline-grid sm:w-auto">
                 <TabsTrigger value="files">
-                  Files ({files.pagination?.total || 0})
+                  Files
+                  {files.pagination &&
+                    !files.loading &&
+                    ` (${files.pagination.total.toLocaleString('en-US')})`}
                 </TabsTrigger>
                 <TabsTrigger value="urls">
-                  Links ({urls.pagination?.total || 0})
+                  Links
+                  {urls.pagination &&
+                    !urls.loading &&
+                    ` (${urls.pagination.total.toLocaleString('en-US')})`}
                 </TabsTrigger>
               </TabsList>
 
@@ -243,7 +251,7 @@ export function UserContentDialog({
               <span className="font-medium text-foreground">
                 {selectedFile?.name}
               </span>{' '}
-              will be permanently deleted and its link will stop working.
+              will be deleted permanently. Its link will stop working.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -271,6 +279,32 @@ export function UserContentDialog({
         </AlertDialogContent>
       </AlertDialog>
     </>
+  )
+}
+
+function ContentFailure({
+  kind,
+  page,
+  onRetry,
+}: {
+  kind: 'files' | 'links'
+  page: number
+  onRetry: (page: number) => void
+}) {
+  return (
+    <div className="flex min-h-28 flex-col items-center justify-center gap-2 px-4 text-center text-sm">
+      <p role="status" className="font-medium">
+        Couldn’t load {kind}.
+      </p>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => onRetry(page)}
+      >
+        Try again
+      </Button>
+    </div>
   )
 }
 
@@ -353,6 +387,12 @@ function UserFilesTab({
           className="table-fixed"
           aria-label={`Files uploaded by ${owner ?? 'this user'}`}
         >
+          {/* The screen-reader-only header cannot size mobile columns. */}
+          <colgroup className="sm:hidden">
+            <col className="w-14" />
+            <col />
+            <col className="w-12" />
+          </colgroup>
           <TableHeader className="sr-only bg-muted/30 sm:not-sr-only sm:table-header-group">
             <TableRow>
               <TableHead className="w-14">
@@ -391,17 +431,25 @@ function UserFilesTab({
         </Table>
         {/* Outside the table: a spanning cell would upset the
           fixed column widths when columns are hidden. */}
-        {(files.loading || files.files.length === 0) && (
-          <p
-            role="status"
-            className="grid h-28 place-items-center px-4 text-center text-sm text-muted-foreground"
-          >
-            {files.loading
-              ? 'Loading files…'
-              : filters.search || filters.visibility || filters.type
-                ? 'No files match this view.'
-                : 'No files yet.'}
-          </p>
+        {files.failedPage !== null ? (
+          <ContentFailure
+            kind="files"
+            page={files.failedPage}
+            onRetry={files.showPage}
+          />
+        ) : (
+          (files.loading || files.files.length === 0) && (
+            <p
+              role="status"
+              className="grid h-28 place-items-center px-4 text-center text-sm text-muted-foreground"
+            >
+              {files.loading
+                ? 'Loading files…'
+                : filters.search || filters.visibility || filters.type
+                  ? 'No files match these filters.'
+                  : 'No files yet.'}
+            </p>
+          )
         )}
       </div>
 
@@ -449,7 +497,7 @@ function UserFileRow({
           target="_blank"
           rel="noopener noreferrer"
           title={file.name}
-          className="block truncate rounded-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className="block truncate rounded-sm font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
           {file.name}
         </a>
@@ -541,6 +589,10 @@ function UserUrlsTab({
           className="table-fixed"
           aria-label={`Short links created by ${owner ?? 'this user'}`}
         >
+          <colgroup className="sm:hidden">
+            <col />
+            <col className="w-12" />
+          </colgroup>
           <TableHeader className="sr-only bg-muted/30 sm:not-sr-only sm:table-header-group">
             <TableRow>
               <TableHead className="pl-4 sm:w-40">Short link</TableHead>
@@ -570,17 +622,25 @@ function UserUrlsTab({
               ))}
           </TableBody>
         </Table>
-        {(urls.loading || urls.urls.length === 0) && (
-          <p
-            role="status"
-            className="grid h-28 place-items-center px-4 text-center text-sm text-muted-foreground"
-          >
-            {urls.loading
-              ? 'Loading links…'
-              : urls.search
-                ? 'No links match this search.'
-                : 'No links yet.'}
-          </p>
+        {urls.failedPage !== null ? (
+          <ContentFailure
+            kind="links"
+            page={urls.failedPage}
+            onRetry={urls.showPage}
+          />
+        ) : (
+          (urls.loading || urls.urls.length === 0) && (
+            <p
+              role="status"
+              className="grid h-28 place-items-center px-4 text-center text-sm text-muted-foreground"
+            >
+              {urls.loading
+                ? 'Loading links…'
+                : urls.search
+                  ? 'No matching links.'
+                  : 'No links yet.'}
+            </p>
+          )
         )}
       </div>
 
@@ -614,7 +674,7 @@ function UserUrlRow({
           href={shortLinkUrl(url.shortCode)}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex max-w-full items-center gap-2 rounded-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex max-w-full items-center gap-2 rounded-sm font-mono font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Link2
             className="h-4 w-4 shrink-0 text-muted-foreground"
@@ -653,7 +713,7 @@ function UserUrlRow({
         </a>
       </TableCell>
       <TableCell className="hidden text-right tabular-nums sm:table-cell">
-        {url.clicks.toLocaleString()}
+        {url.clicks.toLocaleString('en-US')}
       </TableCell>
       <TableCell className="hidden whitespace-nowrap text-right text-muted-foreground md:table-cell">
         {created}

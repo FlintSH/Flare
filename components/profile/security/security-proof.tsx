@@ -65,8 +65,7 @@ function RecentProof({ status }: { status: SecurityStatus }) {
     <p className="rounded-xl border bg-muted/30 p-3 text-sm text-muted-foreground">
       Your recent{' '}
       {hasRecentSecurityProof(status) ? recentSecurityProofName(status) : 'SSO'}{' '}
-      sign-in confirms your identity for this change.
-      {' This confirmation is available for five minutes after sign-in.'}
+      sign-in confirms your identity for five minutes.
     </p>
   )
 }
@@ -75,8 +74,7 @@ function SsoProof({ busy }: { busy: boolean }) {
   return (
     <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
       <p className="text-sm text-muted-foreground">
-        Sign in with SSO again to confirm your identity, then return here to
-        make this change.
+        Sign in with SSO again, then return here to finish.
       </p>
       <Button
         type="button"

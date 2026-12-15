@@ -304,7 +304,7 @@ export function useDataExport() {
           ? 'Flare didn’t answer in time.'
           : error instanceof Error
             ? error.message
-            : 'Please try again.',
+            : 'Try again.',
         variant: 'destructive',
       })
       // The card has gone: nothing is left to show the answer.

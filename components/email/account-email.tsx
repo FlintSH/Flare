@@ -28,7 +28,7 @@ async function readEmailStatus(): Promise<StatusRead> {
       error:
         error instanceof Error
           ? error.message
-          : 'Unable to load your email status.',
+          : 'Couldn’t load your email status.',
     }
   }
 }
@@ -52,7 +52,7 @@ export function useAccountEmailStatus() {
   return { status, error, refresh }
 }
 
-const UPDATE_FAILED = 'Unable to update your email.'
+const UPDATE_FAILED = 'Couldn’t update your email.'
 /** Changes that may need a recent passkey first. */
 const NEEDS_PROOF = new Set(['enroll', 'change'])
 /** Changes that send a verification email, so another must wait. */
@@ -67,9 +67,9 @@ async function recentProofProblem(
 ) {
   const result = await refreshSecurity()
   if (result.error) throw result.error
-  if (!result.data) throw new Error('Unable to refresh your security settings.')
+  if (!result.data) throw new Error('Couldn’t refresh your security settings.')
   if (result.data.passkeyRequired && !hasRecentSecurityProof(result.data))
-    return 'Confirm with a passkey again to continue. Your passkey confirmation lasts five minutes.'
+    return 'Confirm with your passkey again. Confirmation lasts five minutes.'
   return null
 }
 
@@ -77,8 +77,7 @@ function statusLine(status: AccountEmailStatus) {
   if (status.verified) return 'Email address verified.'
   if (status.required)
     return 'Verify your email address to keep using your account.'
-  if (status.exempt)
-    return 'Your account can continue without verification. Confirm your address to prove that you own it.'
+  if (status.exempt) return 'Verification is optional for your account.'
   return 'Your email address has not been verified.'
 }
 
@@ -275,9 +274,8 @@ function ChangeEmail({
       )}
       {status.canChangeEmail && !status.canRequestChange && (
         <p className="text-sm text-muted-foreground">
-          This instance requires your current address to be verified before it
-          can be changed. Contact your administrator if you cannot access that
-          inbox.
+          Verify your current address before changing it. If you can’t access
+          that inbox, contact your administrator.
         </p>
       )}
       {canChange && (
@@ -377,10 +375,10 @@ function EnrollForm({
     >
       <p className="text-sm text-muted-foreground">
         {passkeyRequired
-          ? 'Confirm your identity with a recent passkey or passkey recovery sign-in. We will send a link to verify that you own this address.'
+          ? 'We’ll send a verification link to this address.'
           : requiresPassword
-            ? 'Confirm your current password. We will send a link to verify that you own this address.'
-            : 'Confirm this address with an email link. You may need to sign in with SSO again if your last sign-in was more than a few minutes ago.'}
+            ? 'Enter your current password to get a verification link by email.'
+            : 'Verify this address by email. You may need to sign in with SSO again.'}
       </p>
       {requiresPassword && (
         <>
@@ -416,8 +414,7 @@ function ResendVerification({
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        Check your inbox and spam folder. Allow a little time for delivery
-        before requesting another email.
+        Check your inbox and spam folder before requesting another email.
       </p>
       <Button
         type="button"

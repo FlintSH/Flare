@@ -60,7 +60,7 @@ export async function saveRole(
     {
       method: id ? 'PATCH' : 'POST',
       body,
-      fallback: 'Could not save this role.',
+      fallback: 'Couldn’t save this role.',
     }
   )
   return id || result.role?.id || result.id
@@ -103,8 +103,8 @@ export function rolePositionProblem(
   if (Number.isInteger(position) && position >= min && position <= max)
     return null
   return hasPermission(actor, 'administrator')
-    ? `Use a whole number from ${min} to ${max.toLocaleString()}.`
-    : `Use a whole number from ${min} to ${max.toLocaleString()}, below your highest role.`
+    ? `Use a whole number from ${min} to ${max.toLocaleString('en-US')}.`
+    : `Use a whole number from ${min} to ${max.toLocaleString('en-US')}, below your highest role.`
 }
 
 /**
@@ -137,7 +137,7 @@ export function roleIdsWith(
   return member ? [...others, roleId] : others
 }
 
-const MEMBERSHIP_FAILED = 'Please try again.'
+const MEMBERSHIP_FAILED = 'Try again.'
 
 /**
  * Adds or removes one role on the account inside the server's role lock, so

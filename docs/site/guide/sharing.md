@@ -41,7 +41,7 @@ Public files can be opened by anyone who obtains their URL, including someone a 
 
 ## Protect a link with a password
 
-Add a password in the upload form, or choose **Add** beside **Password** in the file's [sheet](./moving-around#a-sheet-for-every-file-and-link) (shown while the file is public). For an already protected file, **Change** replaces the password and **Remove** removes it. Recipients open the link, enter the password in **File password**, and choose **Access file** to unlock the viewer. A wrong password keeps the file locked and shows a message under the field. The form sends the password as the page's `password` query parameter; if an address repeats it, Flare checks the first one, where earlier versions showed a server error. An account with `content.update`, such as an administrator, can also change a file's visibility and add, replace, or remove its password from **Users → More actions → View content** ([moderating files](/admin/users#moderate-files-and-shortened-links)).
+Add a password in the upload form, or choose **Add** beside **Password** in the file's [sheet](./moving-around#a-sheet-for-every-file-and-link) (shown while the file is public). For an already protected file, **Change** replaces the password and **Remove** removes it. Recipients open the link, enter the password you sent them in **File password**, and choose **Access file**. This is the file’s password, separate from any Flare account password. A wrong password keeps the file locked and shows a message under the field. The form sends the password as the page's `password` query parameter; if an address repeats it, Flare checks the first one, where earlier versions showed a server error. An account with `content.update`, such as an administrator, can also change a file's visibility and add, replace, or remove its password from **Users → More actions → View content** ([moderating files](/admin/users#moderate-files-and-shortened-links)).
 
 <Screenshot src="/screenshots/workspace/share-protected.png" alt="Password-protected share page asking a visitor to unlock the file" caption="A protected public file asks visitors for its password before showing the content." />
 
@@ -108,7 +108,9 @@ Earlier builds also showed **Preview not available** for video, audio, and text 
 
 Text, code, and CSV previews load at most 1 MiB of a file. A larger file shows **Preview unavailable** with a note that it's too large to preview; **Download** and **Copy text** still give you the whole file. Earlier builds capped only CSV files and loaded text and code of any size into the page.
 
-Before a video plays, the page asks Flare where to play it from. If that fails, for example because the file was deleted or the connection dropped, the page shows **Preview unavailable** with **This video couldn’t be loaded.**, or Flare's own message when it sends one. Earlier builds showed the request's status instead, such as **Failed to fetch direct URL: 404**.
+A file named like text can still contain binary data. If Flare detects it, **Preview unavailable** replaces the text view. Choose **Download** and open the file in an app that supports its format. Empty text files show **This file is empty**.
+
+Before a video plays, the page asks Flare where to play it from. If that fails, for example because the file was deleted or the connection dropped, the page shows **Preview unavailable** with **Couldn’t load this video.**, or Flare's own message when it sends one. Earlier builds showed the request's status instead, such as **Failed to fetch direct URL: 404**.
 
 ### The video and audio player
 

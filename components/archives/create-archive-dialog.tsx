@@ -245,10 +245,12 @@ export function CreateArchiveDialog({
                 />
               )}
               {profile.makesPublic && (
-                <p className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs leading-relaxed text-foreground">
-                  This profile makes the archive public. Anyone with the link
-                  can open its contents, including private or password-protected
-                  files.
+                <p className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm leading-relaxed text-foreground">
+                  <strong className="font-semibold">
+                    This archive will be public.
+                  </strong>{' '}
+                  Anyone with the link can open its contents, including private
+                  or password-protected files.
                 </p>
               )}
               <CreateStatus
@@ -431,7 +433,7 @@ function SelectedFiles({
 }) {
   return (
     <details className="group rounded-xl border bg-muted/30 px-3 py-2.5 text-sm">
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-medium [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-semibold tabular-nums [&::-webkit-details-marker]:hidden">
         <span className="flex items-center gap-1.5">
           <ChevronRight
             className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90"
@@ -542,8 +544,7 @@ function CreateStatus({
       )}
       {profileMissing && (
         <p role="alert" className="text-sm text-destructive">
-          This profile is no longer available. Choose another profile or
-          Private.
+          Profile unavailable. Choose another profile or Private.
         </p>
       )}
       {profileError && (
@@ -564,8 +565,8 @@ function CreateStatus({
       )}
       {busy && (
         <p role="status" className="text-sm text-muted-foreground">
-          Creating archive… This can take up to two minutes. Keep this dialog
-          open.
+          Creating archive… Keep this dialog open. This can take up to two
+          minutes.
         </p>
       )}
     </div>

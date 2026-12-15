@@ -33,7 +33,7 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 import { useToast } from '@/hooks/use-toast'
 
-const TRY_AGAIN = 'Please try again.'
+const TRY_AGAIN = 'Try again.'
 const failure = (error: unknown) =>
   error instanceof RefusedRequest ? error.message : TRY_AGAIN
 
@@ -173,7 +173,7 @@ export function useFileActions(
             <DialogTitle>Delete this file?</DialogTitle>
             <DialogDescription className="break-words">
               <span className="font-medium text-foreground">{file.name}</span>{' '}
-              will be permanently deleted and its shared link will stop working.
+              will be permanently deleted. Its shared link will stop working.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

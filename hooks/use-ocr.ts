@@ -17,7 +17,7 @@ export type OcrOutcome =
   | { kind: 'pending'; message: string }
   | { kind: 'error'; message: string; canRetry: boolean }
 
-const FAILED = 'Couldn’t extract text. Please try again.'
+const FAILED = 'Couldn’t extract text. Try again.'
 
 type OcrAnswer = {
   success?: boolean

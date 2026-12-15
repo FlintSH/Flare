@@ -37,7 +37,7 @@ import { useToast } from '@/hooks/use-toast'
  */
 async function fileText(url: string) {
   const response = await fetch(url)
-  if (!response.ok) throw new Error('Could not load file content')
+  if (!response.ok) throw new Error('Couldn’t load the file.')
   return decodeText(new Uint8Array(await response.arrayBuffer()))
 }
 
@@ -129,7 +129,7 @@ export function FileActions({
     } catch {
       toast({
         title: 'Couldn’t copy the text',
-        description: 'Please try again.',
+        description: 'Try again.',
         variant: 'destructive',
       })
     }

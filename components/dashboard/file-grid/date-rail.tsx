@@ -196,7 +196,7 @@ export function DateRail({
             <span
               aria-hidden="true"
               className={cn(
-                'pointer-events-none absolute right-10 top-0 whitespace-nowrap text-[10px] text-muted-foreground transition-opacity motion-reduce:transition-none',
+                'pointer-events-none absolute right-10 top-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground transition-opacity motion-reduce:transition-none',
                 visible ? 'opacity-100' : 'opacity-0'
               )}
             >
@@ -205,7 +205,7 @@ export function DateRail({
             <span
               aria-hidden="true"
               className={cn(
-                'pointer-events-none absolute bottom-0 right-10 whitespace-nowrap text-[10px] text-muted-foreground transition-opacity motion-reduce:transition-none',
+                'pointer-events-none absolute bottom-0 right-10 whitespace-nowrap text-xs tabular-nums text-muted-foreground transition-opacity motion-reduce:transition-none',
                 visible ? 'opacity-100' : 'opacity-0'
               )}
             >

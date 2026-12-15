@@ -13,7 +13,7 @@ export type ListedRole = RoleSummary & { memberCount: number }
 type RolesAnswer = { roles: ListedRole[] }
 
 const ROLES_PATH = '/api/roles'
-const ROLES_FAILED = 'Could not load roles.'
+const ROLES_FAILED = 'Couldn’t load roles. Try again.'
 
 /** Reads the instance's roles once. */
 export function readRoles(signal?: AbortSignal) {

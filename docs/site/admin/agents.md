@@ -13,9 +13,9 @@ The MCP server lets people connect AI agents such as Claude Code, Codex, Cursor,
 2. Turn on **Enable the MCP server**.
 3. Choose **Save settings**. **Settings saved** confirms it.
 
-<Screenshot src="/screenshots/agents/settings-mcp-server.webp" alt="MCP server card in Settings Access with Enable the MCP server switched on above the sentence Agents can connect and act for an account, once its owner signs them in or gives them a token, then Allow administration through MCP switched on above the sentence Agents can be given permission to manage users, roles, other accounts' content and instance settings, up to what the account's role allows, the Server URL http://localhost:3193/api/mcp beside a Copy URL button, a note that Claude and ChatGPT on the web need a public HTTPS address while local clients work with this address, and a link to the agents guide" caption="Both switches and the address agents connect to, on a local demonstration instance. The second switch appears once the server is on. The note under the address appears when it is not a public HTTPS one." />
+<Screenshot src="/screenshots/agents/settings-mcp-server.webp" alt="MCP server enabled in Access, with the administration switch and Server URL below it" caption="Enabling the server reveals the separate administration switch and the address to copy for local clients." />
 
-Under the switch the card says what it opens: **Agents can connect and act for an account, once its owner signs them in or gives them a token. They can do only what that connection and the account's role allow.** The card then shows the **Server URL** that agents connect to, with **Copy URL**. Once the switch is saved on, **Connect an agent** opens the **AI agent** setup directly in **Profile → Integrations**. The link shows only when your role has `tokens.manage`. **Read the agents guide** opens [Connect an agent](/guide/agents) for the version you run. Opening Settings needs `settings.read`; the switch itself needs `settings.security`, the permission that also governs registration and single sign-on, because it opens a new way to reach the instance.
+To connect an agent, the account owner signs in or provides a token. An agent can only do what both the connection and the user’s role allow. The card then shows the **Server URL** that agents connect to, with **Copy URL**. Once the switch is saved on, **Connect an agent** opens the **AI agent** setup directly in **Profile → Integrations**. The link shows only when your role has `tokens.manage`. **Read the agents guide** opens [Connect an agent](/guide/agents) for the version you run. Opening Settings needs `settings.read`; the switch itself needs `settings.security`, the permission that also governs registration and single sign-on, because it opens a new way to reach the instance.
 
 From the next request on:
 
@@ -85,7 +85,7 @@ Administration through MCP lets agents act on the instance itself: manage users 
 ### Turn it on
 
 1. Turn on the MCP server and save, as [above](#turn-it-on). The card then shows a second switch, **Allow administration through MCP**, under the server's own.
-2. Turn on **Allow administration through MCP**. Under it the card says what it allows: **Agents can be given permission to manage users, roles, other accounts' content and instance settings, up to what the account's role allows.**
+2. Turn on **Allow administration through MCP**. Under it the card says what it allows: **Agents can manage users, roles, other users’ content and settings only with permission from both the connection and the account’s role.**
 3. Choose **Save settings**.
 
 Nothing changes for agents that are already connected: each one that should administer needs a person to grant it an administration permission, which a connected agent can only get by signing in again, and a token only by being created with it. From then on, the [consent screen and the token form](/guide/agents#administer-the-instance) offer an **Administration** group under **Custom** to accounts whose role can use it.
@@ -96,7 +96,7 @@ Only an account that holds `administrator` can turn administration through MCP o
 
 ### Turning it off removes the administration permissions for good
 
-To turn it off, turn off **Allow administration through MCP**. Flare asks **Turn off administration through MCP?** and says **When you save, every agent connection and token loses its administration permissions. Turning this on again does not give them back.** Choose **Turn off**, then **Save settings**; **Cancel** leaves the switch on. Nothing happens until you save, and turning the switch back on before saving asks nothing.
+To turn it off, turn off **Allow administration through MCP**. Flare asks **Turn off administration through MCP?** and says **Saving removes admin permissions from all agent connections and tokens. Turning this back on won’t restore them.** Choose **Turn off**, then **Save settings**; **Cancel** leaves the switch on. Nothing happens until you save, and turning the switch back on before saving asks nothing.
 
 When an administrator turns it off and saves, Flare takes the four administration scopes away from every named token, every agent that signed in, and every sign-in not yet finished, in the same save. Turning it on again gives nothing back: each agent that should administer has to be signed in again, or given a new token. Saving it on also removes any administration permission still stored, so nothing granted before can come back. Download links made for moderation stop working at once and stay dead.
 
@@ -148,7 +148,7 @@ That is what **Manage users and roles** and **Change instance settings** mean. T
 
 ### What bounds it
 
-- **Nothing is granted by default.** No preset includes an administration scope or **Manage invites**, and they are never ticked in advance: a person has to choose them under **Custom**, where the administration scopes sit in their own **Administration** group after **Account**. On the consent screen and in **Edit permissions** the group says **These let the agent act on other accounts and the instance itself, and a connection that holds one ends after 30 days.**; in the token form, **These let the agent act on other accounts and the instance itself.**
+- **Nothing is granted by default.** No preset includes administration permissions or **Manage invites**. Choose them under **Custom**. The **Administration** group follows **Account** and warns that these permissions cover other accounts and the instance. The consent screen and **Edit permissions** also explain the 30-day limit on connections with these permissions.
 - **Every administration change is marked destructive.** `create_user`, `update_user`, `delete_user`, `save_role`, `delete_role`, `update_instance_settings`, `update_email_settings`, `update_instance_appearance`, and the moderation tools that change or delete are all marked so. That is a hint: whether a client asks a person first is the client's policy, not something Flare enforces. Codex CLI refuses destructive tools in a non-interactive run (`codex exec`), and asks first in an interactive one.
 - **A rate limit of its own.** An account can make 30 administration changes a minute through MCP, across all its tokens and connections. A change refused for missing access (a scope, a role permission, an argument's needs, moderation, or the role's rank over the account or role it names) is given back, while one that fails for any other reason, the limit itself included, keeps its cost.
 - **A short lifetime.** An agent that signed in with an administration scope is disconnected 30 days after it was allowed, used or not; turning administration off or on, or editing its permissions, never brings it back, and the agent has to sign in again. The consent screen shows the date (**This connection ends on** and the date), and the agent's row in **Connections** shows **Ends** and the date. A token with one must expire within 90 days: while an administration permission is ticked, the token form offers no expiry longer than **90 days**.
@@ -160,7 +160,7 @@ Use a separate connection for administration, apart from the agent you use for y
 
 ## Decide who can connect agents
 
-Signing an agent in and creating a token for one both need **Manage API tokens** (`tokens.manage`). Everyone grants that permission on a new instance, which means every account can connect agents once the switch is on. Without it, the consent screen says **Your role does not allow connecting agents. Ask an administrator if you need this.** and offers only **Cancel**.
+Signing an agent in and creating a token for one both need **Manage API tokens** (`tokens.manage`). Everyone grants that permission on a new instance, which means every account can connect agents once the switch is on. Without it, the consent screen says **Ask an administrator for permission to connect agents.** and offers only **Cancel**.
 
 To limit it, remove `tokens.manage` from Everyone in [Roles](./roles) and grant it through a role you assign. The same permission covers ordinary API tokens, the account upload token, and screenshot tool connections, so those are limited with it.
 

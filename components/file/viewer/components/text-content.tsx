@@ -18,7 +18,7 @@ import { PreviewPlaceholder } from './preview-placeholder'
  * lines and scroll sideways, so columns stay aligned. */
 const WRAPPED_LANGUAGES = new Set<Language>(['markdown'])
 
-const failedContent = () => 'This text couldn’t be loaded.'
+const failedContent = () => 'Couldn’t load this text.'
 
 /** A typical line of text or code, in bytes, for guessing a file's length. */
 const BYTES_PER_LINE = 32
@@ -46,7 +46,7 @@ function TextSkeleton({ bytes }: { bytes?: number }) {
     <div
       role="status"
       className={cn(
-        'w-full overflow-hidden font-mono text-[13px] sm:text-sm',
+        'w-full overflow-hidden font-mono text-sm',
         stageMaxHeightClassName
       )}
       style={{ height: lines * CODE_LINE_HEIGHT + 2 * CODE_EDGE }}
@@ -118,8 +118,8 @@ export function TextContent({
   if (looksBinary(preview.text))
     return (
       <ErrorState
-        error="This file isn’t text, so it can’t be shown here."
-        fallbackMessage="Download it to open it with an app on your device."
+        error="This file appears to contain binary data."
+        fallbackMessage="Download the file to open it on your device."
       />
     )
 
@@ -127,7 +127,7 @@ export function TextContent({
 
   return (
     <section
-      className="w-full min-w-0 font-mono text-[13px] sm:text-sm"
+      className="w-full min-w-0 font-mono text-sm"
       aria-label={`${name} preview`}
     >
       <CodeMirror

@@ -47,7 +47,9 @@ export function ProfileStorage({
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-muted/30 p-4">
             <div className="flex flex-col">
-              <span className="text-lg font-medium">{formattedUsed}</span>
+              <span className="text-lg font-medium tabular-nums">
+                {formattedUsed}
+              </span>
               <span className="text-sm text-muted-foreground">Used</span>
             </div>
             <div className="flex items-center text-muted-foreground">
@@ -59,14 +61,18 @@ export function ProfileStorage({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="flex items-center justify-between rounded-xl border bg-muted/30 p-4">
             <div className="flex flex-col">
-              <span className="text-lg font-medium">{fileCount}</span>
+              <span className="text-lg font-medium tabular-nums">
+                {fileCount.toLocaleString('en-US')}
+              </span>
               <span className="text-sm text-muted-foreground">Files</span>
             </div>
             <Icons.file className="h-5 w-5 text-muted-foreground" />
           </div>
           <div className="flex items-center justify-between rounded-xl border bg-muted/30 p-4">
             <div className="flex flex-col">
-              <span className="text-lg font-medium">{shortUrlCount}</span>
+              <span className="text-lg font-medium tabular-nums">
+                {shortUrlCount.toLocaleString('en-US')}
+              </span>
               <span className="text-sm text-muted-foreground">Short links</span>
             </div>
             {/* The navigation's Links icon; Copy means "copy" elsewhere. */}
@@ -94,11 +100,15 @@ function QuotaUsage({
     <div className="space-y-2">
       <div className="flex items-center justify-between">
         <div className="flex flex-col">
-          <span className="text-lg font-medium">{formattedUsed}</span>
+          <span className="text-lg font-medium tabular-nums">
+            {formattedUsed}
+          </span>
           <span className="text-sm text-muted-foreground">Used</span>
         </div>
         <div className="flex flex-col text-right">
-          <span className="text-lg font-medium">{formattedQuota}</span>
+          <span className="text-lg font-medium tabular-nums">
+            {formattedQuota}
+          </span>
           <span className="text-sm text-muted-foreground">Your limit</span>
         </div>
       </div>
@@ -120,7 +130,7 @@ function QuotaUsage({
               </span>
             </div>
           )}
-          <span className={cn('text-sm font-medium', TEXT[level])}>
+          <span className={cn('text-sm font-medium tabular-nums', TEXT[level])}>
             {usagePercentage.toFixed(1)}% used
           </span>
         </div>

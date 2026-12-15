@@ -58,9 +58,9 @@ export function RecoveryCodes({
           aria-hidden="true"
         />
         <p className="text-sm leading-relaxed">
-          Store these codes somewhere private, such as your password manager.
+          Save these codes privately, for example in a password manager.
           {passkey
-            ? ' Each passkey recovery code grants full account access once with your email address alone, without a password. Keep them separate from your passkey device. These are different from authenticator recovery codes.'
+            ? ' Each passkey recovery code grants full access once with just your email address. No password is required. Keep these separate from your passkey device. They differ from authenticator recovery codes.'
             : ' Each code replaces your authenticator once when signing in with your password.'}
         </p>
       </div>
@@ -94,7 +94,7 @@ export function RecoveryCodes({
       </div>
       {copyError && (
         <p role="alert" className="text-sm text-destructive">
-          Unable to copy. Download the codes or select and copy them manually.
+          Couldn’t copy the codes. Download them or copy them manually.
         </p>
       )}
       <label className="flex cursor-pointer items-start gap-3 text-sm leading-relaxed">

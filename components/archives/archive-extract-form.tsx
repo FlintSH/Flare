@@ -175,10 +175,9 @@ export function ArchiveExtractForm({
       <DialogHeader className="shrink-0">
         <DialogTitle>Extract archive</DialogTitle>
         <DialogDescription className="break-words">
-          Extract all {manifest.fileCount}{' '}
-          {manifest.fileCount === 1 ? 'file' : 'files'} from{' '}
-          <span className="font-medium text-foreground">{file.name}</span> into
-          a new account folder.
+          <span className="font-medium text-foreground">{file.name}</span>
+          {' · '}
+          {manifest.fileCount} {manifest.fileCount === 1 ? 'file' : 'files'}
         </DialogDescription>
       </DialogHeader>
       <form
@@ -213,8 +212,8 @@ export function ArchiveExtractForm({
             <p className="break-words text-xs text-muted-foreground">
               {folderId
                 ? `Created inside ${folderPath(folders, folderId) || 'the selected folder'}.`
-                : 'A new top-level folder will hold the extracted files.'}{' '}
-              Existing folders and files will not be overwritten.
+                : 'Creates a new top-level folder.'}{' '}
+              Existing files and folders stay intact.
             </p>
           </div>
           <ArchiveProfile
@@ -231,9 +230,9 @@ export function ArchiveExtractForm({
           <Alert variant="info" role="status">
             <Lock aria-hidden="true" />
             <AlertDescription>
-              Files keep the archive’s folder structure. No file password
-              carries over, and the archive stays in place. Uses up to{' '}
-              {formatBytes(manifest.totalBytes)} of your storage.
+              Files keep the archive’s folder structure. Passwords don’t carry
+              over. The archive stays in place. New files use up to{' '}
+              {formatBytes(manifest.totalBytes)}.
             </AlertDescription>
           </Alert>
         </div>
@@ -324,8 +323,8 @@ function ExtractStatus({ error, busy }: { error: string; busy: boolean }) {
       )}
       {busy && (
         <p role="status" className="text-sm text-muted-foreground">
-          Extracting files… This can take up to two minutes. Keep this dialog
-          open.
+          Extracting files… Keep this dialog open. This can take up to two
+          minutes.
         </p>
       )}
     </div>

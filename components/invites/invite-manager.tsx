@@ -38,7 +38,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { CardDescription } from '@/components/ui/card'
+import { CardDescription, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -86,7 +86,7 @@ type ListResponse = {
 type Scope = 'mine' | 'all'
 type StatusFilter = 'active' | 'ended' | 'all'
 
-const INVITES_FAILED = 'Invites are unavailable. Try again.'
+const CREATE_FAILED = 'Couldn’t create the invite. Try again.'
 
 const statusVariants = {
   active: 'success',
@@ -171,7 +171,7 @@ function InviteWorkspace({
     'invites',
     `/api/invites?scope=${scope}&status=${status}&page=${page}&limit=20`,
     {
-      fallback: INVITES_FAILED,
+      fallback: 'Couldn’t load invites. Try again.',
       placeholderData: (previous) => previous,
       refetchOnWindowFocus: true,
     }
@@ -201,7 +201,7 @@ function InviteWorkspace({
     void apiRequest(`/api/invites/${encodeURIComponent(revoking.id)}`, {
       method: 'DELETE',
       signal: controller.signal,
-      fallback: INVITES_FAILED,
+      fallback: 'Try again.',
     })
       .then(async () => {
         if (!active()) return
@@ -215,8 +215,7 @@ function InviteWorkspace({
         if (!active()) return
         toast({
           title: 'Couldn’t revoke the invite',
-          description:
-            error instanceof Error ? error.message : 'Please try again.',
+          description: error instanceof Error ? error.message : 'Try again.',
           variant: 'destructive',
         })
       })
@@ -247,6 +246,7 @@ function InviteWorkspace({
           description below it, actions at the top right (after the
           description on phones), and 24px to the content. */}
       <InviteHeader
+        context={context}
         canCreate={!!policy?.canCreate}
         atLimit={atLimit}
         fetching={list.isFetching}
@@ -370,7 +370,7 @@ function CreateInviteDialog({
           expiresInHours: expiry === 'never' ? null : Number(expiry),
           roleIds,
         },
-        fallback: INVITES_FAILED,
+        fallback: CREATE_FAILED,
       })
       setCreated(result.invite)
       setLink(
@@ -380,9 +380,7 @@ function CreateInviteDialog({
       )
       onCreated()
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Could not create the invite.'
-      )
+      setError(error instanceof Error ? error.message : CREATE_FAILED)
     }
     setSaving(false)
   }
@@ -458,12 +456,14 @@ function CreateInviteDialog({
 }
 
 function InviteHeader({
+  context,
   canCreate,
   atLimit,
   fetching,
   onCreate,
   onRefresh,
 }: {
+  context: 'profile' | 'users'
   canCreate: boolean
   atLimit: boolean
   fetching: boolean
@@ -473,13 +473,12 @@ function InviteHeader({
   return (
     <div className="flex flex-col gap-3 pb-1 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 space-y-1.5">
-        <h2 className="font-semibold leading-none tracking-tight">
+        <CardTitle as={context === 'profile' ? 'h3' : 'h2'}>
           Invite links
-        </h2>
+        </CardTitle>
         <CardDescription className="max-w-xl">
-          Anyone with an active link can create an account, even while
-          registration is closed. Links stop working when they are used up,
-          expire, or are revoked.
+          Anyone with an active link can join, even when registration is closed.
+          Links end when used up, expired or revoked.
         </CardDescription>
       </div>
       <div className="flex shrink-0 flex-wrap gap-2 self-start">
@@ -528,7 +527,7 @@ function InviteLimits({
       )}
       <AlertDescription>
         {atLimit
-          ? `You have ${policy.activeCount} active ${policy.activeCount === 1 ? 'invite' : 'invites'}, the most you can have at once. Revoke one or wait for one to be used or expire.`
+          ? `You’ve reached the limit of ${policy.activeCount} active ${policy.activeCount === 1 ? 'invite' : 'invites'}. Revoke one or wait for a link to expire or run out of uses.`
           : `You can have up to ${limits.activeInvites} active ${limits.activeInvites === 1 ? 'invite' : 'invites'} (${policy.activeCount} now).`}{' '}
         Each link works{' '}
         {limits.usesPerInvite === 1
@@ -613,7 +612,7 @@ function EmptyInvites({
         <p className="mt-1 text-sm text-muted-foreground">
           {status === 'ended'
             ? 'Used, expired, and revoked invites appear here.'
-            : 'Invites people create will appear here.'}
+            : 'Ask someone with Create invites to make a link.'}
         </p>
       )}
     </div>
@@ -697,19 +696,19 @@ function InviteRow({
     <li className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 space-y-2">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate text-sm font-medium">
+          <span className="min-w-0 break-words text-sm font-semibold">
             {invite.note || 'Invite link'}
           </span>
           <StatusPill status={invite.status} />
         </div>
         <MetaLine
-          className="text-xs text-muted-foreground"
+          className="text-xs tabular-nums text-muted-foreground"
           items={usageItems(invite)}
         />
         {invite.status === 'paused' && (
-          <p className="text-xs text-warning">
-            Paused because its creator can no longer invite people or grant its
-            roles. It resumes if that access returns.
+          <p className="max-w-prose text-pretty text-sm text-warning">
+            The creator can’t invite people or grant these roles. The link
+            resumes if access returns before it expires.
           </p>
         )}
         {/* A long creator name may wrap; "Created …" stays whole. */}
@@ -818,8 +817,7 @@ function RevokeInviteDialog({
             ) : (
               'This link'
             )}{' '}
-            stops working immediately. Accounts that already joined with it are
-            not affected.
+            stops working immediately. Existing accounts keep their access.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -858,7 +856,7 @@ function CreatedInvite({
       <DialogHeader>
         <DialogTitle>Your invite link is ready</DialogTitle>
         <DialogDescription>
-          You can copy it again from the invite list while it’s active.
+          Copy it again from the list while it’s active or paused.
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-3">
@@ -982,8 +980,8 @@ function InviteForm({
               placeholder="Who is this for?"
               autoComplete="off"
             />
-            <p className="text-pretty text-xs text-muted-foreground">
-              Only you and invite managers see this note.
+            <p className="text-pretty text-xs leading-5 text-muted-foreground">
+              Visible only to you and invite managers.
             </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -1032,12 +1030,12 @@ function InviteForm({
           </div>
           {policy.canGrantRoles && (
             <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">
+              <legend className="text-sm font-semibold">
                 Roles for new accounts
               </legend>
-              <p className="text-pretty text-xs text-muted-foreground">
-                Everyone applies automatically. Add roles only for people who
-                need more access.
+              <p className="text-pretty text-xs leading-5 text-muted-foreground">
+                Every account gets the Everyone role. Add only the roles they
+                need.
               </p>
               {roles.isPending && (
                 <p className="text-sm text-muted-foreground">Loading roles…</p>
@@ -1049,7 +1047,7 @@ function InviteForm({
               )}
               {roles.isSuccess && grantable.length === 0 && (
                 <p className="text-sm text-muted-foreground">
-                  No additional roles you can grant.
+                  You can’t grant additional roles.
                 </p>
               )}
               <RolePicker
@@ -1061,8 +1059,8 @@ function InviteForm({
                 <Alert variant="destructive">
                   <TriangleAlert aria-hidden="true" />
                   <AlertDescription>
-                    Anyone who uses this link becomes a full administrator of
-                    this instance. Prefer a single-use link with a short expiry.
+                    Anyone who uses this link becomes a full administrator.
+                    Choose one use and a short expiry.
                   </AlertDescription>
                 </Alert>
               )}

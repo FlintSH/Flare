@@ -81,10 +81,9 @@ function emptyFolderHint(user: User) {
   const upload = allows(user, ['uploadFiles', 'fileIntoFolder'])
   const move = allows(user, 'moveFiles')
   if (upload && move)
-    return 'Upload here, or move files here from All files: open one and choose Move, or select several.'
-  if (upload) return 'Upload here to add files.'
-  if (move)
-    return 'Move files here from All files: open one and choose Move, or select several.'
+    return 'Upload here or select files in All files and choose Move.'
+  if (upload) return 'Upload files to this folder.'
+  if (move) return 'In All files, select files and choose Move.'
   return 'Your role can’t add files to folders.'
 }
 
@@ -131,13 +130,13 @@ export function LibraryActions({
       <span
         role="status"
         aria-live="polite"
-        className="text-xs text-muted-foreground"
+        className="text-xs tabular-nums text-muted-foreground"
       >
         {loading
           ? 'Loading…'
           : failed
             ? 'Unavailable'
-            : `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'}`}
+            : `${count.toLocaleString('en-US')} ${count === 1 ? 'file' : 'files'}`}
       </span>
       <Button
         variant="ghost"
@@ -224,8 +223,14 @@ export function SelectionBar({
           Select visible<span className="hidden sm:inline"> files</span>
         </span>
       </label>
-      <span className="row-start-2 text-xs text-muted-foreground" role="status">
-        {selectedFiles.length} selected · up to {BATCH_LIMIT}
+      <span
+        className="row-start-2 text-xs tabular-nums text-muted-foreground"
+        role="status"
+      >
+        <span className="font-medium text-foreground">
+          {selectedFiles.length} selected
+        </span>{' '}
+        · up to {BATCH_LIMIT}
         {refreshing && ' · Refreshing selection…'}
       </span>
       <Button
@@ -320,9 +325,11 @@ export function LibraryError({ onRetry }: { onRetry: () => void }) {
       <div className="mb-4 rounded-xl bg-destructive/10 p-3 text-destructive">
         <AlertCircle className="h-7 w-7" />
       </div>
-      <h2 className="text-xl font-semibold">Couldn’t load your files</h2>
+      <h2 className="text-balance text-xl font-semibold tracking-tight">
+        Couldn’t load your files
+      </h2>
       <p className="mb-6 mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
-        Check your connection and try again. Your search and filters are saved.
+        Check your connection. Your search and filters are saved.
       </p>
       <Button onClick={onRetry}>
         <RefreshCw className="mr-2 h-4 w-4" />
@@ -418,7 +425,7 @@ export function EmptyLibrary({
           <FolderOpen className="h-7 w-7" />
         )}
       </div>
-      <h2 className="max-w-full break-words text-xl font-semibold">
+      <h2 className="max-w-full break-words text-balance text-xl font-semibold tracking-tight">
         {emptyTitle(filters, narrowed, activeTagName, empty.title)}
       </h2>
       {hint && (

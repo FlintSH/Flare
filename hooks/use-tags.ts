@@ -7,7 +7,7 @@ import type { TagView } from '@/lib/tags/schema'
 import { useLibraryList } from '@/hooks/use-library-list'
 
 /** What a tag request that gives no reason fails with. */
-export const TAG_REQUEST_FAILED = 'Couldn’t update tags. Please try again.'
+export const TAG_REQUEST_FAILED = 'Couldn’t update tags. Try again.'
 
 export function useTags() {
   const { items, ...list } = useLibraryList<TagView>(

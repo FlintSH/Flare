@@ -164,7 +164,9 @@ function Timeline({
         disabled={disabled || duration === 0}
       />
       <div className="flex justify-between text-xs font-medium tabular-nums text-muted-foreground">
-        <span>{formatMediaTime(time, duration)}</span>
+        <span className="font-semibold text-foreground">
+          {formatMediaTime(time, duration)}
+        </span>
         <span>{duration ? formatMediaTime(duration) : '–:––'}</span>
       </div>
     </>

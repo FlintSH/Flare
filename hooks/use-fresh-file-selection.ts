@@ -13,7 +13,7 @@ async function fetchFreshFiles(files: FileType[], signal: AbortSignal) {
   })
   const answer = await apiRequest<unknown>(`/api/files?${params}`, {
     signal,
-    fallback: 'Couldn’t refresh selected files. Please try again.',
+    fallback: 'Couldn’t refresh selected files. Try again.',
   })
   const fresh: FileType[] = Array.isArray(answer) ? answer : []
   const byId = new Map(fresh.map((file) => [file.id, file]))

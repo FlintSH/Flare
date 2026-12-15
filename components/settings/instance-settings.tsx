@@ -38,6 +38,7 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react'
+import { useTheme } from 'next-themes'
 import { createPortal } from 'react-dom'
 
 import { CustomizationStudio } from '@/components/customization/customization-studio'
@@ -261,7 +262,7 @@ function settingsSections(
     {
       id: 'general',
       title: 'General',
-      description: 'Search, credits, version',
+      description: 'Version, search, credits',
       icon: Settings2,
       dirty:
         !deepEqual(
@@ -398,7 +399,7 @@ async function saveFavicon(file: File | null): Promise<string | null> {
   if (!file) {
     await apiRequest('/api/settings/favicon', {
       method: 'DELETE',
-      fallback: 'Failed to remove favicon',
+      fallback: 'Couldn’t remove the favicon.',
     })
     return null
   }
@@ -406,7 +407,7 @@ async function saveFavicon(file: File | null): Promise<string | null> {
   formData.append('file', file)
   const { url } = await apiRequest<{ url: string }>('/api/settings/favicon', {
     body: formData,
-    fallback: 'Failed to upload favicon',
+    fallback: 'Couldn’t upload the favicon.',
     whole: true,
   })
   return url
@@ -506,7 +507,7 @@ export function InstanceSettings({
         await apiRequest('/api/settings', {
           method: 'PATCH',
           body: { settings },
-          fallback: 'Please try again.',
+          fallback: 'Try again.',
         })
         // Appearance publication and email own their own saves. Preserve any
         // changes they completed while the general settings request was running.
@@ -524,7 +525,7 @@ export function InstanceSettings({
         await apiRequest('/api/settings/invites', {
           method: 'PUT',
           body: { everyoneCanInvite: requested },
-          fallback: 'Who can create invites wasn’t saved. Please try again.',
+          fallback: 'Who can create invites wasn’t saved. Try again.',
         })
         setSavedEveryoneCanInvite(requested)
       }
@@ -535,8 +536,7 @@ export function InstanceSettings({
     } catch (error) {
       toast({
         title: 'Couldn’t save settings',
-        description:
-          error instanceof Error ? error.message : 'Please try again.',
+        description: error instanceof Error ? error.message : 'Try again.',
         variant: 'destructive',
       })
     }
@@ -609,16 +609,16 @@ export function InstanceSettings({
       activeSection={activeSection}
       onSectionChange={setSection}
       actions={<DocumentationLink buildInfo={buildInfo} />}
-      asideNote="These settings apply to everyone on your instance. Personal preferences live in Profile."
+      asideNote="Settings apply to everyone. For personal preferences, open Profile."
     >
       {recovery && activeSection !== 'appearance' && <RecoveryNotice />}
       <EditablePanel
         active={activeSection === 'general'}
         editable={can('settings.general')}
       >
+        <InstanceInfoCard buildInfo={buildInfo} />
         <SearchCard form={form} />
         <CreditsCard form={form} />
-        <InstanceInfoCard buildInfo={buildInfo} />
       </EditablePanel>
       <EditablePanel
         active={activeSection === 'access'}
@@ -842,8 +842,8 @@ function SearchCard({ form }: { form: SettingsForm }) {
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-0.5">
             <Label>Read text in images</Label>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Lets search and tag rules find the words in uploaded images.
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+              Use text in uploaded images for search and tag rules.
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -867,11 +867,10 @@ function SearchCard({ form }: { form: SettingsForm }) {
             <Label htmlFor="visual-search">Visual search</Label>
             <p
               id="visual-search-description"
-              className="text-pretty text-sm text-muted-foreground"
+              className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground"
             >
-              Find images and videos by describing them, like &ldquo;dog on a
-              beach&rdquo;. Runs on this server; turning it on downloads a 156
-              MB model once.
+              Search images and videos by description, like “dog on a beach”.
+              Runs on this server after a one-time 156 MB download.
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -943,8 +942,7 @@ function CreditsCard({ form }: { form: SettingsForm }) {
         <Alert variant="info" role="status">
           <InfoIcon aria-hidden="true" />
           <AlertDescription>
-            If you disable credits, please consider sponsoring the project to
-            support its development.
+            If you hide credits, consider sponsoring Flare.
           </AlertDescription>
         </Alert>
       </CardContent>
@@ -1056,13 +1054,13 @@ function RegistrationCard({ form }: { form: SettingsForm }) {
                 'disabledMessage',
               ]) && <ChangeIndicator />}
             </div>
-            <p className="text-pretty text-sm text-muted-foreground">
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
               Shown on the sign-in page.
             </p>
           </div>
         )}
         {!workingConfig.settings.general.registrations.enabled && (
-          <p className="text-pretty text-sm text-muted-foreground">
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             People with an active invite link can still create an account.
           </p>
         )}
@@ -1100,9 +1098,9 @@ function InvitesCard({
             <Label htmlFor="everyone-can-invite">
               Let everyone create invites
             </Label>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Grants Create invites to the Everyone role. Administrators can
-              always invite. To allow only some people, use Roles.
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+              Grants Create invites to Everyone. For specific groups, use Roles.
+              Administrators can always invite.
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -1129,9 +1127,9 @@ function InvitesCard({
         <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
           <div className="space-y-1">
             <p className="text-sm font-medium">Limits for members</p>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Apply to people who can invite but cannot create accounts
-              directly. Changes affect invites created afterward.
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+              These limits apply to new invites from members without permission
+              to create accounts.
             </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
@@ -1271,7 +1269,7 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
                   <ChangeIndicator />
                 )}
               </div>
-              <p className="text-pretty text-sm text-muted-foreground">
+              <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                 Flare discovers the provider&apos;s endpoints from{' '}
                 <code>{'{issuer}'}/.well-known/openid-configuration</code>.
               </p>
@@ -1351,9 +1349,8 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <Label>Auto-provision users</Label>
-                <p className="text-pretty text-sm text-muted-foreground">
-                  Create a new account automatically the first time someone
-                  signs in through the provider.
+                <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+                  Create an account on the first SSO sign-in.
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -1379,16 +1376,15 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
               </div>
             </div>
 
-            <p className="text-pretty text-sm text-muted-foreground">
-              SSO identities are not automatically linked to existing accounts
-              by email. Existing users must use local sign-in or their
-              previously linked SSO identity.
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+              Matching email addresses won’t link accounts. Existing users must
+              sign in locally or use their linked SSO account.
             </p>
 
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <Label>Require verified email</Label>
-                <p className="text-pretty text-sm text-muted-foreground">
+                <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                   The provider must confirm the address first. Turn off only if
                   you trust every account your provider can create.
                 </p>
@@ -1422,10 +1418,9 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <Label>OIDC auto-login</Label>
-                <p className="text-pretty text-sm text-muted-foreground">
-                  Skip the login form and redirect straight to the provider.
-                  Visit <code>{LOCAL_SIGN_IN_PATH}</code> to reach the password
-                  login if you get locked out.
+                <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+                  Go straight to the provider. For password sign-in, visit{' '}
+                  <code className="break-all">{LOCAL_SIGN_IN_PATH}</code>.
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -1485,18 +1480,16 @@ function McpServerCard({
       <CardHeader>
         <CardTitle>MCP server</CardTitle>
         <CardDescription className="text-pretty">
-          Let AI agents such as Claude Code, Cursor and Codex work with the
-          files on this instance.
+          Connect AI agents like Claude Code, Cursor and Codex to Flare.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-0.5">
             <Label>Enable the MCP server</Label>
-            <p className="text-pretty text-sm text-muted-foreground">
-              Agents can connect and act for an account, once its owner signs
-              them in or gives them a token. They can do only what that
-              connection and the account&apos;s role allow.
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+              Users sign in or provide a token. Agents can only do what both the
+              connection and the user’s role allow.
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -1526,11 +1519,11 @@ function McpServerCard({
               </Label>
               <p
                 id="mcp-administration-description"
-                className="text-pretty text-sm text-muted-foreground"
+                className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground"
               >
-                Agents can be given permission to manage users, roles, other
-                accounts&apos; content and instance settings, up to what the
-                account&apos;s role allows.
+                Agents can manage users, roles, other users’ content and
+                settings only with permission from both the connection and the
+                account’s role.
                 {!can('administrator') &&
                   ' Only an administrator can change this.'}
               </p>
@@ -1569,9 +1562,8 @@ function McpServerCard({
                     Turn off administration through MCP?
                   </AlertDialogTitle>
                   <AlertDialogDescription>
-                    When you save, every agent connection and token loses its
-                    administration permissions. Turning this on again does not
-                    give them back.
+                    Saving removes admin permissions from all agent connections
+                    and tokens. Turning this back on won’t restore them.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -1606,7 +1598,7 @@ function McpServerCard({
               />
             </div>
             {!reachableFromCloud(mcpUrl) && (
-              <p className="text-pretty text-sm text-muted-foreground">
+              <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                 Claude and ChatGPT on the web need a public HTTPS address. Local
                 clients such as Claude Code, Cursor and VS Code can use this
                 one. Links that Flare gives agents use it too.
@@ -1689,7 +1681,7 @@ function FileStorageCard({
           {providerChanged && (
             <p
               id="storage-provider-change"
-              className="text-pretty text-sm text-muted-foreground"
+              className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground"
             >
               Files already uploaded are not moved. Copy them to the new storage
               first, or they stop opening.{' '}
@@ -1867,7 +1859,7 @@ function S3Settings({ form }: { form: SettingsForm }) {
             <ChangeIndicator />
           )}
         </div>
-        <p className="text-pretty text-sm text-muted-foreground">
+        <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
           For S3-compatible services like MinIO or DigitalOcean Spaces.
         </p>
       </div>
@@ -1875,7 +1867,7 @@ function S3Settings({ form }: { form: SettingsForm }) {
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0 flex-1 space-y-0.5">
           <Label>Force path style</Label>
-          <p className="text-pretty text-sm text-muted-foreground">
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             For services that expect endpoint/bucket/key URLs instead of a
             bucket subdomain.
           </p>
@@ -2104,9 +2096,8 @@ function ExportLifetime({ form }: { form: SettingsForm }) {
           <ChangeIndicator />
         )}
       </div>
-      <p className="text-pretty text-sm text-muted-foreground">
-        Exports use storage space until they are deleted, but don&apos;t count
-        toward quotas.
+      <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+        Exports use storage until deleted and don’t count toward quotas.
       </p>
     </div>
   )
@@ -2177,7 +2168,7 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
           </div>
         </div>
         <div className="space-y-2">
-          <Label className={cn(!quotasOn && 'opacity-50')}>
+          <Label className={cn(!quotasOn && 'text-muted-foreground')}>
             Data quota per user
           </Label>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -2258,9 +2249,8 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
               ]) && <ChangeIndicator />}
             </div>
           </div>
-          <p className="text-pretty text-sm text-muted-foreground">
-            Everyone gets this quota unless one of their roles has “Bypass
-            storage quota”.
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+            Applies to everyone except users with “Bypass storage quota”.
             {can('roles.manage') && (
               <>
                 {' '}
@@ -2349,7 +2339,7 @@ function FaviconCard({
             <label className="relative flex h-32 w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-control bg-muted/20 transition-colors hover:border-primary hover:bg-primary/5 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background">
               <div className="flex flex-col items-center justify-center pt-5 pb-6">
                 <Upload className="h-8 w-8 mb-2 text-muted-foreground" />
-                <p className="text-pretty text-sm text-muted-foreground">
+                <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                   Upload favicon
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
@@ -2418,13 +2408,13 @@ function ClassicColors({ form }: { form: SettingsForm }) {
 
   return (
     <details className="rounded-xl border bg-card p-5" id="classic-colors">
-      <summary className="cursor-pointer text-sm font-medium">
+      <summary className="cursor-pointer text-lg font-semibold tracking-tight">
         Classic color controls
       </summary>
       <p className="my-4 text-sm text-muted-foreground">
         {workingConfig.settings.customization.published.theme.enabled
           ? 'The published studio theme sets the colors. To use these, turn off Use studio theme and publish.'
-          : 'One palette for light and dark. For separate light and dark designs, use the studio theme above.'}
+          : 'Classic colors use one palette. Use the studio theme for separate light and dark palettes.'}
       </p>
       <fieldset
         disabled={workingConfig.settings.customization.published.theme.enabled}
@@ -2436,9 +2426,9 @@ function ClassicColors({ form }: { form: SettingsForm }) {
           initialColors={workingConfig.settings.appearance.customColors}
         />
       </fieldset>
-      <p className="mt-4 text-xs text-muted-foreground">
-        These apply when you save settings. Studio changes publish separately
-        above.
+      <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
+        Choose Save settings to apply classic colors. Publish studio changes
+        separately.
       </p>
     </details>
   )
@@ -2457,6 +2447,7 @@ function CustomStyles({
   htmlEditorOpen: boolean
   setHtmlEditorOpen: Dispatch<SetStateAction<boolean>>
 }) {
+  const { resolvedTheme } = useTheme()
   const { can, handleSettingChange, isFieldChanged, workingConfig } = form
   return (
     <>
@@ -2465,15 +2456,15 @@ function CustomStyles({
           id="advanced-styles"
           className="scroll-mt-28 rounded-xl border bg-card p-5"
         >
-          <summary className="cursor-pointer text-sm font-medium">
+          <summary className="cursor-pointer text-lg font-semibold tracking-tight">
             Custom CSS and HTML
           </summary>
           <p className="mt-2 text-sm text-muted-foreground">
-            These apply when you save settings.
+            Save settings to apply your code. Recovery mode skips custom code.
           </p>
           <div className="mt-5 space-y-6">
             <Card>
-              <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
+              <CardHeader className="items-start gap-3 space-y-0 sm:flex-row sm:justify-between">
                 <div className="min-w-0 space-y-1.5">
                   <CardTitle className="flex items-center gap-2">
                     Custom CSS
@@ -2495,29 +2486,27 @@ function CustomStyles({
               </CardHeader>
               {cssEditorOpen && (
                 <CardContent>
-                  <Card
-                    className={`rounded-xl ${isFieldChanged('advanced', ['customCSS']) ? 'border-primary' : ''}`}
-                  >
-                    <CardContent className="pt-6">
-                      <CodeMirror
-                        value={workingConfig.settings.advanced.customCSS}
-                        height="200px"
-                        extensions={[css()]}
-                        onChange={(value) => {
-                          handleSettingChange('advanced', {
-                            customCSS: value,
-                          })
-                        }}
-                        theme="dark"
-                        className="border rounded-md"
-                      />
-                    </CardContent>
-                  </Card>
+                  <CodeMirror
+                    value={workingConfig.settings.advanced.customCSS}
+                    height="200px"
+                    extensions={[css()]}
+                    onChange={(value) => {
+                      handleSettingChange('advanced', {
+                        customCSS: value,
+                      })
+                    }}
+                    theme={resolvedTheme === 'light' ? 'light' : 'dark'}
+                    className={cn(
+                      'overflow-hidden rounded-md border text-sm',
+                      isFieldChanged('advanced', ['customCSS']) &&
+                        'border-primary'
+                    )}
+                  />
                 </CardContent>
               )}
             </Card>
             <Card>
-              <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
+              <CardHeader className="items-start gap-3 space-y-0 sm:flex-row sm:justify-between">
                 <div className="min-w-0 space-y-1.5">
                   <CardTitle className="flex items-center gap-2">
                     Head HTML
@@ -2526,7 +2515,7 @@ function CustomStyles({
                     )}
                   </CardTitle>
                   <CardDescription className="text-pretty">
-                    Added to the head of every page.
+                    Inserted in the page head before custom CSS.
                   </CardDescription>
                 </div>
                 <Button
@@ -2542,24 +2531,22 @@ function CustomStyles({
               </CardHeader>
               {htmlEditorOpen && (
                 <CardContent>
-                  <Card
-                    className={`rounded-xl ${isFieldChanged('advanced', ['customHead']) ? 'border-primary' : ''}`}
-                  >
-                    <CardContent className="pt-6">
-                      <CodeMirror
-                        value={workingConfig.settings.advanced.customHead}
-                        height="200px"
-                        extensions={[html()]}
-                        onChange={(value) => {
-                          handleSettingChange('advanced', {
-                            customHead: value,
-                          })
-                        }}
-                        theme="dark"
-                        className="border rounded-md"
-                      />
-                    </CardContent>
-                  </Card>
+                  <CodeMirror
+                    value={workingConfig.settings.advanced.customHead}
+                    height="200px"
+                    extensions={[html()]}
+                    onChange={(value) => {
+                      handleSettingChange('advanced', {
+                        customHead: value,
+                      })
+                    }}
+                    theme={resolvedTheme === 'light' ? 'light' : 'dark'}
+                    className={cn(
+                      'overflow-hidden rounded-md border text-sm',
+                      isFieldChanged('advanced', ['customHead']) &&
+                        'border-primary'
+                    )}
+                  />
                 </CardContent>
               )}
             </Card>

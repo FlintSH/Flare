@@ -62,9 +62,13 @@ function refusedFor(failure: unknown) {
  */
 export function LinkSheet({
   id,
+  open,
+  panelRef,
   onClose,
 }: {
   id: string
+  open: boolean
+  panelRef: React.Ref<HTMLDivElement>
   onClose: () => void
 }) {
   const [link, setLink] = useState<ShortLink | null>(null)
@@ -102,8 +106,10 @@ export function LinkSheet({
   }, [load])
 
   return (
-    <Sheet open onOpenChange={(open) => !open && onClose()}>
+    <Sheet open={open} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
+        ref={panelRef}
+        inert={!open}
         side="right"
         // A light scrim, no blur: the page you came from stays in view.
         overlayClassName="bg-[color-mix(in_srgb,var(--scrim)_60%,transparent)] backdrop-blur-none"
@@ -142,7 +148,7 @@ export function LinkSheet({
               {missing
                 ? 'It may have been deleted.'
                 : failed
-                  ? 'The server didn’t answer. Check your connection and try again.'
+                  ? 'Check your connection and try again.'
                   : ' '}
             </SheetDescription>
             {failed && !missing && (
@@ -276,7 +282,7 @@ function LinkSheetBody({
       const updated = await apiRequest<ShortLink>(`/api/urls/${link.id}`, {
         method: 'PATCH',
         body: { url: withScheme(destination.trim()) },
-        fallback: 'The destination couldn’t be changed.',
+        fallback: 'Try again.',
       })
       // Shown from what was saved, even if the reload after it fails.
       onSaved(updated)
@@ -286,7 +292,7 @@ function LinkSheetBody({
       toast({ title: 'Destination changed' })
     } catch (failure) {
       toast({
-        title: 'That didn’t save',
+        title: 'Couldn’t save the destination',
         description: failureMessage(failure),
         variant: 'destructive',
       })
@@ -314,7 +320,7 @@ function LinkSheetBody({
         description:
           failure instanceof RefusedRequest
             ? failure.message
-            : 'Couldn’t confirm the delete. Refresh your links to check.',
+            : 'Deletion unconfirmed. Refresh your links to check.',
         variant: 'destructive',
       })
     }
@@ -382,7 +388,7 @@ function LinkSheetBody({
           </Row>
           <Row label="Clicks">
             <span className="flex min-h-8 items-center [@media(pointer:coarse)]:min-h-11 text-sm tabular-nums text-muted-foreground">
-              {link.clicks.toLocaleString()}
+              {link.clicks.toLocaleString('en-US')}
             </span>
           </Row>
           <Row label="QR code">
@@ -412,7 +418,7 @@ function CopyShortLink({ short }: { short: string }) {
     } else
       toast({
         title: 'Couldn’t copy the link',
-        description: 'Select it and copy it yourself.',
+        description: 'Select the link to copy it manually.',
         variant: 'destructive',
       })
   }
@@ -527,8 +533,8 @@ function DestinationEditor({
       >
         {invalid ??
           (carries
-            ? `It carries ${carries}. Everyone with the short link could use it.`
-            : 'Everyone who opens the short link goes here from then on.')}
+            ? `This address contains ${carries}. Anyone with the short link could use it.`
+            : 'After you save, the short link opens this address for everyone.')}
       </p>
     </div>
   )
@@ -550,7 +556,7 @@ function QrCode({ short, shortCode }: { short: string; shortCode: string }) {
     <div className="flex items-start gap-3">
       {qr === 'failed' ? (
         <span className="flex min-h-8 items-center text-sm text-muted-foreground [@media(pointer:coarse)]:min-h-11">
-          Couldn’t make the code here.
+          Couldn’t generate the QR code.
         </span>
       ) : qr ? (
         <img

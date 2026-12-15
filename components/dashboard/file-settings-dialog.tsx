@@ -62,7 +62,7 @@ export function FileSettingsDialog({
       >
         <DialogHeader>
           <DialogTitle>File settings</DialogTitle>
-          <DialogDescription className="break-words">
+          <DialogDescription className="break-words font-medium">
             {file?.name}
           </DialogDescription>
         </DialogHeader>
@@ -129,7 +129,7 @@ function FileSettingsRows({
         />
         {access.visibility === null && (
           <p id={unknownId} className="mt-1.5 text-xs text-muted-foreground">
-            Not shown for a file with a password.
+            Access is hidden for password-protected files.
           </p>
         )}
       </Row>

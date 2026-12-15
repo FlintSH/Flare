@@ -136,7 +136,7 @@ export function ScopePicker({
           </span>
           {/* In a column a description can wrap, so it sets its own line
               height. */}
-          <span className="mt-0.5 block text-pretty text-xs text-muted-foreground">
+          <span className="mt-0.5 block text-pretty text-xs leading-5 text-muted-foreground">
             {description}
           </span>
           {lockedOff && (
@@ -178,10 +178,7 @@ export function ScopePicker({
               className="space-y-2"
             >
               <div className="space-y-0.5">
-                <p
-                  id={`${id}-${group.id}`}
-                  className="text-xs font-medium text-muted-foreground"
-                >
+                <p id={`${id}-${group.id}`} className="text-sm font-semibold">
                   {group.label}
                 </p>
                 {note && (
@@ -283,13 +280,13 @@ export function AgentScopes({
   if (!offered.length)
     return (
       <p className="text-pretty text-sm text-muted-foreground">
-        Your role allows no file, short link or account setting actions, so the
-        agent will only see your account details.
+        Your role only lets the agent see your account details. It can’t manage
+        files, short links or account settings.
       </p>
     )
   return (
     <fieldset disabled={disabled}>
-      <legend id={`${id}-actions`} className="mb-2 text-sm font-medium">
+      <legend id={`${id}-actions`} className="mb-2 text-sm font-semibold">
         Allowed actions
       </legend>
       {presets.length > 0 && (

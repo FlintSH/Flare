@@ -10,6 +10,7 @@ import {
 } from '@/components/shared/form-styles'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { cardTitleClassName } from '@/components/ui/card'
 import {
   Collapsible,
   CollapsibleContent,
@@ -124,7 +125,7 @@ export function RoleFields({
             )}
           >
             {positionProblem ??
-              'Higher numbers rank higher. Roles at the same position can’t manage one another.'}
+              'Higher numbers rank first. Only administrators can manage roles at or above their own rank.'}
           </p>
         </div>
       )}
@@ -224,8 +225,8 @@ function PermissionsHeader({
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold">Permissions</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <h2 className={cardTitleClassName}>Permissions</h2>
+          <p className="mt-1 text-sm tabular-nums text-muted-foreground">
             {administrator
               ? 'All permissions, including permissions added in the future.'
               : `${grantedCount} granted by this role`}
@@ -256,16 +257,16 @@ function PermissionsHeader({
           <Shield aria-hidden="true" />
           <AlertDescription>
             <strong className="font-medium">
-              Administrator grants complete access.
+              Administrator grants full access.
             </strong>{' '}
-            Individual switches below do not restrict this role. Keep this
-            permission for people you trust to manage the whole instance.
+            Other switches can’t limit it. Grant it only to trusted
+            administrators.
           </AlertDescription>
         </Alert>
       )}
       {noMatches && (
         <p className="py-8 text-center text-sm text-muted-foreground">
-          No permissions match your search.
+          No matching permissions. Try a shorter search.
         </p>
       )}
     </>

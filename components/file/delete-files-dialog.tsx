@@ -24,7 +24,7 @@ import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 import { useToast } from '@/hooks/use-toast'
 
-const TRY_AGAIN = 'Please try again.'
+const TRY_AGAIN = 'Try again.'
 
 /**
  * Confirms and deletes the selected files. Files that couldn't be deleted
@@ -83,8 +83,8 @@ export function DeleteFilesDialog({
     setFailure(
       `${deleted ? `Deleted ${deleted} of ${outcomes.length}. ` : ''}${
         failed.length === 1
-          ? 'This file couldn’t be deleted'
-          : `These ${failed.length} files couldn’t be deleted`
+          ? 'Couldn’t delete this file'
+          : `Couldn’t delete ${failed.length} files`
       }: ${reasons.join(' ')}`
     )
   }
@@ -102,9 +102,9 @@ export function DeleteFilesDialog({
             {count === 1 ? 'Delete this file?' : `Delete ${count} files?`}
           </DialogTitle>
           <DialogDescription>
-            {count === 1 ? 'It' : 'They'} will be permanently deleted and{' '}
-            {count === 1 ? 'its shared link' : 'their shared links'} will stop
-            working.
+            {count === 1
+              ? 'This permanently deletes the file. Its shared link will stop working.'
+              : 'This permanently deletes the selected files. Their shared links will stop working.'}
           </DialogDescription>
         </DialogHeader>
         <ul
@@ -113,7 +113,11 @@ export function DeleteFilesDialog({
           className="max-h-48 space-y-1 overflow-y-auto rounded-xl border p-3 text-sm"
         >
           {files.map((file) => (
-            <li key={file.id} className="truncate" title={file.name}>
+            <li
+              key={file.id}
+              className="break-words [overflow-wrap:anywhere]"
+              title={file.name}
+            >
               {file.name}
             </li>
           ))}

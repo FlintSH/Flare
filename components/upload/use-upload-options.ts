@@ -61,12 +61,12 @@ function sendProblem({
   if (passwordProblem) return 'Check the password.'
   if (folderMissing)
     return foldersFailed
-      ? 'Folders could not be loaded. Refresh the page and try again.'
+      ? 'Couldn’t load folders. Refresh the page and try again.'
       : 'That folder is no longer available. Choose another.'
   if (untaggable)
     return canChooseProfile
-      ? 'Your upload profile adds tags, which your role can’t apply. Choose another profile.'
-      : 'Your default upload profile adds tags, which your role can’t apply. Ask an administrator to change your role or default profile.'
+      ? 'Your role can’t add tags. Choose a profile without tags.'
+      : 'Your Default adds tags your role can’t apply. Ask an administrator to change your role or default profile.'
   return expiry()
 }
 

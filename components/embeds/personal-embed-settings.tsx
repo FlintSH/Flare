@@ -118,7 +118,7 @@ export function PersonalEmbedSettings({
       await apiRequest('/api/profile/embed', {
         method: 'PATCH',
         body: draft,
-        fallback: 'Embed settings could not be saved.',
+        fallback: 'Couldn’t save embed settings. Try again.',
       })
       setSaved(draft)
       toast({ title: 'Your embed is saved' })
@@ -126,7 +126,7 @@ export function PersonalEmbedSettings({
       setError(
         cause instanceof Error
           ? cause.message
-          : 'Embed settings could not be saved.'
+          : 'Couldn’t save embed settings. Try again.'
       )
     }
     setBusy(false)
@@ -167,8 +167,8 @@ export function PersonalEmbedSettings({
             )}
             <div className="flex flex-wrap items-center justify-between gap-4">
               <p className="max-w-xl text-pretty text-sm text-muted-foreground">
-                Apps keep previews they already made. Changes show on links
-                pasted from now on.
+                Changes apply to newly pasted links. Apps may reuse saved
+                previews.
               </p>
               <Button
                 className="w-full sm:ml-auto sm:w-auto"

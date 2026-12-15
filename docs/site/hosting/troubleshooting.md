@@ -29,9 +29,9 @@ Check that `NEXTAUTH_URL` exactly matches the public scheme, hostname, and port 
 
 All replicas must use the same authentication secret. A secret regenerated on every deploy invalidates sessions and may also make authenticator, SMTP, and webhook secrets unreadable. Authenticator encryption always depends on `NEXTAUTH_SECRET`, even when email/webhooks use a dedicated key. If only appearance is broken, use [appearance recovery](/admin/appearance#recover-an-unusable-appearance).
 
-## Pages show Something went wrong
+## Couldn’t load this page
 
-While Flare can't read its database, for example because PostgreSQL is stopped, unreachable, or rejecting the configured account, pages show **Something went wrong**, API requests that read the instance settings answer `500`, and `GET /api/setup/check` answers `503`. No page sends visitors to setup. Earlier versions treated an unreadable database as a new instance and showed the first-run setup form instead, and a request that couldn't read the settings used the defaults: open registration, local storage, and the stock appearance.
+While Flare can't read its database, for example because PostgreSQL is stopped, unreachable, or rejecting the configured account, pages show **Couldn’t load this page**, API requests that read the instance settings answer `500`, and `GET /api/setup/check` answers `503`. No page sends visitors to setup. Earlier versions treated an unreadable database as a new instance and showed the first-run setup form instead, and a request that couldn't read the settings used the defaults: open registration, local storage, and the stock appearance.
 
 Check the database the same way as for a container that never becomes healthy:
 

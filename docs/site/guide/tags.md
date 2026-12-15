@@ -16,7 +16,7 @@ Tags, automatic matching rules, and tag names belong to your account. They are n
 ## Add a tag to a file
 
 1. In **Files**, choose the file to open its [sheet](./moving-around#a-sheet-for-every-file-and-link), and choose **Add** (or **Edit**) beside **Tags**.
-2. Tick the tags you want; each tick saves at once, and the list stays open for the next. Type in **Find or create a tag…** to narrow the list. A name you don't have yet offers **Create “…”**: choose it, or press <kbd>Enter</kbd>, and the tag is made and added to the file. With no tags yet, the list says **Type a name to create your first tag.** <kbd>Esc</kbd> first clears what you typed and keeps the list open; the next <kbd>Esc</kbd> closes it.
+2. Tick the tags you want; each tick saves at once, and the list stays open for the next. Type in **Find or create a tag…** to narrow the list. A name you don't have yet offers **Create “…”**: choose it, or press <kbd>Enter</kbd>, and the tag is made and added to the file. With no tags yet, the list says **Name your first tag.** <kbd>Esc</kbd> first clears what you typed and keeps the list open; the next <kbd>Esc</kbd> closes it.
 
 To tag several files at once, choose **Select** in **Files**, pick the files and choose **Edit tags** in the selection bar. That editor searches your tags, creates one from what you type, and waits for the files' current tags to load before showing them checked, unchecked or mixed.
 
@@ -52,13 +52,13 @@ Tags filter your own library. A bookmarked tagged view is not a public collectio
 
 ## Rename and remove tags
 
-Open **Filter** in the library's search field and choose **Manage tags** beside **Tag** to edit the tag list. Renaming updates the label wherever that tag is used. Deleting a tag removes the label from files, from your Default and upload profiles, and from connections that add it, while keeping all files intact. Its confirmation asks **Delete “…”?** (or **Delete “…” and its rule?** when the tag has an automatic rule) and notes that files with the tag aren't deleted; if your Default, another upload profile, or an active connection adds the tag (and your role can read them), it adds a **Used by …** line naming them.
+Open **Filter** in the library's search field and choose **Manage tags** beside **Tag** to edit the tag list. Renaming updates the label wherever that tag is used. Choose **Delete tag…** to review the warning. **Cancel** returns to the editor with your changes intact. Choose **Delete tag** to confirm. Deleting a tag removes the label from files, from your Default and upload profiles, and from connections that add it, while keeping all files intact. Its confirmation asks **Delete “…”?** (or **Delete “…” and its rule?** when the tag has an automatic rule) and notes that files with the tag aren't deleted; if your Default, another upload profile, or an active connection adds the tag (and your role can read them), it adds a **Used by …** line naming them.
 
 Deleting a tag also removes its matching rule. Disabling a rule without deleting the tag leaves existing assignments in place.
 
 ## Automatic tags
 
-In the tag editor, enable **Add automatically**, select a source, and enter a phrase. Each tag can have a rule that looks for a literal phrase in one source:
+In the tag editor, enable **Add automatically**. Choose a source under **Match against**, then enter a literal phrase in **Text to match**. Each tag can match one source.
 
 | Source             | When it runs                                                                                                                 | Example                                                          |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |

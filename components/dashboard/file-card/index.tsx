@@ -44,8 +44,8 @@ import { cn, formatFileSize, getRelativeTime } from '@/lib/utils'
 // long label cannot crowd out a short one in narrow cards, and counts from
 // 1,000 are abbreviated (1.4K) so large numbers leave room for the labels.
 const labelClassName =
-  'inline-flex h-5 min-w-0 items-center gap-1 overflow-hidden rounded-md border border-border/60 bg-muted/70 px-1.5 text-[11px] leading-4 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none'
-const compactCount = new Intl.NumberFormat(undefined, { notation: 'compact' })
+  'inline-flex h-5 min-w-0 items-center gap-1 overflow-hidden rounded-md border border-border/60 bg-muted/70 px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none'
+const compactCount = new Intl.NumberFormat('en-US', { notation: 'compact' })
 
 const graphemes =
   typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null
@@ -61,14 +61,17 @@ function CardName({ name }: { name: string }) {
   const boundary = end.findIndex(
     (part, i) => i <= end.length - 7 && part === ' '
   )
-  const tail = boundary < 0 ? end.length : end.length - boundary
+  // Keep the separator on the shrinking side so it disappears with the
+  // omitted text and survives intact when the whole name fits.
+  let split = parts.length - end.length + (boundary < 0 ? 0 : boundary + 1)
+  while (parts[split] === ' ') split++
   return (
     <>
       <span className="overflow-hidden text-ellipsis whitespace-pre">
-        {parts.slice(0, -tail).join('')}
+        {parts.slice(0, split).join('')}
       </span>
       <span className="flex max-w-[70%] shrink-0 justify-end overflow-hidden">
-        {parts.slice(-tail).join('')}
+        {parts.slice(split).join('')}
       </span>
     </>
   )
@@ -201,11 +204,11 @@ export function FileCard({
             aria-label={file.name}
             aria-haspopup="dialog"
             onClick={openSheet}
-            className="flex min-w-0 max-w-full basis-full whitespace-pre rounded-sm text-sm font-medium sm:basis-auto hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-w-0 max-w-full basis-full whitespace-pre rounded-sm text-sm font-semibold sm:basis-auto hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <CardName name={file.name} />
           </Link>
-          <span className="shrink-0 text-xs text-muted-foreground">
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
             {formatFileSize(file.size)}
           </span>
         </div>
@@ -364,14 +367,14 @@ function CardLabels({
             type="button"
             onClick={onEditTags}
             aria-label={`View all ${tags.length} tags`}
-            className="shrink-0 rounded px-1 text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="shrink-0 rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             +{hidden}
           </button>
         ) : (
           <span
             title={`${tags.length} tags`}
-            className="shrink-0 px-1 text-[11px] text-muted-foreground"
+            className="shrink-0 px-1 text-xs text-muted-foreground"
           >
             +{hidden}
           </span>
@@ -388,11 +391,11 @@ function CardCounts({
   downloads: number
 }) {
   return (
-    <div className="ml-auto hidden shrink-0 items-center gap-3 sm:flex">
+    <div className="ml-auto hidden shrink-0 items-center gap-3 tabular-nums sm:flex">
       <span
         className="inline-flex items-center gap-1"
         aria-label={`${views} views`}
-        title={`${views.toLocaleString()} views`}
+        title={`${views.toLocaleString('en-US')} views`}
       >
         <Eye className="h-3 w-3" />
         {compactCount.format(views)}
@@ -400,7 +403,7 @@ function CardCounts({
       <span
         className="inline-flex items-center gap-1"
         aria-label={`${downloads} downloads`}
-        title={`${downloads.toLocaleString()} downloads`}
+        title={`${downloads.toLocaleString('en-US')} downloads`}
       >
         <Download className="h-3 w-3" />
         {compactCount.format(downloads)}

@@ -37,7 +37,7 @@ import { PermissionsEditor, RoleFields } from './role-form'
 
 type PickedRole = Pick<RoleSummary, 'id' | 'name' | 'color'>
 
-const ROLE_NOT_SAVED = 'Could not save this role.'
+const ROLE_NOT_SAVED = 'Couldn’t save this role.'
 
 /**
  * The roles to give an account or an invite. People who may create roles get

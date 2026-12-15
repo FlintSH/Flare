@@ -135,7 +135,7 @@ function usePasteResult() {
       setCopied(false)
       toast({
         title: 'Couldn’t copy the link',
-        description: 'Select the link and copy it yourself.',
+        description: 'Select the link to copy it manually.',
         variant: 'destructive',
       })
     }
@@ -310,7 +310,7 @@ export function PasteForm({
         setError(
           failure instanceof Error
             ? failure.message
-            : 'Could not create the paste. Your text is still here; try again.'
+            : 'Couldn’t create the paste. Your draft is still here. Try again.'
         )
         setSubmitting(false)
       }
@@ -428,8 +428,8 @@ export function PasteForm({
           </div>
         </div>
         <p id={hintId} className="sr-only">
-          Tab indents. Press Escape, then Tab, to leave the editor.{' '}
-          {mac ? 'Command' : 'Control'} and Enter creates the paste and copies
+          Tab indents. Press Escape then Tab to leave the editor. Press{' '}
+          {mac ? 'Command' : 'Control'} and Enter to create the paste and copy
           its link.
         </p>
 
@@ -489,7 +489,7 @@ function afterPublishing(kept: PasteDraft, submitted: PasteDraft) {
 /** A copied file or screenshot is an upload, not text. */
 function uploadInstead(files: File[], router: ReturnType<typeof useRouter>) {
   return {
-    title: files.length === 1 ? 'That’s a file' : 'Those are files',
+    title: 'Paste accepts text',
     action: (
       <Button
         size="sm"
@@ -618,8 +618,7 @@ function PasteNotes({
             : []
         }
       >
-        This looks like it has {secret} in it, and anyone with the link could
-        read it.
+        This may contain {secret}. Anyone with the link could read it.
       </Note>
     </div>
   )
@@ -693,7 +692,7 @@ function LanguageMenu({
         >
           {languageName(language)}
           {auto && !empty && (
-            <span className="rounded border border-border/80 px-1 text-[10px] leading-4 text-muted-foreground">
+            <span className="rounded border border-border/80 px-1 text-xs text-muted-foreground">
               Auto
             </span>
           )}
@@ -750,7 +749,7 @@ function CreateButton({
       )}
       {submitting ? 'Creating…' : 'Create paste'}
       {!submitting && (
-        <kbd className="ml-1 hidden rounded border border-current/30 px-1 font-sans text-[11px] leading-4 opacity-70 [@media(pointer:fine)]:sm:inline">
+        <kbd className="opacity-80 ml-1 hidden rounded border border-current/30 px-1 font-sans text-xs [@media(pointer:fine)]:sm:inline">
           {mac ? '⌘' : 'Ctrl'} ↵
         </kbd>
       )}

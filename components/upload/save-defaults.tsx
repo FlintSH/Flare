@@ -54,7 +54,7 @@ export function useSaveDefaults() {
         defaultFileExpiration: expiration,
         defaultFileExpirationAction: action,
       },
-      'Your default couldn’t be saved.'
+      'Try again.'
     )
 
   const busyNotice = () =>

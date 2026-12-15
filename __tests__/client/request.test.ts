@@ -129,7 +129,7 @@ describe('apiRequest', () => {
 
     fetchMock.mockResolvedValueOnce(Response.json({}, { status: 500 }))
     await expect(apiRequest('/api/auth/security')).rejects.toThrow(
-      'Unable to complete this request. Please try again.'
+      'Couldn’t complete the request. Try again.'
     )
   })
 

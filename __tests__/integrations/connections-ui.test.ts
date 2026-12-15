@@ -376,7 +376,7 @@ describe('starting a connection', () => {
     ).toBeNull()
     await click(button('Copy link'))
     expect(screen.getByText(url)).toBeTruthy()
-    await click(button('Copy failed'))
+    await click(button('Couldn’t copy'))
     expect(writeText).toHaveBeenLastCalledWith(url)
     expect(button('Copied')).toBeTruthy()
     await click(button('Manual setup'))

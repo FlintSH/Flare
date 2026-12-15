@@ -48,5 +48,5 @@ export function passkeyError(error: unknown): string {
     }
     return error.message
   }
-  return 'Unable to use this passkey. Please try again.'
+  return 'Couldn’t use this passkey. Try again.'
 }

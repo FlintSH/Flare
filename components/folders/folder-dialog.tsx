@@ -42,15 +42,15 @@ const TITLES: Record<FolderAction['kind'], string> = {
 function describe(kind: FolderAction['kind'], existing: FolderView | null) {
   switch (kind) {
     case 'create':
-      return 'Files in a folder still appear in All files.'
+      return 'Files here still appear in All files.'
     case 'rename':
       return `“${existing?.name}”`
     case 'move':
-      return `“${existing?.name}” moves with its files and subfolders.${existing?.shareToken ? ' Its folder link keeps working.' : ''}`
+      return `Files and subfolders move with “${existing?.name}”.${existing?.shareToken ? ' Its link keeps working.' : ''}`
     case 'delete':
-      return `“${existing?.name}” will be removed. Its files and subfolders move ${existing?.parentId ? 'up to the parent folder' : 'out of this folder'}. Its folder link stops working. No files are deleted.`
+      return `Removing “${existing?.name}” keeps all files. ${existing?.parentId ? 'Files and subfolders move to the parent folder.' : 'Files become unfiled. Subfolders move to the top level.'}${existing?.shareToken ? ' The folder link stops working.' : ''}`
     default:
-      return `Share the public files directly inside “${existing?.name}” with one link.`
+      return `The link shows public files directly inside “${existing?.name}”.`
   }
 }
 
@@ -109,7 +109,9 @@ function useFolderRequest(blocked: boolean) {
       await operation()
     } catch (error) {
       setError(
-        error instanceof Error ? error.message : 'Couldn’t update this folder.'
+        error instanceof Error
+          ? error.message
+          : 'Couldn’t update this folder. Try again.'
       )
     }
     setBusy(false)
@@ -495,7 +497,7 @@ function FolderSharePanel({
     setCopiedToken(success ? linkToken : null)
     if (!success)
       throw new Error(
-        'The link is active. Select the folder link and copy it manually.'
+        'Link active. Select the folder link to copy it manually.'
       )
   }
   const share = (sharing: boolean) =>
@@ -532,12 +534,11 @@ function FolderSharePanel({
           ) : (
             <Lock className="h-4 w-4" />
           )}
-          {token ? 'Anyone with the link' : 'Only you can browse this folder'}
+          {token ? 'Anyone with the link' : 'No active link'}
         </p>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          Private files and subfolders stay hidden. Password-protected files
-          still need their password. Adding public files to this folder adds
-          them to the shared page.
+          New public files appear automatically. Private files and subfolders
+          stay hidden. Protected files still require a password.
         </p>
       </div>
       {token && (
@@ -600,8 +601,8 @@ function UnavailableNotice({ creating }: { creating: boolean }) {
   return (
     <p role="alert" className="text-sm text-destructive">
       {creating
-        ? 'The parent folder is no longer available. Close this dialog and choose another folder.'
-        : 'This folder is no longer available. Close this dialog to return to your files.'}
+        ? 'Parent folder unavailable. Close this dialog and choose another.'
+        : 'Folder unavailable. Close this dialog to return to your files.'}
     </p>
   )
 }
@@ -637,8 +638,8 @@ function FolderDeletePanel({
     <>
       {parentShared && (
         <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground dark:bg-accent dark:text-accent-foreground">
-          The parent folder has a share link. Public files moved into it will
-          appear on its shared page.
+          The parent folder is shared. Its link will show the public files moved
+          there.
         </p>
       )}
       <FormError error={request.error} />

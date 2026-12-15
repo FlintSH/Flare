@@ -10,7 +10,7 @@ import { formatBytes } from '@/lib/utils/size'
 
 import { exportDownloadUrl, useDataExport } from '@/hooks/use-data-export'
 
-const count = new Intl.NumberFormat()
+const count = new Intl.NumberFormat('en-US')
 const plural = (value: number, one: string, many = `${one}s`) =>
   `${count.format(value)} ${value === 1 ? one : many}`
 const until = new Intl.DateTimeFormat(undefined, {
@@ -22,7 +22,7 @@ const until = new Intl.DateTimeFormat(undefined, {
 
 function headline({ status, stage, waiting, retrying }: PreparedExport) {
   if (retrying) return 'Trying again…'
-  if (waiting) return 'Waiting for other exports to finish…'
+  if (waiting) return 'Waiting for other exports…'
   if (status === 'queued' || !stage) return 'Getting ready…'
   if (stage === 'finishing') return 'Finishing up…'
   return 'Adding your files'
@@ -133,15 +133,15 @@ function Ready({
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-muted/30 p-4">
       <div className="min-w-0 space-y-1">
-        <p className="font-medium">Your export is ready</p>
-        <p className="text-pretty text-sm text-muted-foreground">
+        <p className="text-sm font-semibold">Your export is ready</p>
+        <p className="text-pretty text-sm tabular-nums text-muted-foreground">
           {details.join(' · ').replace(/^./, (first) => first.toUpperCase())}
         </p>
         {value.skipped > 0 && (
           <p className="text-pretty text-sm text-warning">
             {plural(value.skipped, 'file')}{' '}
-            {value.skipped === 1 ? 'was' : 'were'} missing from storage.
-            skipped-files.txt in the ZIP lists them.
+            {value.skipped === 1 ? 'was' : 'were'} missing from storage. See{' '}
+            <code>skipped-files.txt</code> in the ZIP.
           </p>
         )}
         {notice && (

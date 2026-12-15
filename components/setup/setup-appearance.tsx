@@ -53,14 +53,16 @@ async function loadCustomization(signal?: AbortSignal): Promise<LoadResult> {
   try {
     const data = await apiRequest<unknown>('/api/customization', {
       signal,
-      fallback: 'Unable to load your appearance.',
+      fallback: 'Couldn’t load appearance settings. Try again.',
     })
     return { ok: true, settings: customizationSchema.parse(data) }
   } catch (cause) {
     return {
       ok: false,
       message:
-        cause instanceof Error ? cause.message : 'Unable to load appearance.',
+        cause instanceof Error
+          ? cause.message
+          : 'Couldn’t load appearance settings. Try again.',
     }
   }
 }
@@ -80,18 +82,22 @@ async function publishAppearance(
     if (response.status === 409) {
       conflict = true
       throw new Error(
-        'Appearance changed in another tab. Reload the latest appearance, then review your choices before saving.'
+        'Appearance changed in another tab. Reload and review your choices before saving.'
       )
     }
     if (!response.ok)
-      throw new Error(body.error || 'Unable to save your appearance.')
+      throw new Error(
+        body.error || 'Couldn’t save appearance settings. Try again.'
+      )
     return { ok: true, settings: customizationSchema.parse(body.data) }
   } catch (cause) {
     return {
       ok: false,
       conflict,
       message:
-        cause instanceof Error ? cause.message : 'Unable to save appearance.',
+        cause instanceof Error
+          ? cause.message
+          : 'Couldn’t save appearance settings. Try again.',
     }
   }
 }
@@ -278,9 +284,7 @@ function AppearanceFields({
           disabled={locked}
           autoComplete="organization"
         />
-        <p className="text-xs text-muted-foreground">
-          The name people see when you share a file.
-        </p>
+        <p className="text-xs text-muted-foreground">Shown on shared files.</p>
       </div>
       <div className="space-y-2">
         <Label htmlFor={`${id}-tagline`}>Tagline</Label>
@@ -292,7 +296,7 @@ function AppearanceFields({
           disabled={locked}
         />
         <p className="text-xs text-muted-foreground">
-          The description in search results and some link previews.
+          Shown in search results and some link previews.
         </p>
       </div>
       <div className="space-y-3">
@@ -312,7 +316,7 @@ function AppearanceFields({
               value="current"
               selected={preset === 'current'}
               title="Current appearance"
-              description="Keep the theme you have already published."
+              description="Keep your published theme."
               className="col-span-2"
             />
           )}
@@ -369,7 +373,7 @@ function AppearancePreview({
           <span className="h-2 w-2 rounded-full bg-muted-foreground/40" />
           <span className="h-2 w-2 rounded-full bg-muted-foreground/40" />
           <span className="h-2 w-2 rounded-full bg-muted-foreground/40" />
-          <span className="ml-auto text-[10px] text-muted-foreground">
+          <span className="ml-auto text-xs text-muted-foreground">
             Your Flare
           </span>
         </div>
@@ -392,8 +396,8 @@ function AppearancePreview({
             <div className="flex h-24 items-center justify-center rounded-md bg-primary/10 text-primary">
               <ImageIcon className="h-9 w-9" strokeWidth={1.25} />
             </div>
-            <div className="flex items-center justify-between gap-2 pt-3 text-[11px]">
-              <span className="truncate">something-worth-sharing.png</span>
+            <div className="flex items-center justify-between gap-2 pt-3 text-xs">
+              <span className="truncate">mountain-trail.png</span>
               <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
                 <Check className="h-3 w-3" /> Ready
               </span>
@@ -405,8 +409,8 @@ function AppearancePreview({
         </div>
       </div>
       <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
-        Nothing is published until you save and continue. Logos and share pages
-        are in Settings → Appearance.
+        Choose Save and continue to publish. Edit logos and share pages in
+        Settings → Appearance.
       </p>
     </div>
   )
@@ -456,8 +460,8 @@ function DraftNotice({
       <InfoIcon aria-hidden="true" />
       <AlertTitle>You already have an appearance draft</AlertTitle>
       <AlertDescription>
-        Continue with your published appearance to keep that draft intact. You
-        can review and publish it in the appearance studio.
+        Keep your published appearance to preserve the draft. Review and publish
+        it in Settings → Appearance.
       </AlertDescription>
       <div className="mt-3 flex flex-wrap gap-3">
         <Button asChild variant="outline" size="sm">

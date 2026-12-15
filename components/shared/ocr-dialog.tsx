@@ -102,7 +102,7 @@ export function OcrDialog({
           ) : !text ? (
             <div className="rounded-xl border bg-muted/30 p-4">
               <p className="text-sm text-muted-foreground">
-                No text was found in this image.
+                No text detected in this image.
               </p>
             </div>
           ) : (
@@ -110,7 +110,7 @@ export function OcrDialog({
               {confidence !== undefined && confidence !== null && (
                 <div className="mb-4 rounded-xl border bg-muted/30 p-4">
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium">Confidence:</span>
+                    <span className="text-sm font-semibold">Confidence:</span>
                     <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted dark:bg-border">
                       <div
                         className="h-full bg-primary transition-[width] duration-500"
@@ -125,7 +125,9 @@ export function OcrDialog({
               )}
               <div className="overflow-hidden rounded-xl border bg-muted/30">
                 <div className="max-h-[400px] overflow-y-auto p-4">
-                  <p className="text-sm whitespace-pre-wrap">{text}</p>
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
+                    {text}
+                  </p>
                 </div>
               </div>
               <Button className="w-full mt-4" onClick={handleCopy}>

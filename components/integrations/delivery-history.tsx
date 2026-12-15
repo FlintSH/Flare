@@ -78,7 +78,7 @@ export function DeliveryHistory({
     <Card className="min-w-0">
       <ActionCardHeader
         title="Delivery history"
-        description="Your latest 50 deliveries. History is kept for 30 days."
+        description="Up to 50 deliveries, newest first."
       >
         {/* Reloads connections and webhooks too; the list also updates on
             its own every few seconds. */}
@@ -101,7 +101,11 @@ export function DeliveryHistory({
         )}
         {data?.deliveries.length === 0 && (
           <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-            Send a test or upload a file to see deliveries here.
+            {data.webhooks.length === 0
+              ? 'Create a webhook to start receiving events.'
+              : data.webhooks.some((hook) => hook.enabled)
+                ? 'Send a test or upload a file to see deliveries here.'
+                : 'Enable a webhook to resume deliveries.'}
           </p>
         )}
         {!!data?.deliveries.length && (
@@ -139,7 +143,7 @@ function DeliveryList({
         {data.deliveries.map((delivery) => (
           <li key={delivery.id} className="p-4">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <p className="min-w-0 break-words text-sm font-medium">
+              <p className="min-w-0 break-words text-sm font-semibold">
                 {hookName(delivery)}
               </p>
               <Badge
@@ -160,11 +164,11 @@ function DeliveryList({
               ]}
             />
             {delivery.lastError && (
-              <p className="mt-1 text-xs text-muted-foreground">
+              <p className="mt-1 break-words text-pretty text-xs text-destructive">
                 {delivery.lastError}
               </p>
             )}
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-1 text-xs tabular-nums text-muted-foreground">
               {shortDateTime(delivery.createdAt)}
             </p>
             <RetryButton
@@ -202,7 +206,7 @@ function DeliveryList({
                     {eventName(delivery)}
                   </p>
                   {delivery.lastError && (
-                    <p className="mt-1 max-w-xs text-xs text-muted-foreground">
+                    <p className="mt-1 max-w-xs break-words text-pretty text-xs text-destructive">
                       {delivery.lastError}
                     </p>
                   )}
@@ -220,7 +224,7 @@ function DeliveryList({
                 <TableCell className="whitespace-nowrap tabular-nums">
                   {delivery.attempts} / 5
                 </TableCell>
-                <TableCell className="whitespace-nowrap text-right text-muted-foreground">
+                <TableCell className="whitespace-nowrap text-right tabular-nums text-muted-foreground">
                   {shortDateTime(delivery.createdAt)}
                 </TableCell>
                 <TableCell className="pr-3 text-right">

@@ -32,8 +32,8 @@ export async function signInWithPasskey(expectedUserId?: string) {
       throw new Error(TOO_MANY_SIGN_IN_ATTEMPTS)
     throw new Error(
       expectedUserId
-        ? 'Unable to confirm this account. Choose a passkey registered to the account you are editing.'
-        : 'Unable to sign in with this passkey. Try again or use a passkey recovery code.'
+        ? 'Couldn’t confirm this account. Choose a passkey registered to the account you are editing.'
+        : 'Couldn’t sign in with this passkey. Try again or use a passkey recovery code.'
     )
   }
 }

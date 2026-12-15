@@ -435,7 +435,7 @@ function DockBody({
             aria-label="Overall upload progress"
             className="h-1"
           />
-          <p className="mt-1.5 flex items-center justify-between gap-2 text-[11px] tabular-nums text-muted-foreground">
+          <p className="mt-1.5 flex items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
             <span className="text-pretty">{progress.metrics}</span>
             <span className="shrink-0">{progress.percent}%</span>
           </p>
@@ -448,14 +448,14 @@ function DockBody({
             active={filter === 'all'}
             onClick={() => onFilterChange('all')}
           >
-            All {summary.newest.length.toLocaleString()}
+            All {summary.newest.length.toLocaleString('en-US')}
           </FilterChip>
           <FilterChip
             active={filter === 'failed'}
             destructive
             onClick={() => onFilterChange('failed')}
           >
-            Failed {summary.failedCount.toLocaleString()}
+            Failed {summary.failedCount.toLocaleString('en-US')}
           </FilterChip>
         </div>
       )}
@@ -541,9 +541,9 @@ function DockDisclosure({
       className="flex min-w-0 flex-1 items-center gap-2 max-sm:min-h-11 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
     >
       <DockStatusGlyph icon={heading.icon} />
-      <span className="min-w-0 flex-1 text-sm font-medium tracking-tight tabular-nums text-balance">
+      <span className="min-w-0 flex-1 text-sm font-semibold tracking-tight tabular-nums text-balance">
         {completeCount
-          ? `${completeCount.toLocaleString()} uploaded`
+          ? `${completeCount.toLocaleString('en-US')} uploaded`
           : heading.title}
       </span>
       {!completeCount && heading.detail && (
@@ -742,7 +742,7 @@ function FilterChip({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'inline-flex h-6 items-center rounded-full border px-2 text-[11px] font-medium tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+        'inline-flex h-6 items-center rounded-full border px-2 text-xs font-medium tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
         active
           ? 'border-primary/40 bg-primary/10 text-foreground'
           : 'border-border/60 text-muted-foreground hover:bg-muted/40 hover:text-foreground',

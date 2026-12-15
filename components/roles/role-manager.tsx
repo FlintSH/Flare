@@ -32,6 +32,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { cardTitleClassName } from '@/components/ui/card'
 
 import { apiRequest } from '@/lib/client/request'
 import {
@@ -200,11 +201,11 @@ export function RoleManager() {
       toast({
         title: 'Role saved',
         description:
-          'Permissions apply immediately, including existing sessions and integrations.',
+          'Existing sessions and integrations use the new permissions immediately.',
       })
     } catch (error) {
       setError(
-        error instanceof Error ? error.message : 'Could not save this role.'
+        error instanceof Error ? error.message : 'Couldn’t save this role.'
       )
     }
     setBusy(false)
@@ -216,7 +217,7 @@ export function RoleManager() {
     try {
       await apiRequest(`/api/roles/${selected.id}`, {
         method: 'DELETE',
-        fallback: 'Could not delete this role.',
+        fallback: 'Couldn’t delete this role.',
       })
       const loaded = await load()
       if (loaded[0]) select(loaded[0])
@@ -231,7 +232,7 @@ export function RoleManager() {
       })
     } catch (error) {
       setError(
-        error instanceof Error ? error.message : 'Could not delete this role.'
+        error instanceof Error ? error.message : 'Couldn’t delete this role.'
       )
     }
     setBusy(false)
@@ -309,7 +310,7 @@ export function RoleManager() {
                         setError(
                           error instanceof Error
                             ? error.message
-                            : 'Could not load roles.'
+                            : 'Couldn’t load roles.'
                         )
                       )
                     }
@@ -338,6 +339,7 @@ export function RoleManager() {
                 />
               </form>
             )}
+            <RoleGuidance className="lg:hidden" />
           </div>
         </div>
       )}
@@ -436,19 +438,28 @@ function RoleList({
           </button>
         ))}
       </nav>
-      {/* The same unboxed aside note as Settings and Profile. */}
-      <div className="border-t border-border/60 px-3.5 pt-6 text-xs leading-relaxed text-muted-foreground">
-        <ShieldCheck className="mb-3 h-5 w-5" aria-hidden="true" />
-        <p>
-          Roles only add permissions. Switching one off doesn&apos;t remove it
-          if Everyone or another role grants it.
-        </p>
-        <p className="mt-3">
-          Higher positions manage lower ones. Only administrators can grant more
-          than they have.
-        </p>
-      </div>
+      <RoleGuidance className="hidden lg:block" />
     </aside>
+  )
+}
+
+function RoleGuidance({ className }: { className: string }) {
+  return (
+    <div
+      className={cn(
+        className,
+        'border-t border-border/60 px-3.5 pt-6 text-xs leading-relaxed text-muted-foreground'
+      )}
+    >
+      <ShieldCheck className="mb-3 h-5 w-5" aria-hidden="true" />
+      <p>
+        Permissions add up. A permission stays active if Everyone or another
+        role grants it.
+      </p>
+      <p className="mt-3">
+        Higher roles manage lower ones. You can only grant permissions you have.
+      </p>
+    </div>
   )
 }
 
@@ -478,7 +489,7 @@ function RoleDetails({
   return (
     <section className={pagePanelClassName}>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
+        <h2 ref={headingRef} tabIndex={-1} className={cardTitleClassName}>
           {selected ? selected.name : 'New role'}
         </h2>
         {/* Other roles list their members below. */}
@@ -493,8 +504,9 @@ function RoleDetails({
         <Alert variant="info" role="status" className="mb-5">
           <Lock aria-hidden="true" />
           <AlertDescription>
-            This role is at or above your highest role. You can review its
-            permissions; an administrator can change them.
+            {selected?.permissions.includes('administrator')
+              ? 'Only an administrator can edit this role.'
+              : 'This role is at or above your rank. Ask an administrator to edit it.'}
           </AlertDescription>
         </Alert>
       )}
@@ -588,7 +600,7 @@ function DeleteRoleDialog({
           <AlertDialogTitle>Delete {selected?.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             {members > 0 &&
-              `This removes the role from ${members.toLocaleString()} ${members === 1 ? 'member' : 'members'}. They keep permissions from Everyone and their other roles. `}
+              `This removes the role from ${members.toLocaleString('en-US')} ${members === 1 ? 'member' : 'members'}. They keep permissions from Everyone and their other roles. `}
             This cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -632,7 +644,7 @@ function DiscardChangesDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
           <AlertDialogDescription>
-            Your changes to this role have not been saved.
+            You’ll lose your edits to this role.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

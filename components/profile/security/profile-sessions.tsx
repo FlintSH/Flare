@@ -61,7 +61,7 @@ type LoginAttempt = {
 }
 type HistoryPage = { attempts: LoginAttempt[]; nextCursor: string | null }
 
-const activityFailed = 'Unable to load account activity. Please try again.'
+const activityFailed = 'Couldn’t load account activity. Try again.'
 /** Sign-in attempts the history shows before it is asked for more. */
 const RECENT_ATTEMPTS = 5
 /** How many more each press shows: one page of the history. */
@@ -142,7 +142,7 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
     if (lifetime.current.signal.aborted) return
     toast({
       title: 'Couldn’t sign out',
-      description: error instanceof Error ? error.message : 'Please try again.',
+      description: error instanceof Error ? error.message : 'Try again.',
       variant: 'destructive',
     })
     void sessions.refetch()
@@ -156,7 +156,7 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
       target === 'others'
         ? '/api/profile/sessions?except=current'
         : `/api/profile/sessions/${encodeURIComponent(target.id)}`,
-      { method: 'DELETE', signal, fallback: 'Please try again.' }
+      { method: 'DELETE', signal, fallback: 'Try again.' }
     )
     // Only this browser's own session answers so, and its row has no button.
     if (result.signedOut) return signOutHere()
@@ -268,13 +268,13 @@ function SessionsCard({
                   aria-hidden="true"
                 />
                 {/* Row titles and metadata use one size on every tab. */}
-                <span className="text-sm font-medium">
+                <span className="text-sm font-semibold">
                   {deviceName(session.userAgent)}
                 </span>
                 {session.current && <Badge>This browser</Badge>}
               </div>
               <MetaLine
-                className="text-xs text-muted-foreground"
+                className="text-xs tabular-nums text-muted-foreground"
                 items={[
                   { key: 'method', text: methodName(session.authMethod) },
                   {
@@ -283,7 +283,7 @@ function SessionsCard({
                   },
                 ]}
               />
-              <dl className="space-y-1 text-xs text-muted-foreground">
+              <dl className="space-y-1 text-xs tabular-nums text-muted-foreground">
                 <div>
                   <dt className="inline">Signed in: </dt>
                   <dd className="inline">{date(session.createdAt)}</dd>
@@ -321,7 +321,7 @@ function SessionsCard({
         <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="max-w-lg text-xs text-muted-foreground">
             Sessions expire {BROWSER_SESSION_DAYS} days after sign-in. Signing
-            one out doesn’t affect API tokens. Browser and IP details may be
+            out doesn’t revoke API tokens. Browser and IP details may be
             inaccurate.
           </p>
           {others && (
@@ -448,7 +448,7 @@ function LoginHistoryCard({
               </Badge>
             </div>
             <MetaLine
-              className="text-xs text-muted-foreground"
+              className="text-xs tabular-nums text-muted-foreground"
               items={[
                 { key: 'date', text: date(attempt.createdAt) },
                 {
@@ -469,8 +469,7 @@ function LoginHistoryCard({
           </Button>
         )}
         <p className="text-xs text-muted-foreground">
-          A failed attempt means someone tried to sign in to your account; it
-          does not prove they had your password.
+          A failed sign-in doesn’t mean someone knew your password.
         </p>
       </CardContent>
     </Card>

@@ -41,18 +41,18 @@ export function PageHeader({
     <h1
       ref={headingRef}
       tabIndex={headingRef ? -1 : undefined}
-      className="text-2xl font-semibold tracking-tight outline-none sm:text-3xl"
+      className="text-balance text-2xl font-semibold tracking-tight outline-none sm:text-3xl"
     >
       {title}
     </h1>
   )
   const eyebrowLine = eyebrow && (
-    <p className="mb-2 text-[11px] font-medium uppercase tracking-[.2em] text-muted-foreground">
+    <p className="mb-2 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
       {eyebrow}
     </p>
   )
   const descriptionLine = description && (
-    <p className="mt-2 max-w-3xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
+    <p className="mt-2 max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
       {description}
     </p>
   )
@@ -77,7 +77,7 @@ export function PageHeader({
             ref={headingRef}
             tabIndex={headingRef ? -1 : undefined}
             className={cn(
-              'text-2xl font-semibold tracking-tight outline-none',
+              'text-balance text-2xl font-semibold tracking-tight outline-none',
               toolbar && 'lg:flex lg:h-11 lg:shrink-0 lg:items-center'
             )}
           >
@@ -106,7 +106,7 @@ export function PageHeader({
           )}
         </div>
         {description && (
-          <p className="mt-2 max-w-3xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
+          <p className="mt-2 max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             {description}
           </p>
         )}

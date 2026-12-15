@@ -120,7 +120,9 @@ describe('loading upload profiles', () => {
     fetchMock.mockResolvedValueOnce(
       Response.json({ error: 'Permission denied' }, { status: 403 })
     )
-    expect((await load()).error).toBe('Could not load upload profiles.')
+    expect((await load()).error).toBe(
+      'Couldn’t load upload profiles. Try again.'
+    )
     session.permissions = ['files.upload']
     expect(render()).toEqual({ data: null, error: '' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -155,7 +157,9 @@ describe('loading upload profiles', () => {
     fetchMock.mockResolvedValueOnce(
       Response.json({ error: 'Permission denied' }, { status: 403 })
     )
-    expect((await load()).error).toBe('Could not load upload profiles.')
+    expect((await load()).error).toBe(
+      'Couldn’t load upload profiles. Try again.'
+    )
 
     client.clear()
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))

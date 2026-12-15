@@ -10,7 +10,7 @@ import { useToast } from '@/hooks/use-toast'
 import { UPLOAD_PROFILES } from '../upload-profiles/profile-picker'
 
 /** What a command that gives no reason fails with. */
-const COMMAND_FAILED = 'Could not save integration.'
+const COMMAND_FAILED = 'Couldn’t save the integration. Try again.'
 
 /** Sends one command to the account's integrations; rejects with the reason. */
 export function sendCommand<T = unknown>(

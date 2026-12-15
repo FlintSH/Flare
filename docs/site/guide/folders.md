@@ -59,7 +59,7 @@ When a folder has a share link, moving a public file into it adds that file to t
 - Dropping whole folders onto **Upload** or any dashboard page, or choosing **Choose folder**, creates or reuses matching nested folders automatically when your role has `folders.manage`, placing every file in its corresponding subfolder. See [upload entire folders and large batches](./uploading#upload-entire-folders-and-large-batches).
 - Dropping or [pasting files](./moving-around#paste-anywhere) elsewhere in the dashboard puts them where your Default says: its folder, or unfiled when it names none. A file pasted while a folder is open in **Files** goes into it, as a drop does.
 
-An empty folder's message suggests only what your role allows, such as **Upload here, or move files here from All files: open one and choose Move, or select several.** Moving existing files in needs `files.update` and `folders.manage`. With neither, it says your role can't add files to folders.
+An empty folder suggests only actions your role allows. If you can upload and move files, it says **Upload here or select files in All files and choose Move.** Moving files requires `files.update` and `folders.manage`. If you can do neither, the message says **Your role can’t add files to folders.**
 
 A folder chosen for an upload must still exist when the upload finishes. If it is removed while an upload is running, finalization can fail instead of quietly putting the file somewhere else. Choose a valid destination and retry. A folder saved in your Default, a profile or a connection is different: once it is removed, uploads that start afterwards go to **Unfiled** until you choose another. The same happens when your role can't use folders (`folders.manage`): a saved folder is ignored and uploads are unfiled.
 
@@ -118,7 +118,7 @@ Disabling the collection does not revoke the individual public file links that p
 ## Move a folder
 
 1. Open the folder's menu (**⋯**, beside its path or on its card) and choose **Move to…**.
-2. The **Move folder** dialog says the folder **moves with its files and subfolders**, and that its folder link keeps working when it has one.
+2. In **Move folder**, check the folder name. Files and subfolders move with it. An existing folder link keeps working.
 3. Under **Move to**, choose **Top level** or another folder. The folder moves as soon as you choose; the row with the check is where it is now. To move it into a folder that doesn't exist yet, choose **New folder**; the new folder is made inside the one selected in the list, and the folder moves into it (**Cancel** stays disabled while the new folder is saving).
 
 A notice says where it went, such as **Moved to Clients / Acme** or **Moved to the top level**. The folder itself and its subfolders aren't offered as destinations. Names must still be distinct within the new parent: if it already holds a folder with that name, the dialog says **A folder with that name already exists here.** Rename one of them first. Moving a folder doesn't change its files' links, tags or access. If the new parent is shared, only its own direct public files appear on that link: a moved folder's files stay out of it, as subfolders always do.

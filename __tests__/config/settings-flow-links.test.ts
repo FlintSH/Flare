@@ -164,7 +164,7 @@ describe('the storage quotas card', () => {
     show('storage')
     expect(
       screen.getByText(
-        /Everyone gets this quota unless one of their roles has “Bypass storage quota”\./
+        /Applies to everyone except users with “Bypass storage quota”\./
       )
     ).toBeTruthy()
     expect(link('Manage roles')?.getAttribute('href')).toBe('/dashboard/roles')

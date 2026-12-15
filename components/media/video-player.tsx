@@ -463,7 +463,7 @@ function TimeLabel({
   return (
     <span className="ml-1.5 whitespace-nowrap text-xs font-medium tabular-nums text-white/90">
       {formatMediaTime(time, duration)}
-      <span className="text-white/60">
+      <span className="text-white/85">
         {' / '}
         {duration ? formatMediaTime(duration) : '–:––'}
       </span>

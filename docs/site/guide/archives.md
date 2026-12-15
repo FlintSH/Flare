@@ -31,7 +31,7 @@ The screenshots below show real operations with disposable demonstration files. 
 3. Open folders and use the breadcrumbs to return toward **Archive root**. **Search archive** finds files and folders anywhere in the archive by their paths. Once indexing finishes, press <kbd>Enter</kbd> in the search field to open a single match. With several matches, choose one from the list. In the entry list, the up and down arrow keys, **Home**, and **End** move between entries. Rolling builds from December 5 to 7, 2026 opened this list empty, in the library and on share pages; no tagged release was affected. Update Flare if you see an empty list for an archive that has files.
 4. Select a file to preview it. Use **Download entry** to save that member to your device under its own name, dots included: `notes..txt` stays `notes..txt`. Earlier versions dropped the `..`.
 
-<Screenshot src="/screenshots/archives/browse.webp" alt="Archive browser showing Field kit.zip with four files, four folders, path search, and Extract all" caption="Browse the archive hierarchy before deciding whether to add its contents to your library." />
+<Screenshot src="/screenshots/archives/browse.webp" alt="Field kit.zip in Browse archive with six files, one folder, path search and Extract all" caption="Browse folders or choose an entry before deciding whether to extract the archive." />
 
 <Screenshot src="/screenshots/archives/entry-preview.webp" alt="Search for README in Field kit.zip showing the guide/README.md text and Download entry action" caption="Enter opens the only match for README directly in the archive." />
 
@@ -92,9 +92,9 @@ ZIP entries carry a checksum. Flare checks it whenever it reads a whole entry, w
 
 <Screenshot src="/screenshots/archives/damaged-entry.webp" alt="Damaged bundle.zip lists all four files; previewing guide/README.md shows Archive integrity verification failed" caption="One damaged entry fails on its own. The checklist beside it still opens." />
 
-If Flare can't read the archive's structure at all, for example an upload that was cut off or a file that isn't really an archive, the browser shows an error instead of a listing.
+If Flare can't read the archive, the error replaces the loading message. Choose **Retry** if offered, or download the whole archive and try opening it on your device. If the upload was incomplete, upload it again from **Upload** or ask the sender for a new copy.
 
-<Screenshot src="/screenshots/archives/invalid-archive.webp" alt="Archive browser showing that Flare couldn't find Broken upload.zip's file list, in the light theme" caption="A cut-off ZIP has no file list. Upload it again, or download it to inspect it locally." />
+<Screenshot src="/screenshots/archives/invalid-archive.webp" alt="Incomplete.zip with an error explaining that the file is too small to be a ZIP archive" caption="Download archive remains available if the listing fails. Upload a complete copy if the original upload was cut short." />
 
 ## Browse an archive shared with you
 
@@ -129,16 +129,16 @@ If you arrived through a [shared folder](./folders#share-a-folder), that folder'
 
 1. In your own **Files** library, open **Browse archive** and choose **Extract all**. Share-page browsers do not offer extraction.
 2. Under **Save to**, choose an existing folder or **Unfiled** for the top level. To save into a folder that doesn't exist yet, choose **New folder**, enter its name and choose **Create**; it is made inside the folder selected in the list (**Back to archive** and closing the dialog stay disabled while the new folder is saving).
-3. Set **New folder name** for the wrapper that will contain the extracted items.
+3. Set **New folder name** for the folder that will contain the extracted items. Check the file count under **Extract archive** and the storage estimate above **Extract files**.
 4. Keep **Private (no profile)**, or explicitly choose an **Upload profile** and review its visibility and expiration.
 5. Choose **Extract files** and wait for the result.
 6. Choose **Open folder** to review the new files and their subfolders.
 
 **Extract all** is available only for archives within the [extraction limits](#supported-sizes-and-formats) whose entries can all be extracted. Otherwise the button is unavailable, and a line below it explains why, such as the archive's size, the number of files and folders, its unpacked size, or an encrypted or unsupported entry. You can still preview and download individual files from those archives.
 
-<Screenshot src="/screenshots/archives/extract.webp" alt="Extract archive dialog saving a new Field kit unpacked folder inside Campaigns with Private no profile selected" caption="Choose the destination and new wrapper name. Private output with no expiration is the default." />
+<Screenshot src="/screenshots/archives/extract.webp" alt="Extract archive showing six files from Field kit.zip, the top-level Field kit folder and Private (no profile)" caption="Check the number of files under the title and the storage estimate above Extract files." />
 
-<Screenshot src="/screenshots/archives/extract-result.webp" alt="Archive extracted confirmation showing four private files saved and an Open folder action" caption="The real extraction completed with four files; the source archive remains stored." />
+<Screenshot src="/screenshots/archives/extract-result.webp" alt="Archive extracted confirmation showing four private files saved and an Open folder action" caption="In this separate four-file example, Open folder leads to the extracted files. The original archive remains stored." />
 
 The new wrapper preserves the archive's directory hierarchy. Its name follows the normal [folder rules](./folders#create-and-browse-folders): up to 80 characters and distinct within the chosen parent. The operation does not overwrite existing files or replace the original archive. Extraction reads and checks every entry before anything is published, so a damaged entry that the browser could not detect in advance still stops the operation. A failed operation does not publish a partial set of extracted files. Choose a distinct wrapper name if that destination already contains a folder with the same name.
 
@@ -156,7 +156,7 @@ Extracted files add to your storage usage while the original archive remains sto
 2. Choose **Create archive** (on phones, **Actions → Create archive**). The **Create archive** dialog shows a collapsible **Selected files (N)** summary with the combined size on the right.
 3. Set **Archive name** and choose **ZIP** or **TAR.GZ** under **Format**.
 4. Use the Upload-style option chips below them:
-   - With `uploadProfiles.manage`, the profile chip starts on **Private**. Keep **Private**, or open it to pick an upload profile (or **Manage profiles** to open **Upload profiles** over the dialog). Choosing a profile that makes the archive public shows a warning: **This profile makes the archive public. Anyone with the link can open its contents, including private or password-protected files.**
+   - With `uploadProfiles.manage`, the profile chip starts on **Private**. Keep **Private**, or open it to pick an upload profile (or **Manage profiles** to open **Upload profiles** over the dialog). Choosing a profile that makes the archive public shows a warning: **This archive will be public. Anyone with the link can open its contents, including private or password-protected files.**
    - With `folders.manage`, the folder chip shows **Folder** (or the folder you opened **Create archive** from). Open it to choose **Unfiled** or an existing folder, search your folders, or choose **New folder**.
 5. Choose **Create archive** and wait for completion.
 6. Use **Open archive** to inspect the result, or **Open folder** to see its destination.
@@ -183,9 +183,9 @@ Archive creation does not encrypt the result or carry over each source file's Fl
 
 ## Choose an upload profile deliberately
 
-An explicitly selected profile applies to every new extracted file, or to the single generated archive. Its destination remains controlled by the **Folder** chip in **Create archive** or **Save to** in **Extract archive**, even when the profile names a folder. **Manage profiles** (in the profile chip's menu in **Create archive**, or beside **Upload profile** in **Extract archive**) opens **Upload profiles** over the dialog, so you can check or change a profile without losing what you filled in; choose **Done** to return. A public profile can expose all packaged contents through the new archive's public download, even when its source files were private.
+An explicitly selected profile applies to every new extracted file, or to the single generated archive. Its destination remains controlled by the **Folder** chip in **Create archive** or **Save to** in **Extract archive**, even when the profile names a folder. **Manage profiles** (in the profile chip's menu in **Create archive**, or beside **Upload profile** in **Extract archive**) opens **Upload profiles** over the dialog, so you can check or change a profile without losing what you filled in; choose **Done** to return. If the dialog says **This archive will be public**, anyone with the new link can download all its contents, including copies of private or password-protected files. Choose **Private** to keep the archive private.
 
-<Screenshot src="/screenshots/archives/create-profile.webp" alt="Public handoff selected in Create archive with public visibility, one-week expiration, randomized filenames, Delivery share page, and one tag" caption="This explicit profile replaces the private default. Review the public-content notice and effective settings before confirming." />
+<Screenshot src="/screenshots/archives/create-profile.webp" alt="Public link profile selected for Archive.zip with a warning that anyone with the link can open its contents" caption="A public archive can expose copies of private or password-protected files. Check the selection before choosing Create archive." />
 
 The normal [upload-profile permission rules](./upload-profiles) still apply. Without `files.share`, outputs stay private. Applying profile tags needs `tags.manage`; an expiration that deletes files needs `files.delete`, and an expiration that makes them private needs `files.share`. A profile contains no file password. Flare checks that the profile and its inherited account/instance defaults still match the settings shown in the dialog. A profile edit, deletion, or relevant inherited-default or sharing-permission change before submission or during processing stops publication without adding outputs. The dialog refreshes the settings while retaining your choices; review them and submit again. Choosing **Private** (**Private (no profile)** when extracting) keeps its fixed defaults regardless of account changes.
 
@@ -193,9 +193,9 @@ The normal [upload-profile permission rules](./upload-profiles) still apply. Wit
 
 The same archive tools work in the mobile library. Scroll the dialog's fields when necessary; extraction actions remain below the scrolling content. Search, folder navigation, previews, profile choices, and permissions work the same way. Selecting an entry scrolls its preview into view below the list.
 
-<Screenshot src="/screenshots/archives/mobile-browse.webp" alt="Archive browser at 390 pixels wide showing Field kit.zip folders, search, and Extract all" caption="Real mobile browser capture at 390px wide." />
+<Screenshot src="/screenshots/archives/mobile-browse.webp" alt="Browse archive on a phone with Field kit.zip, its file and folder count, Search archive and Extract all" caption="Search by path or open a folder to find its files." />
 
-<Screenshot src="/screenshots/archives/mobile-extract.webp" alt="Mobile Extract archive dialog with destination choices and extraction actions" caption="The extraction form scrolls within the dialog so its actions remain reachable on a phone." />
+<Screenshot src="/screenshots/archives/mobile-extract.webp" alt="Extract archive on a phone showing the destination, folder name, upload profile, storage estimate and extraction actions" caption="Scroll the fields on a small screen. Extract files and Back to archive stay at the bottom." />
 
 On a share page, the entry list and preview stack vertically. The ordinary **Download** action for the whole archive stays above the list; scroll to **Download entry** for the selected member.
 
@@ -243,7 +243,7 @@ When **Files** detects an account change or replacement sign-in, it closes the p
 | What you see                                                         | What to do                                                                                                                                                                                    |
 | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | No archive action                                                    | Check the format and entrypoint. Library tools require `files.read`; share-page browsing requires access to the file.                                                                         |
-| **Flare can’t open this kind of archive**                            | RAR and 7z can't be browsed. Download the archive and open it on your device. A share page says so on the archive's card, beside **Download**.                                                |
+| **Archive preview unavailable**                                      | For RAR and 7z, close the dialog and choose **Download file** from the file’s menu in **Files**. On a share page, choose **Download** beside the filename.                                    |
 | Flare couldn't find the archive's file list                          | The upload was cut off, or the file isn't the archive its name suggests. Upload it again, or download it to inspect it locally.                                                               |
 | An entry has a lock, link, or warning mark                           | Select it to see why. Download the whole archive to open encrypted or unsupported entries locally.                                                                                            |
 | An entry shows an integrity error                                    | That entry is damaged inside the archive. Other entries still open; extraction stops if you try it.                                                                                           |

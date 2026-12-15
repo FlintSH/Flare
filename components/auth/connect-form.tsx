@@ -24,7 +24,7 @@ import {
 import { AUTHORIZE_PATH } from '@/lib/oauth/constants'
 import { cn } from '@/lib/utils'
 
-const FAILED = 'Could not finish the connection. Try again.'
+const FAILED = 'Couldn’t finish the connection. Try again.'
 
 /**
  * How Allow is drawn while the page does not have the person's attention:

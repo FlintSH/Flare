@@ -197,10 +197,7 @@ async function createInstance(
     body: JSON.stringify(data),
   })
   if (!response.ok)
-    throw await refusal(
-      response,
-      'We couldn’t create your instance. Please try again.'
-    )
+    throw await refusal(response, 'Couldn’t create your instance. Try again.')
   onCreated()
   try {
     const session = await signIn('credentials', {
@@ -306,7 +303,7 @@ export function SetupWizard({
           showValidation(
             cause instanceof Error
               ? cause.message
-              : 'Setup couldn’t be saved. Please try again.'
+              : 'Couldn’t save setup. Try again.'
           )
         }
       )
@@ -548,7 +545,7 @@ function StepRail({
         </nav>
         <div className="mt-10 hidden border-t px-3 pt-6 lg:block">
           <p className="text-xs leading-relaxed text-muted-foreground">
-            You can change all of this later in Settings.
+            Edit your account in Profile and your instance in Settings.
           </p>
         </div>
       </div>
@@ -593,8 +590,8 @@ function ReadyStep({
                 Verify your email address
               </Link>{' '}
               {emailRecoveryEnabled
-                ? 'to make password recovery available for your account.'
-                : 'to confirm the address associated with your account.'}
+                ? 'to enable password recovery.'
+                : 'to confirm it belongs to you.'}
             </AlertDescription>
           </Alert>
         )}
@@ -696,7 +693,7 @@ function SetupField({
       {options.hint && (
         <p
           id={`setup-${path}-hint`}
-          className="text-pretty text-xs text-muted-foreground"
+          className="text-pretty text-xs leading-relaxed text-muted-foreground"
         >
           {options.hint}
         </p>
@@ -762,7 +759,7 @@ function AccountStep({
             type: 'email',
             placeholder: 'you@example.com',
             autoComplete: 'email',
-            hint: 'Use an address you own. You can enable recovery in the email step.',
+            hint: 'Use an address you can access. You can enable recovery in the Email step.',
           }
         )}
         {field(
@@ -823,7 +820,7 @@ function StorageStep({
                 </SetupOptionIcon>
               }
               title="Local storage"
-              description="Store uploads on this server’s disk."
+              description="Save files on this server."
             />
             <SetupOption
               id="setup-storage-s3"
@@ -852,7 +849,7 @@ function StorageStep({
       {storage.provider === 's3' && (
         <Card>
           <CardHeader>
-            <CardTitle>Bucket</CardTitle>
+            <CardTitle as="h2">Bucket</CardTitle>
             <CardDescription>
               Setup doesn’t test the connection.
             </CardDescription>
@@ -896,7 +893,7 @@ function StorageStep({
               {
                 type: 'url',
                 placeholder: 'https://storage.example.com',
-                hint: 'Leave blank for Amazon S3. Use the endpoint your provider supplies for other services.',
+                hint: 'Leave blank for Amazon S3. Otherwise, enter your provider’s endpoint.',
                 optional: true,
               }
             )}
@@ -978,7 +975,7 @@ function AccessStep({
                 </SetupOptionIcon>
               }
               title="Private instance"
-              description="Sign-ups closed. You create accounts or send invites."
+              description="Only people you invite or add can join."
             />
           </RadioGroup>
           {!data.registrations.enabled &&
@@ -996,7 +993,7 @@ function AccessStep({
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>Summary</CardTitle>
+          <CardTitle as="h2">Summary</CardTitle>
         </CardHeader>
         <CardContent>
           <dl className="grid gap-4 text-sm sm:grid-cols-2">
@@ -1024,7 +1021,7 @@ function AccessStep({
                 id="setup-customize-help"
                 className="text-sm text-muted-foreground"
               >
-                You can also do this later in Settings.
+                You can set up both later in Settings.
               </p>
             </div>
             <Switch
@@ -1101,21 +1098,21 @@ function StepIntro({
   const current = steps[index]
   return (
     <div className="space-y-3">
-      <p className="text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
+      <p className="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
         Step {index + 1} of {steps.length}
         {current.optional && ' · Optional'}
       </p>
       <h1
         ref={headingRef}
         tabIndex={-1}
-        className="text-3xl font-semibold tracking-tight outline-none sm:text-4xl"
+        className="text-balance text-2xl font-semibold tracking-tight outline-none sm:text-3xl"
       >
         {needsSignIn ? 'Sign in to continue' : current.title}
       </h1>
       {(needsSignIn || current.description) && (
-        <p className="max-w-2xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
+        <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
           {needsSignIn
-            ? 'Your instance is created. Sign in with the email and password you just chose to continue.'
+            ? 'Your instance is ready. Use the admin email and password you just chose.'
             : current.description}
         </p>
       )}

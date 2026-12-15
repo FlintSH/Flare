@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 
-export const count = (value: number) => Math.round(value).toLocaleString()
+export const count = (value: number) =>
+  Math.round(value).toLocaleString('en-US')
 
 function prefersReducedMotion() {
   return (

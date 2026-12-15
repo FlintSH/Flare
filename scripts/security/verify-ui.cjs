@@ -444,7 +444,7 @@ async function testPasskeys(browser) {
     .getByRole('button', { name: 'Sign in with a passkey', exact: true })
     .click()
   await expect(page.locator('form [role="alert"]')).toContainText(
-    'Unable to sign in with this passkey'
+    'Couldn’t sign in with this passkey'
   )
   await api(ctx, '/api/files', 'GET', undefined, 401)
   if (videos) await page.waitForTimeout(1500)

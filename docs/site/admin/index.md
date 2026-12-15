@@ -10,7 +10,7 @@ Flare gives administrators control over who can join, how files are stored, what
 
 | Section                   | What you can do                                                                                                                                                                                                  | Detailed guide                                                          |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| **Settings → General**    | Enable background image OCR, show credits, inspect installed version and update information                                                                                                                      | [General](#general)                                                     |
+| **Settings → General**    | Check the installed version and updates, configure image and video search, show credits                                                                                                                          | [General](#general)                                                     |
 | **Settings → Access**     | Open/close registration, set the closed-registration message, choose who can invite and member invite limits, configure OIDC, turn the MCP server for AI agents on or off                                        | [Users](/admin/users), [SSO](/admin/sso), [Agent access](/admin/agents) |
 | **Settings → Storage**    | Select local/S3 storage (a provider change warns that existing files are not moved), set maximum file size (in MB, GB, TB, or **No limit**), keep data exports, enable storage quotas and set the per-user quota | [Storage](/hosting/storage)                                             |
 | **Settings → Appearance** | Brand the instance, design light/dark themes and share pages, import/export packs, edit legacy colors/favicon and custom CSS/HTML                                                                                | [Appearance](/admin/appearance)                                         |
@@ -38,6 +38,10 @@ Stable builds open the archive for their installed release; rolling builds open 
 ## General
 
 Reading instance settings needs `settings.read`; changing General needs `settings.general`. Access, SSO, and the [MCP server](/admin/agents) switch use `settings.security`, while [administration through MCP](/admin/agents#administration-through-mcp) needs Administrator; Storage uses `settings.storage`, Email uses `settings.email`, and instance appearance uses `appearance.manage`. Custom CSS/head HTML requires Administrator because it can execute browser code. Give the read permission alongside the relevant edit permission when delegating dashboard settings work.
+
+### Version
+
+The first card in **General** shows the installed version. Choose **Check for updates** to check your release channel. On a phone, use the circular arrows beside the version. Official rolling images include a commit identity and check for newer rolling releases. A custom image needs the corresponding build metadata to show it accurately. Update notices are informational; deploy a new image through your hosting system to upgrade.
 
 ### Search
 
@@ -99,7 +103,7 @@ New uploads are indexed automatically. To include older uploads, choose **Index 
 While files wait, the card shows the work as it happens:
 
 - **Indexing existing files**, with how many files are left, how many Flare finishes a minute (a file to be tried again doesn't count), about how long the rest will take, and a small chart of the last four minutes.
-- **The file being read now** in each Flare process, with its account, and the step it is on: **Looking at the picture** for visual search, then **Finding text** and **Found N lines**. A file that takes more than a few seconds shows how long it has taken. A process that stops mid-file, in a restart or an update, drops off within 30 seconds.
+- **The file being read now** in each Flare process, with its account, and the step it is on: **Analyzing image** for visual search, then **Finding text** and **Found N lines**. A file that takes more than a few seconds shows how long it has taken. A process that stops mid-file, in a restart or an update, drops off within 30 seconds.
 - **The last few files finished**, under **Just finished**, with how many lines of text each had, how many stills of a video were indexed, or whether it failed. It shows the last five files finished in the past 10 minutes, so it stays for a while after indexing ends.
 - **By account**: the accounts the waiting files belong to, most waiting first, with how many of each account's files are waiting and how many failed. It shows ten accounts and counts the rest.
 
@@ -120,7 +124,7 @@ When a file can't be indexed, the card lists it under **N files could not be ind
 - **The file can't be read**, such as an image whose contents aren't JPEG, PNG, WebP, AVIF, GIF or TIFF, an image larger than 64 MB, a damaged image, or a video ffmpeg takes no frames from. The same bytes give the same answer, so Flare doesn't try again on its own.
 - **Something else failed**, such as storage not answering or the model process crashing. A text reading after an upload or **Extract text** that fails this way is queued too, while **Read text in images** is on. A failed reading that indexing started is tried again only by indexing, so it stays paused after **Pause**. Flare tries the file again after 15, 30, 45 and 60 minutes; **Just finished** shows it as **Will try again** meanwhile. After 5 failed tries it stops and lists it as failed. If looking at the picture fails, its text is still read, and the other way round; while one part still waits, as for a model, the file stays queued without using up a try, and a failure of the other part is listed as one to be tried again.
 
-A file whose text can't be read yet because every place for reading text is taken, as during a burst of uploads, or because the same image failed in the last 5 minutes, waits and is tried again without using up a try; tries it already used, and their reason, stay listed until the whole file is done. If an older try fails after a newer one already finished the file, its failure isn't listed. **Just finished** shows **Will try again**, **Paused**, in plain text, for a file Pause took off the queue before it worked, or **Could not be indexed**, without the reason, which can name paths on the server; the list of failed files and the server log have it.
+If all text readers are busy or the same image failed in the last five minutes, Flare waits without using a retry. The previous failure and retry count stay visible until indexing finishes. A late failure from an older attempt won’t replace a newer success. Under **Just finished**, **Will try again** means another attempt is scheduled, **Paused** means the file left the queue before indexing began, and **Indexing failed** means Flare stopped trying. Check the failed files list or server log for the reason. It can include server paths.
 
 **Index existing files** queues every failed file again with a fresh 5 tries, so after fixing the cause (installing ffmpeg, bringing storage back, replacing a damaged file) choose it once. A failure is removed from the list when the file indexes, and when the file is deleted. The server log has each failure as `Search indexing failed for a file` at `warn` from the `visual-search` component, with the file ID, the try, and the underlying error.
 
@@ -130,15 +134,11 @@ Starting and pausing indexing needs `settings.general` and is recorded in the [A
 
 The dashboard shows credits as a compact footer line; public pages retain their footer panel. **Show credits footer** controls the instance's Flare credit footer. Share pages can inherit that choice or explicitly show/hide their footer through the appearance studio; shared folders, file password pages, and the not-found page follow the share pages. The studio's footer text is a separate design field.
 
-### Version
-
-View the installed version and release channel. Official rolling images include a commit identity and check for newer rolling releases. A custom image needs the corresponding build metadata to show it accurately. Update notices are informational; deploy a new image through your hosting system to upgrade.
-
 ## Save changes deliberately
 
 Most Settings forms maintain a working copy until you save. Changed fields are marked and can be discarded before saving. The appearance studio has its own **Save draft / Publish appearance** workflow, and Email has dedicated testing, policy review, and save behavior. A saved studio draft does not alter the live site.
 
-When a save fails, its message gives Flare's reason. If something between your browser and Flare, such as a reverse proxy or a sign-in gateway, answers with its own page instead, the screen shows its usual failure message, for example **Appearance could not be saved.** in the appearance studio, **Could not save this role.** in **Roles**, or **Failed to update user** in **Users**. Earlier versions showed a script error such as `Unexpected token '<'` on those screens.
+When a save fails, Flare shows the server’s reason. If a reverse proxy or sign-in gateway returns a page instead, you’ll see a message such as **Couldn’t save the appearance.** in the appearance studio, **Couldn’t save this role.** in **Roles**, or **Couldn’t update user** in **Users**. Earlier versions showed a script error such as `Unexpected token '<'`.
 
 Environment-managed email controls are read-only in the dashboard. Adjust the deployment override or remove it to restore the saved fallback. [Configuration precedence](/hosting/configuration#how-changes-take-effect) explains the distinction.
 

@@ -29,7 +29,7 @@ export default async function ForgotPasswordPage() {
     return (
       <AuthShell
         title="Forgot your password?"
-        description="This instance can’t send reset emails. Ask your administrator for help signing in."
+        description="Email recovery is off. Ask your administrator for help signing in."
       >
         <Button asChild className="h-11 w-full">
           <Link href={LOCAL_SIGN_IN_PATH}>Back to sign in</Link>
@@ -40,7 +40,7 @@ export default async function ForgotPasswordPage() {
   return (
     <AuthShell
       title="Forgot your password?"
-      description="Enter your account email to request a reset link."
+      description="Enter your account email for a reset link."
     >
       <ForgotPasswordForm recoveryEnabled={recoveryEnabled} />
     </AuthShell>

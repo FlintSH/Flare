@@ -4,9 +4,6 @@ import {
   ADMIN_TOKEN_MAX_DAYS,
 } from '@/lib/oauth/constants'
 
-/** Card titles that are also headings, so each card is reachable by heading. */
-export const cardTitle = 'font-semibold leading-none tracking-tight'
-
 /**
  * One header layout for cards with actions, as on the other profile tabs:
  * title and description on the left, actions at the top right. On phones the
@@ -69,7 +66,7 @@ export const ADMIN_LIFETIME_REASON = `Tokens with administration permissions mus
 
 /** Why an existing token with administration permissions has no later expiry to pick. */
 export const ADMIN_EXPIRY_REASON =
-  'A token with administration permissions cannot expire later than it does now.'
+  'You can’t extend a token with administration permissions.'
 
 /** Whether a token with administration permissions may have this lifetime. */
 export const lifetimeAllowed = (days: string, admin: boolean): boolean =>

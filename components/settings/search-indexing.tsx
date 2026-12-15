@@ -87,7 +87,7 @@ function Accounts({
   if (accounts.length === 0) return null
   return (
     <div className="space-y-1.5">
-      <h4 className="text-sm font-medium">By account</h4>
+      <h4 className="text-sm font-semibold">By account</h4>
       <ul className="divide-y rounded-md border text-sm">
         {accounts.map((account) => (
           <li
@@ -125,7 +125,7 @@ function Failures({ status }: { status: SearchIndexStatus }) {
   const { failures, failed, maxAttempts } = status
   return (
     <div className="space-y-1.5">
-      <h4 className="text-sm font-medium">
+      <h4 className="text-sm font-semibold">
         {failed > 0
           ? `${count(failed)} ${failed === 1 ? 'file' : 'files'} could not be indexed`
           : 'Recent failures'}
@@ -155,7 +155,7 @@ function Failures({ status }: { status: SearchIndexStatus }) {
         ))}
       </ul>
       {failed > 0 && (
-        <p className="text-pretty text-sm text-muted-foreground">
+        <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
           <strong className="font-medium">Index existing files</strong> tries
           these again.
         </p>
@@ -284,9 +284,9 @@ function Heading({
 }) {
   if (queued === 0)
     return missing > 0 ? (
-      <p className="text-pretty text-sm text-muted-foreground">
-        New uploads are indexed automatically. Start indexing here to include
-        older files.
+      <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+        New uploads are indexed automatically. Choose Index existing files to
+        include older uploads.
       </p>
     ) : null
   return (
@@ -345,7 +345,7 @@ function Meters({
           running={running}
         >
           {ocr.older > 0 && (
-            <p className="text-pretty text-sm text-muted-foreground">
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
               <span
                 className="mr-1.5 inline-block h-2 w-2 rounded-full bg-primary/45 align-middle"
                 aria-hidden
@@ -392,7 +392,7 @@ function FailedFiles({ status }: { status: SearchIndexStatus }) {
   if (status.failures.length > 0) return <Failures status={status} />
   if (status.failed === 0) return null
   return (
-    <p className="text-pretty text-sm text-muted-foreground">
+    <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
       {count(status.failed)} {status.failed === 1 ? 'file' : 'files'} could not
       be indexed. <strong className="font-medium">Index existing files</strong>{' '}
       tries them again.

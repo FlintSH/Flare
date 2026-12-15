@@ -63,7 +63,7 @@ import {
 const ROW_HEIGHT = 44
 const UNLOCK_RENEW_MS = (ARCHIVE_UNLOCK_SECONDS * 1000 * 3) / 4
 const count = (value: number, noun: string) =>
-  `${value.toLocaleString()} ${noun}${value === 1 ? '' : 's'}`
+  `${value.toLocaleString('en-US')} ${noun}${value === 1 ? '' : 's'}`
 
 type LoadState =
   | { status: 'loading' | 'busy' }
@@ -107,10 +107,10 @@ function RowIcon({ row }: { row: ArchiveRow }) {
 }
 
 function truncationNotice(listing: ArchiveListing) {
-  const shown = listing.entries.length.toLocaleString()
+  const shown = listing.entries.length.toLocaleString('en-US')
   switch (listing.truncated) {
     case 'entries':
-      return `Showing the first ${shown} of ${listing.entryCount.toLocaleString()} entries. Download the archive to see everything.`
+      return `Showing the first ${shown} of ${listing.entryCount.toLocaleString('en-US')} entries. Download the archive to see everything.`
     case 'time':
       return `Flare stopped reading this archive after ${ARCHIVE_BROWSE_LIMITS.scanMs / 60_000} minutes. Showing the ${shown} entries it found.`
     case 'size':
@@ -201,14 +201,7 @@ export function ArchiveBrowserContent({
   const indexing = state.status === 'indexing' ? state.update.progress : null
   const selectedEntry = asPreviewable(selected)
 
-  if (unsupported)
-    return (
-      <PreviewPlaceholder
-        icon={FileArchive}
-        title="Flare can’t open this kind of archive"
-        description="ZIP, TAR, TAR.GZ (TGZ), and GZIP archives can be browsed here. RAR and 7z archives can still be downloaded and opened on your device."
-      />
-    )
+  if (unsupported) return <UnsupportedArchive owner={sourceKind === 'owner'} />
 
   return (
     <div className="min-w-0 space-y-5">
@@ -224,6 +217,7 @@ export function ArchiveBrowserContent({
       {state.status === 'error' ? (
         <ArchiveLoadError
           message={state.message}
+          owner={sourceKind === 'owner'}
           retryable={state.retryable}
           onRetry={() => {
             resetBrowser()
@@ -291,6 +285,20 @@ export function ArchiveBrowserContent({
         />
       )}
     </div>
+  )
+}
+
+function UnsupportedArchive({ owner }: { owner: boolean }) {
+  return (
+    <PreviewPlaceholder
+      icon={FileArchive}
+      title="Archive preview unavailable"
+      description={
+        owner
+          ? 'To open RAR or 7z files, close this dialog and choose Download file from the file’s menu in Files.'
+          : 'Download RAR and 7z files to open them. Flare can browse ZIP, TAR, TAR.GZ (TGZ), and GZIP.'
+      }
+    />
   )
 }
 
@@ -545,8 +553,8 @@ function EntryPreviewPanel({
       ) : (
         <PreviewPlaceholder
           icon={File}
-          title="Choose a file to preview or download it"
-          description="Images, video, audio, and text open here without extracting the archive."
+          title="Choose a file to preview or download"
+          description="Images, video, audio and text open without extraction."
           className="hidden min-h-40 md:flex"
         />
       )}
@@ -559,7 +567,7 @@ function emptyRowsMessage(
   indexing: boolean,
   directory: string
 ) {
-  if (search) return 'No entries match your search.'
+  if (search) return 'No matches. Try another name or path.'
   if (indexing) return 'Looking for files…'
   if (directory) return 'This folder is empty.'
   return 'This archive is empty.'
@@ -577,9 +585,9 @@ function summaryText(
   if (indexing)
     return `Reading ${indexing.format.toUpperCase()}… ${count(indexing.entriesFound, 'entry').replace('entrys', 'entries')} found`
   if (state.status === 'busy')
-    return 'Flare is busy reading other archives. Trying again shortly…'
-  if (sourceKind === 'share') return 'Loading file and folder details.'
-  return 'Preview entries without adding them to your account.'
+    return 'Other archives are still loading. Retrying shortly…'
+  if (sourceKind === 'share') return 'Loading file and folder details…'
+  return 'Preview files without adding them to your library.'
 }
 
 type IndexingProgressValue = Extract<
@@ -606,14 +614,22 @@ function ArchiveHeader({
 }) {
   const owner = source.kind === 'owner'
   const extract = owner ? onExtract : undefined
+  // The alert replaces the progress message on failure. Owners still need
+  // the Download archive action. Share pages already have their own.
+  if (!owner && state.status === 'error') return null
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <p className="text-xs text-muted-foreground" aria-live="polite">
-            {summaryText(state, listing, indexing, folderCount, source.kind)}
-          </p>
-        </div>
+        {state.status !== 'error' && (
+          <div className="min-w-0 space-y-1">
+            <p
+              className="text-xs leading-relaxed tabular-nums text-muted-foreground"
+              aria-live="polite"
+            >
+              {summaryText(state, listing, indexing, folderCount, source.kind)}
+            </p>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           {owner && (
             <Button variant="outline" size="sm" asChild>
@@ -647,10 +663,12 @@ function ArchiveHeader({
 }
 
 function ArchiveLoadError({
+  owner,
   message,
   retryable,
   onRetry,
 }: {
+  owner: boolean
   message: string
   retryable: boolean
   onRetry: () => void
@@ -661,9 +679,10 @@ function ArchiveLoadError({
       <AlertTitle className="break-words leading-snug">{message}</AlertTitle>
       <AlertDescription>
         <p>
-          Flare can browse ZIP, TAR, TAR.GZ (TGZ), and GZIP archives. If this
-          file was cut off during upload, upload it again. Otherwise, download
-          it to open it on your device.
+          Try downloading the archive to open it on your device.{' '}
+          {owner
+            ? 'If the upload was incomplete, upload it again.'
+            : 'If the file is incomplete, ask the sender for a new copy.'}
         </p>
         {retryable && (
           <Button
@@ -694,8 +713,8 @@ function IndexingProgress({ progress }: { progress: IndexingProgressValue }) {
       />
       <p className="text-xs text-muted-foreground">
         {progress.archiveBytes
-          ? `${formatBytes(progress.bytesRead)} of ${formatBytes(progress.archiveBytes)} read. You can open files that have already been found.`
-          : 'Waiting to start reading. You can open files as they are found.'}
+          ? `${formatBytes(progress.bytesRead)} of ${formatBytes(progress.archiveBytes)} read. You can preview available entries now.`
+          : 'Waiting to start. Preview available files as they appear.'}
       </p>
     </div>
   )
@@ -938,7 +957,7 @@ function ArchiveRowButton({
       className={cn(
         'flex h-full w-full items-center gap-3 px-4 text-left text-sm transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
         !last && 'border-b',
-        selected && 'bg-primary/10',
+        selected && 'bg-primary/10 font-medium',
         row.issue && 'text-muted-foreground'
       )}
     >
@@ -955,7 +974,7 @@ function ArchiveRowButton({
           aria-hidden="true"
         />
       ) : (
-        <span className="shrink-0 text-xs text-muted-foreground">
+        <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
           {formatBytes(row.size)}
         </span>
       )}

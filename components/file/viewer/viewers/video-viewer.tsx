@@ -11,7 +11,7 @@ import {
   stageMaxHeightClassName,
 } from '../components/loading-state'
 
-const LOOKUP_FAILED = 'This video couldn’t be loaded.'
+const LOOKUP_FAILED = 'Couldn’t load this video.'
 
 /**
  * `lookupUrl` answers with where the video plays from. `poster` is a frame
@@ -75,7 +75,7 @@ export function VideoViewer({
   }
 
   if (failedUrl === direct.url) {
-    return <ErrorState error="This video couldn’t be played in your browser." />
+    return <ErrorState error="Couldn’t play this video in your browser." />
   }
 
   return (

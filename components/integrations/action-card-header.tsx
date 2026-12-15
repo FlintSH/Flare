@@ -5,10 +5,14 @@ import type { ReactNode, Ref } from 'react'
 import { Plus } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { CardDescription, CardHeader } from '@/components/ui/card'
+import {
+  CardDescription,
+  CardHeader,
+  cardTitleClassName,
+} from '@/components/ui/card'
 import { DialogTrigger } from '@/components/ui/dialog'
 
-import { cardHeaderRow, cardTitle } from './shared'
+import { cardHeaderRow } from './shared'
 
 /** A card's title and description, with its actions at the top right. */
 export function ActionCardHeader({
@@ -24,7 +28,7 @@ export function ActionCardHeader({
   return (
     <CardHeader className={cardHeaderRow}>
       <div className="min-w-0 space-y-1.5">
-        <h2 className={cardTitle}>{title}</h2>
+        <h3 className={cardTitleClassName}>{title}</h3>
         <CardDescription>{description}</CardDescription>
       </div>
       {children}

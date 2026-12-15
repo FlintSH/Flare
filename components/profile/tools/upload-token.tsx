@@ -54,8 +54,7 @@ export function UploadToken() {
       <div className="space-y-2">
         <Label htmlFor="upload-token">Account upload token</Label>
         <p className="text-pretty text-sm text-muted-foreground">
-          Configs and scripts that are not in the list above upload with this
-          token.
+          Older configs and scripts outside the Connections list use this token.
         </p>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="relative min-w-0 flex-1">
@@ -96,7 +95,7 @@ export function UploadToken() {
         {!isLoadingToken && !uploadToken && (
           <div className="flex flex-wrap items-center gap-3">
             <p role="alert" className="text-sm text-destructive">
-              Could not load your upload token.
+              Couldn’t load your upload token.
             </p>
             <Button variant="outline" size="sm" onClick={handleLoadToken}>
               Retry
@@ -119,9 +118,8 @@ export function UploadToken() {
             <AlertDialogHeader>
               <AlertDialogTitle>Replace your upload token?</AlertDialogTitle>
               <AlertDialogDescription>
-                Tools set up with the current token stop uploading until you
-                connect them again or paste in the new token. The connections in
-                the list keep working.
+                Tools using this token will stop uploading. Reconnect them or
+                paste in the new token. Listed connections keep working.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

@@ -63,8 +63,8 @@ export function FileViewerContent({
     case 'unsupported-archive':
       return (
         <UnsupportedState>
-          Flare can browse ZIP, TAR, TAR.GZ (TGZ), and GZIP archives. Download
-          this one to open it on your device.
+          Flare previews ZIP, TAR, TAR.GZ (TGZ) and GZIP. Download this one to
+          open it on your device.
         </UnsupportedState>
       )
     case 'image':

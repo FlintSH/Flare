@@ -45,7 +45,7 @@ export function IntegrationsPanel({
       enabled: active,
       refetchInterval: 5000,
       retry: false,
-      fallback: 'Could not load integrations.',
+      fallback: 'Couldn’t load integrations. Try again.',
     }
   )
   const data = snapshot.data
@@ -86,7 +86,11 @@ export function IntegrationsPanel({
 }
 
 function PanelHeading() {
-  return <h1 className="text-3xl font-bold tracking-tight">Integrations</h1>
+  return (
+    <h1 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
+      Integrations
+    </h1>
+  )
 }
 
 function ErrorAlert({ error }: { error: string }) {

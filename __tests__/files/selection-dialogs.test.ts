@@ -200,7 +200,7 @@ describe('the selection, when one of its dialogs closes', () => {
     press('Delete 2 files')
     const failure = await screen.findByRole('alert')
     expect(failure.textContent).toBe(
-      'Deleted 1 of 2. This file couldn’t be deleted: Permission denied'
+      'Deleted 1 of 2. Couldn’t delete this file: Permission denied'
     )
     expect(selected()).toBe('b PUBLIC')
     // The dialog stays on the file that is left, to try again.

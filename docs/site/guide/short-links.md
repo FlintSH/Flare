@@ -22,8 +22,8 @@ To get here from another page, press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd
 
 While you compose, Flare reads the address in your browser, without visiting it:
 
-- **Tracking parameters** such as `utm_source`, `fbclid` or `gclid`, and `si` on YouTube and Spotify links, are named under the field with **Remove them**. Only those parameters are removed; the rest of the address stays exactly as you pasted it. **Undo** puts them back. Flare never removes them without asking.
-- **A link you already have** appears with its clicks. Flare ignores letter case only in the scheme and host. If the match requires removing tracking parameters, **Copy it** reuses the tracking-free link and **Shorten** keeps the original parameters.
+- **Tracking parameters** such as `utm_source`, `fbclid` or `gclid`, and `si` on YouTube and Spotify links, appear under the field. Choose **Remove it** for a single parameter or **Remove them** for several. Only those parameters are removed; the rest of the address stays exactly as you pasted it. **Undo** puts them back. Flare never removes them without asking.
+- **Existing link** shows the ending and click count for a matching destination. Flare ignores letter case only in the scheme and host. If the match requires removing tracking parameters, **Copy it** reuses the tracking-free link and **Shorten** keeps the original parameters.
 
 <Screenshot src="/screenshots/workspace/urls-reuse.webp" alt="Links offers Copy existing link and Create another for an address already in the list." caption="Reuse the existing link or give the same destination a separate link." />
 
@@ -48,7 +48,7 @@ The sheet holds everything else about the link:
 - **Leads to** shows the full destination; choosing it opens it without counting a click. **Change** sends the link somewhere else. Everyone who opens it, including people you already sent it to, goes to the new address from then on. The ending and clicks stay. To use a different ending, create a new link (and delete the old one if it should stop working). **Cancel** or <kbd>Esc</kbd> leaves it unchanged.
 - **Clicks** counts redirects (see below).
 - **QR code** shows the short link as a QR code, for a slide, a poster or a phone across the room, with **Download**. The code is made in your browser.
-- **Delete**, at the bottom, stops the redirect after you confirm. The ending then becomes free, and anyone on this instance can create a link with it, so a deleted link you shared could later lead somewhere else. Deleting a short link does not remove the destination page or prevent someone using its full address. If deleting fails, **Couldn’t delete the link** gives Flare's reason when there is one, such as **Permission denied**, or says your link still works when Flare refused without one. If the connection drops before Flare answers, it says it couldn’t confirm the delete; refresh your links to see whether the link is gone.
+- **Delete**, at the bottom, stops the redirect after you confirm. The ending then becomes free, and anyone on this instance can create a link with it, so a deleted link you shared could later lead somewhere else. Deleting a short link does not remove the destination page or prevent someone using its full address. If deleting fails, **Couldn’t delete the link** gives Flare's reason when there is one, such as **Permission denied**, or says your link still works when Flare refused without one. If the connection drops before Flare answers, **Deletion unconfirmed** means you should refresh your links to see whether the link is gone.
 
 Earlier versions put **QR code** and **Change destination** in the row's **⋯** menu, each in its own dialog.
 

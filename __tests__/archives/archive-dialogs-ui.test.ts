@@ -12,6 +12,7 @@ import {
 } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ArchiveBrowserContent } from '@/components/archives/archive-browser-content'
 import { ArchiveExtractForm } from '@/components/archives/archive-extract-form'
 import {
   archiveProfileParts,
@@ -125,6 +126,60 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+})
+
+describe('archive listing errors', () => {
+  it.each(['owner', 'share'] as const)(
+    'points to the available download action for unsupported archives on %s',
+    (kind) => {
+      mount(
+        createElement(ArchiveBrowserContent, {
+          file: { id: 'arc-1', name: 'bundle.7z' },
+          format: null,
+          source: kind === 'owner' ? { kind: 'owner' } : { kind: 'share' },
+        })
+      )
+      expect(screen.getByText('Archive preview unavailable')).toBeTruthy()
+      if (kind === 'owner') {
+        expect(
+          screen.getByText(/Download file from the file’s menu in Files/)
+        ).toBeTruthy()
+      } else {
+        expect(screen.getByText(/Download RAR and 7z files/)).toBeTruthy()
+        expect(screen.queryByText(/close this dialog/)).toBeNull()
+      }
+    }
+  )
+
+  it.each(['owner', 'share'] as const)(
+    'replaces progress with recovery for %s',
+    async (kind) => {
+      vi.stubGlobal('fetch', async () =>
+        json({ error: 'Incomplete archive.' }, 400)
+      )
+      mount(
+        createElement(ArchiveBrowserContent, {
+          file: { id: 'arc-1', name: 'bundle.zip' },
+          source: kind === 'owner' ? { kind: 'owner' } : { kind: 'share' },
+        })
+      )
+      expect(await screen.findByText('Incomplete archive.')).toBeTruthy()
+      expect(
+        screen.queryByText(
+          /Loading file and folder details|Preview files without/
+        )
+      ).toBeNull()
+      if (kind === 'owner') {
+        expect(screen.getByText(/upload it again/)).toBeTruthy()
+        expect(
+          screen.getByRole('link', { name: 'Download archive' })
+        ).toBeTruthy()
+      } else {
+        expect(screen.getByText(/ask the sender for a new copy/)).toBeTruthy()
+        expect(screen.queryByText(/upload it again/)).toBeNull()
+      }
+    }
+  )
 })
 
 describe('archiveProfileParts', () => {

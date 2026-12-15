@@ -9,10 +9,10 @@ export type StatusFilter = 'all' | 'active' | 'paused' | 'failed' | 'done'
 export type ViewMode = 'auto' | 'grid' | 'list'
 
 export const filesLabel = (count: number) =>
-  `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'}`
+  `${count.toLocaleString('en-US')} ${count === 1 ? 'file' : 'files'}`
 
 export const linksLabel = (count: number) =>
-  `${count.toLocaleString()} ${count === 1 ? 'link' : 'links'}`
+  `${count.toLocaleString('en-US')} ${count === 1 ? 'link' : 'links'}`
 
 /** "about 12 s left", "about 3 min left". */
 function remaining(seconds: number) {
@@ -167,8 +167,8 @@ export function batchStatus(
       'Offline',
       [
         'waiting to reconnect',
-        done.length ? `${done.length.toLocaleString()} uploaded` : null,
-        rest ? `${rest.toLocaleString()} remaining` : null,
+        done.length ? `${done.length.toLocaleString('en-US')} uploaded` : null,
+        rest ? `${rest.toLocaleString('en-US')} remaining` : null,
       ]
         .filter(Boolean)
         .join(' · '),
@@ -180,9 +180,9 @@ export function batchStatus(
       'Paused',
       [
         done.length
-          ? `${done.length.toLocaleString()} of ${newest.length.toLocaleString()} uploaded`
+          ? `${done.length.toLocaleString('en-US')} of ${newest.length.toLocaleString('en-US')} uploaded`
           : null,
-        rest ? `${rest.toLocaleString()} remaining` : null,
+        rest ? `${rest.toLocaleString('en-US')} remaining` : null,
       ]
         .filter(Boolean)
         .join(' · ') || null,
@@ -192,13 +192,15 @@ export function batchStatus(
     const rest = waiting + pausedCount
     return [
       'Paused',
-      rest ? `${rest.toLocaleString()} waiting` : `${failedCount} failed`,
+      rest
+        ? `${rest.toLocaleString('en-US')} waiting`
+        : `${failedCount} failed`,
     ]
   }
   if (going) {
     const completed = done.length + failedCount
     return [
-      `Uploading ${Math.min(completed + 1, newest.length).toLocaleString()} of ${newest.length.toLocaleString()}`,
+      `Uploading ${Math.min(completed + 1, newest.length).toLocaleString('en-US')} of ${newest.length.toLocaleString('en-US')}`,
       [
         speed ? formatSpeed(speed) : null,
         speed ? remaining((total - sent) / speed) : null,
@@ -210,8 +212,8 @@ export function batchStatus(
   }
   if (failed) {
     return [
-      `${done.length.toLocaleString()} of ${newest.length.toLocaleString()} uploaded`,
-      `${failedCount.toLocaleString()} failed`,
+      `${done.length.toLocaleString('en-US')} of ${newest.length.toLocaleString('en-US')} uploaded`,
+      `${failedCount.toLocaleString('en-US')} failed`,
     ]
   }
   return [`${filesLabel(done.length)} uploaded`, formatBytes(total)]
@@ -220,7 +222,7 @@ export function batchStatus(
 /** The label of the button that copies the batch's links. */
 export function copyLabelFor(done: number, newest: number) {
   if (done < newest)
-    return `Copy ${done.toLocaleString()} of ${linksLabel(newest)}`
+    return `Copy ${done.toLocaleString('en-US')} of ${linksLabel(newest)}`
   return done === 1 ? 'Copy link' : `Copy ${linksLabel(done)}`
 }
 

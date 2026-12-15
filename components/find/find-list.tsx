@@ -52,7 +52,7 @@ export function FindList({
       {find.reason === 'secret' && (
         <p className="mb-1 flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-xs text-warning">
           <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-          That looks like a secret, so it wasn’t searched.
+          Possible secret. Nothing was searched.
         </p>
       )}
       {nothingFound && find.reason === 'link' && !find.linkNoted && (
@@ -63,13 +63,13 @@ export function FindList({
       {find.linkNoted && (
         <p className="mb-1 flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-xs text-warning">
           <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-          That link carries {find.linkNoted}, so it wasn’t searched.
+          This link contains {find.linkNoted}. Nothing was searched.
         </p>
       )}
       {/* Never echoes back a secret or a long text. */}
       {nothingFound && find.nothingFound && (
         <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-          Nothing for “{find.trimmed}”.
+          No results for “{find.trimmed}”.
         </p>
       )}
       {find.groups.map((group, at) => (
@@ -80,7 +80,7 @@ export function FindList({
         >
           <div
             id={`${id}-group-${at}`}
-            className="px-3 pb-1 pt-3 text-[11px] font-medium uppercase tracking-[.14em] text-muted-foreground"
+            className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground"
           >
             {group.heading}
           </div>
@@ -144,7 +144,7 @@ function Option({
         {row.meta && (
           <span
             className={cn(
-              'block text-xs text-muted-foreground',
+              'mt-0.5 block text-xs text-muted-foreground',
               row.whole ? 'text-balance' : 'truncate'
             )}
           >

@@ -10,7 +10,7 @@ export function DependencyNotice({ commands }: { commands: string[] }) {
       />
       <div className="space-y-1">
         <div className="text-sm text-muted-foreground">
-          Make sure you have these installed:
+          <p className="font-medium text-foreground">Required commands</p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {commands.map((command) => (
               <span

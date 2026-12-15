@@ -1,6 +1,6 @@
 'use client'
 
-import { AlertCircle, RefreshCw } from 'lucide-react'
+import { AlertCircle, RefreshCcw } from 'lucide-react'
 
 import { pagePanelClassName } from '@/components/layout/page-header'
 import { Button } from '@/components/ui/button'
@@ -18,11 +18,14 @@ export default function DashboardError({
         aria-hidden="true"
         className="mx-auto mb-4 h-8 w-8 text-destructive"
       />
-      <h1 className="mb-6 text-2xl font-semibold tracking-tight">
+      <h1 className="mb-2 text-balance text-2xl font-semibold tracking-tight">
         Couldn’t load this page
       </h1>
+      <p className="mb-6 text-pretty text-sm leading-relaxed text-muted-foreground">
+        Try again in a moment or use the menu to open another page.
+      </p>
       <Button onClick={retry}>
-        <RefreshCw aria-hidden="true" />
+        <RefreshCcw aria-hidden="true" />
         Try again
       </Button>
     </section>

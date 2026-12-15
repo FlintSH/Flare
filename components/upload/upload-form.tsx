@@ -305,7 +305,7 @@ function useTrayActions(tray: UploadTray, format: LinkFormat) {
     try {
       await apiRequest(`/api/files/${encodeURIComponent(id)}`, {
         method: 'DELETE',
-        fallback: 'The file could not be deleted.',
+        fallback: 'Try again.',
       })
       tray.remove(file.key)
       router.refresh()
@@ -314,8 +314,7 @@ function useTrayActions(tray: UploadTray, format: LinkFormat) {
       toast({
         variant: 'destructive',
         title: 'Couldn’t delete the file',
-        description:
-          failure instanceof Error ? failure.message : 'Please try again.',
+        description: failure instanceof Error ? failure.message : 'Try again.',
       })
     }
   }
@@ -331,7 +330,7 @@ function useTrayActions(tray: UploadTray, format: LinkFormat) {
         await apiRequest(`/api/files/${encodeURIComponent(row.result!.id!)}`, {
           method: 'PATCH',
           body: { visibility: 'PRIVATE' },
-          fallback: 'The file could not be made private.',
+          fallback: 'Try again.',
         })
         tray.amend(row.key, { visibility: 'PRIVATE' })
         made += 1
@@ -340,7 +339,7 @@ function useTrayActions(tray: UploadTray, format: LinkFormat) {
           variant: 'destructive',
           title: `Couldn’t make ${textFileName(row)} private`,
           description:
-            failure instanceof Error ? failure.message : 'Please try again.',
+            failure instanceof Error ? failure.message : 'Try again.',
         })
         return
       }
@@ -349,7 +348,7 @@ function useTrayActions(tray: UploadTray, format: LinkFormat) {
       router.refresh()
       toast({
         title: made === 1 ? 'Made private' : `${filesLabel(made)} made private`,
-        description: 'Only you can open them now.',
+        description: 'Public links no longer grant access.',
       })
     }
   }
@@ -506,7 +505,7 @@ export function UploadForm({
       await apiRequest('/api/profile/tips', {
         method: 'POST',
         body: { hide: 'upload' },
-        fallback: 'Your choice could not be saved.',
+        fallback: 'Try again.',
       })
       router.refresh()
     } catch (failure) {
@@ -515,8 +514,7 @@ export function UploadForm({
       toast({
         variant: 'destructive',
         title: 'Couldn’t hide the tips',
-        description:
-          failure instanceof Error ? failure.message : 'Please try again.',
+        description: failure instanceof Error ? failure.message : 'Try again.',
       })
     }
   }
@@ -823,10 +821,10 @@ function EmptyDropZone({
       </span>
       <h2 className="text-balance text-lg font-semibold tracking-tight [@media(pointer:coarse)]:sr-only">
         {scanning
-          ? `Scanning folder… ${scanning.found.toLocaleString()} found`
+          ? `Scanning folder… ${scanning.found.toLocaleString('en-US')} found`
           : dragging
             ? 'Drop to upload'
-            : 'Drop, paste or choose files and folders'}
+            : 'Drop files or folders, or paste files'}
       </h2>
       {scanning ? (
         <Button
@@ -852,7 +850,7 @@ function EmptyDropZone({
       )}
       {maxSize !== null && (
         <p className="mt-2 text-xs text-muted-foreground">
-          Up to {formatBytes(maxSize)} each
+          Up to {formatBytes(maxSize)} per file
         </p>
       )}
       {tips}
@@ -879,7 +877,7 @@ function ChooseMore({
       <div className="flex min-h-14 items-center justify-between gap-2 px-3 text-sm sm:px-4">
         <span className="flex items-center gap-2 tabular-nums text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          Scanning folder… {scanning.found.toLocaleString()} found
+          Scanning folder… {scanning.found.toLocaleString('en-US')} found
         </span>
         <Button type="button" variant="ghost" size="sm" onClick={onCancelScan}>
           Cancel
@@ -911,7 +909,7 @@ function ChooseMore({
               Choose more files
             </span>
             <span className="hidden truncate sm:inline [@media(pointer:coarse)]:hidden">
-              or drop files and folders anywhere
+              or drop files and folders
             </span>
           </>
         )}
@@ -1073,7 +1071,7 @@ function BatchActions({
             <RotateCw className="h-4 w-4" aria-hidden="true" />
             {retryableFailedCount === 1
               ? 'Retry failed'
-              : `Retry ${retryableFailedCount.toLocaleString()} failed`}
+              : `Retry ${retryableFailedCount.toLocaleString('en-US')} failed`}
           </Button>
         )}
       {held.length > 0 ? (
@@ -1094,7 +1092,7 @@ function BatchActions({
             >
               <Copy className="h-4 w-4" aria-hidden="true" />
               {copyLabelFor(done.length, newest.length)}
-              <kbd className="ml-0.5 hidden font-sans text-[11px] font-normal leading-4 opacity-60 [@media(pointer:fine)]:sm:inline">
+              <kbd className="opacity-80 ml-0.5 hidden font-sans text-xs font-normal [@media(pointer:fine)]:sm:inline">
                 {copyKey}
               </kbd>
             </Button>
@@ -1185,9 +1183,7 @@ function BatchToolbar({
                 )}
               >
                 {pill.label}
-                <span className="opacity-70">
-                  {pill.count.toLocaleString()}
-                </span>
+                <span>{pill.count.toLocaleString('en-US')}</span>
               </button>
             )
           })}
@@ -1288,7 +1284,7 @@ function BatchMenu({
             <EyeOff className="h-4 w-4" aria-hidden="true" />
             {publicDone.length === 1
               ? 'Make private'
-              : `Make ${publicDone.length.toLocaleString()} private`}
+              : `Make ${publicDone.length.toLocaleString('en-US')} private`}
           </DropdownMenuItem>
         )}
         {hasPending && (
@@ -1368,8 +1364,8 @@ function RefusedNote({
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           {refused === 1
-            ? `One file is larger than ${formatBytes(maxSize)} and wasn’t added.`
-            : `${refused.toLocaleString()} files are larger than ${formatBytes(maxSize)} and weren’t added.`}
+            ? `Skipped one file over ${formatBytes(maxSize)}.`
+            : `Skipped ${refused.toLocaleString('en-US')} files over ${formatBytes(maxSize)}.`}
         </p>
       )}
       {unreadable > 0 && (
@@ -1379,8 +1375,8 @@ function RefusedNote({
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           {unreadable === 1
-            ? 'One item in that folder couldn’t be read and was skipped.'
-            : `${unreadable.toLocaleString()} items in that folder couldn’t be read and were skipped.`}
+            ? 'Skipped one unreadable item in that folder.'
+            : `Skipped ${unreadable.toLocaleString('en-US')} unreadable items in that folder.`}
         </p>
       )}
     </div>

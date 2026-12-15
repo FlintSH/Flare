@@ -121,9 +121,7 @@ describe('extracting text from an image', () => {
     expect(reading.dialog.onRetry).toBeTypeOf('function')
 
     const offline = await extract(new TypeError('Failed to fetch'))
-    expect(offline.dialog.error).toBe(
-      'Couldn’t extract text. Please try again.'
-    )
+    expect(offline.dialog.error).toBe('Couldn’t extract text. Try again.')
     expect(offline.dialog.onRetry).toBeTypeOf('function')
   })
 

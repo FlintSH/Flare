@@ -122,9 +122,7 @@ export function FileTagsDialog({
 }
 
 function TagsDialogDescription({ files }: { files: FileType[] }) {
-  return files.length === 1
-    ? files[0].name
-    : 'Other tags on these files stay as they are.'
+  return files.length === 1 ? files[0].name : 'Other tags stay in place.'
 }
 
 function MembershipNotices({
@@ -158,7 +156,7 @@ function MembershipNotices({
 }
 
 function FooterStatus({ busy }: { busy: boolean }) {
-  if (!busy) return 'Tags are not shown on public file pages.'
+  if (!busy) return 'Public file pages hide tags.'
   return (
     <>
       <Loader2 className="mr-1 h-3 w-3 animate-spin" />

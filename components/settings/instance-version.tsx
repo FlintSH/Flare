@@ -57,7 +57,9 @@ export function InstanceVersion({ buildInfo }: { buildInfo: BuildInfo }) {
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-            <span className="font-medium">Flare {buildInfo.version}</span>
+            <span className="font-medium tabular-nums">
+              Flare {buildInfo.version}
+            </span>
             {isRolling && (
               <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 Rolling
@@ -83,7 +85,7 @@ export function InstanceVersion({ buildInfo }: { buildInfo: BuildInfo }) {
           </div>
           {isRolling && (
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Pre-release. May be unstable or break.
+              Pre-release builds may be unstable.
             </p>
           )}
         </div>

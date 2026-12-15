@@ -624,10 +624,10 @@ function LibraryStatus({
   return (
     <div className="sr-only" role="status" aria-live="polite">
       {failed
-        ? 'Could not load some files. Retry or refresh the library.'
+        ? 'Couldn’t load some files. Retry or refresh the library.'
         : loading
           ? 'Loading files'
-          : `Showing files near ${position} of ${total}`}
+          : `Showing files near ${position.toLocaleString('en-US')} of ${total.toLocaleString('en-US')}`}
     </div>
   )
 }
@@ -672,7 +672,7 @@ function LibraryRow({
         <h2 className="flex h-7 items-center gap-3 text-sm font-medium text-muted-foreground">
           {bucketLabel(heading, timeline.groupBy, timeline.timezone)}
           <span className="text-xs font-normal tabular-nums text-muted-foreground">
-            {heading.count.toLocaleString()}
+            {heading.count.toLocaleString('en-US')}
           </span>
         </h2>
       ) : (

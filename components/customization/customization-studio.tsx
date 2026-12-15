@@ -336,7 +336,7 @@ export function CustomizationStudio({
     try {
       const next = await apiRequest<CustomizationState>('/api/customization', {
         body: command,
-        fallback: 'Appearance could not be saved.',
+        fallback: 'Couldn’t save the appearance.',
       })
       setState(next)
       onStateChange?.(next)
@@ -367,7 +367,11 @@ export function CustomizationStudio({
       )
         router.refresh()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Something went wrong.')
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'Couldn’t apply this change. Try again.'
+      )
     }
     setBusy(false)
     if (reset) onThemeResetPending?.(false)
@@ -390,12 +394,12 @@ export function CustomizationStudio({
       form.append('file', file)
       const { url } = await apiRequest<{ url: string }>(
         '/api/customization/assets',
-        { body: form, fallback: 'Logo could not be uploaded.' }
+        { body: form, fallback: 'Couldn’t upload the logo.' }
       )
       change('brand', { [variant]: url })
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : 'Logo could not be uploaded.'
+        cause instanceof Error ? cause.message : 'Couldn’t upload the logo.'
       )
     }
     setLogoBusy(null)
@@ -408,7 +412,7 @@ export function CustomizationStudio({
     if (pack) await act({ action: 'import', revision: state.revision, pack })
     else
       setError(
-        'This is not a supported Flare appearance pack (version 1). Your live appearance is unchanged.'
+        'Choose a version 1 Flare appearance pack. Your live appearance hasn’t changed.'
       )
     if (importRef.current) importRef.current.value = ''
   }
@@ -515,15 +519,15 @@ export function CustomizationStudio({
         </div>
       )}
       {!recovery && (
-        <p className="text-xs text-muted-foreground">
-          Trouble with a custom theme?{' '}
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          Theme issues?{' '}
           <RecoveryLink
             href="/dashboard/settings?section=appearance&recovery=1"
             className="underline underline-offset-4"
           >
             Open appearance recovery
           </RecoveryLink>{' '}
-          to restore your design using the original interface.
+          to edit with Flare’s default styles.
         </p>
       )}
     </div>
@@ -592,17 +596,16 @@ function RecoveryNotice({ customStyles }: { customStyles: boolean }) {
       <AlertTitle>Appearance recovery mode</AlertTitle>
       <AlertDescription className="space-y-2">
         <p className="text-muted-foreground">
-          This page uses Flare’s original appearance with custom CSS and head
-          HTML disabled. Your saved settings are unchanged. Restore a previous
-          appearance below
+          Custom CSS and head HTML are off on this page. Your saved settings
+          haven’t changed. Restore a previous appearance
           {customStyles ? (
             <>
-              , or{' '}
+              {' or '}
               <RecoveryLink
                 href="/dashboard/settings?section=appearance&recovery=1#advanced-styles"
                 className="underline underline-offset-4"
               >
-                repair custom CSS and HTML below
+                repair custom CSS and HTML
               </RecoveryLink>
             </>
           ) : null}
@@ -660,7 +663,7 @@ function SectionTabs({
           aria-current={section === item.id ? 'page' : undefined}
           title={item.description}
           className={cn(
-            'inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+            'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-medium transition-colors sm:gap-2 sm:px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
             section === item.id
               ? 'bg-secondary text-foreground'
               : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
@@ -695,9 +698,7 @@ function IdentitySection({
   return (
     <>
       <CardHeader>
-        <CardDescription>
-          What people see when they open one of your links.
-        </CardDescription>
+        <CardDescription>Branding for shared links.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="space-y-2">
@@ -709,7 +710,7 @@ function IdentitySection({
             onChange={(event) => change('brand', { name: event.target.value })}
             placeholder="Flare"
           />
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm leading-relaxed text-muted-foreground">
             Shown in navigation, sign-in and page titles.
           </p>
         </div>
@@ -723,8 +724,8 @@ function IdentitySection({
               change('brand', { tagline: event.target.value })
             }
           />
-          <p className="text-xs text-muted-foreground">
-            The description in search results and some link previews.
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Shown in search results and some link previews.
           </p>
         </div>
         <div>
@@ -803,12 +804,12 @@ function IdentitySection({
             }
           />
         </div>
-        <p className="text-pretty text-xs text-muted-foreground">
+        <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
           Your favicon is below.
           {customStyles && (
             <>
               {' '}
-              Custom CSS and head HTML are under{' '}
+              Edit styles and head HTML in{' '}
               <a
                 href="#advanced-styles"
                 onClick={() => {
@@ -857,7 +858,7 @@ function ThemeSection({
       <CardContent className="space-y-6 pt-4 sm:pt-6">
         <SettingRow
           label="Use studio theme"
-          description="Your current colors stay active until you turn this on."
+          description="Turn on to use these colors when you publish."
         >
           <Switch
             aria-label="Use studio theme"
@@ -968,7 +969,7 @@ function ThemeSection({
             }
             className="w-full accent-primary"
           />
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm leading-relaxed text-muted-foreground">
             Applies to share frames and studio surfaces.
           </p>
         </div>
@@ -1056,11 +1057,11 @@ function FineTuneColors({
                   })
                 }
                 className={cn(
-                  'h-7 w-8 shrink-0 cursor-pointer border-0 bg-transparent p-0',
+                  'h-7 w-8 shrink-0 cursor-pointer rounded-sm border-0 bg-transparent p-0 ring-1 ring-foreground/25',
                   colorSwatchClassName
                 )}
               />
-              <span className="text-[11px] font-mono text-muted-foreground">
+              <span className="text-xs font-mono text-muted-foreground">
                 {document.theme[mode][key]}
               </span>
             </div>
@@ -1103,7 +1104,7 @@ function FineTuneColors({
                     })
                   }
                   className={cn(
-                    'h-7 w-8 shrink-0 cursor-pointer border-0 bg-transparent p-0',
+                    'h-7 w-8 shrink-0 cursor-pointer rounded-sm border-0 bg-transparent p-0 ring-1 ring-foreground/25',
                     colorSwatchClassName
                   )}
                 />
@@ -1158,15 +1159,13 @@ function ThemeReset({
             <AlertDialogDescription asChild>
               <div className="space-y-2">
                 <p>
-                  This publishes right away. Everyone sees Flare&apos;s default
-                  palettes, typeface, background, and corners, and the classic
-                  colors return to their defaults.
+                  This immediately resets the palettes, typeface, background,
+                  corners and classic colors for everyone.
                 </p>
                 <p>
-                  Your identity, logos, sharing choices, favicon, and custom CSS
-                  stay as they are. Choose Restore previous afterwards to bring
-                  back the current studio theme; customized classic colors
-                  can&apos;t be restored.
+                  Identity, logos, sharing, favicon and custom CSS stay
+                  unchanged. Restore previous brings back the studio theme only.
+                  You can’t recover custom classic colors.
                 </p>
               </div>
             </AlertDialogDescription>
@@ -1204,8 +1203,7 @@ function SharingSection({
     <>
       <CardHeader>
         <CardDescription>
-          Applies to new and existing shares. Upload profiles can pick a
-          different layout.
+          Applies to all shares unless an upload profile overrides it.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -1249,7 +1247,7 @@ function SharingSection({
         <div>
           <SettingRow
             label="Show uploader"
-            description="Include the uploader’s name and avatar on the page, and attribution in embeds."
+            description="Show the name and avatar on the page and credit the uploader in embeds."
           >
             <Switch
               aria-label="Show uploader"
@@ -1283,7 +1281,7 @@ function SharingSection({
           </SettingRow>
           <SettingRow
             label="Show expiration"
-            description="How long a file with an expiration date has left."
+            description="Time left for expiring files."
           >
             <Switch
               aria-label="Show expiration"
@@ -1336,8 +1334,8 @@ function SharingSection({
           </Select>
         </div>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          These change presentation only. URLs and downloads can still carry the
-          original name, and access still follows visibility and passwords.
+          URLs and downloads may still show the original name. Visibility and
+          password rules still apply.
         </p>
       </CardContent>
     </>
@@ -1377,7 +1375,7 @@ function EmbedsSection({
         <div className="border-t">
           <SettingRow
             label="Let people design their own"
-            description="Accounts can choose their own mode and card in Profile. Turn this off to use this embed for every link."
+            description="Let users choose a mode and card in Profile. Turn off to use this embed for all links."
           >
             <Switch
               aria-label="Let people design their own"
@@ -1434,7 +1432,7 @@ function PacksSection({
             onChange={(event) => void importPack(event.target.files?.[0])}
           />
           {dirty && (
-            <p className="text-xs text-muted-foreground">
+            <p className="text-sm leading-relaxed text-muted-foreground">
               Save or discard your current changes before importing.
             </p>
           )}

@@ -85,7 +85,7 @@ async function fetchLinks(signal?: AbortSignal) {
 
 const loadProblem = (failure: unknown) =>
   failure instanceof RefusedRequest || !(failure instanceof Error)
-    ? 'Could not load your links. Try again.'
+    ? 'Couldn’t load your links.'
     : failure.message
 
 /**
@@ -313,7 +313,7 @@ function AccountLinks() {
           )
         ) : shown.length === 0 ? (
           <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
-            No links match “{query.trim()}”.
+            No links match “<span className="break-all">{query.trim()}</span>”.
           </p>
         ) : (
           <>
@@ -428,7 +428,7 @@ function LinkComposer({
     setBusy(true)
     const creating = apiRequest<ShortLink>('/api/urls', {
       body,
-      fallback: 'Could not create the link. Try again.',
+      fallback: 'Couldn’t create the link. Try again.',
     })
     // Asked for now, while the key press still allows it; written once the
     // link exists.
@@ -451,7 +451,7 @@ function LinkComposer({
         onCreated(link, copying)
       },
       (failure) => {
-        setError(problem(failure, 'Could not create the link. Try again.'))
+        setError(problem(failure, 'Couldn’t create the link. Try again.'))
         setBusy(false)
       }
     )
@@ -488,7 +488,7 @@ function LinkComposer({
         aria-invalid={Boolean(error)}
         aria-describedby={error ? 'link-error' : undefined}
         ref={field}
-        className="h-11 border-0 bg-transparent px-1 text-base shadow-none focus-visible:ring-0 sm:text-[15px]"
+        className="h-11 border-0 bg-transparent px-1 text-base shadow-none focus-visible:ring-0 md:text-base"
       />
       <div className="mt-2 flex flex-col gap-2 border-t border-border/60 pt-3 sm:flex-row sm:items-center">
         {/* The link being made: the instance, then the ending. */}
@@ -509,7 +509,7 @@ function LinkComposer({
           ) : null}
           {reuse ? 'Copy existing link' : 'Shorten'}
           {!busy && (
-            <kbd className="ml-1 hidden rounded border border-current/30 px-1 font-sans text-[11px] leading-4 opacity-70 [@media(pointer:fine)]:sm:inline">
+            <kbd className="opacity-80 ml-1 hidden rounded border border-current/30 px-1 font-sans text-xs [@media(pointer:fine)]:sm:inline">
               ↵
             </kbd>
           )}
@@ -612,7 +612,8 @@ function ComposerNotes({
       key: 'carries',
       note: (
         <span className="font-medium text-warning">
-          It carries {carries}. Anyone with the short link could use it.
+          This address contains {carries}. Anyone with the short link could use
+          it.
         </span>
       ),
     },
@@ -622,8 +623,8 @@ function ComposerNotes({
         <span className="inline-flex flex-wrap items-center gap-x-1.5">
           <span>
             {tracking.names.length === 1
-              ? `It carries a tracking parameter, ${tracking.names[0]}.`
-              : `It carries ${tracking.names.length} tracking parameters.`}
+              ? `Tracking parameter: ${tracking.names[0]}`
+              : `${tracking.names.length} tracking parameters`}
           </span>
           <button
             type="button"
@@ -656,12 +657,12 @@ function ComposerNotes({
       note: (
         <span className="inline-flex flex-wrap items-center gap-x-1.5">
           <span>
-            You already have{' '}
-            <span className="font-mono text-foreground">
+            Existing link{' '}
+            <span className="break-all font-mono text-foreground">
               /u/{existing.shortCode}
             </span>{' '}
-            for this{withoutTracking ? ' without tracking parameters' : ''} (
-            {clicks(existing.clicks)}).
+            {withoutTracking && 'without tracking parameters '}·{' '}
+            {clicks(existing.clicks)}
           </span>
           {onCopyExisting && (
             <button
@@ -734,12 +735,8 @@ function EndingField({
         spellCheck={false}
         autoCapitalize="off"
         autoComplete="off"
-        className={cn(
-          'h-full min-w-0 flex-1 bg-transparent pr-2 outline-none',
-          suggestion
-            ? 'placeholder:text-muted-foreground/45'
-            : 'placeholder:text-muted-foreground/70'
-        )}
+        className="h-full min-w-0 flex-1 bg-transparent pr-2 outline-none placeholder:text-muted-foreground data-[suggested]:placeholder:italic"
+        data-suggested={suggestion ? true : undefined}
       />
       {suggestion && (
         <button
@@ -747,7 +744,7 @@ function EndingField({
           onClick={() => onCodeChange(suggestion)}
           aria-label={`Use ${suggestion}`}
           title={`Use ${suggestion}`}
-          className="mr-1.5 shrink-0 rounded border border-border/80 px-1.5 py-0.5 font-sans text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="mr-1.5 shrink-0 rounded border border-border/80 px-1.5 py-0.5 font-sans text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="[@media(pointer:coarse)]:hidden">Tab</span>
           <span className="hidden [@media(pointer:coarse)]:inline">Use</span>
@@ -755,7 +752,7 @@ function EndingField({
       )}
       <span id={suggestionId} className="sr-only">
         {suggestion
-          ? `Suggested ending: ${suggestion}. Press Tab to use it; left empty, the ending is random.`
+          ? `Suggested ending: ${suggestion}. Press Tab to use it or leave blank for a random ending.`
           : ''}
       </span>
     </div>
@@ -811,7 +808,7 @@ function LinkRow({
           className="block truncate rounded-sm font-mono text-sm outline-none underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="hidden text-muted-foreground sm:inline">{host}</span>
-          <span className="font-medium">/u/{link.shortCode}</span>
+          <span className="font-semibold">/u/{link.shortCode}</span>
         </a>
         <a
           href={link.targetUrl}
@@ -891,7 +888,7 @@ function LinkRow({
 }
 
 const clicks = (count: number) =>
-  `${count.toLocaleString()} ${count === 1 ? 'click' : 'clicks'}`
+  `${count.toLocaleString('en-US')} ${count === 1 ? 'click' : 'clicks'}`
 
 const when = (date: Date) =>
   format(date, isSameYear(date, new Date()) ? 'MMM d' : 'MMM d, yyyy')
@@ -925,7 +922,7 @@ function DeleteLinkDialog({
         description:
           failure instanceof RefusedRequest
             ? failure.message
-            : 'Couldn’t confirm the delete. Refresh your links to check.',
+            : 'Deletion unconfirmed. Refresh your links to check.',
         variant: 'destructive',
       })
     }
@@ -944,8 +941,7 @@ function DeleteLinkDialog({
             <span className="break-all font-mono text-foreground">
               {link && shortLinkUrl(link.shortCode, origin)}
             </span>{' '}
-            will stop working, and anyone on this instance can then use its
-            ending for a link of their own.
+            will stop working. Anyone on this instance can reuse its ending.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

@@ -67,7 +67,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   const id = useId()
   return (
     <div role="group" aria-labelledby={id} className="space-y-2">
-      <p id={id} className="text-sm font-medium">
+      <p id={id} className="text-sm font-semibold">
         {title}
       </p>
       {children}
@@ -249,7 +249,7 @@ const stepLink = 'text-primary underline underline-offset-4'
 /** What to do in iTake before and after the download. `name` is the connection's. */
 function ITakeSteps({ name }: { name: string }) {
   return (
-    <ol className="list-decimal space-y-3 pl-5 text-sm">
+    <ol className="list-decimal space-y-3 pl-5 text-pretty text-sm leading-relaxed marker:font-semibold marker:text-muted-foreground">
       <li>
         <a
           href="https://github.com/SerStars/iTake/releases/latest"
@@ -259,7 +259,7 @@ function ITakeSteps({ name }: { name: string }) {
         >
           Install iTake
         </a>{' '}
-        and open it. Allow screen recording access when macOS asks.{' '}
+        and open it. Allow screen recording when prompted.{' '}
         <a
           href="https://github.com/SerStars/iTake#installing"
           target="_blank"
@@ -270,16 +270,18 @@ function ITakeSteps({ name }: { name: string }) {
         </a>
       </li>
       <li>
-        Download the config, open the <strong>.itup</strong> file, and confirm{' '}
-        <strong>Import</strong> in iTake. Replacing an older config? Remove its
-        uploader in iTake first.
+        Replacing a config? Remove its uploader in iTake first. Then open the
+        downloaded <strong>.itup</strong> file and confirm{' '}
+        <strong>Import</strong>.
       </li>
       <li>
-        In iTake, open <strong>Preferences → Uploader</strong>, select{' '}
+        In <strong>Preferences → Uploader</strong>, select{' '}
         <strong className="break-words">Flare — {name || 'iTake'}</strong>, and
-        enable <strong>Upload Automatically</strong>. Leave{' '}
-        <strong>Auto Copy Link</strong> on to copy the share link after each
-        upload. Allow Keychain access if prompted on the first upload.
+        enable <strong>Upload Automatically</strong>.
+      </li>
+      <li>
+        Keep <strong>Auto Copy Link</strong> on to copy each share link. Allow
+        Keychain access if asked on the first upload.
       </li>
     </ol>
   )

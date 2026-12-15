@@ -5,11 +5,13 @@ description: Manage your identity and sign-in details, verify or change email, c
 
 # Account, email, and data
 
+If registration fails, correct the problem shown and choose **Create account** again. If you see **Account created**, choose **Sign in** and enter the email and password you just used. You don’t need to register again. After automatic sign-in, the form stays disabled until your files or the email verification page opens.
+
 Your [roles](/admin/roles) determine which profile actions are available. Editing identity/avatar or default upload settings uses `profile.update`, downloading account data requires `profile.export`, `files.read`, and `links.read` together, managing tokens uses `tokens.manage`, and managing webhooks uses `webhooks.manage`. Personal appearance uses `appearance.personal`, and choosing how your links preview under **Profile → Embeds** uses `files.share`. Missing controls can reflect your permissions; contact the person managing roles for your instance.
 
 Select your avatar at the right of the dashboard bar and choose **Profile** to manage settings that belong to you. The same menu switches your [theme](./appearance#choose-your-workspace-theme) and signs you out. **Settings**, in the **Admin** menu, is the administrators' separate area for instance-wide behavior.
 
-On a phone or narrow window, open the section menu at the top to see all your available Profile sections. On a wider screen, use the section list at the left; it stays within reach while you scroll. Each section shows only what your permissions allow:
+On a phone or narrow window, open the section menu at the top to see all your available Profile sections. On a wider screen, use the section list at the left; it stays within reach while you scroll. The descriptions follow your permissions. For example, if you can manage webhooks but not tokens, **Integrations** lists only webhooks and delivery history. Without permission to edit your profile, **Account** shows your roles.
 
 | Section          | What it holds                                                                                                 |
 | ---------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -90,7 +92,7 @@ In **Profile → Account**, under **Identity**, update **Username** and choose *
 
 Choose **Change avatar** and select a PNG, JPEG, GIF, or WebP image of at most 2 MB to update your photo. A larger file shows **File too large** and another format, such as SVG, HEIC, or AVIF, shows **Invalid file type**; nothing is uploaded, so resize or convert the image and try again. The server checks the same rules again and also checks that the content really is a PNG, JPEG, GIF, or WebP image, though not necessarily the one its name says: a JPEG saved as `photo.png` works. Earlier versions accepted an image of any type and size, but refused one whose content was another format than its name said. When your instance enforces [storage quotas](#check-storage-and-usage), the image must fit in your remaining space, although it isn't added to your used space. An avatar may appear wherever the instance presents your identity, so use an image you are comfortable associating with your account.
 
-If Flare refuses the image, **Couldn’t update avatar** gives its reason, for example **This would exceed your storage quota.** or **File content is not a PNG, JPEG, GIF, or WebP image.** When Flare gives no reason, it says **Please try again.** Earlier versions said **Failed to upload avatar** whatever the reason.
+If Flare refuses the image, **Couldn’t update avatar** gives its reason, for example **This would exceed your storage quota.** or **File content is not a PNG, JPEG, GIF, or WebP image.** When Flare gives no reason, it says **Try again.** Earlier versions said **Failed to upload avatar** whatever the reason.
 
 Wait for the avatar save to finish. Your existing photo stays in place if publication fails. If your account is deleted or its profile-edit permission is removed while the upload is running, the new image is not published; any written bytes are retained for cleanup. Sign in again or ask the instance administrator about an access error before retrying.
 
@@ -187,7 +189,7 @@ To free space, download anything you need and delete unwanted files. Switching f
 
 Choose **Export all data** under **Profile → Your data**. Flare prepares the ZIP on the server, so you don't have to keep the page open: leave, close the tab, or sign out, and the export keeps going. Come back to **Profile → Your data** to download it.
 
-While it works, the **Export** card shows what Flare is adding: your files, with how many are done (**2,104 of 5,330 files**), how much of their size has been read, and the names of the files going in now. The bar follows the size read, so one large video moves it as much as hundreds of small screenshots. Choose **Cancel** to stop; Flare deletes what it wrote. Last comes **Finishing up…**, while Flare adds `user-data.json` and closes the ZIP. When other accounts' exports are ahead of yours, the card says **Waiting for other exports to finish…** until yours starts, and after a storage hiccup it says **Trying again…** while Flare starts it over.
+While it works, the **Export** card shows what Flare is adding: your files, with how many are done (**2,104 of 5,330 files**), how much of their size has been read, and the names of the files going in now. The bar follows the size read, so one large video moves it as much as hundreds of small screenshots. Choose **Cancel** to stop; Flare deletes what it wrote. Last comes **Finishing up…**, while Flare adds `user-data.json` and closes the ZIP. When other accounts' exports are ahead of yours, the card says **Waiting for other exports…** until yours starts, and after a storage hiccup it says **Trying again…** while Flare starts it over.
 
 <Screenshot src="/screenshots/data-export/export-running.png" alt="Export card while an export is prepared: Adding your files, 42.4 MB of 1.9 GB beside a progress bar, the names IMG_3024.jpg, IMG_2986.jpg and IMG_2799.jpg fading from newest to oldest, then 1,024 of 1,500 files, You can leave this page, and a Cancel button" caption="An export of a demonstration account with 1,500 files. The newest file name is at the top." />
 
@@ -234,10 +236,11 @@ An [AI agent you connected](./agents#export-your-account) can download the same 
 
 **Profile → Embeds** chooses what chat apps and social networks show when you paste one of your links: the image or video on its own, or a card you write. See [embeds and link previews](./embeds).
 
-**Profile → Integrations** has two cards:
+In **Profile → Integrations**, your permissions determine which cards you see.
 
 - **Connections** lists everything that uploads or acts for you: [screenshot tools](./screenshot-tools), [API tokens](./screenshot-tools#api-tokens-for-your-own-scripts), and [AI agents](./agents) while your instance's MCP server is on. **New connection** starts any of them. Choose a row to rename it, change what it may do and its upload settings, **Replace token** (**Download again** for a screenshot tool), or **Delete** it; choose an agent's row to edit its permissions or **Disconnect** it. **Older setups**, at the bottom, holds the account upload token that older tool setups use.
-- **Webhooks** lists the services Flare notifies when an upload is ready, with **New webhook** and the **Delivery history** below. Each row has **Send test** and **Pause** (or **Enable**). Choose a webhook's row to open **Edit webhook**, where you can rename it, change its **Receiver URL**, **Replace secret**, or **Delete** it. The signing secret stays the same when you save. After **Replace secret**, events are signed with the new secret at once, so your receiver rejects them until you give it the new one. See [webhooks](../api/webhooks).
+- **Webhooks** lists the services Flare notifies when an upload is ready, with **New webhook** to add a receiver. Each row has **Send test** and **Pause** (or **Enable**). Choose a webhook's row to open **Edit webhook**, where you can rename it, change its **Receiver URL**, **Replace secret**, or **Delete** it. The signing secret stays the same when you save. After **Replace secret**, events are signed with the new secret at once, so your receiver rejects them until you give it the new one. See [webhooks](../api/webhooks).
+- **Delivery history** shows up to 50 deliveries, newest first. To check a receiver, choose **Send test** in its row. Create or enable a webhook first if none are active.
 
 Forms open in dialogs, keeping the lists in place. Once you edit a form, <kbd>Esc</kbd> and clicking outside leave it open so you don't lose unsaved changes (while confirming **Replace token**, **Download again**, or **Replace secret**, <kbd>Esc</kbd> steps back to the form); use **Cancel** or the close button to discard it. Errors stay in the dialog so you can correct them. A new token or webhook secret is shown once, in the dialog, which closes only when you choose **Done**.
 
@@ -253,11 +256,11 @@ If you can also open **Users** (`users.read`), your invites are under **Users �
 
 Deleting your own account requires `profile.update` and removes its content even when `files.delete` is absent. The last-accessible-administrator safeguard also applies.
 
-Under **Profile → Your data**, choose **Delete account** and review the confirmation. Confirming removes your account, file records, short links, integrations, and invite links from Flare, then signs you out. Accounts that joined with your invites keep their accounts. The same database transaction saves per-file deletion audit evidence and cleanup work for your stored files and uploaded avatar. If that audit insert fails, the account deletion and cleanup work roll back together; ask the operator to resolve the database problem before retrying. A background worker removes those bytes after the account deletion succeeds and retries storage failures automatically. There is no account-restore button.
+If you have [export access](#export-your-data), download and check your ZIP before deleting your account. Without export access, the deletion card and confirmation skip the export reminder. Ask an administrator for access first if you need a copy. If this is an administrator account, make sure another administrator can manage the instance before removing it.
+
+Under **Profile → Your data**, choose **Delete account**. Choose **Keep account** to cancel. **Delete account permanently** removes your account, file records, short links, integrations, and invite links from Flare, then signs you out. Accounts that joined with your invites keep their accounts. The same database transaction saves per-file deletion audit evidence and cleanup work for your stored files and uploaded avatar. If that audit insert fails, the account deletion and cleanup work roll back together; ask the operator to resolve the database problem before retrying. A background worker removes those bytes after the account deletion succeeds and retries storage failures automatically. There is no account-restore button.
 
 After deleting the account, Flare opens the local sign-in form (`/auth/login?local=1`), even if your instance normally redirects sign-in to SSO. On such an instance, earlier versions opened the usual sign-in page, where a still-active provider session could sign you straight into a new, empty account.
-
-Export and inspect anything you want to keep first. If this is an administrator account, make sure another administrator can manage the instance before removing it.
 
 Storage cleanup can remain pending while the storage service is unavailable, its configuration has changed, or an operator must verify an older file's original storage location. An already-issued S3 link can still read an object until the worker removes it or the link expires. Account deletion removes its personal session/history records but does not erase retained instance audit events, operator backups, external caches, or avatars hosted by another service. Ask the operator to check [pending account cleanup](/hosting/maintenance#account-storage-cleanup) and their retention procedures if complete data removal matters for your use case.
 

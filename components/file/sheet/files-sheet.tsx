@@ -39,7 +39,7 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 import { useToast } from '@/hooks/use-toast'
 
-const TRY_AGAIN = 'Please try again.'
+const TRY_AGAIN = 'Try again.'
 
 const counted = (count: number) => (count === 1 ? '1 file' : `${count} files`)
 
@@ -140,7 +140,7 @@ export function FilesSheet({
     if (!left.length) {
       // Nothing is left to change: the sheet closes with the reason.
       toast({
-        title: 'That didn’t save',
+        title: 'Couldn’t save changes',
         description: report ?? TRY_AGAIN,
         variant: 'destructive',
       })
@@ -229,7 +229,7 @@ export function FilesSheet({
             {counted(files.length)}
           </SheetTitle>
           <SheetDescription
-            className="line-clamp-2 break-words text-xs [overflow-wrap:anywhere]"
+            className="mt-1 line-clamp-2 break-words text-sm [overflow-wrap:anywhere]"
             title={files.map((file) => file.name).join('\n')}
           >
             {named(files)}
@@ -247,7 +247,7 @@ export function FilesSheet({
               {busy === 'visibility' ? (
                 <p
                   role="status"
-                  className="mt-1.5 text-xs text-muted-foreground"
+                  className="mt-1.5 text-xs tabular-nums text-muted-foreground"
                 >
                   {saving}
                 </p>
@@ -255,7 +255,7 @@ export function FilesSheet({
                 mixed && (
                   <p
                     id={mixId}
-                    className="mt-1.5 text-xs text-muted-foreground"
+                    className="mt-1.5 text-xs tabular-nums text-muted-foreground"
                   >
                     {access.public} public, {access.private} private
                   </p>

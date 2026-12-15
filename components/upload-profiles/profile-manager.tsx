@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { cardTitleClassName } from '@/components/ui/card'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -79,7 +80,7 @@ import {
   settingsRows,
 } from './settings-list'
 
-const SAVE_FAILED = 'Could not save your changes.'
+const SAVE_FAILED = 'Couldn’t save your changes. Try again.'
 
 /**
  * Upload settings as one list: the Default first, then the saved profiles.
@@ -330,7 +331,7 @@ function Profiles() {
     <div className="space-y-4">
       <ListHeading
         title="Upload profiles"
-        description="Uploads use the Default unless they pick a profile."
+        description="Uploads use your Default unless you choose another profile."
       >
         <Button
           ref={newProfile}
@@ -488,9 +489,9 @@ function ListHeading({
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 space-y-1.5">
-        <h3 className="font-semibold leading-none tracking-tight">{title}</h3>
+        <h3 className={cardTitleClassName}>{title}</h3>
         {description && (
-          <p className="text-pretty text-sm text-muted-foreground">
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             {description}
           </p>
         )}
@@ -533,7 +534,7 @@ function SettingsList({
             onClick={(event) => onOpen(row, event.currentTarget)}
             className="min-w-0 flex-1 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <span className="flex items-center gap-2 text-sm font-medium">
+            <span className="flex items-center gap-2 text-sm font-semibold">
               <span className="min-w-0 break-words">{row.name}</span>
               {row.isDefault && row.name !== DEFAULT_PROFILE_NAME && (
                 <Badge variant="outline" className="shrink-0">
@@ -542,7 +543,7 @@ function SettingsList({
               )}
             </span>
             <MetaLine
-              className="mt-1 text-sm text-muted-foreground"
+              className="mt-1 text-xs leading-relaxed text-muted-foreground"
               items={summary(row.settings).map((text) => ({ key: text, text }))}
             />
           </button>

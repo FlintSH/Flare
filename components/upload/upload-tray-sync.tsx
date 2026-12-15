@@ -84,7 +84,7 @@ export function UploadTraySync() {
               sentence(failure.reason),
               // The links of the rest are on Upload.
               uploaded.length
-                ? `${uploaded.length.toLocaleString()} other ${uploaded.length === 1 ? 'file' : 'files'} uploaded.`
+                ? `${uploaded.length.toLocaleString('en-US')} other ${uploaded.length === 1 ? 'file' : 'files'} uploaded.`
                 : null,
             ]
               .filter(Boolean)

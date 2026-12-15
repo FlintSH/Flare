@@ -7,7 +7,7 @@ description: Choose what new uploads get, save it as your Default or as named pr
 
 Upload settings decide what a new file gets: who can open it, when it expires, which folder it goes into, its tags, how its link is named and how its share page looks. You set them in one place, with the same buttons everywhere: on **Upload** and **Paste**, on your **Default**, on each saved profile, and on each [connection](./screenshot-tools) that uploads for you.
 
-- **Your Default** is what uploads, pastes and connections get when they pick nothing else.
+- **Your Default** applies to uploads, pastes and connections unless you choose another profile.
 - **A profile** is a named set of settings, such as **Screenshots** or **Client handoff**, that an upload or a connection can pick instead.
 
 Saving profiles, choosing one on **Upload** and **Paste**, and choosing which profile is the Default need `uploadProfiles.manage`. Without it, uploads use your Default, and with `profile.update` you can still change its expiry and file naming. Uploading with any settings needs `files.upload`, and a profile never grants a permission your [roles](/admin/roles) leave out.
@@ -22,7 +22,7 @@ A chip with one choice, such as **Access**, **Expires** or **Folder**, closes as
 
 | Chip        | Values                                                                                                                                                                                                                                                                 | Needs                                                                                    |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| **Access**  | **Public** (anyone with the link) or **Private** (only you). On **Upload** and **Paste**, a public upload can also have a password.                                                                                                                                    | `files.share`. Without it the chip is a plain **Private** label and uploads are private. |
+| **Access**  | **Public** lets anyone with the link open the file. **Private** limits access to you and accounts with `content.read`, including Administrator. You can password-protect public files on **Upload** and **Paste**.                                                     | `files.share`. Without it the chip is a plain **Private** label and uploads are private. |
 | **Expires** | **Never**, **After 1 hour** to **After 1 month**, then **Delete it** or **Make it private**. On **Upload** and **Paste**, **Pick a date…** sets a fixed date and time.                                                                                                 | `files.delete` for **Delete it**, `files.share` for **Make it private**                  |
 | **Folder**  | **Unfiled** or one of your folders. **New folder** in its list creates one and selects it; a name that is already a folder there selects that folder. With six or more folders, **Find a folder…** narrows the list, and a name it doesn't find offers **Create “…”**. | `folders.manage`                                                                         |
 | **Tags**    | Up to 20 of your tags. Type a name that doesn't exist yet and choose **Create “…”**, or press <kbd>Enter</kbd>, to make the tag and select it.                                                                                                                         | `tags.manage`                                                                            |
@@ -38,7 +38,7 @@ Passwords and fixed dates belong to a single upload and are never saved in the D
 
 ## Your Default {#account-upload-defaults}
 
-Open **Profile → Uploads**. The **Upload profiles** card says **Uploads use the Default unless they pick a profile.** It lists your Default first, then your other profiles, each with a line saying what it does, such as **Private · Never expires · into Receipts · blog, wip and 2 more**. Tags are named in alphabetical order, two at most, then **and 2 more** for the rest.
+Open **Profile → Uploads**. The **Upload profiles** card lists your **Default** first, then your other profiles, each with a line saying what it does, such as **Private · Never expires · into Receipts · blog, wip and 2 more**. Tags are named in alphabetical order, two at most, then **and 2 more** for the rest.
 
 1. Choose the **Default** row. The editor is titled **Default** and says **Uploads, pastes and tools without their own settings use it.**
 2. Change the chips you want.
@@ -137,7 +137,7 @@ A saved profile can hold a setting this version of Flare doesn't have, such as t
 
 In a profile's row menu, **Export to file** downloads `flare-upload-profile.json` with the profile's name and settings. It holds no password, token or account details.
 
-To use it, choose **New profile**, then **Import from file**, and pick the file. The editor fills in the name and chips from it, and nothing is saved until you choose **Save**. Tags and a folder that aren't in your account are left out, and the editor says so, for example **Left out 2 tags and the folder, which aren’t in your account.** A file that isn't an exported profile, or is larger than 64 KiB (65,536 bytes), shows **That file isn’t an exported upload profile.**
+To use it, choose **New profile**, then **Import from file**, and pick the file. The editor fills in the name and chips from it, and nothing is saved until you choose **Save**. Tags and a folder that aren't in your account are left out, and the editor says so, for example **Left out 2 tags and the folder, which aren’t in your account.** A file that isn't an exported profile, or is larger than 64 KiB (65,536 bytes), shows **Choose an exported profile JSON file up to 64 KiB.**
 
 ```json
 {

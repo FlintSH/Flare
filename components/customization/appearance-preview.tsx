@@ -96,7 +96,7 @@ export function AppearancePreview({
           <span className="h-2 w-2 rounded-full bg-muted-foreground/30" />
           <span className="h-2 w-2 rounded-full bg-muted-foreground/30" />
           <span className="h-2 w-2 rounded-full bg-muted-foreground/30" />
-          <span className="ml-4 text-[10px] font-mono truncate">
+          <span className="ml-4 text-xs font-mono truncate">
             {brand.name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'your'}
             .example / screenshot
           </span>
@@ -117,7 +117,7 @@ export function AppearancePreview({
             {sharing.showUploader &&
               !protectedPreview &&
               sharing.defaultStyle !== 'delivery' && (
-                <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground whitespace-nowrap">
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap">
                   <span className="w-5 h-5 rounded-full bg-primary/15 flex items-center justify-center text-foreground">
                     Y
                   </span>
@@ -137,7 +137,7 @@ export function AppearancePreview({
             )}
           </div>
           {showsShareFooter(document, creditsFooter) && (
-            <p className="text-[10px] text-muted-foreground text-center px-5 pb-5">
+            <p className="text-xs text-muted-foreground text-center px-5 pb-5">
               {brand.footerText}
             </p>
           )}
@@ -175,8 +175,8 @@ export function AppearancePreview({
         <Alert variant="info" role="status">
           <InfoIcon aria-hidden="true" />
           <AlertDescription>
-            The preview uses the studio palette. Turn on Use studio theme to
-            publish it. Custom CSS stays active on your live instance.
+            To publish these colors, enable Use studio theme. Any custom CSS
+            stays active.
           </AlertDescription>
         </Alert>
       )}
@@ -268,7 +268,7 @@ function SampleFile({
         )}
       >
         {sharing.defaultStyle === 'delivery' && (
-          <div className="flex items-center justify-between gap-2 text-[9px] text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="uppercase tracking-widest">A file for you</span>
             {sharing.showUploader && <span>Uploaded by you</span>}
           </div>
@@ -311,11 +311,11 @@ function SampleFileRow({
         )}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-xs font-semibold">
+        <span className="block truncate text-sm font-semibold">
           {sharing.showFilename ? sampleName : sampleType}
         </span>
         {(sharing.showFilename || sharing.showSize || sharing.showExpiry) && (
-          <span className="block truncate text-[10px] text-muted-foreground">
+          <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
             {[
               sharing.showFilename && sampleType,
               sharing.showSize && sampleSize,
@@ -329,7 +329,7 @@ function SampleFileRow({
         )}
       </span>
       <span className="flex shrink-0 items-center gap-1.5">
-        <span className="flex items-center gap-1.5 rounded-md border border-primary bg-primary px-2.5 py-1.5 text-[10px] text-primary-foreground">
+        <span className="flex items-center gap-1.5 rounded-md border border-primary bg-primary px-2.5 py-1.5 text-xs text-primary-foreground">
           <Download className="h-3 w-3" />
           Download
         </span>
@@ -350,7 +350,7 @@ function SampleBody({
 }) {
   if (codePreview)
     return (
-      <pre className="h-40 overflow-auto p-4 text-[11px] leading-6 text-foreground sm:h-48">
+      <pre className="h-40 overflow-auto p-4 text-xs leading-6 text-foreground sm:h-48">
         <code>
           {
             '// A little room for your ideas\n\nconst space = {\n  name: "My Flare",\n  madeFor: "you",\n}\n\nexport default space'

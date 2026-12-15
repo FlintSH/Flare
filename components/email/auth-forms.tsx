@@ -63,9 +63,7 @@ export function ForgotPasswordForm({
     fetchEmailCapabilities()
       .then((capabilities) => setRecoveryEnabled(capabilities.recoveryEnabled))
       .catch(() =>
-        setError(
-          'Unable to check whether recovery is available. Please try again later.'
-        )
+        setError('Couldn’t check recovery options. Try again later.')
       )
   }, [known])
   const submit = async (event: React.FormEvent) => {
@@ -83,7 +81,7 @@ export function ForgotPasswordForm({
       setError(
         error instanceof Error
           ? error.message
-          : 'Unable to request a password reset.'
+          : 'Couldn’t request a password reset.'
       )
     }
     setBusy(false)
@@ -113,8 +111,7 @@ export function ForgotPasswordForm({
         <Alert variant="info" role="status">
           <Info aria-hidden="true" />
           <AlertDescription>
-            Email password recovery is not enabled on this instance. Contact
-            your administrator for help.
+            Email recovery is off. Ask your administrator for help signing in.
           </AlertDescription>
         </Alert>
       ) : (
@@ -163,9 +160,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
       )
     } catch (error) {
       setError(
-        error instanceof Error
-          ? error.message
-          : 'Unable to reset your password.'
+        error instanceof Error ? error.message : 'Couldn’t reset your password.'
       )
     }
     setBusy(false)
@@ -176,7 +171,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
         <Alert variant="destructive">
           <AlertCircle aria-hidden="true" />
           <AlertDescription>
-            This reset link is incomplete. Request a new link below.
+            This link is incomplete. Request a new reset link.
           </AlertDescription>
         </Alert>
       ) : (
@@ -256,7 +251,7 @@ export function VerifyEmailForm({ token }: { token: string }) {
       setComplete(true)
     } catch (error) {
       setError(
-        error instanceof Error ? error.message : 'Unable to confirm your email.'
+        error instanceof Error ? error.message : 'Couldn’t confirm your email.'
       )
     }
     setBusy(false)
@@ -267,8 +262,8 @@ export function VerifyEmailForm({ token }: { token: string }) {
       {!complete && (
         <>
           <p className="text-sm text-muted-foreground">
-            Confirm the email verification or address change that you requested.
-            If you did not request this, you can close this page.
+            Confirm your email address or the change you requested. If you
+            didn’t request this, close this page.
           </p>
           <Button
             className="h-11 w-full"
@@ -342,9 +337,7 @@ function VerificationStatus() {
   if (!status.enabled)
     return (
       <div className="space-y-3">
-        <p className="text-sm">
-          Email verification is not enabled on this instance.
-        </p>
+        <p className="text-sm">Email verification is off.</p>
         <Button asChild className="h-11 w-full">
           <Link href="/dashboard">
             Go to your files

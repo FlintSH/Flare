@@ -189,14 +189,14 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
       }
       if (result.refused > 0 && maxSize !== null) {
         toast({
-          title: `${result.refused.toLocaleString()} ${result.refused === 1 ? 'file' : 'files'} over ${formatBytes(maxSize)}`,
+          title: `${result.refused.toLocaleString('en-US')} ${result.refused === 1 ? 'file' : 'files'} over ${formatBytes(maxSize)}`,
           description: 'Those weren’t uploaded.',
           variant: 'destructive',
         })
       }
       if (unreadable > 0) {
         toast({
-          title: `${unreadable.toLocaleString()} ${unreadable === 1 ? 'item' : 'items'} couldn’t be read`,
+          title: `${unreadable.toLocaleString('en-US')} ${unreadable === 1 ? 'item' : 'items'} couldn’t be read`,
           description: 'Those were skipped from the dropped folder.',
           variant: 'destructive',
         })

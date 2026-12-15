@@ -301,10 +301,9 @@ function ExpiryActionChoice({
       </div>
 
       {(!canDelete || !canMakePrivate) && (
-        <p className="text-xs text-muted-foreground">
-          Scheduling deletion requires Delete files. Making a file private
-          requires Share files. You can remove expiration if an inherited action
-          is no longer allowed.
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Deletion requires Delete files. Making a file private requires Share
+          files. You can still remove an expiration you inherited.
         </p>
       )}
     </>
@@ -458,13 +457,15 @@ function TimePanel({
           {String(expiresAt.getHours()).padStart(2, '0')}:
           {String(expiresAt.getMinutes()).padStart(2, '0')}
         </div>
-        <div className="text-xs text-muted-foreground">
+        <div className="text-xs leading-relaxed text-muted-foreground">
           {format(expiresAt, 'EEEE, MMMM d')}
         </div>
       </div>
 
       <div className="space-y-2">
-        <Label className="text-xs text-muted-foreground">Add time</Label>
+        <Label className="text-xs leading-relaxed text-muted-foreground">
+          Add time
+        </Label>
         <div className="grid grid-cols-2 gap-1">
           {ADD_TIME.map(({ label, minutes }) => (
             <Button
@@ -486,7 +487,10 @@ function TimePanel({
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="manual-time" className="text-xs text-muted-foreground">
+        <Label
+          htmlFor="manual-time"
+          className="text-xs leading-relaxed text-muted-foreground"
+        >
           Or set manually
         </Label>
         <Input
@@ -511,7 +515,7 @@ function TimePanel({
           role="alert"
           className="rounded-lg border border-danger/30 bg-danger/10 p-2 text-xs text-foreground"
         >
-          Time must be at least 5 minutes from now.
+          Choose a time at least 5 minutes from now.
         </p>
       )}
     </div>

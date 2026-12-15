@@ -159,7 +159,7 @@ export function EmbedPreview({
   return (
     <section className="space-y-4" aria-label="Embed preview">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <h3 className="text-sm font-medium">Preview</h3>
+        <h3 className="text-base font-semibold tracking-tight">Preview</h3>
         <div role="group" aria-label="Sample file" className="flex gap-1">
           {SAMPLE_KINDS.map((option) => (
             <Button
@@ -191,7 +191,7 @@ export function EmbedPreview({
           <div className="min-w-0 flex-1 space-y-1.5">
             <p className="flex items-baseline gap-2 text-sm">
               <span className="font-medium">You</span>
-              <span className="text-[11px] text-muted-foreground">now</span>
+              <span className="text-xs text-muted-foreground">now</span>
             </p>
             <p className="break-all text-sm text-info">
               https://{host}/a1b2c/{sample.name}
@@ -217,15 +217,14 @@ export function EmbedPreview({
                 {card.description}
               </p>
             )}
-            <p className="truncate text-[11px] text-muted-foreground">
+            <p className="truncate text-xs text-muted-foreground">
               {card.siteName || host}
             </p>
           </div>
         </div>
       </figure>
       <p className="text-pretty text-xs text-muted-foreground">
-        An approximation. Each app draws link previews its own way and keeps its
-        own copy for a while.
+        Previews vary by app.
       </p>
     </section>
   )

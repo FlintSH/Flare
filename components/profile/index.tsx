@@ -54,51 +54,6 @@ import { SignInSecurity } from './security/sign-in-security'
 import { ProfileStorage } from './storage'
 import { UploadsSection } from './uploads-section'
 
-const sections = [
-  {
-    id: 'account',
-    title: 'Account',
-    description: 'Name, photo, email',
-    icon: UserRound,
-  },
-  {
-    id: 'security',
-    title: 'Security',
-    description: 'Password, two-factor, sessions',
-    icon: ShieldCheck,
-  },
-  {
-    id: 'uploads',
-    title: 'Uploads',
-    description: 'Default settings and profiles',
-    icon: Upload,
-  },
-  {
-    id: 'integrations',
-    title: 'Integrations',
-    description: 'Tools, tokens, webhooks',
-    icon: Plug,
-  },
-  {
-    id: 'embeds',
-    title: 'Embeds',
-    description: 'Link previews in chat apps',
-    icon: MessageSquareShare,
-  },
-  {
-    id: 'invites',
-    title: 'Invites',
-    description: 'Links that let people join',
-    icon: UserPlus,
-  },
-  {
-    id: 'data',
-    title: 'Your data',
-    description: 'Storage, export, delete account',
-    icon: Database,
-  },
-] as const
-
 export function ProfileClient({
   user,
   quotasEnabled,
@@ -111,7 +66,8 @@ export function ProfileClient({
   invitesInUsers,
   uploadBase,
 }: ProfileClientProps) {
-  const { can, user: sessionUser } = usePermissions()
+  const permissions = usePermissions()
+  const { can } = permissions
   const router = useRouter()
   const [activeSection, setSection] = usePreferenceSection(
     PROFILE_SECTIONS,
@@ -121,17 +77,9 @@ export function ProfileClient({
   )
   const handleRefresh = useCallback(() => router.refresh(), [router])
 
-  const visibleSections = sections.filter((section) =>
-    section.id === 'uploads'
-      ? can('uploadProfiles.manage') ||
-        (can('files.upload') && can('profile.update'))
-      : section.id === 'embeds'
-        ? can('files.share')
-        : section.id === 'integrations'
-          ? can('tokens.manage') || can('webhooks.manage')
-          : section.id === 'invites'
-            ? can('invites.create') && !invitesInUsers
-            : true
+  const { visibleSections, exportAccount } = profileSections(
+    permissions,
+    invitesInUsers
   )
   const displayedSection = visibleSections.some(
     (section) => section.id === activeSection
@@ -153,7 +101,7 @@ export function ProfileClient({
             <CardHeader>
               <CardTitle>Identity</CardTitle>
               <CardDescription>
-                The name and photo people see when you share.
+                Shared files may show your name and avatar.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
@@ -242,12 +190,12 @@ export function ProfileClient({
               />
             </CardContent>
           </Card>
-          {allows(sessionUser, 'exportAccount') && (
+          {exportAccount && (
             <Card id="export" className="scroll-mt-28">
               <CardHeader>
                 <CardTitle>Export</CardTitle>
                 <CardDescription>
-                  A ZIP of your uploaded files and account information.
+                  Your files and account details in a ZIP.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -260,12 +208,12 @@ export function ProfileClient({
               <CardHeader>
                 <CardTitle>Delete your account</CardTitle>
                 <CardDescription>
-                  Permanently remove your account and its data. Export anything
-                  you want to keep first.
+                  This permanently deletes your account and its data.
+                  {exportAccount && ' Export what you need first.'}
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <ProfileDeleteAccount />
+                <ProfileDeleteAccount canExport={exportAccount} />
               </CardContent>
             </Card>
           </PermissionGate>
@@ -273,4 +221,92 @@ export function ProfileClient({
       </PreferencesPanel>
     </PreferencesShell>
   )
+}
+
+function profileSections(
+  { can, user: sessionUser }: ReturnType<typeof usePermissions>,
+  invitesInUsers: ProfileClientProps['invitesInUsers']
+) {
+  // Describe only the cards this account can open.
+  const editProfile = can('profile.update')
+  const exportAccount = allows(sessionUser, 'exportAccount')
+  const tools = allows(sessionUser, 'uploaderTools')
+  const tokens = can('tokens.manage')
+  const webhooks = can('webhooks.manage')
+  const profiles = can('uploadProfiles.manage')
+  const sections = [
+    {
+      id: 'account',
+      title: 'Account',
+      description: editProfile
+        ? 'Name, photo, email, vanity URL'
+        : 'Your roles',
+      icon: UserRound,
+    },
+    {
+      id: 'security',
+      title: 'Security',
+      description: editProfile
+        ? 'Passkeys, 2FA, password, sessions'
+        : 'Passkeys, 2FA, sessions',
+      icon: ShieldCheck,
+    },
+    {
+      id: 'uploads',
+      title: 'Uploads',
+      description: profiles ? 'Defaults and profiles' : 'Upload defaults',
+      icon: Upload,
+    },
+    {
+      id: 'integrations',
+      title: 'Integrations',
+      description: tokens
+        ? [
+            tools && 'Tools',
+            tools ? 'tokens' : 'API tokens',
+            webhooks && 'webhooks',
+          ]
+            .filter(Boolean)
+            .join(', ')
+        : 'Webhooks and delivery history',
+      icon: Plug,
+    },
+    {
+      id: 'embeds',
+      title: 'Embeds',
+      description: 'Link previews in chat apps',
+      icon: MessageSquareShare,
+    },
+    {
+      id: 'invites',
+      title: 'Invites',
+      description: 'Invite links',
+      icon: UserPlus,
+    },
+    {
+      id: 'data',
+      title: 'Your data',
+      description: [
+        'Storage',
+        exportAccount && 'export',
+        editProfile && 'delete account',
+      ]
+        .filter(Boolean)
+        .join(', '),
+      icon: Database,
+    },
+  ] as const
+
+  const visibleSections = sections.filter((section) =>
+    section.id === 'uploads'
+      ? profiles || (can('files.upload') && editProfile)
+      : section.id === 'embeds'
+        ? can('files.share')
+        : section.id === 'integrations'
+          ? tokens || webhooks
+          : section.id === 'invites'
+            ? can('invites.create') && !invitesInUsers
+            : true
+  )
+  return { visibleSections, exportAccount }
 }

@@ -94,7 +94,7 @@ function stageHeight(style: ShareStyle, showFooter: boolean) {
 }
 
 const eyebrowClassName =
-  'text-[11px] font-medium uppercase tracking-[.2em] text-muted-foreground'
+  'text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground'
 
 /**
  * A share page: the file's name, facts and actions, then its preview, as one
@@ -234,10 +234,8 @@ function ShareHeading({ title, compact }: { title: string; compact: boolean }) {
   return (
     <h1
       className={cn(
-        'break-words font-semibold leading-snug [overflow-wrap:anywhere]',
-        compact
-          ? 'text-balance text-lg'
-          : 'line-clamp-2 text-[15px] sm:text-base'
+        'break-words font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]',
+        compact ? 'text-balance text-lg' : 'line-clamp-2 text-base sm:text-lg'
       )}
       title={compact ? undefined : title}
     >
@@ -271,7 +269,7 @@ function ShareMeta({
   return (
     <p
       className={cn(
-        'flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground',
+        'flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-muted-foreground',
         compact && 'justify-center'
       )}
     >
