@@ -99,7 +99,6 @@ export function RegisterForm({
       })
       if (!signedIn) {
         setNeedsSignIn(true)
-        setIsLoading(false)
         return
       }
       router.push(
@@ -107,8 +106,8 @@ export function RegisterForm({
       )
     } catch (error) {
       setError(registerError(error))
+      setIsLoading(false)
     }
-    setIsLoading(false)
   }
 
   if (needsSignIn) {

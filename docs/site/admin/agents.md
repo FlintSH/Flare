@@ -85,7 +85,7 @@ Administration through MCP lets agents act on the instance itself: manage users 
 ### Turn it on
 
 1. Turn on the MCP server and save, as [above](#turn-it-on). The card then shows a second switch, **Allow administration through MCP**, under the server's own.
-2. Turn on **Allow administration through MCP**. Under it the card says what it allows: **Agents can be given permission to manage users, roles, other accounts' content and instance settings, up to what the account's role allows.**
+2. Turn on **Allow administration through MCP**. Under it the card says what it allows: **Agents can manage users, roles, other users’ content and settings only with permission from both the connection and the account’s role.**
 3. Choose **Save settings**.
 
 Nothing changes for agents that are already connected: each one that should administer needs a person to grant it an administration permission, which a connected agent can only get by signing in again, and a token only by being created with it. From then on, the [consent screen and the token form](/guide/agents#administer-the-instance) offer an **Administration** group under **Custom** to accounts whose role can use it.

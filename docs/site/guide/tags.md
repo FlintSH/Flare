@@ -16,7 +16,7 @@ Tags, automatic matching rules, and tag names belong to your account. They are n
 ## Add a tag to a file
 
 1. In **Files**, choose the file to open its [sheet](./moving-around#a-sheet-for-every-file-and-link), and choose **Add** (or **Edit**) beside **Tags**.
-2. Tick the tags you want; each tick saves at once, and the list stays open for the next. Type in **Find or create a tag…** to narrow the list. A name you don't have yet offers **Create “…”**: choose it, or press <kbd>Enter</kbd>, and the tag is made and added to the file. With no tags yet, the list says **Type a name to create your first tag.** <kbd>Esc</kbd> first clears what you typed and keeps the list open; the next <kbd>Esc</kbd> closes it.
+2. Tick the tags you want; each tick saves at once, and the list stays open for the next. Type in **Find or create a tag…** to narrow the list. A name you don't have yet offers **Create “…”**: choose it, or press <kbd>Enter</kbd>, and the tag is made and added to the file. With no tags yet, the list says **Name your first tag.** <kbd>Esc</kbd> first clears what you typed and keeps the list open; the next <kbd>Esc</kbd> closes it.
 
 To tag several files at once, choose **Select** in **Files**, pick the files and choose **Edit tags** in the selection bar. That editor searches your tags, creates one from what you type, and waits for the files' current tags to load before showing them checked, unchecked or mixed.
 

@@ -5,7 +5,7 @@ description: Manage your identity and sign-in details, verify or change email, c
 
 # Account, email, and data
 
-If registration says **Account created** but you are still on the form, choose **Sign in** and enter the email and password you just used. You don’t need to register again.
+If you see **Account created**, choose **Sign in** and enter the email and password you just used. You don’t need to register again. After automatic sign-in, the form stays disabled until your files or the email verification page opens.
 
 Your [roles](/admin/roles) determine which profile actions are available. Editing identity/avatar or default upload settings uses `profile.update`, downloading account data requires `profile.export`, `files.read`, and `links.read` together, managing tokens uses `tokens.manage`, and managing webhooks uses `webhooks.manage`. Personal appearance uses `appearance.personal`, and choosing how your links preview under **Profile → Embeds** uses `files.share`. Missing controls can reflect your permissions; contact the person managing roles for your instance.
 

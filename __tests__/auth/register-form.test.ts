@@ -68,4 +68,9 @@ it('preserves the verification step after a successful sign-in', async () => {
   await waitFor(() =>
     expect(mocks.push).toHaveBeenCalledWith('/auth/verify-email')
   )
+  expect(
+    screen
+      .getByRole('button', { name: 'Creating account…' })
+      .hasAttribute('disabled')
+  ).toBe(true)
 })

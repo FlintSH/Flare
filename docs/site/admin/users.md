@@ -152,7 +152,7 @@ With `users.read` and `content.read`, open a user's **More actions** menu and ch
 
 To change a file, choose **Settings** in its row's menu. **File settings** opens with two rows that save as soon as you change them:
 
-- **Access** switches the file between **Public** and **Private**. **Now public** or **Now private** confirms the change. The list doesn't say whether a password-protected file is public or private, so for those neither is selected and the row says **Not shown for a file with a password.** Choosing one sets it.
+- **Access** switches the file between **Public** and **Private**. **Now public** or **Now private** confirms the change. The list doesn't say whether a password-protected file is public or private, so for those neither is selected and the row says **Access is hidden for password-protected files.** Choosing one sets it.
 - **Password** says **None** or **Required**. **Add** or **Change** opens a field for a new password of at least 8 characters, and **Remove** takes it off; **Password set** or **Password removed** confirms it. A private file shows **Private files don’t need a password.** instead.
 
 Choose **Done** to close the dialog; a password typed but not confirmed isn't saved. Earlier versions opened a password-protected file with an empty **Visibility** and couldn't save any change to it (**Failed to update file settings**), and their password field said **Leave empty for no password** although an empty field kept the password.
