@@ -369,7 +369,7 @@ The steps for Cursor, VS Code, and Gemini CLI follow each vendor's documentation
 
 ## Choose what the agent may do
 
-**Allowed actions** offers three presets and **Custom**. The consent screen, the token form, and [**Edit permissions**](#manage-connected-agents) share these choices. The table shows the full presets. If your role limits a preset, its description lists only the actions you can grant. If uploading is the only action left in **Read and upload**, it appears as **Upload only**.
+**Allowed actions** offers three presets and **Custom**. The consent screen, the token form, and [**Edit permissions**](#manage-connected-agents) share these choices. The table shows the full presets. Flare skips a preset if your role leaves it empty or gives it the same actions as the previous choice. If your role limits a preset, its description lists only the actions you can grant. If uploading is the only action left in **Read and upload**, it appears as **Upload only**.
 
 | Preset                       | The agent can                                                                                     | Actions it includes                                                                                                                                       |
 | ---------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |

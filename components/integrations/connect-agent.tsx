@@ -170,18 +170,7 @@ export function ConnectAgent({
   const blocked = withToken ? null : outOfReach(client, url)
   return (
     <>
-      <DialogHeader className="shrink-0">
-        <DialogTitle>New connection</DialogTitle>
-        <DialogDescription
-          className={
-            withToken ? undefined : 'max-sm:[@media(max-height:640px)]:sr-only'
-          }
-        >
-          {withToken
-            ? 'Creates a token for the agent and shows the steps for your client.'
-            : 'Add this server to your client, then sign in through your browser.'}
-        </DialogDescription>
-      </DialogHeader>
+      <ConnectionHeader withToken={withToken} />
       <form
         onSubmit={create}
         noValidate
@@ -578,5 +567,22 @@ function SetupSteps({ setup, token }: { setup: AgentSetup; token?: string }) {
         </Collapsible>
       )}
     </>
+  )
+}
+
+function ConnectionHeader({ withToken }: { withToken: boolean }) {
+  return (
+    <DialogHeader className="shrink-0">
+      <DialogTitle>New connection</DialogTitle>
+      <DialogDescription
+        className={
+          withToken ? undefined : 'max-sm:[@media(max-height:640px)]:sr-only'
+        }
+      >
+        {withToken
+          ? 'Creates a token for the agent and shows the steps for your client.'
+          : 'Add this server to your client, then sign in through your browser.'}
+      </DialogDescription>
+    </DialogHeader>
   )
 }

@@ -712,10 +712,11 @@ export function offeredPresets(available: readonly string[]): OfferedPreset[] {
     const scopes = available.filter((scope) => held.has(scope))
     if (!scopes.length || scopes.length === presets.at(-1)?.scopes.length)
       continue
+    const granted = new Set(scopes)
     const description =
       scopes.length === preset.scopes.length
         ? preset.description
-        : API_SCOPE_CATALOG.filter(({ scope }) => scopes.includes(scope))
+        : API_SCOPE_CATALOG.filter(({ scope }) => granted.has(scope))
             .map(({ scope, label }) => {
               if (scope === 'files:content')
                 return 'Read private file contents.'
