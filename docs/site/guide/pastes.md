@@ -41,10 +41,13 @@ Everything here happens in your browser. Nothing about the text leaves the page 
 - **A credential.** If the text looks like it holds a private key, an access token or key from a well-known service (GitHub, GitLab, Slack, Stripe, Google, AWS, OpenAI and others, or a Flare token), a password inside an address, or lines such as `DB_PASSWORD=…`, and the paste would be public without a password, a warning under the editor names what it found, with **Add a password** and **Make private**. A password lets the people you send it to open it; private means only you can. The warning never stops you creating the paste, and its absence doesn't mean the text is safe to share.
 <Screenshot src="/screenshots/workspace/paste-secret.png" alt="Paste page with an environment file detected as INI, named paste.ini, and under the editor a warning that it looks like it has a password or secret in it and anyone with the link could read it, with Add a password and Make private" caption="A credential in a public paste is pointed out before you share it." />
 
-- **A single link.** If the whole paste is one web address, **Shorten it instead** opens [Links](./short-links) with it filled in.
+- **A single link.** A web address stays in your draft like any other text. To shorten it, paste it in [Links](./short-links).
+
+<Screenshot src="/screenshots/continuity/url-as-text.webp" alt="Paste editor containing a web address on the first line with Create paste available" caption="A web address stays in the editor as text." />
+
 - **A file.** Pasting a copied file or screenshot into the editor offers **Upload it**, which opens [Upload](./uploading) with the file waiting there until you check the options and choose **Upload**. Your draft stays as it was.
 
-Hand-offs between pages keep the text, link or file in the tab's memory, never in the address bar.
+Hand-offs between pages keep the text or file in the tab's memory, never in the address bar.
 
 ## Choose a useful filename
 

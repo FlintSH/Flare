@@ -1,12 +1,5 @@
-/**
- * Something one of Flare's tools was given that belongs to another: a link
- * pasted on Paste goes to Links, text pasted on Upload goes to Paste, files
- * pasted on Paste go to Upload. It is kept in this tab's memory until the
- * other page takes it, never in the address bar or browser storage, since
- * pasted text and links can hold secrets.
- */
+/** Drafts and files stay in tab memory until the receiving page takes them. */
 export type Handoff =
-  | { kind: 'link'; url: string }
   | {
       kind: 'text'
       text: string
@@ -21,7 +14,7 @@ const HANDOFF_EVENT = 'flare:handoff'
 
 export function handOff(handoff: Handoff) {
   waiting = handoff
-  // A page that's already open (Find used on Links itself) takes it now.
+  // A page that's already open (Find used on Paste itself) takes it now.
   window.dispatchEvent(new Event(HANDOFF_EVENT))
 }
 

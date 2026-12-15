@@ -20,7 +20,6 @@ import {
   ChevronDown,
   Copy,
   FileCode2,
-  Link2,
   Loader2,
   Plus,
   ShieldAlert,
@@ -53,7 +52,7 @@ import {
   namesLanguage,
 } from '@/lib/files/file-kind'
 import { renameForLanguage } from '@/lib/files/paste-name'
-import { findSecret, loneLink } from '@/lib/paste/insights'
+import { findSecret } from '@/lib/paste/insights'
 import { allows } from '@/lib/permissions/actions'
 import { expiryLabel } from '@/lib/uploads/choices'
 import { uploadPaste } from '@/lib/uploads/client'
@@ -255,7 +254,6 @@ export function PasteForm({
         : null,
     [publicWithoutPassword, reading]
   )
-  const link = useMemo(() => loneLink(reading), [reading])
 
   const create = () => {
     if (blocked) {
@@ -413,11 +411,6 @@ export function PasteForm({
                 visibility: 'PRIVATE',
               }))
             }
-            link={can('links.create') ? link : null}
-            onShorten={(address) => {
-              handOff({ kind: 'link', url: address })
-              router.push('/dashboard/urls')
-            }}
           />
           <div className="border-t border-border/60 bg-muted/20 p-2.5 sm:p-3">
             <UploadOptionsBar
@@ -604,47 +597,30 @@ function PasteNotes({
   canShare,
   onAddPassword,
   onMakePrivate,
-  link,
-  onShorten,
 }: {
   secret: string | null
   canShare: boolean
   onAddPassword: () => void
   onMakePrivate: () => void
-  /** A lone link, when this account can shorten it. */
-  link: string | null
-  onShorten: (link: string) => void
 }) {
-  if (!secret && !link) return null
+  if (!secret) return null
   return (
     <div className="space-y-1 border-t border-border/60 px-3 py-2 sm:px-4">
-      {secret && (
-        <Note
-          icon={ShieldAlert}
-          tone="warning"
-          actions={
-            canShare
-              ? [
-                  { label: 'Add a password', run: onAddPassword },
-                  { label: 'Make private', run: onMakePrivate },
-                ]
-              : []
-          }
-        >
-          This looks like it has {secret} in it, and anyone with the link could
-          read it.
-        </Note>
-      )}
-      {link && (
-        <Note
-          icon={Link2}
-          actions={[
-            { label: 'Shorten it instead', run: () => onShorten(link) },
-          ]}
-        >
-          This is a single link.
-        </Note>
-      )}
+      <Note
+        icon={ShieldAlert}
+        tone="warning"
+        actions={
+          canShare
+            ? [
+                { label: 'Add a password', run: onAddPassword },
+                { label: 'Make private', run: onMakePrivate },
+              ]
+            : []
+        }
+      >
+        This looks like it has {secret} in it, and anyone with the link could
+        read it.
+      </Note>
     </div>
   )
 }
@@ -813,7 +789,7 @@ function Note({
   actions = [],
   children,
 }: {
-  icon: typeof Link2
+  icon: typeof ShieldAlert
   tone?: 'warning'
   actions?: readonly { label: string; run: () => void }[]
   children: ReactNode

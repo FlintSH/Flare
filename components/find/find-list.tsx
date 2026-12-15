@@ -55,11 +55,15 @@ export function FindList({
           That looks like a secret, so it wasn’t searched.
         </p>
       )}
+      {nothingFound && find.reason === 'link' && !find.linkNoted && (
+        <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+          Web addresses aren’t searched.
+        </p>
+      )}
       {find.linkNoted && (
         <p className="mb-1 flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-xs text-warning">
           <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-          That link carries {find.linkNoted}, so it isn’t searched or shortened
-          here.
+          That link carries {find.linkNoted}, so it wasn’t searched.
         </p>
       )}
       {/* Never echoes back a secret or a long text. */}
@@ -136,14 +140,7 @@ function Option({
         {row.icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span
-          className={cn(
-            'block font-medium',
-            row.whole ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate'
-          )}
-        >
-          {row.title}
-        </span>
+        <span className="block truncate font-medium">{row.title}</span>
         {row.meta && (
           <span
             className={cn(

@@ -23,9 +23,7 @@ Each card shows the file's picture as it scrolls into view (an icon and its exte
 
 A screenshot copied to the clipboard usually reaches the browser as `image.png`, so Flare names it by when you pasted it, for example `Pasted image 2026-11-22 09.05.07.png`. A copied file keeps its own name. Pressing <kbd>Ctrl</kbd>+<kbd>V</kbd> in a text field, an open menu or a dialog pastes there instead.
 
-Paste a web address on **Upload** and choose **Shorten** to copy a short link without leaving the page. **Choose an ending** takes the address to [Links](./short-links). Other text opens as a draft with **Open in Paste**. The [paste card](./moving-around#paste-anywhere) checks for credentials first. A link carrying a token needs review in Links, and text containing a secret can only open as a private draft.
-
-<Screenshot src="/screenshots/continuity/upload-link.webp" alt="Upload on a phone with a pasted address and the actions Choose an ending and Shorten" caption="Shorten copies a short link right on Upload." />
+Pasting a web address by itself leaves **Upload** unchanged. To shorten it, open [Links](./short-links). For other text, choose **Open in Paste** on the [paste card](./moving-around#paste-anywhere). Text containing a detected secret can only open as a private draft.
 
 The combined speed is measured over the last few seconds, appears shortly after transfers start, and disappears once every byte has been sent. Earlier versions uploaded files one at a time without pause or folder drops, and listed files before uploading only when you chose **Upload 3 files**.
 

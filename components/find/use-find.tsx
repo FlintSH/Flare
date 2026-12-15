@@ -30,7 +30,6 @@ import {
   Search,
   Settings2,
   Shapes,
-  ShieldAlert,
   Sun,
   Tag,
   Upload,
@@ -40,7 +39,6 @@ import { useTheme } from 'next-themes'
 
 import { PERSONAL_APPEARANCE } from '@/components/customization/personal-appearance'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
-import { showShortLink } from '@/components/links/short-link-result'
 
 import { copyText } from '@/lib/client/clipboard'
 import { openFileSheet, openLinkSheet } from '@/lib/client/file-sheet'
@@ -49,7 +47,6 @@ import {
   asLink,
   linkCarriesCredential,
   searchHold,
-  shortenAndCopy,
 } from '@/lib/client/give'
 import { handOff } from '@/lib/client/handoff'
 import { apiRequest } from '@/lib/client/request'
@@ -272,7 +269,8 @@ export function useFind({
     () => searchHold(query),
     [query]
   )
-  const { carried, linkNoted } = credentialNote(user, can, reason, trimmed)
+  const carried =
+    reason === 'link' ? linkCarriesCredential(asLink(trimmed) ?? '') : null
 
   // The filters words could mean come from the account's tags and file types.
   const canFiles = allows(user, 'viewFiles')
@@ -280,13 +278,12 @@ export function useFind({
 
   // Nothing to search when the role can list none of what's searched.
   const canSearch = canFiles || allows(user, 'viewLinks')
-  const { lookup, retry, isLatest } = useLookup(trimmed, !!reason || !canSearch)
+  const { lookup, retry } = useLookup(trimmed, !!reason || !canSearch)
   const keptOut = useKeptOut(
     trimmed,
     reason,
     narrowedLibrary(inLibrary, onFiles, params, filters)
   )
-  const shorten = useShortenLink(setBusy, isLatest)
   const origin = useSyncExternalStore(
     subscribeToNothing,
     browserOrigin,
@@ -327,13 +324,6 @@ export function useFind({
         retry,
         held: {
           heldTextSecret,
-          linkNoted,
-          shorten: (url) =>
-            shorten(url, trimmed, () => {
-              leaving()
-              // Nothing opened, so the keys go back to where they were.
-              close()
-            }),
         },
         places,
         // The theme row names the theme it switches to, once that's known.
@@ -362,7 +352,6 @@ export function useFind({
       lookup,
       inLibrary,
       carried,
-      linkNoted,
     }),
     busy,
     trimmed,
@@ -373,23 +362,6 @@ export function useFind({
 /** Address keys that don't narrow what the library's grid shows. */
 const UNNARROWING = new Set(['search', 'sortBy', 'groupBy', 'file', 'link'])
 const narrowsLibrary = (key: string) => !UNNARROWING.has(key)
-
-/**
- * A credential link this role can't hand to Links: said so, not dropped
- * (and offered as a private paste where that's allowed).
- */
-function credentialNote(
-  user: Permissions['user'],
-  can: Permissions['can'],
-  reason: HoldReason,
-  trimmed: string
-) {
-  const carried =
-    reason === 'link' ? linkCarriesCredential(asLink(trimmed) ?? '') : null
-  const linkNoted =
-    Boolean(carried) && !(can('links.create') && allows(user, 'viewLinks'))
-  return { carried, linkNoted }
-}
 
 /** With nothing typed the overlay lists the newest files. */
 const recentGroups = (rows: FindRow[]): FindGroup[] =>
@@ -419,7 +391,6 @@ function listState({
   lookup,
   inLibrary,
   carried,
-  linkNoted,
 }: {
   trimmed: string
   reason: HoldReason
@@ -427,11 +398,9 @@ function listState({
   lookup: Lookup
   inLibrary: boolean
   carried: string | null
-  linkNoted: boolean
 }) {
   return {
-    /** What a credential link carries, when this role can't hand it to Links. */
-    linkNoted: linkNoted ? (carried ?? 'a token') : null,
+    linkNoted: carried,
     // Typed words that found nothing (and whose search didn't fail, which
     // its group says): never shown for a secret, a link or long text.
     nothingFound:
@@ -719,7 +688,6 @@ function useLookup(trimmed: string, held: boolean) {
     lookup,
     retry: () => setRetry((value) => value + 1),
     /** Whether these are still the words in the field. */
-    isLatest: (words: string) => latest.current === words,
   }
 }
 
@@ -754,36 +722,6 @@ function useKeptOut(
     here !== undefined &&
     everywhere > here
   )
-}
-
-/** Shortens a link and copies it, once however fast the presses. */
-function useShortenLink(
-  setBusy: Dispatch<SetStateAction<boolean>>,
-  isLatest: (words: string) => boolean
-) {
-  const { toast } = useToast()
-  const { user } = usePermissions()
-  const shortening = useRef(false)
-  return (url: string, words: string, done: () => void) => {
-    if (shortening.current) return
-    shortening.current = true
-    return whileBusy(setBusy, async () => {
-      try {
-        showShortLink(await shortenAndCopy(url), allows(user, 'viewLinks'))
-        // The link leaves the field it was in. Words typed while it was
-        // being made stay: the field is theirs now.
-        if (isLatest(words)) done()
-      } catch (failure) {
-        toast({
-          title: 'Couldn’t shorten the link',
-          description: failure instanceof Error ? failure.message : undefined,
-          variant: 'destructive',
-        })
-      }
-    }).finally(() => {
-      shortening.current = false
-    })
-  }
 }
 
 function placeRow(ctx: RowContext, place: Place): FindRow {
@@ -859,72 +797,13 @@ function startRow(
   }
 }
 
-/** What a link, a secret or long text can become, since it isn't searched. */
+/** Long text can open in Paste without being searched. */
 function heldGroups(
-  { user, can, query, trimmed, reason, go }: RowContext,
-  {
-    heldTextSecret,
-    linkNoted,
-    shorten,
-  }: {
-    heldTextSecret: string | null
-    linkNoted: boolean
-    shorten: (url: string) => void | Promise<void>
-  }
+  { user, query, trimmed, reason, go }: RowContext,
+  { heldTextSecret }: { heldTextSecret: string | null }
 ): FindGroup[] {
   const groups: FindGroup[] = []
   const privatePaste = allows(user, 'createPaste') && allows(user, 'shareFiles')
-  const url = reason === 'link' ? asLink(trimmed) : null
-  const carries = url ? linkCarriesCredential(url) : null
-  if (url && can('links.create')) {
-    const rows: FindRow[] = []
-    // A link holding a token must go through review in Links.
-    if (!carries)
-      rows.push({
-        value: 'do:shorten-this',
-        icon: <LinkIcon className="h-4 w-4" />,
-        title: `Shorten ${readable(url)}`,
-        meta: 'Copies the short link',
-        whole: true,
-        run: () => shorten(url),
-      })
-    if (allows(user, 'viewLinks'))
-      rows.push({
-        value: 'do:open-in-links',
-        icon: carries ? (
-          <ShieldAlert className="h-4 w-4" />
-        ) : (
-          <ArrowRight className="h-4 w-4" />
-        ),
-        title: carries ? 'Open this link in Links' : 'Choose an ending',
-        whole: true,
-        meta: carries
-          ? `It carries ${carries}, so it isn’t shortened from here`
-          : 'Opens in Links',
-        run: () => {
-          handOff({ kind: 'link', url })
-          go('/dashboard/urls')
-        },
-      })
-    if (rows.length) groups.push({ heading: 'Link', rows })
-  }
-  // Without short links, a link can still become a paste.
-  else if (url && !carries && allows(user, 'createPaste'))
-    groups.push({
-      heading: 'Link',
-      rows: [
-        {
-          value: 'do:paste-link',
-          icon: <FileText className="h-4 w-4" />,
-          title: 'Open this link in Paste',
-          meta: 'Links aren’t searched',
-          run: () => {
-            handOff({ kind: 'text', text: url })
-            go('/dashboard/paste')
-          },
-        },
-      ],
-    })
   // Long text goes to Paste; text holding a secret only as a private
   // paste (the same rule as the paste card).
   // (A secret on several lines, or long, is text to keep, not a search.)
@@ -946,23 +825,6 @@ function heldGroups(
             : 'Long text isn’t searched',
           run: () => {
             handOff({ kind: 'text', text: query, private: !!textSecret })
-            go('/dashboard/paste')
-          },
-        },
-      ],
-    })
-  // A credential link the role can't hand to Links: a private paste.
-  if (linkNoted && privatePaste)
-    groups.push({
-      heading: 'Link',
-      rows: [
-        {
-          value: 'do:paste-private',
-          icon: <ShieldAlert className="h-4 w-4" />,
-          title: 'Open this link in Paste',
-          meta: 'As a private paste',
-          run: () => {
-            handOff({ kind: 'text', text: url ?? trimmed, private: true })
             go('/dashboard/paste')
           },
         },

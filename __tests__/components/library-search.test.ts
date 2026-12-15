@@ -248,7 +248,6 @@ describe('the library’s search field', () => {
     await act(async () => {
       await vi.dynamicImportSettled()
     })
-    // What the Shorten row does once the link is made.
     act(() => {
       list.props?.leaving()
       list.props?.close()
@@ -266,7 +265,7 @@ describe('the library’s search field', () => {
     expect(filters().search).toBe('canyon')
   })
 
-  it('keeps a link out of the search when its row puts the search back and leaves', async () => {
+  it('keeps a link out of the search when leaving the field without restoring focus', async () => {
     const onSearch = vi.fn()
     render(createElement(Library, { onSearch, start: view('search=canyon') }))
     act(() => field().focus())
@@ -274,7 +273,6 @@ describe('the library’s search field', () => {
     await act(async () => {
       await vi.dynamicImportSettled()
     })
-    // What the Shorten row does once the link is made, in one go.
     act(() => {
       list.props?.leaving()
       list.props?.close(false)

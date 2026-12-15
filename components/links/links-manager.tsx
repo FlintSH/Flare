@@ -41,7 +41,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { copyText, copyWhenReady } from '@/lib/client/clipboard'
 import { openLinkSheet } from '@/lib/client/file-sheet'
 import { LINKS_CHANGED, asLink, linkCarriesCredential } from '@/lib/client/give'
-import { onHandoff, takeHandoff } from '@/lib/client/handoff'
 import { claimPaste, isEditable } from '@/lib/client/paste-claim'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import {
@@ -375,7 +374,7 @@ function LinkComposer({
   const host = origin.replace(/^https?:\/\//, '')
   const address = withScheme(url)
   const tracking = useMemo(() => trackingParameters(address), [address])
-  // The same rule as Find and the paste card: said before it's made public.
+  // Warn before making an address with credentials public.
   const carries = useMemo(
     () => (address ? linkCarriesCredential(address) : null),
     [address]
@@ -541,31 +540,14 @@ function LinkComposer({
   )
 }
 
-/**
- * Fills the field with a link handed over by Paste, or pasted anywhere on
- * this page with no field focused.
- */
+/** Only Links takes a pasted address outside a field. */
 function useLinkIntake() {
   const [url, setUrl] = useState('')
   const field = useRef<HTMLInputElement>(null)
-  // People arrive with a link to paste, or one handed over by Paste; a
-  // phone's keyboard waits for a tap. Taken once the page is on screen, as a
-  // render can be thrown away and run again.
+  // Leave the phone keyboard closed until the field is tapped.
   useEffect(() => {
-    const take = () => {
-      const handed = takeHandoff('link')
-      if (handed) setUrl(handed.url)
-      return Boolean(handed)
-    }
-    take()
     if (window.matchMedia('(pointer: fine)').matches) field.current?.focus()
-    // Handed over while this page is open: it fills the field the same way.
-    return onHandoff(() => {
-      if (take()) field.current?.focus()
-    })
   }, [])
-  // A link pasted anywhere on this page, with no field focused, goes into
-  // the field, instead of the dashboard's paste-anywhere card.
   useEffect(() => {
     const release = claimPaste()
     const paste = (event: ClipboardEvent) => {

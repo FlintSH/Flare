@@ -4,22 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { usePathname, useRouter } from 'next/navigation'
 
-import {
-  AlertCircle,
-  FileText,
-  Files,
-  Link as LinkIcon,
-  Loader2,
-  ShieldAlert,
-  X,
-} from 'lucide-react'
+import { FileText, Files, ShieldAlert, X } from 'lucide-react'
 
 import { dropFolder } from '@/components/dashboard/drop-folder'
 import { QuickUploadSummary } from '@/components/dashboard/global-drop-zone'
-import { showShortLink } from '@/components/links/short-link-result'
 import { Button } from '@/components/ui/button'
 
-import { type Gift, readGift, shortenAndCopy } from '@/lib/client/give'
+import { type Gift, readGift } from '@/lib/client/give'
 import { handOff } from '@/lib/client/handoff'
 import { isEditable, pasteClaimed } from '@/lib/client/paste-claim'
 import { detectLanguage, suggestPasteName } from '@/lib/files/detect-language'
@@ -53,49 +44,18 @@ const plural = (count: number, word: string) =>
 
 type Access = {
   canUpload: boolean
-  canShorten: boolean
   canPaste: boolean
-  /** A paste that can be made private (a credential link may only go there so). */
+  /** A paste that can be made private. */
   privatePaste: boolean
-  viewLinks: boolean
-  /** Links can take over: shorten there with a chosen ending. */
-  toLinks: boolean
 }
 
 function offered(next: Gift, access: Access) {
   if (next.kind === 'files') return access.canUpload
-  if (next.kind === 'link') return access.canShorten || access.canPaste
   return access.canPaste
-}
-
-/** What the card's action does with what was pasted. */
-type Plan = 'upload' | 'paste' | 'links' | 'shorten' | 'none'
-
-function planFor(gift: Gift, access: Access): Plan {
-  if (gift.kind === 'files') return 'upload'
-  if (gift.kind === 'text') {
-    // Text holding a secret goes only as a private paste.
-    return gift.secret && !access.privatePaste ? 'none' : 'paste'
-  }
-  // A link carrying a credential is never shortened from here, as in
-  // Find: Links shows it, where making it public is a deliberate step.
-  if (gift.carries && access.toLinks) return 'links'
-  if (gift.carries && !access.privatePaste) return 'none'
-  if (!access.canShorten || gift.carries) {
-    return access.canPaste ? 'paste' : 'none'
-  }
-  return 'shorten'
-}
-
-function linkLabel(carries: boolean, access: Access) {
-  if (!carries) return access.canShorten ? 'Shorten' : 'Open in Paste'
-  if (access.toLinks) return 'Open in Links'
-  return access.privatePaste ? 'Open in Paste' : null
 }
 
 function actionLabel(gift: Gift, access: Access) {
   if (gift.kind === 'files') return 'Upload'
-  if (gift.kind === 'link') return linkLabel(Boolean(gift.carries), access)
   return gift.secret && !access.privatePaste ? null : 'Open in Paste'
 }
 
@@ -105,27 +65,10 @@ function giftTitle(gift: Gift) {
     const size = gift.files.reduce((sum, file) => sum + file.size, 0)
     return `${plural(gift.files.length, images ? 'image' : 'file')} · ${formatBytes(size)}`
   }
-  // A link that carries a credential is shown masked, with what it carries.
-  if (gift.kind === 'link')
-    return gift.carries
-      ? maskLinkForDisplay(gift.url)
-      : gift.url.replace(/^https?:\/\//, '')
   // A name made from text holding a secret could show the secret.
   return gift.secret
     ? plural(gift.lines, 'line')
     : `${plural(gift.lines, 'line')} · ${suggestPasteName(gift.text, detectLanguage(gift.text))}`
-}
-
-function linkDetail(gift: Extract<Gift, { kind: 'link' }>, access: Access) {
-  if (!gift.carries)
-    return access.canShorten
-      ? 'A short link with a random ending, copied for you.'
-      : 'Opens in Paste, where you choose how to share it.'
-  if (access.toLinks)
-    return `This link carries ${gift.carries}, so it isn’t shortened from here. Links shows it, and making it public is up to you.`
-  return access.privatePaste
-    ? `This link carries ${gift.carries}. It opens in Paste as a private paste.`
-    : `This link carries ${gift.carries}, so it isn’t shortened or shared from here.`
 }
 
 function textDetail(gift: Extract<Gift, { kind: 'text' }>, access: Access) {
@@ -139,8 +82,6 @@ function GiftIcon({ gift, warn }: { gift: Gift; warn: boolean }) {
   if (warn) return <ShieldAlert className="h-4 w-4" aria-hidden="true" />
   if (gift.kind === 'files')
     return <Files className="h-4 w-4" aria-hidden="true" />
-  if (gift.kind === 'link')
-    return <LinkIcon className="h-4 w-4" aria-hidden="true" />
   return <FileText className="h-4 w-4" aria-hidden="true" />
 }
 
@@ -165,7 +106,7 @@ function usePastedImage(gift: Gift | null) {
  * Paste anywhere: on any dashboard page without its own paste handling,
  * something pasted while no field has focus gets a card under the bar that
  * says what it is and offers the one thing to do with it. Files upload,
- * a link is shortened, text opens in Paste. Nothing pasted leaves the page
+ * text opens in Paste. Nothing pasted leaves the page
  * until the action is chosen.
  */
 export function PasteAnywhere({
@@ -175,38 +116,25 @@ export function PasteAnywhere({
   maxSize: number | null
   saved: SavedUploadSettings | null
 }) {
-  const { user, can } = usePermissions()
+  const { user } = usePermissions()
   const router = useRouter()
   const { read: readDefaults, reading } = useFreshDefaults()
   const pathname = usePathname()
   const { toast } = useToast()
   const [gift, setGift] = useState<Gift | null>(null)
   const shownAt = useRef(0)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const returnFocus = useRef<HTMLElement | null>(null)
-  // Each card is a generation; a request answers only the card that sent it.
-  const generation = useRef(0)
   const action = useRef<HTMLButtonElement>(null)
 
-  const canShorten = can('links.create')
   const canPaste = allows(user, 'createPaste')
-  const viewLinks = allows(user, 'viewLinks')
   const access: Access = {
     canUpload: allows(user, 'uploadFiles'),
-    canShorten,
     canPaste,
     privatePaste: canPaste && allows(user, 'shareFiles'),
-    viewLinks,
-    toLinks: canShorten && viewLinks,
   }
 
   const dismiss = useCallback(() => {
-    // A shortening still on its way answers nothing once this is gone.
-    generation.current += 1
     setGift(null)
-    setError('')
-    setBusy(false)
     const back = returnFocus.current
     returnFocus.current = null
     if (back?.isConnected) back.focus()
@@ -223,7 +151,7 @@ export function PasteAnywhere({
         return
       if (event.defaultPrevented) {
         // Upload already started the pasted files. Retire the earlier
-        // text/link card so Enter can't still confirm it.
+        // text card so Enter can't still confirm it.
         if (gift && event.clipboardData.files.length) dismiss()
         return
       }
@@ -231,18 +159,18 @@ export function PasteAnywhere({
         files: Array.from(event.clipboardData.files),
         text: event.clipboardData.getData('text/plain'),
       })
-      if (!next || !offered(next, access)) return
+      if (!next || !offered(next, access)) {
+        if (gift) dismiss()
+        return
+      }
       event.preventDefault()
       if (!returnFocus.current)
         returnFocus.current =
           document.activeElement instanceof HTMLElement
             ? document.activeElement
             : null
-      generation.current += 1
       if (next.kind === 'files') readDefaults()
       setGift(next)
-      setError('')
-      setBusy(false)
       shownAt.current = performance.now()
     }
     // Upload takes files on document first, regardless of component mount order.
@@ -259,7 +187,6 @@ export function PasteAnywhere({
 
   // Focus goes to the action, or to Dismiss when the card has none.
   const dismissButton = useRef<HTMLButtonElement>(null)
-  const confirming = useRef<number | null>(null)
   useEffect(() => {
     if (!gift) return
     ;(action.current ?? dismissButton.current)?.focus({ preventScroll: true })
@@ -297,53 +224,10 @@ export function PasteAnywhere({
     dismiss()
   }
 
-  const shorten = async (url: string) => {
-    setBusy(true)
-    const sent = generation.current
-    try {
-      const made = await shortenAndCopy(url)
-      showShortLink(made, viewLinks)
-      if (generation.current === sent) dismiss()
-    } catch (failure) {
-      if (generation.current !== sent) return
-      setBusy(false)
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : 'Could not create the link. Try again.'
-      )
-    }
-  }
-
-  const customize = () => {
-    if (gift.kind !== 'link') return
-    handOff({ kind: 'link', url: gift.url })
-    setGift(null)
-    router.push('/dashboard/urls')
-  }
-
-  const act = async () => {
-    setError('')
-    const plan = planFor(gift, access)
-    if (plan === 'upload' && gift.kind === 'files') return upload(gift.files)
-    if (plan === 'links') return customize()
-    if (plan === 'paste' && gift.kind === 'text')
-      return openPaste(gift.text, Boolean(gift.secret))
-    if (gift.kind !== 'link') return
-    // A credential link becomes a private paste, never a public one.
-    if (plan === 'paste') return openPaste(gift.url, Boolean(gift.carries))
-    if (plan === 'shorten') await shorten(gift.url)
-  }
-
   const confirm = () => {
-    // A ref as well as `busy`: two presses in one frame both see it unset.
-    // Per card: one pasted over a card still at work starts free.
-    const card = generation.current
-    if (busy || confirming.current === card) return
-    confirming.current = card
-    return act().finally(() => {
-      if (confirming.current === card) confirming.current = null
-    })
+    if (gift.kind === 'files') upload(gift.files)
+    else if (!gift.secret || access.privatePaste)
+      openPaste(gift.text, Boolean(gift.secret))
   }
 
   return (
@@ -359,14 +243,10 @@ export function PasteAnywhere({
             canShare={allows(user, 'shareFiles')}
             folderId={folderId}
           />
-        ) : gift.kind === 'link' ? (
-          linkDetail(gift, access)
         ) : (
           textDetail(gift, access)
         )
       }
-      busy={busy}
-      error={error}
       actionRef={action}
       dismissRef={dismissButton}
       onKeyDown={(event) => {
@@ -382,8 +262,7 @@ export function PasteAnywhere({
           event.preventDefault()
       }}
       onDismiss={dismiss}
-      onCustomize={customize}
-      onConfirm={() => void confirm()}
+      onConfirm={confirm}
     />
   )
 }
@@ -393,30 +272,23 @@ function PasteCard({
   access,
   preview,
   detail,
-  busy,
-  error,
   actionRef,
   dismissRef,
   onKeyDown,
   onDismiss,
-  onCustomize,
   onConfirm,
 }: {
   gift: Gift
   access: Access
   preview: string | undefined
   detail: React.ReactNode
-  busy: boolean
-  error: string
   actionRef: React.RefObject<HTMLButtonElement | null>
   dismissRef: React.RefObject<HTMLButtonElement | null>
   onKeyDown: (event: React.KeyboardEvent) => void
   onDismiss: () => void
-  onCustomize: () => void
   onConfirm: () => void
 }) {
-  const carries = gift.kind === 'link' && Boolean(gift.carries)
-  const warn = carries || (gift.kind === 'text' && Boolean(gift.secret))
+  const warn = gift.kind === 'text' && Boolean(gift.secret)
   const title = giftTitle(gift)
   const label = actionLabel(gift, access)
   return (
@@ -444,15 +316,7 @@ function PasteCard({
             )}
           </span>
           <div className="min-w-0 flex-1">
-            <p
-              className={cn(
-                'text-sm font-medium',
-                gift.kind === 'link'
-                  ? 'line-clamp-2 [overflow-wrap:anywhere]'
-                  : 'truncate'
-              )}
-              title={title}
-            >
+            <p className="truncate text-sm font-medium" title={title}>
               {title}
             </p>
             <p className="mt-0.5 text-pretty text-xs text-muted-foreground">
@@ -464,18 +328,6 @@ function PasteCard({
               <pre className="mt-2 max-h-20 overflow-hidden whitespace-pre-wrap break-all rounded-md bg-muted/40 px-2 py-1.5 font-mono text-[11px] leading-4 text-muted-foreground [mask-image:linear-gradient(to_bottom,black_60%,transparent)]">
                 {gift.text.slice(0, 600)}
               </pre>
-            )}
-            {error && (
-              <p
-                role="alert"
-                className="mt-1.5 flex items-start gap-1.5 text-xs text-destructive"
-              >
-                <AlertCircle
-                  className="mt-px h-3.5 w-3.5 shrink-0"
-                  aria-hidden="true"
-                />
-                {error}
-              </p>
             )}
           </div>
           <Button
@@ -490,76 +342,17 @@ function PasteCard({
             <X className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
-        <PasteCardActions
-          offerEnding={gift.kind === 'link' && !carries && access.toLinks}
-          label={label}
-          retry={!!error && gift.kind === 'link'}
-          busy={busy}
-          actionRef={actionRef}
-          onCustomize={onCustomize}
-          onConfirm={onConfirm}
-        />
+        {label && (
+          <div className="mt-3 flex justify-end">
+            <Button ref={actionRef} size="sm" onClick={onConfirm}>
+              {label}
+              <kbd className="ml-1 hidden rounded border border-current/30 px-1 font-sans text-[10px] opacity-70 sm:inline">
+                ↵
+              </kbd>
+            </Button>
+          </div>
+        )}
       </section>
     </div>
   )
-}
-
-function PasteCardActions({
-  offerEnding,
-  label,
-  retry,
-  busy,
-  actionRef,
-  onCustomize,
-  onConfirm,
-}: {
-  offerEnding: boolean
-  label: string | null
-  retry: boolean
-  busy: boolean
-  actionRef: React.RefObject<HTMLButtonElement | null>
-  onCustomize: () => void
-  onConfirm: () => void
-}) {
-  return (
-    <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-      {offerEnding && (
-        <Button variant="ghost" size="sm" disabled={busy} onClick={onCustomize}>
-          Choose an ending
-        </Button>
-      )}
-      {label && (
-        <Button
-          ref={actionRef}
-          size="sm"
-          disabled={busy}
-          onClick={onConfirm}
-          variant="default"
-        >
-          {busy && (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          )}
-          {retry ? 'Try again' : label}
-          {
-            <kbd className="ml-1 hidden rounded border border-current/30 px-1 font-sans text-[10px] opacity-70 sm:inline">
-              ↵
-            </kbd>
-          }
-        </Button>
-      )}
-    </div>
-  )
-}
-
-/**
- * A link that carries a credential, shown by its host alone: the token can
- * be in the path as well as the query.
- */
-function maskLinkForDisplay(url: string) {
-  try {
-    const parsed = new URL(url)
-    return `${parsed.host}/…`
-  } catch {
-    return 'Link'
-  }
 }
