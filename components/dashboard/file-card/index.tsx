@@ -64,7 +64,9 @@ function CardName({ name }: { name: string }) {
   const tail = boundary < 0 ? end.length : end.length - boundary
   return (
     <>
-      <span className="truncate">{parts.slice(0, -tail).join('')}</span>
+      <span className="overflow-hidden text-ellipsis whitespace-pre">
+        {parts.slice(0, -tail).join('')}
+      </span>
       <span className="flex max-w-[70%] shrink-0 justify-end overflow-hidden">
         {parts.slice(-tail).join('')}
       </span>

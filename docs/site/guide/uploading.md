@@ -34,7 +34,7 @@ When your role has `folders.manage`, Flare creates or reuses the matching nested
 For large batches:
 
 - **Automatic compact list:** At 25 or more files, the batch switches automatically to a window-virtualized **Compact list** view so 1,000-file folders scroll smoothly with thumbnails loaded only for visible rows. Batches of 5 or more files also show a **Card grid** / **Compact list** toggle.
-- **Status filters:** Large batches, or any batch with paused or failed files, show filter pills (**All**, **Active**, **Paused**, **Failed**, **Done**) for non-zero states. While an upload is running in compact list view, active, paused and failed files stay pinned to the top.
+- **Status filters:** When there’s more than one status in a batch, large batches and those with paused or failed files show filter pills (**All**, **Active**, **Paused**, **Failed**, **Done**) for non-zero states. While an upload is running in compact list view, active, paused and failed files stay pinned to the top.
 - **Batch controls:** Use **Pause** / **Resume** for the whole queue, **Retry failed** to retry every retryable failure at once, and **Cancel remaining** in the **⋯** menu to abort every waiting, paused or uploading file while keeping finished links.
 
 ## Pause, resume, and network recovery
@@ -94,7 +94,12 @@ While you are on any dashboard page outside **Upload**, a compact **Uploads** pa
 
 - **Live status and controls:** View overall progress, combined transfer speed, estimated time remaining, and per-file thumbnails and progress bars. Use **Pause all** / **Resume all** in the header, or pause, resume, retry, cancel, or copy individual rows. Active, paused, and failed files stay pinned to the top while transfers run, and large folder drops (1,000+ files) scroll through a virtualized list.
 - **Minimize and safe close:** Minimize the panel to a single status bar with a thin bottom progress indicator while you keep browsing. Closing the panel after a batch finishes dismisses it without affecting your files; closing while a folder scan or upload is still pending asks for inline confirmation (**Keep going** / **Cancel all**) before stopping active work.
-- **Quick actions when done:** Click any finished filename to open its [sheet](./moving-around#a-sheet-for-every-file-and-link), copy one link or **Copy N links** (using your chosen copy format), filter mixed results by **All** / **Failed**, jump directly into a dropped folder with **Open \<folder\>** (when your role has `files.read`), or open the full **Upload** page. Retrying an earlier failed upload brings it into the active batch so its status and outcome stay visible in the panel. Regular notifications automatically stack above the corner panel so they never cover it.
+- **Copy without expanding:** Once every upload succeeds, choose **Copy link** or **Copy links** on the minimized bar. On phones the panel starts minimized. Links use the [format you chose](#use-the-finished-links) on **Upload**.
+- **Open the panel** to copy individual links, copy the successful ones in a mixed batch or filter by **All** / **Failed**. Click a finished filename for its [sheet](./moving-around#a-sheet-for-every-file-and-link), **Open \<folder\>** to visit a dropped folder (requires `files.read`) or **Open Upload** for the full list. Retrying an earlier failure brings it into the active batch. Notifications stack above the panel.
+
+<div style="max-width: 320px; margin-inline: auto">
+<Screenshot src="/screenshots/workspace/upload-minimized-links.webp" alt="Files on a phone with a minimized bar showing 2 uploaded, Copy links and a close button" caption="Only the two links from this batch go on the clipboard." />
+</div>
 
 Earlier builds refused files dropped while another drop was still uploading, with **An upload is already in progress**, and showed only a single progress toast without per-file controls.
 

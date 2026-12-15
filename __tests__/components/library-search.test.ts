@@ -327,9 +327,9 @@ describe('the library’s search field', () => {
     )
   })
 
-  it('shows a short prompt after the tokens', () => {
+  it('keeps the full search name with a compact prompt before and after tokens', () => {
     render(createElement(Library))
-    expect(field().placeholder).toBe('Search your files')
+    expect(field().placeholder).toBe('Search files')
     cleanup()
     render(createElement(Library, { start: view('visibility=public') }))
     expect(field().placeholder).toBe('Search')

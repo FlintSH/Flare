@@ -108,6 +108,7 @@ import { EXPORT_LIFETIME_CHOICES } from '@/lib/users/export-shared'
 import { cn } from '@/lib/utils'
 
 import { useHydrated } from '@/hooks/use-hydrated'
+import { newIntentHref } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import { usePreferenceSection } from '@/hooks/use-preference-section'
 import { useToast } from '@/hooks/use-toast'
@@ -1617,7 +1618,10 @@ function McpServerCard({
           {/* Connections live in Integrations, which needs its own permission. */}
           {savedConfig.settings.general.mcp.enabled && can('tokens.manage') && (
             <Link
-              href="/dashboard/profile?section=integrations#connections"
+              href={newIntentHref(
+                '/dashboard/profile?section=integrations#connections',
+                'agent'
+              )}
               className={cn('text-sm', textLinkClassName)}
             >
               Connect an agent

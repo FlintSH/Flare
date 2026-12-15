@@ -15,7 +15,7 @@ The MCP server lets people connect AI agents such as Claude Code, Codex, Cursor,
 
 <Screenshot src="/screenshots/agents/settings-mcp-server.webp" alt="MCP server card in Settings Access with Enable the MCP server switched on above the sentence Agents can connect and act for an account, once its owner signs them in or gives them a token, then Allow administration through MCP switched on above the sentence Agents can be given permission to manage users, roles, other accounts' content and instance settings, up to what the account's role allows, the Server URL http://localhost:3193/api/mcp beside a Copy URL button, a note that Claude and ChatGPT on the web need a public HTTPS address while local clients work with this address, and a link to the agents guide" caption="Both switches and the address agents connect to, on a local demonstration instance. The second switch appears once the server is on. The note under the address appears when it is not a public HTTPS one." />
 
-Under the switch the card says what it opens: **Agents can connect and act for an account, once its owner signs them in or gives them a token. They can do only what that connection and the account's role allow.** The card then shows the **Server URL** that agents connect to, with **Copy URL**. Once the switch is saved on, **Connect an agent** opens **Profile → Integrations** at **Connections**, where you can connect your own agent; it shows only when your role has `tokens.manage`. **Read the agents guide** opens [Connect an agent](/guide/agents) for the version you run. Opening Settings needs `settings.read`; the switch itself needs `settings.security`, the permission that also governs registration and single sign-on, because it opens a new way to reach the instance.
+Under the switch the card says what it opens: **Agents can connect and act for an account, once its owner signs them in or gives them a token. They can do only what that connection and the account's role allow.** The card then shows the **Server URL** that agents connect to, with **Copy URL**. Once the switch is saved on, **Connect an agent** opens the **AI agent** setup directly in **Profile → Integrations**. The link shows only when your role has `tokens.manage`. **Read the agents guide** opens [Connect an agent](/guide/agents) for the version you run. Opening Settings needs `settings.read`; the switch itself needs `settings.security`, the permission that also governs registration and single sign-on, because it opens a new way to reach the instance.
 
 From the next request on:
 
@@ -197,7 +197,7 @@ Nothing is deleted. Tokens are kept as they are, and so are the connections of a
 
 ## Review what agents did
 
-Every tool call an agent makes is recorded in the [audit log](./audit). Set **Category** to `mcp` to see them; the category is offered once the first call has been recorded:
+Every tool call an agent makes is recorded in the [audit log](./audit). Open **Filters**, set **Category** to `mcp` and choose **Apply filters**. The category appears after the first recorded call.
 
 - **Action** is `mcp.` and the tool, such as `mcp.read_file`, `mcp.set_file_sharing`, or `mcp.delete_files`. The tools this page describes above are `mcp.extract_archive`, `mcp.create_archive`, `mcp.export_account`, `mcp.update_profile`, `mcp.save_upload_profile`, and `mcp.delete_upload_profile`. The invite and administration tools are recorded the same way, from `mcp.list_invites` to `mcp.update_instance_appearance`, with the invite, user, role, or settings section as the target. A moderator mode call is recorded under its tool, such as `mcp.delete_files`, with the other account's file as the target.
 - **Outcome** is `success`, `denied` when the connection or the role did not allow the call, or `failure`.
@@ -207,7 +207,7 @@ Every tool call an agent makes is recorded in the [audit log](./audit). Set **Ca
 
 The changes themselves also appear as the usual events, such as `file.create`, `user.update`, or `upload_profile.create`, in their own categories. To see what agents changed in the instance, filter **Category** to `mcp` and look for the administration tools, or search by **Action**, such as `mcp.update_instance_settings`. The [reference](/api/mcp#audit) has the details.
 
-<Screenshot src="/screenshots/agents/audit-mcp.webp" alt="Audit log filtered to the mcp category: a denied MCP delete files call, then successful set file sharing, search files, tag files, move files and upload file events by Alex Morgan, with resize.py, 2 files, lavender-hills.jpg and release-notes.md as targets" caption="Two agents at work on demonstration files. The read-only one was refused when it tried to delete." />
+<Screenshot src="/screenshots/agents/audit-mcp.webp" alt="Audit log filtered to the mcp category: a denied MCP delete files call, then successful set file sharing, search files, tag files, move files and upload file events by Alex Morgan, with resize.py, 2 files, lavender-hills.jpg and release-notes.md as targets" caption="The read-only agent was refused when it tried to delete a file. This earlier view shows the fields now under Filters." />
 
 Connecting is recorded in the `authentication` category, beside the sign-ins of people. Set **Category** to `authentication` and choose an **Action**, or search for `agent_connection` or `oauth`:
 

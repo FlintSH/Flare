@@ -83,7 +83,11 @@ Turning visual search off stops new indexing and searches by what files show at 
 
 #### Index existing files
 
-Below the switches, **Existing files** shows how far each enabled kind of search has got, for every account on the instance:
+Under **Search**, open **Existing files** to start or pause indexing and see progress across accounts. It starts collapsed. Flare remembers your choice for your account in this browser. Closing the row leaves indexing running and keeps the remaining count or a download failure visible. Reopening checks the queue immediately, including work another administrator started or paused.
+
+<Screenshot src="/screenshots/workspace/index-collapsed.webp" alt="The Search settings show Existing files collapsed with 48 left." caption="The remaining count stays visible when you close Existing files. This example uses a simulated queue." />
+
+The progress bars cover every account on the instance:
 
 - **Images and videos**: how many visual search has indexed.
 - **Text in images**: how many images PP-OCRv6 has read. Images whose text Tesseract read are drawn as a paler part of the bar, with **N can be read again more accurately** under it.
@@ -99,7 +103,7 @@ While files wait, the card shows the work as it happens:
 - **The last few files finished**, under **Just finished**, with how many lines of text each had, how many stills of a video were indexed, or whether it failed. It shows the last five files finished in the past 10 minutes, so it stays for a while after indexing ends.
 - **By account**: the accounts the waiting files belong to, most waiting first, with how many of each account's files are waiting and how many failed. It shows ten accounts and counts the rest.
 
-<Screenshot src="/evidence/modern-ocr/backfill-live-dark.webp" alt="The Search card while indexing: Indexing existing files with 48 left, 32 a minute, about 2 minutes, a small throughput chart and a Pause button; ui-3.webp from Mira Chen being read, Found 13 lines; the Text in images bar at 6 of 55 with 49 that can be read again more accurately; five files under Just finished with their line counts; and By account listing Mira Chen with 32 waiting and Sam Okafor with 17" caption="Indexing existing files in Settings → General. Each file shows its name and account, never its contents." />
+<Screenshot src="/evidence/modern-ocr/backfill-live-dark.webp" alt="Indexing existing files expanded on a phone, showing 48 left, a Pause button, Station map.png in progress, and the last file completed." caption="Simulated indexing activity in the live Settings panel. Open the row for file and account details." />
 
 The card shows file names and accounts only, never what a file contains: no text that was read, and no previews. To look at an account's files, open it in [Users](./users). File names need `content.read` and accounts need `users.read`; without them the card says **An image** or **A video**. With motion reduced in the system settings, the counts change without animating.
 

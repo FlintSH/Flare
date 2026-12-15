@@ -35,13 +35,13 @@ Flare keeps nothing between requests, so it cannot announce a changed tool list,
 
 Send a bearer credential in the `Authorization` header. The MCP endpoint accepts two kinds:
 
-|             | Access token from a sign-in                                                    | Named API token                                                                                 |
-| ----------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| Looks like  | `fla_` and 43 characters                                                       | `flr_` and 43 characters                                                                        |
-| Made by     | [Signing in with OAuth](#sign-in-with-oauth), once a person allows the client  | **New connection → AI agent → Use a token instead**, or an **API token** with **Agent access**  |
-| Lasts       | 1 hour. The client renews it with its refresh token.                           | Until the expiry its owner chose, or until revoked                                              |
-| Scopes      | What the person allowed on the consent screen, which they can change afterward | Fixed when it is created, and must include `mcp`                                                |
-| Accepted on | `/api/mcp` only                                                                | `/api/mcp`, and the REST API for the scopes that [work there](./authentication#scope-reference) |
+|             | Access token from a sign-in                                                    | Named API token                                                                                               |
+| ----------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| Looks like  | `fla_` and 43 characters                                                       | `flr_` and 43 characters                                                                                      |
+| Made by     | [Signing in with OAuth](#sign-in-with-oauth), once a person allows the client  | **New connection → AI agent → Manual setup → Use a token instead**, or an **API token** with **Agent access** |
+| Lasts       | 1 hour. The client renews it with its refresh token.                           | Until the expiry its owner chose, or until revoked                                                            |
+| Scopes      | What the person allowed on the consent screen, which they can change afterward | Fixed when it is created, and must include `mcp`                                                              |
+| Accepted on | `/api/mcp` only                                                                | `/api/mcp`, and the REST API for the scopes that [work there](./authentication#scope-reference)               |
 
 ```http
 Authorization: Bearer fla_YOUR_ACCESS_TOKEN
@@ -341,7 +341,7 @@ A named API token that has **Agent access** works in place of a sign-in:
 Authorization: Bearer flr_YOUR_TOKEN
 ```
 
-Agent access is the `mcp` scope in the [scope reference](./authentication#scope-reference). **New connection → AI agent → Use a token instead** in **Profile → Integrations** creates such a token; an **API token** does too when its **Agent access** box is checked.
+Agent access is the `mcp` scope in the [scope reference](./authentication#scope-reference). **New connection → AI agent → Manual setup → Use a token instead** in **Profile → Integrations** creates such a token; an **API token** does too when its **Agent access** box is checked.
 
 A token [bound to an upload profile](./authentication#bind-uploads-to-a-profile) stays bound here: its uploads and the files its archive calls create use that profile, and naming another one fails. A token with [upload settings of its own](./authentication#upload-settings-on-a-token) uploads with them over the default profile in the same way, and so do the files its archive calls create; an upload that asks for something else fails. Either token cannot create, change, or delete upload profiles, or change the account's default upload settings, whatever its scopes; see [account settings and upload profiles](#account-settings-and-upload-profiles). A connection made by signing in is never bound to a profile.
 

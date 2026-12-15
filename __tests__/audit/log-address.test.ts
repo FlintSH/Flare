@@ -82,6 +82,36 @@ const loaded = () =>
   )
 
 describe('audit log address', () => {
+  it('only offers relevant actions and keeps drafts when Filters closes', async () => {
+    show()
+    await loaded()
+    const toggle = screen.getByRole('button', { name: 'Filters' })
+    const apply = () => screen.queryByRole('button', { name: 'Apply filters' })
+    const clear = () => screen.queryByRole('button', { name: 'Clear filters' })
+    expect(apply()).toBeNull()
+    expect(clear()).toBeNull()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('combobox', { name: 'Outcome' })).toBeNull()
+    fireEvent.click(toggle)
+    fireEvent.change(screen.getByRole('combobox', { name: 'Outcome' }), {
+      target: { value: 'denied' },
+    })
+    fireEvent.click(toggle)
+    expect(window.location.search).toBe('')
+    expect(clear()).toBeTruthy()
+    apply()!.focus()
+    fireEvent.click(apply()!)
+    await loaded()
+    expect(document.activeElement).toBe(toggle)
+    expect(toggle.textContent).toBe('Filters (1 active)')
+    expect(applied()).toEqual(['Outcome: Denied'])
+    expect(apply()).toBeNull()
+    fireEvent.click(clear()!)
+    await loaded()
+    expect(clear()).toBeNull()
+    expect(window.location.search).toBe('')
+  })
+
   it('starts from the filters in the address', async () => {
     show('/dashboard/audit?outcome=denied&actorId=user-7&range=7')
     await loaded()

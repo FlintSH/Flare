@@ -8,6 +8,7 @@ import {
   vi,
 } from 'vitest'
 
+import { lockSettings } from '@/lib/database/locks'
 import { IMAGE_CENTER, TEXT_CENTER } from '@/lib/search/visual/vectors'
 
 // A database of its own: these tests claim every waiting file.
@@ -1217,25 +1218,32 @@ suite('visual search indexing against disposable PostgreSQL', () => {
         where: { id: { not: 'photo-new' } },
         data: { searchIndexPendingAt: null },
       })
-      await other.$executeRaw`SELECT pg_advisory_lock(721150092)`
-      run = indexer.indexPendingFiles()
-      // The release waits on the settings lock...
-      let waiting = 0
-      for (let i = 0; i < 200 && !waiting; i++) {
-        ;[{ waiting }] = await other.$queryRaw<{ waiting: number }[]>`
-          SELECT count(*)::int AS waiting FROM pg_locks
-          WHERE locktype = 'advisory' AND NOT granted
-            AND database = (
-              SELECT oid FROM pg_database WHERE datname = current_database()
-            )`
-        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 25))
-      }
-      expect(waiting).toBeGreaterThan(0)
-      // ...without holding the file's row, which the other side may need.
-      const free = await other.$queryRaw<{ id: string }[]>`
-        SELECT id FROM "File" WHERE id = 'photo-new' FOR UPDATE NOWAIT`
-      expect(free).toHaveLength(1)
-      await other.$executeRaw`SELECT pg_advisory_unlock(721150092)`
+      // A session lock can outlive a pooled query. Keep both the lock and
+      // the row probe on one connection and release them together on exit.
+      await other.$transaction(
+        async (tx) => {
+          await lockSettings(tx)
+          run = indexer.indexPendingFiles()
+          // The release waits on the settings lock...
+          let waiting = 0
+          for (let i = 0; i < 200 && !waiting; i++) {
+            ;[{ waiting }] = await tx.$queryRaw<{ waiting: number }[]>`
+              SELECT count(*)::int AS waiting FROM pg_locks
+              WHERE locktype = 'advisory' AND NOT granted
+                AND database = (
+                  SELECT oid FROM pg_database WHERE datname = current_database()
+                )`
+            if (!waiting)
+              await new Promise((resolve) => setTimeout(resolve, 25))
+          }
+          expect(waiting).toBeGreaterThan(0)
+          // ...without holding the file's row, which the other side may need.
+          const free = await tx.$queryRaw<{ id: string }[]>`
+            SELECT id FROM "File" WHERE id = 'photo-new' FOR UPDATE NOWAIT`
+          expect(free).toHaveLength(1)
+        },
+        { timeout: 15_000 }
+      )
       await run
       expect(
         await prisma.file.findUniqueOrThrow({
@@ -1245,7 +1253,6 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       ).toEqual({ ocrModel: 'pp-ocrv6-small', searchIndexPendingAt: null })
     } finally {
       // The run finishes before the next test, whatever failed here.
-      await other.$executeRaw`SELECT pg_advisory_unlock_all()`
       await run?.catch(() => {})
       await other.$disconnect()
     }

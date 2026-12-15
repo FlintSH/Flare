@@ -21,6 +21,15 @@ export interface DockHeading {
   readonly detail: string | null
 }
 
+/** The collapsed bar cannot explain partial results. Only copy a full batch. */
+export function canCopyCollapsed(summary: BatchSummary, heading: DockHeading) {
+  return (
+    heading.icon === 'done' &&
+    summary.done.length > 0 &&
+    summary.done.length === summary.newest.length
+  )
+}
+
 function etaLabel(seconds: number): string | null {
   if (!Number.isFinite(seconds) || seconds <= 0) return null
   if (seconds < 60) return `about ${Math.max(1, Math.round(seconds))} s left`

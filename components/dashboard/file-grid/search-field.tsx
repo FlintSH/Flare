@@ -300,6 +300,12 @@ function useSearchDraft(
   }
 }
 
+// Keep the full accessible name while leaving room for Filter on phones.
+function fieldPrompt(label: string, tokenCount: number) {
+  if (tokenCount) return 'Search'
+  return label === 'Search your files' ? 'Search files' : label
+}
+
 /**
  * The library's search field, and everything that narrows the library: the
  * words you type filter the grid as you type them, and each filter sits in
@@ -425,7 +431,7 @@ export function SearchField({
             spellCheck={false}
             enterKeyHint="search"
             // Tokens say what the field holds; the words go after them.
-            placeholder={tokens.length ? 'Search' : placeholder}
+            placeholder={fieldPrompt(placeholder, tokens.length)}
             value={text}
             onChange={(event) => type(event.target.value)}
             onFocus={() => {

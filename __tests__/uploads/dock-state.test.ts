@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest'
 import {
   batchStatus,
   batchSummary,
+  deriveBatchViewState,
   queueIsPaused,
 } from '@/components/upload/batch-summary'
 import {
+  canCopyCollapsed,
   canDismissWithoutConfirm,
   cancelConfirmTarget,
   dockHeading,
@@ -37,6 +39,77 @@ function trayFile(overrides: Partial<TrayFile> & { key: number }): TrayFile {
 }
 
 describe('corner upload dock state', () => {
+  it('only offers one-tap copy for a complete batch with all links available', () => {
+    const saved = trayFile({
+      key: 1,
+      status: 'done',
+      result: { id: '1', link: 'https://f/1', name: 'file.txt' },
+    })
+    const success = batchSummary([saved], 1, null)
+    expect(
+      canCopyCollapsed(success, dockHeading(success, NO_PAUSE, null))
+    ).toBe(true)
+    expect(
+      canCopyCollapsed(
+        success,
+        dockHeading(success, NO_PAUSE, { found: 1, cancel: () => {} })
+      )
+    ).toBe(false)
+    for (const status of [
+      'failed',
+      'sending',
+      'waiting',
+      'paused',
+      'held',
+      'done',
+    ] as const) {
+      const partial = batchSummary(
+        [saved, trayFile({ key: 2, status })],
+        1,
+        null
+      )
+      expect(
+        canCopyCollapsed(partial, dockHeading(partial, NO_PAUSE, null))
+      ).toBe(false)
+    }
+  })
+
+  it('shows filters only when they narrow the batch and never hides rows behind absent controls', () => {
+    const queued = Array.from({ length: 13 }, (_, key) => trayFile({ key }))
+    const active = batchSummary(queued, 1, null)
+    expect(
+      deriveBatchViewState(active, NO_PAUSE, 'all', 'auto').showFilterStrip
+    ).toBe(false)
+    const failures = queued.map((item) => ({
+      ...item,
+      status: 'failed' as const,
+    }))
+    const allFailed = batchSummary(failures, 1, null)
+    expect(
+      deriveBatchViewState(allFailed, NO_PAUSE, 'failed', 'auto')
+        .showFilterStrip
+    ).toBe(false)
+    const mixed = batchSummary([queued[0]!, failures[1]!], 1, null)
+    expect(
+      deriveBatchViewState(mixed, NO_PAUSE, 'failed', 'auto')
+    ).toMatchObject({ showFilterStrip: true, activeFilter: 'failed' })
+    const retried = batchSummary(
+      [
+        queued[0]!,
+        trayFile({
+          key: 2,
+          status: 'done',
+          result: { id: '2', link: 'https://f/2', name: 'done.txt' },
+        }),
+      ],
+      1,
+      null
+    )
+    expect(
+      deriveBatchViewState(retried, NO_PAUSE, 'done', 'auto')
+    ).toMatchObject({ showFilterStrip: false, activeFilter: 'all' })
+  })
+
   it('only offers batch controls for transfers that can still be stopped', () => {
     const saved = trayFile({ key: 1, status: 'sending', uploaded: 1000 })
     const finishing = batchSummary([saved], 1, null)

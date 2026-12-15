@@ -52,6 +52,7 @@ import {
   type CancelConfirmTarget,
   type DockFilter,
   type DockHeading,
+  canCopyCollapsed,
   canDismissWithoutConfirm,
   cancelConfirmTarget,
   dockHeading,
@@ -113,7 +114,7 @@ function useDockClipboard(
   toast: ReturnType<typeof useToast>['toast']
 ) {
   const [copiedKeys, setCopiedKeys] = useState<ReadonlySet<number>>(new Set())
-  const [copiedBatch, setCopiedBatch] = useState(false)
+  const [copiedRows, setCopiedRows] = useState<readonly TrayFile[] | null>(null)
   const copyTimers = useRef<
     Map<number | 'batch', ReturnType<typeof setTimeout>>
   >(new Map())
@@ -170,12 +171,12 @@ function useDockClipboard(
       )
       .join('\n')
     if (await copyText(text)) {
-      setCopiedBatch(true)
+      setCopiedRows(done)
       const existing = copyTimers.current.get('batch')
       if (existing) clearTimeout(existing)
       const timer = setTimeout(() => {
         copyTimers.current.delete('batch')
-        setCopiedBatch(false)
+        setCopiedRows(null)
       }, 1600)
       copyTimers.current.set('batch', timer)
     } else {
@@ -190,7 +191,7 @@ function useDockClipboard(
     }
   }, [done, format, toast])
 
-  return { copiedKeys, copiedBatch, copyFile, copyAll }
+  return { copiedKeys, copiedBatch: copiedRows === done, copyFile, copyAll }
 }
 
 /**
@@ -340,6 +341,8 @@ export function UploadDock() {
         showCollapsedRail={collapsed && showProgressBar}
         percent={progress.percent}
         queuePaused={queuePaused}
+        copiedBatch={copiedBatch}
+        onCopyAll={copyAll}
         onPauseAll={() => tray.pauseAll()}
         onResumeAll={() => tray.resumeAll()}
         onToggleCollapse={() => setUserCollapsed(!collapsed)}
@@ -372,9 +375,8 @@ export function UploadDock() {
             setFilterState({ mode, activity: activityId })
           }
           onCancelScan={() => scan?.cancel()}
-          onResumeAll={() => tray.resumeAll()}
           onRetryFailed={() => tray.retryFailed()}
-          onCopyAll={() => void copyAll()}
+          onCopyAll={copyAll}
         />
       )}
 
@@ -400,7 +402,6 @@ function DockBody({
   copiedBatch,
   onFilterChange,
   onCancelScan,
-  onResumeAll,
   onRetryFailed,
   onCopyAll,
 }: {
@@ -417,7 +418,6 @@ function DockBody({
   copiedBatch: boolean
   onFilterChange: (mode: DockFilter) => void
   onCancelScan: () => void
-  onResumeAll: () => void
   onRetryFailed: () => void
   onCopyAll: () => void
 }) {
@@ -473,7 +473,6 @@ function DockBody({
         canViewFiles={canViewFiles}
         copiedBatch={copiedBatch}
         onCancelScan={onCancelScan}
-        onResumeAll={onResumeAll}
         onRetryFailed={onRetryFailed}
         onCopyAll={onCopyAll}
       />
@@ -522,6 +521,51 @@ function DockStatusGlyph({ icon }: { icon: DockHeading['icon'] }) {
   }
 }
 
+function DockDisclosure({
+  heading,
+  collapsed,
+  completeCount,
+  onToggle,
+}: {
+  heading: DockHeading
+  collapsed: boolean
+  completeCount: number
+  onToggle: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={!collapsed}
+      aria-label={collapsed ? 'Expand uploads' : 'Minimize uploads'}
+      className="flex min-w-0 flex-1 items-center gap-2 max-sm:min-h-11 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+    >
+      <DockStatusGlyph icon={heading.icon} />
+      <span className="min-w-0 flex-1 text-sm font-medium tracking-tight tabular-nums text-balance">
+        {completeCount
+          ? `${completeCount.toLocaleString()} uploaded`
+          : heading.title}
+      </span>
+      {!completeCount && heading.detail && (
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+          {heading.detail}
+        </span>
+      )}
+      {collapsed ? (
+        <ChevronUp
+          className="size-4 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
+      ) : (
+        <ChevronDown
+          className="size-4 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
+      )}
+    </button>
+  )
+}
+
 function DockHeader({
   heading,
   summary,
@@ -531,6 +575,8 @@ function DockHeader({
   showCollapsedRail,
   percent,
   queuePaused,
+  copiedBatch,
+  onCopyAll,
   onPauseAll,
   onResumeAll,
   onToggleCollapse,
@@ -544,40 +590,48 @@ function DockHeader({
   showCollapsedRail: boolean
   percent: number
   queuePaused: boolean
+  copiedBatch: boolean
+  onCopyAll: () => void
   onPauseAll: () => void
   onResumeAll: () => void
   onToggleCollapse: () => void
   onClose: () => void
 }) {
+  const quickCopy = collapsed && canCopyCollapsed(summary, heading)
   const showPause = !scan && summary.canPause && pause.kind === 'none'
   const showResume = !scan && queuePaused && pause.kind !== 'offline'
 
   return (
-    <div className="relative flex items-center justify-between gap-2 bg-muted/40 px-3 py-2.5">
-      <button
-        type="button"
-        onClick={onToggleCollapse}
-        aria-expanded={!collapsed}
-        className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
-      >
-        <DockStatusGlyph icon={heading.icon} />
-        <span className="min-w-0 flex-1 text-sm font-medium tracking-tight tabular-nums text-balance">
-          {heading.title}
-        </span>
-        {heading.detail && (
-          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-            {heading.detail}
-          </span>
-        )}
-      </button>
+    <div className="relative flex items-center justify-between gap-2 bg-muted/40 px-3 py-1 sm:py-2.5">
+      <DockDisclosure
+        heading={heading}
+        collapsed={collapsed}
+        completeCount={quickCopy ? summary.done.length : 0}
+        onToggle={onToggleCollapse}
+      />
 
       <div className="flex shrink-0 items-center gap-0.5">
+        {quickCopy && (
+          <Button
+            type="button"
+            size="sm"
+            className="w-20 px-1 max-sm:h-11"
+            aria-live="polite"
+            onClick={onCopyAll}
+          >
+            {copiedBatch
+              ? 'Copied'
+              : summary.done.length === 1
+                ? 'Copy link'
+                : 'Copy links'}
+          </Button>
+        )}
         {showPause && (
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+            className="h-7 w-7 text-muted-foreground hover:text-foreground max-sm:size-11"
             aria-label="Pause all uploads"
             title="Pause all"
             onClick={onPauseAll}
@@ -590,7 +644,7 @@ function DockHeader({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+            className="h-7 w-7 text-muted-foreground hover:text-foreground max-sm:size-11"
             aria-label="Resume all uploads"
             title="Resume all"
             onClick={onResumeAll}
@@ -602,23 +656,7 @@ function DockHeader({
           type="button"
           variant="ghost"
           size="icon"
-          className="h-7 w-7 text-muted-foreground hover:text-foreground"
-          aria-label={collapsed ? 'Expand uploads' : 'Minimize uploads'}
-          aria-expanded={!collapsed}
-          title={collapsed ? 'Expand' : 'Minimize'}
-          onClick={onToggleCollapse}
-        >
-          {collapsed ? (
-            <ChevronUp className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <ChevronDown className="h-4 w-4" aria-hidden="true" />
-          )}
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 text-muted-foreground hover:text-foreground"
+          className="h-7 w-7 text-muted-foreground hover:text-foreground max-sm:size-11"
           aria-label="Close uploads panel"
           title="Close"
           onClick={onClose}
@@ -723,7 +761,6 @@ function DockFooter({
   canViewFiles,
   copiedBatch,
   onCancelScan,
-  onResumeAll,
   onRetryFailed,
   onCopyAll,
 }: {
@@ -733,7 +770,6 @@ function DockFooter({
   canViewFiles: boolean
   copiedBatch: boolean
   onCancelScan: () => void
-  onResumeAll: () => void
   onRetryFailed: () => void
   onCopyAll: () => void
 }) {
@@ -780,18 +816,6 @@ function DockFooter({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
-        {pause.kind === 'error' && queueIsPaused(summary, pause) && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 px-2 text-xs"
-            onClick={onResumeAll}
-          >
-            <Play className="h-3 w-3" aria-hidden="true" />
-            Resume
-          </Button>
-        )}
         {summary.retryableFailedCount > 0 &&
           summary.newest.length > 1 &&
           pause.kind !== 'error' && (

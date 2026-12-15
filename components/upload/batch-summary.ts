@@ -288,14 +288,23 @@ export function deriveBatchViewState(
         ? 'list'
         : 'grid'
       : viewMode
-  const activeFilter = resolveStatusFilter(statusFilter, summary)
   const pinActiveFirst =
     effectiveView === 'list' &&
     (summary.going || summary.pausedCount > 0 || summary.failedCount > 0)
+  // A filter that returns every item just repeats All. A hidden filter
+  // must not conceal files when a retry changes the mix of states.
+  const count = summary.newest.length
   const showFilterStrip =
-    summary.newest.length > 12 ||
-    (summary.newest.length > 1 &&
-      (summary.failedCount > 0 || summary.pausedCount > 0))
+    (count > 12 || summary.failedCount > 0 || summary.pausedCount > 0) &&
+    [
+      summary.sendingCount + summary.waiting,
+      summary.failedCount,
+      summary.pausedCount,
+      summary.done.length,
+    ].some((total) => total > 0 && total < count)
+  const activeFilter = showFilterStrip
+    ? resolveStatusFilter(statusFilter, summary)
+    : 'all'
   const showViewSwitch = summary.newest.length > 4
   const showBatchProgress =
     (summary.going || isPaused) &&
