@@ -98,7 +98,11 @@ export function savedStorageProvider(storage: SavedStorage): StorageProvider {
           endpoint: storage.s3.endpoint,
         }),
       })
-      if (previous && previous !== provider) previous.retire?.()
+      if (previous && previous !== provider) {
+        if (processState[s3SlotKey]?.provider === previous)
+          processState[s3SlotKey] = undefined
+        previous.retire?.()
+      }
     } catch (error) {
       logger.error('Storage is unavailable until its settings are fixed', error)
       slot = { settings, error }

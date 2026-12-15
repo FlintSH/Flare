@@ -346,34 +346,52 @@ export async function readBoundedStream(
 ): Promise<Buffer | null> {
   const idleMs = options.idleMs ?? 30_000
   const { maxBytes, truncate, signal } = options
+  // Keep an error listener attached so destroying the stream or receiving a
+  // late filesystem error after timeout never becomes an uncaught exception.
+  stream.on('error', () => {})
   if (signal?.aborted) {
     stream.destroy()
     signal.throwIfAborted()
   }
+  let settled = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let rejectWait!: (error: unknown) => void
+  const deadline = new Promise<never>((_, reject) => {
+    rejectWait = reject
+  })
+  const failWait = (error: Error) => {
+    if (settled) return
+    settled = true
+    stream.destroy(error)
+    rejectWait(error)
+  }
   const onAbort = () =>
-    stream.destroy(
+    failWait(
       signal?.reason instanceof Error
         ? signal.reason
-        : new Error('Stream read aborted')
+        : Object.assign(new Error('Stream read aborted'), {
+            name: 'AbortError',
+          })
     )
   signal?.addEventListener('abort', onAbort, { once: true })
-  const timer =
-    idleMs > 0
-      ? setTimeout(
-          () =>
-            stream.destroy(
-              Object.assign(
-                new Error(`Storage stream timed out after ${idleMs} ms idle`),
-                { name: 'TimeoutError' }
-              )
-            ),
-          idleMs
-        )
-      : undefined
-  try {
+  if (idleMs > 0) {
+    timer = setTimeout(
+      () =>
+        failWait(
+          Object.assign(
+            new Error(`Storage stream timed out after ${idleMs} ms idle`),
+            { name: 'TimeoutError' }
+          )
+        ),
+      idleMs
+    )
+    timer.unref?.()
+  }
+  const consume = (async (): Promise<Buffer | null> => {
     const chunks: Buffer[] = []
     let size = 0
     for await (const chunk of stream) {
+      if (settled) break
       timer?.refresh()
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
       if (maxBytes !== undefined && size + buf.length > maxBytes) {
@@ -389,7 +407,14 @@ export async function readBoundedStream(
       chunks.push(buf)
     }
     return Buffer.concat(chunks, size)
+  })()
+  // Swallow late settlement if the underlying filesystem callback fires after
+  // timeout or caller abort already won the race.
+  consume.catch(() => {})
+  try {
+    return await Promise.race([consume, deadline])
   } finally {
+    settled = true
     if (timer) clearTimeout(timer)
     signal?.removeEventListener('abort', onAbort)
     stream.destroy()
@@ -426,6 +451,8 @@ export function toGuardedWebStream(
   let timer: ReturnType<typeof setTimeout> | undefined
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   let pulling = false
+  let terminalError: Error | null = null
+  let abortPull: ((error: Error) => void) | null = null
 
   const release = () => {
     if (released) return
@@ -436,17 +463,34 @@ export function toGuardedWebStream(
   }
 
   const destroy = (error?: Error) => {
+    const err = error ?? new Error('Storage stream closed')
+    terminalError ??= err
+    const wake = abortPull
+    abortPull = null
     release()
     if (!body.destroyed) body.destroy(error)
+    wake?.(err)
   }
 
-  const onAbort = () => destroy()
+  const onAbort = () =>
+    destroy(
+      options.signal?.reason instanceof Error
+        ? options.signal.reason
+        : Object.assign(new Error('Storage stream aborted'), {
+            name: 'AbortError',
+          })
+    )
 
   const touch = () => {
     if (released || idleMs <= 0) return
     if (!timer) {
       timer = setTimeout(
-        () => destroy(new Error('Storage stream timed out while idle')),
+        () =>
+          destroy(
+            Object.assign(new Error('Storage stream timed out while idle'), {
+              name: 'TimeoutError',
+            })
+          ),
         idleMs
       )
     } else {
@@ -465,7 +509,7 @@ export function toGuardedWebStream(
   const source = Readable.toWeb(body) as ReadableStream<Uint8Array>
 
   if (options.signal?.aborted) {
-    destroy()
+    onAbort()
   } else if (body.closed) {
     release()
   } else {
@@ -475,11 +519,37 @@ export function toGuardedWebStream(
 
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
+      if (terminalError) {
+        controller.error(terminalError)
+        return
+      }
       reader ??= source.getReader()
       pulling = true
       touch()
       try {
-        const { done, value } = await reader.read()
+        const readPromise = reader.read()
+        // Swallow late rejection if timeout/abort already rejected this pull
+        // (for example on a stalled local filesystem read() callback).
+        readPromise.catch(() => {})
+        const { done, value } = await new Promise<
+          ReadableStreamReadResult<Uint8Array>
+        >((resolve, reject) => {
+          if (terminalError) {
+            reject(terminalError)
+            return
+          }
+          abortPull = reject
+          readPromise.then(
+            (chunk) => {
+              if (abortPull === reject) abortPull = null
+              resolve(chunk)
+            },
+            (err) => {
+              if (abortPull === reject) abortPull = null
+              reject(err)
+            }
+          )
+        })
         pulling = false
         if (done) {
           release()
@@ -505,20 +575,23 @@ export function toGuardedWebStream(
         controller.enqueue(value)
       } catch (error) {
         pulling = false
-        destroy()
+        destroy(error instanceof Error ? error : undefined)
         controller.error(error)
       }
     },
-    async cancel(reason) {
+    cancel(reason) {
       pulling = false
+      const wake = abortPull
+      abortPull = null
       release()
-      try {
-        if (reader) await reader.cancel(reason)
-        else await source.cancel(reason)
-      } catch {
-        /* Source already closed or errored. */
-      }
+      // Detach Readable.toWeb's data listener via cancel() BEFORE destroying
+      // `body` so buffered chunks on the next tick cannot enqueue into a closed
+      // controller, while never awaiting a hung local filesystem read().
+      void (reader ? reader.cancel(reason) : source.cancel(reason)).catch(
+        () => {}
+      )
       if (!body.destroyed) body.destroy()
+      wake?.(new Error('Storage stream cancelled'))
     },
   })
 }
@@ -587,7 +660,29 @@ export async function openGuardedStreamResponse(
     if (stream instanceof ReadStream && stream.pending)
       await once(stream, 'open', { signal: prepareSignal })
     if (failure) throw failure
-    await options.onReady?.()
+    if (options.onReady) {
+      const ready = Promise.resolve(options.onReady())
+      ready.catch(() => {})
+      await new Promise<void>((resolve, reject) => {
+        if (prepareSignal.aborted) {
+          reject(prepareSignal.reason)
+          return
+        }
+        const onPrepareAbort = () => reject(prepareSignal.reason)
+        prepareSignal.addEventListener('abort', onPrepareAbort, { once: true })
+        ready.then(
+          () => {
+            prepareSignal.removeEventListener('abort', onPrepareAbort)
+            if (prepareSignal.aborted) reject(prepareSignal.reason)
+            else resolve()
+          },
+          (err) => {
+            prepareSignal.removeEventListener('abort', onPrepareAbort)
+            reject(prepareSignal.aborted ? prepareSignal.reason : err)
+          }
+        )
+      })
+    }
     if (failure) throw failure
     if (stream.destroyed || stream.closed)
       throw failure ?? new Error('Storage stream closed before serving')

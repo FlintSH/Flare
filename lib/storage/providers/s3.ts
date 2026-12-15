@@ -172,12 +172,16 @@ async function sendWithDeadline<T>(
   const raceAbort = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       timedOut = true
+      settled = true
       deadlineAbort.abort(timeoutError)
       reject(timeoutError)
     }, timeoutMs)
     timer.unref?.()
     if (callerSignal) {
-      onCallerAbort = () => reject(callerSignal.reason)
+      onCallerAbort = () => {
+        settled = true
+        reject(callerSignal.reason)
+      }
       callerSignal.addEventListener('abort', onCallerAbort, { once: true })
     }
   })

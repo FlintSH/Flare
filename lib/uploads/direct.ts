@@ -89,6 +89,9 @@ export async function directUpload(
       storageProvider: storage,
       maxBytes: capacity.fileBytes,
       quotaLimitBytes: capacity.quotaBytes,
+      onLateCleanup: (latePath) => {
+        void cleanupUncommittedUpload(storage, latePath)
+      },
       resolveDestination: async ({ filename }) => {
         const destination = await prepareUploadDestination(
           user,

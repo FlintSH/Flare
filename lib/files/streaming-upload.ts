@@ -37,6 +37,11 @@ interface ParseUploadOptions {
     filename: string
     mimeType: string
   }) => Promise<ResolvedDestination>
+  // Called if an aborted or over-limit storage write finishes settling after
+  // the bounded response grace window so late-opened files are still removed.
+  onLateCleanup?: (filePath: string) => void
+  /** Bounded grace period to wait for an aborted storage write to settle. */
+  settleGraceMs?: number
 }
 
 /**
@@ -50,6 +55,8 @@ export async function parseSingleFileUpload({
   maxBytes,
   quotaLimitBytes,
   resolveDestination,
+  onLateCleanup,
+  settleGraceMs = 10_000,
 }: ParseUploadOptions): Promise<ParseUploadResult> {
   const contentType = req.headers.get('content-type') || ''
   const effectiveLimit = Math.min(maxBytes, quotaLimitBytes)
@@ -81,6 +88,9 @@ export async function parseSingleFileUpload({
     const openFileStreams = new Set<Readable>()
     let upload: ParsedUpload | null = null
     let filePromise: Promise<void> = Promise.resolve()
+    let uploadSettled = true
+    let resolvedFilePath = ''
+    let lateCleanupScheduled = false
     let limitHit: UploadLimit = null
     let settled = false
 
@@ -96,16 +106,29 @@ export async function parseSingleFileUpload({
     }
 
     // Wait briefly for an active storage write to close its file descriptor or
-    // abort its S3 upload before rejecting so caller cleanup never races a
-    // still-opening write stream.
-    const settleActiveUpload = () =>
-      Promise.race([
+    // abort its S3 upload before returning/rejecting so caller cleanup never
+    // races a still-opening write stream. If the write still settles after the
+    // grace window (e.g. a slow local open), run `onLateCleanup` once it does.
+    const settleActiveUpload = async () => {
+      if (uploadSettled) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
         filePromise.catch(() => {}),
         new Promise<void>((done) => {
-          const timer = setTimeout(done, 10_000)
+          timer = setTimeout(done, settleGraceMs)
           timer.unref?.()
         }),
       ])
+      if (timer) clearTimeout(timer)
+      if (!uploadSettled && !lateCleanupScheduled) {
+        lateCleanupScheduled = true
+        void filePromise
+          .catch(() => {})
+          .finally(() => {
+            if (resolvedFilePath) onLateCleanup?.(resolvedFilePath)
+          })
+      }
+    }
 
     const cleanup = () => {
       req.signal.removeEventListener('abort', onRequestAbort)
@@ -120,17 +143,19 @@ export async function parseSingleFileUpload({
 
     const fail = (error: Error) => {
       if (settled) return
-      // A stream/parse error after we already detected an oversized upload is
-      // expected (we abort the request on purpose), so surface the limit instead.
-      if (limitHit) {
-        settled = true
-        cleanup()
-        resolve({ upload: null, fields, limitHit })
-        return
-      }
       settled = true
       cleanup()
       stopStreams(error)
+      // A stream/parse error after we already detected an oversized upload is
+      // expected (we abort the request on purpose), so wait for the write to
+      // settle and surface the limit instead.
+      if (limitHit) {
+        const hit = limitHit
+        void settleActiveUpload().then(() =>
+          resolve({ upload: null, fields, limitHit: hit })
+        )
+        return
+      }
       void settleActiveUpload().then(() => reject(error))
     }
 
@@ -173,29 +198,35 @@ export async function parseSingleFileUpload({
         fileStream.destroy(limitError)
         nodeStream.unpipe(bb)
         nodeStream.destroy()
-        filePromise
-          .catch(() => {})
-          .then(() => finish({ upload: null, fields, limitHit }))
+        void settleActiveUpload().then(() =>
+          finish({ upload: null, fields, limitHit })
+        )
       })
 
+      uploadSettled = false
       filePromise = (async () => {
-        const destination = await resolveDestination({
-          filename: uploadDisplayName(info.filename) ?? 'file',
-          mimeType,
-        })
-        if (limitHit || settled || uploadAbort.signal.aborted) {
-          fileStream.destroy()
-          return
+        try {
+          const destination = await resolveDestination({
+            filename: uploadDisplayName(info.filename) ?? 'file',
+            mimeType,
+          })
+          resolvedFilePath = destination.filePath
+          if (limitHit || settled || uploadAbort.signal.aborted) {
+            fileStream.destroy()
+            return
+          }
+
+          const { size } = await storageProvider.uploadStream(
+            fileStream,
+            destination.filePath,
+            mimeType,
+            uploadAbort.signal
+          )
+
+          upload = { ...destination, mimeType, size }
+        } finally {
+          uploadSettled = true
         }
-
-        const { size } = await storageProvider.uploadStream(
-          fileStream,
-          destination.filePath,
-          mimeType,
-          uploadAbort.signal
-        )
-
-        upload = { ...destination, mimeType, size }
       })()
 
       // An unread file stream stalls the whole request, so a failure before or

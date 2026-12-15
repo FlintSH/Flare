@@ -924,7 +924,8 @@ describe('the export archive', () => {
       releaseHang()
     }
 
-    // Cancelled exportAccountData during preparation must not hold stream slots.
+    // Cancelled exportAccountData during preparation must not hold stream slots,
+    // including when the caller aborts in the same turn a queued slot is granted.
     const { exportAccountData } = await import('@/lib/users/export')
     const { FILE_STREAM_LIMITS, acquireFileStreamSlot } =
       await import('@/lib/files/stream-guard')
@@ -933,6 +934,26 @@ describe('the export archive', () => {
     await expect(
       exportAccountData('export-owner', { signal: abort.signal })
     ).rejects.toThrow('client left')
+
+    const held: (() => void)[] = []
+    try {
+      for (let i = 0; i < FILE_STREAM_LIMITS.perRequester; i++) {
+        const slot = await acquireFileStreamSlot('user:export-owner')
+        expect(typeof slot).toBe('function')
+        held.push(slot as () => void)
+      }
+      const raceAbort = new AbortController()
+      const queuedExport = exportAccountData('export-owner', {
+        signal: raceAbort.signal,
+      })
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      held.pop()!()
+      raceAbort.abort(new Error('same-turn abort'))
+      await expect(queuedExport).rejects.toThrow('same-turn abort')
+    } finally {
+      for (const release of held) release()
+    }
+
     const slots: (() => void)[] = []
     try {
       for (let i = 0; i < FILE_STREAM_LIMITS.perRequester; i++) {

@@ -159,7 +159,7 @@ export function scopeWorksOverApi(scope: string): boolean {
 }
 
 type BearerRoute = {
-  methods: readonly ('GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE')[]
+  methods: readonly ('GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE')[]
   /** The exact pathname, or a pattern for paths with IDs. */
   path: string | RegExp
   /** What the account needs, whichever credential the request carries. */
@@ -302,7 +302,7 @@ const BEARER_ROUTES: readonly BearerRoute[] = [
     permissions: ['profile.update'],
   },
   {
-    methods: ['GET'],
+    methods: ['GET', 'HEAD'],
     path: '/api/profile/export',
     permissions: ['profile.export', 'files.read', 'links.read'],
   },

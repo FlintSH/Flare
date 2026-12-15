@@ -138,4 +138,20 @@ describe('reaching a recorded S3 target', () => {
       StorageTargetChangedError
     )
   })
+
+  it('evicts retired S3 providers from the shared cache when switching to local storage', async () => {
+    save({ provider: 's3', s3 })
+    const initial = await getStorageProvider()
+    save({ provider: 'local', s3 })
+    expect((await getStorageProvider()).kind).toBe('local')
+
+    // Switching back to the same S3 config or doing a historical lookup must
+    // get a fresh, non-retired provider with keep-alive intact.
+    const historical = await getStorageProviderForTarget(target)
+    expect(historical).not.toBe(initial)
+    save({ provider: 's3', s3 })
+    const restored = await getStorageProvider()
+    expect(restored).toBe(historical)
+    expect(restored).not.toBe(initial)
+  })
 })

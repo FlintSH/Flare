@@ -69,13 +69,19 @@ export async function exportAccountData(
   }
   const stop = new AbortController()
   const onAbort = () => stop.abort(signal.reason)
-  signal.addEventListener('abort', onAbort, { once: true })
   const cleanup = () => {
     signal.removeEventListener('abort', onAbort)
     if (!stop.signal.aborted) stop.abort()
     release()
   }
   try {
+    // Recheck inside cleanup protection in case the caller aborted in the same
+    // turn that granted the queued stream slot.
+    if (signal.aborted) {
+      stop.abort(signal.reason)
+      signal.throwIfAborted()
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
     const snapshotAt = new Date()
     const { archive } = accountArchive(account, {
       storage,

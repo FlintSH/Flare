@@ -395,7 +395,11 @@ async function count(
 
 /** A share page adds a view only when its visitor may see the file. */
 export function countView(id: string) {
-  return count(id, 'views')
+  return count(
+    id,
+    'views',
+    AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs)
+  )
 }
 
 export type Delivery = {
