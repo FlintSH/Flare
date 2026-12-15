@@ -1,3 +1,4 @@
+import { PATCH as rename } from '@/app/api/files/[id]/name/route'
 import {
   DELETE as deleteOwn,
   PATCH as updateOwn,
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => {
     file: {
       findUnique: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
       count: vi.fn(),
       findMany: vi.fn(),
     },
@@ -337,5 +339,55 @@ describe('the moderation file list', () => {
       'GET /api/users/[id]/files failed',
       expect.any(Error)
     )
+  })
+})
+
+describe('renaming an upload', () => {
+  const change = (name: string, headers?: Record<string, string>) =>
+    rename(request('/api/files/file-one/name', 'PATCH', { name }, headers), own)
+
+  it('only updates the owned display name', async () => {
+    signIn('owner', 'files.update')
+    files.updateMany.mockResolvedValue({ count: 1 })
+    const response = await change('  Résumé.txt  ')
+    expect(await response.json()).toEqual({ id: found.id, name: 'Résumé.txt' })
+    const where = { id: found.id, userId: 'owner' }
+    expect(files.findUnique).toHaveBeenCalledWith({
+      where,
+      select: { name: true },
+    })
+    expect(files.updateMany).toHaveBeenCalledWith({
+      where,
+      data: { name: 'Résumé.txt' },
+    })
+  })
+
+  it('requires an owner session with update permission', async () => {
+    expect((await change('new.txt')).status).toBe(403)
+    signIn('other', 'files.update')
+    files.findUnique.mockResolvedValue(null)
+    expect((await change('new.txt')).status).toBe(404)
+    expect(
+      (await change('new.txt', { Origin: 'https://other.example' })).status
+    ).toBe(403)
+    expect(
+      (await change('new.txt', { Authorization: 'Bearer example' })).ok
+    ).toBe(false)
+    expect(files.updateMany).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    '   ',
+    '../a.txt',
+    'a\\b.txt',
+    'a\n.txt',
+    'x'.repeat(252) + '.txt',
+    'a.exe',
+    'a',
+    'a.txt.',
+  ])('rejects invalid names (%s)', async (name) => {
+    signIn('owner', 'files.update')
+    expect((await change(name)).status).toBe(400)
+    expect(files.updateMany).not.toHaveBeenCalled()
   })
 })

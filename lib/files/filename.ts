@@ -1,15 +1,13 @@
 import { nanoid } from 'nanoid'
 
-// The part after the last dot is an extension only when it looks like one.
-// Anything else, such as `notes 2026.10.25 final`, stays part of the name.
-const EXTENSION = /^[A-Za-z0-9]{1,16}$/
+import { fileExtension } from './name'
 
-function splitExtension(name: string): { stem: string; extension: string } {
-  const dot = name.lastIndexOf('.')
-  const candidate = dot > 0 ? name.slice(dot + 1) : ''
-  return EXTENSION.test(candidate)
-    ? { stem: name.slice(0, dot), extension: candidate.toLowerCase() }
-    : { stem: name, extension: '' }
+function splitExtension(name: string) {
+  const suffix = fileExtension(name)
+  return {
+    stem: suffix ? name.slice(0, -suffix.length) : name,
+    extension: suffix.slice(1).toLowerCase(),
+  }
 }
 
 function withExtension(base: string, extension: string): string {

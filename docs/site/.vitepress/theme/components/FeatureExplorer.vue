@@ -86,6 +86,12 @@ const features = [
   ],
   [
     'Organize',
+    'Rename a file',
+    'Change the name on the share page and in downloads while keeping existing links working.',
+    '/guide/library#rename-a-file',
+  ],
+  [
+    'Organize',
     'Search & filters',
     'Find files by name, OCR text, or what they show. Type, access, tag and upload date filters sit in the same search field as tokens, from one Filter panel or by typing them.',
     '/guide/library',

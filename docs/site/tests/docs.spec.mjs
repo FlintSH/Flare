@@ -54,11 +54,19 @@ test('feature filters and search direct readers to a relevant guide', async ({
 }) => {
   await page.goto('./features.html')
   await page.getByRole('button', { name: 'Automate', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('4 of 39')
+  await expect(page.getByRole('status')).toContainText('4 of 40')
   await page.getByLabel('Search features').fill('webhook')
   await expect(page.locator('.feature-card')).toHaveCount(1)
   await page.locator('.feature-card').click()
   await expect(page).toHaveURL(/api\/webhooks/)
+})
+
+test('the rename feature opens the library instructions', async ({ page }) => {
+  await page.goto('./features.html')
+  await page.getByLabel('Search features').fill('rename a file')
+  await page.locator('.feature-card').click()
+  await expect(page).toHaveURL(/guide\/library(?:\.html)?#rename-a-file/)
+  await expect(page.locator('#rename-a-file')).toBeInViewport()
 })
 
 test('feature areas are in the outline and older section links still work', async ({
