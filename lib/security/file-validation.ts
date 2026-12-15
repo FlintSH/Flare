@@ -200,6 +200,14 @@ export function mimeTypesMatch(detected: string, claimed: string): boolean {
 
   if (inSameGroup(a, b)) return true
 
+  // Windows can label a ZIP-based workbook with the legacy Excel type (#352).
+  if (
+    b === 'application/vnd.ms-excel' &&
+    (ZIP_TYPES.has(a) ||
+      a === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  )
+    return true
+
   // A generic ZIP detection is compatible with any known zip-based document or
   // archive type (and vice versa), since they share the same container bytes.
   if (ZIP_TYPES.has(a) && isZipContainer(b)) return true

@@ -130,6 +130,27 @@ describe('validateFileType', () => {
     expect(result.detectedType).toBe('application/zip')
   })
 
+  it('accepts ZIP and XLSX detections for the Windows Excel claim (#352)', async () => {
+    const excel = 'application/vnd.ms-excel'
+    expect(await validateFileType(ZIP, excel)).toEqual({
+      valid: true,
+      detectedType: 'application/zip',
+    })
+    expect(
+      mimeTypesMatch(
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        excel
+      )
+    ).toBe(true)
+    expect(
+      mimeTypesMatch(
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        excel
+      )
+    ).toBe(false)
+    expect((await validateFileType(EXE, excel)).valid).toBe(false)
+  })
+
   it('accepts a docx (zip container) claimed as officedocument', async () => {
     const result = await validateFileType(
       ZIP,
