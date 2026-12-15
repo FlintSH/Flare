@@ -133,6 +133,24 @@ describe('suggestEnding', () => {
   })
 })
 
+describe('sameDestination for copying', () => {
+  const exactDestination = (existing: string, address: string) =>
+    sameDestination(existing, address, 'copy')
+  it('only promotes reuse when the whole destination matches', () => {
+    const target = 'https://example.test/Photo?utm_source=app#view'
+    expect(
+      exactDestination(target, 'HTTPS://EXAMPLE.TEST/Photo?utm_source=app#view')
+    ).toBe(true)
+    expect(exactDestination('https://example.test/Photo#view', target)).toBe(
+      false
+    )
+    expect(exactDestination(target, target.toLowerCase())).toBe(false)
+    expect(exactDestination(target, target.replace('#view', '#edit'))).toBe(
+      false
+    )
+  })
+})
+
 describe('sameDestination', () => {
   it('ignores the case of the scheme and host only', () => {
     expect(

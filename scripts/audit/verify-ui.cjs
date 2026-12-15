@@ -178,38 +178,32 @@ async function sessionFlow(browser) {
   await page.locator('#active-sessions').scrollIntoViewIfNeeded()
   const rows = page
     .locator('#active-sessions')
-    .getByRole('button', { name: 'Revoke session', exact: true })
-  const currentOrder = (await api(admin, '/api/profile/sessions')).sessions
-  const targetIndex = currentOrder.findIndex((s) => s.id === secondaryId)
+    .getByRole('button', { name: 'Sign out', exact: true })
+  const others = (await api(admin, '/api/profile/sessions')).sessions.filter(
+    (session) => !session.current
+  )
+  const targetIndex = others.findIndex((s) => s.id === secondaryId)
+  assert.ok(targetIndex >= 0)
   await rows.nth(targetIndex).click()
-  await expect(page.getByRole('alertdialog')).toContainText('next request')
-  await shot(page, 'revoke-session', page.getByRole('alertdialog'))
-  await page
-    .getByRole('alertdialog')
-    .getByRole('button', { name: 'Revoke session', exact: true })
-    .click()
-  await expect(page.getByRole('alertdialog')).not.toBeVisible()
+  await expect(rows).toHaveCount(others.length - 1)
+  await shot(page, 'revoke-session')
   await api(second, '/api/profile/sessions', 'GET', undefined, 401)
-  assert.ok(
-    (await api(admin, '/api/profile/sessions')).sessions.some((s) => s.current)
-  )
   await page
-    .getByRole('button', { name: 'Revoke all sessions', exact: true })
+    .getByRole('button', { name: 'Sign out everywhere else', exact: true })
     .click()
-  await expect(page.getByRole('alertdialog')).toContainText(
-    'including this one'
-  )
-  await shot(page, 'revoke-all', page.getByRole('alertdialog'))
-  await page
-    .getByRole('button', { name: 'Revoke all and sign out', exact: true })
-    .click()
+  await expect(rows).toHaveCount(0)
+  await shot(page, 'revoke-all')
+  await api(third, '/api/profile/sessions', 'GET', undefined, 401)
+  const remaining = (await api(admin, '/api/profile/sessions')).sessions
+  assert.equal(remaining.length, 1)
+  assert.ok(remaining[0].current)
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await page.waitForURL('**/auth/login*')
   await expect(page.getByLabel('Email address', { exact: true })).toBeVisible()
   if (videos) await page.waitForTimeout(1600)
-  await api(third, '/api/profile/sessions', 'GET', undefined, 401)
   await api(admin, '/api/profile/sessions', 'GET', undefined, 401)
   results.push(
-    'Real sign-ins, failed login history, cross-account/CSRF/bearer rejection, single revocation, revoke-all and sign-out, desktop/mobile session UI'
+    'Real sign-ins, failed login history, cross-account/CSRF/bearer rejection, single revocation, sign out everywhere else and current sign-out, desktop/mobile session UI'
   )
   await finish(admin, page, 'session-management')
   for (const ctx of [second, third, member, failure]) await ctx.close()
@@ -406,7 +400,23 @@ async function auditFlow(browser) {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.evaluate(() => scrollTo(0, 0))
     await noOverflow(page)
+    const filters = page.getByRole('button', { name: 'Filters', exact: true })
+    await expect(filters).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByLabel('Outcome', { exact: true })).toBeHidden()
+    await expect(
+      page.locator('section[aria-label="Audit events"] summary').first()
+    ).toBeInViewport()
     await shot(page, 'audit-mobile')
+    await filters.click()
+    await page.getByLabel('Outcome', { exact: true }).selectOption('denied')
+    await filters.click()
+    await page
+      .getByRole('button', { name: 'Apply filters', exact: true })
+      .click()
+    await expect(
+      page.getByRole('button', { name: 'Filters (1 active)' })
+    ).toBeVisible()
+    await expect(page.getByLabel('Applied filters')).toContainText('Denied')
   } else {
     await page.evaluate(() => scrollTo(0, 0))
     await page.waitForTimeout(1400)

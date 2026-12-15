@@ -14,14 +14,16 @@ description: Shorten a link under your Flare domain, choose its ending, change w
 1. Open **Links** in the navigation. On a computer, the link field is ready to paste into; pasting anywhere on the page while no field has focus fills it in too.
 2. Paste a web address into **Paste a long link**. An address without `https://`, such as `example.com/launch`, gets it added.
 3. Check the ending after `/u/`. Flare suggests one from the address's words when it can: `https://github.com/FlintSH/Flare/releases/tag/v3.1.0` suggests `flare-releases-v3-1-0`. Press <kbd>Tab</kbd> in the ending field, or choose **Tab** (**Use** on a touch screen) at its end, to take it. Type your own instead, or leave it empty for a random six-character ending.
-4. Press <kbd>Enter</kbd> or choose **Shorten**.
+4. Press <kbd>Enter</kbd> or choose **Shorten**. If **Copy existing link** appears instead, <kbd>Enter</kbd> copies that link. Choose **Create another** for a fresh random ending, or type a new ending and choose **Shorten**.
 
 Shortening also copies the new link, so it's ready to paste. To shorten without opening Links, paste the address on any other dashboard page and press <kbd>Enter</kbd> on the card that appears, or type it into [search](./moving-around#search-everything) and choose **Shorten**: both use a random ending, and the notice's **Manage** opens the new link's [sheet](./moving-around#a-sheet-for-every-file-and-link) ([paste anywhere](./moving-around#paste-anywhere)). The link appears at the top of the list, briefly highlighted, with **Copied** on its button. If the browser didn't allow the copy, **Link created** appears instead and the row's **Copy** works as usual. If a search is active, creating a link clears it so the new one shows.
 
 While you compose, Flare reads the address in your browser, without visiting it:
 
 - **Tracking parameters** such as `utm_source`, `fbclid` or `gclid`, and `si` on YouTube and Spotify links, are named under the field with **Remove them**. Only those parameters are removed; the rest of the address stays exactly as you pasted it. **Undo** puts them back. Flare never removes them without asking.
-- **A link you already have** for the same address is named, with its clicks and **Copy it**, so you can reuse it instead of making a second one. Flare compares the address as pasted and without its tracking parameters, ignoring letter case only in the scheme and host, so a user name or password in the address must match exactly.
+- **A link you already have** appears with its clicks. Flare ignores letter case only in the scheme and host. If the match requires removing tracking parameters, **Copy it** reuses the tracking-free link and **Shorten** keeps the original parameters.
+
+<Screenshot src="/screenshots/workspace/urls-reuse.webp" alt="Links offers Copy existing link and Create another for an address already in the list." caption="Reuse the existing link or give the same destination a separate link." />
 
 An ending can be up to 64 letters, numbers, `-` and `_`. Endings are case-sensitive, but Flare refuses an ending you choose while another link on the instance uses it in any letter case, so a chosen `/u/Launch` can't sit beside `/u/launch` and pass for it. A taken ending shows **That ending is already taken. Choose another.** Your account's vanity URL setting affects uploaded-file URLs, not the `/u/…` path.
 

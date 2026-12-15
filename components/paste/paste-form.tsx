@@ -17,7 +17,6 @@ import {
   AlertCircle,
   ArrowUpRight,
   Check,
-  CheckCircle2,
   ChevronDown,
   Copy,
   FileCode2,
@@ -98,8 +97,6 @@ type Created = {
   content: string
   language: Language
   summary: string
-  /** Whether the link went to the clipboard as the paste was made. */
-  copied: boolean
 }
 
 /** The language detected after typing pauses, or at once for a paste. */
@@ -125,6 +122,32 @@ function useDetectedLanguage(content: string) {
     return () => clearTimeout(timer)
   }, [deferred])
   return detected
+}
+
+function usePasteResult() {
+  const { toast } = useToast()
+  const [created, setCreated] = useState<Created | null>(null)
+  const [copied, setCopied] = useState(false)
+  const copyLink = async () => {
+    if (!created) return
+    if (await copyText(created.url)) {
+      setCopied(true)
+    } else {
+      setCopied(false)
+      toast({
+        title: 'Couldn’t copy the link',
+        description: 'Select the link and copy it yourself.',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const status = (
+    <span className="sr-only" role="status">
+      {created && (copied ? 'Link copied' : 'Paste created')}
+    </span>
+  )
+  return { created, setCreated, copied, setCopied, copyLink, status }
 }
 
 /**
@@ -161,7 +184,8 @@ export function PasteForm({
       setChoices((current) => ({ ...current, visibility: 'PRIVATE' }))
   }
   const handOffs = useRef(0)
-  const [created, setCreated] = useState<Created | null>(null)
+  const { created, setCreated, copied, setCopied, copyLink, status } =
+    usePasteResult()
   // Pastes on this page go into its editor, not the dashboard's card.
   useEffect(() => claimPaste(), [])
   const { toast } = useToast()
@@ -198,10 +222,9 @@ export function PasteForm({
     take()
     // Handed over while this page is open (Find used here).
     return onHandoff(take)
-  }, [owner, toast, setChoices])
+  }, [owner, toast, setChoices, setCreated])
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
-  const [copied, setCopied] = useState(false)
   const [passwordRequest, setPasswordRequest] = useState(0)
   const hintId = useId()
 
@@ -278,10 +301,8 @@ export function PasteForm({
           content: submitted.content,
           language,
           summary,
-          copied: copiedNow,
         })
         setCopied(copiedNow)
-        toast({ title: copiedNow ? 'Link copied' : 'Paste created' })
         clearDraft(submitted)
         setDraft({ content: '', name: '' })
         options.clearPassword()
@@ -298,137 +319,135 @@ export function PasteForm({
     )
   }
 
-  const copyLink = async () => {
-    if (!created) return
-    if (await copyText(created.url)) {
-      setCopied(true)
-      toast({ title: 'Link copied' })
-    } else
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Select the link and copy it yourself.',
-        variant: 'destructive',
-      })
-  }
-
   if (created)
     return (
-      <CreatedPaste
-        created={created}
-        copied={copied}
-        // Its sheet when this account can open it (it reads the library).
-        sheetId={allows(user, 'viewFiles') ? created.id : undefined}
-        describedBy={hintId}
-        onCopy={() => void copyLink()}
-        onNew={() => setCreated(null)}
-      />
+      <>
+        {status}
+        <CreatedPaste
+          created={created}
+          copied={copied}
+          // Its sheet when this account can open it (it reads the library).
+          sheetId={allows(user, 'viewFiles') ? created.id : undefined}
+          describedBy={hintId}
+          onCopy={() => void copyLink()}
+          onNew={() => setCreated(null)}
+        />
+      </>
     )
 
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault()
-        create()
-      }}
-      className="space-y-4"
-    >
-      <div
-        className="overflow-hidden rounded-xl border bg-background/40 transition-colors focus-within:border-ring"
-        onPasteCapture={(event) => {
-          // A copied file or screenshot is an upload, not text.
-          const files = Array.from(event.clipboardData.files)
-          if (!files.length || event.clipboardData.getData('text/plain')) return
+    <>
+      {status}
+      <form
+        onSubmit={(event) => {
           event.preventDefault()
-          if (!can('files.upload')) return
-          toast(uploadInstead(files, router))
+          create()
         }}
+        className="space-y-4"
       >
-        <div className="flex items-center gap-2 border-b border-border/60 py-1.5 pl-3 pr-1.5">
-          <FileCode2
-            className="h-4 w-4 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <FileNameField
-            name={draft.name}
-            placeholder={fileName}
-            suffix={suffix}
-            disabled={submitting}
-            onChange={(name) => update({ name })}
-          />
-          <LanguageMenu
+        <div
+          className="overflow-hidden rounded-xl border bg-background/40 transition-colors focus-within:border-ring"
+          onPasteCapture={(event) => {
+            // A copied file or screenshot is an upload, not text.
+            const files = Array.from(event.clipboardData.files)
+            if (!files.length || event.clipboardData.getData('text/plain'))
+              return
+            event.preventDefault()
+            if (!can('files.upload')) return
+            toast(uploadInstead(files, router))
+          }}
+        >
+          <div className="flex items-center gap-2 border-b border-border/60 py-1.5 pl-3 pr-1.5">
+            <FileCode2
+              className="h-4 w-4 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <FileNameField
+              name={draft.name}
+              placeholder={fileName}
+              suffix={suffix}
+              disabled={submitting}
+              onChange={(name) => update({ name })}
+            />
+            <LanguageMenu
+              language={language}
+              detected={detected}
+              auto={auto}
+              named={named}
+              empty={empty}
+              disabled={submitting}
+              onChoose={(next) => {
+                if (next === 'auto') {
+                  update({ language: undefined })
+                  return
+                }
+                // A typed name follows the language; otherwise the choice
+                // is kept apart, and the name is suggested from it.
+                if (typed)
+                  update({
+                    name: renameForLanguage(draft.name, next),
+                    language: undefined,
+                  })
+                else update({ language: next })
+              }}
+            />
+          </div>
+          <PasteEditor
+            value={draft.content}
+            onChange={(content) => {
+              if (error) setError('')
+              update({ content })
+            }}
             language={language}
-            detected={detected}
-            auto={auto}
-            named={named}
-            empty={empty}
+            onSubmit={create}
             disabled={submitting}
-            onChoose={(next) => {
-              if (next === 'auto') {
-                update({ language: undefined })
-                return
-              }
-              // A typed name follows the language; otherwise the choice
-              // is kept apart, and the name is suggested from it.
-              if (typed)
-                update({
-                  name: renameForLanguage(draft.name, next),
-                  language: undefined,
-                })
-              else update({ language: next })
+            describedBy={hintId}
+          />
+          <PasteNotes
+            secret={secret}
+            canShare={options.can.share}
+            onAddPassword={() => setPasswordRequest((count) => count + 1)}
+            onMakePrivate={() =>
+              options.setChoices((current) => ({
+                ...current,
+                visibility: 'PRIVATE',
+              }))
+            }
+            link={can('links.create') ? link : null}
+            onShorten={(address) => {
+              handOff({ kind: 'link', url: address })
+              router.push('/dashboard/urls')
             }}
           />
+          <div className="border-t border-border/60 bg-muted/20 p-2.5 sm:p-3">
+            <UploadOptionsBar
+              state={options}
+              disabled={submitting}
+              passwordId="paste-password"
+              passwordRequest={passwordRequest}
+            >
+              <CreateButton
+                submitting={submitting}
+                blocked={blocked}
+                mac={mac}
+              />
+            </UploadOptionsBar>
+          </div>
         </div>
-        <PasteEditor
-          value={draft.content}
-          onChange={(content) => {
-            if (error) setError('')
-            update({ content })
-          }}
-          language={language}
-          onSubmit={create}
-          disabled={submitting}
-          describedBy={hintId}
-        />
-        <PasteNotes
-          secret={secret}
-          canShare={options.can.share}
-          onAddPassword={() => setPasswordRequest((count) => count + 1)}
-          onMakePrivate={() =>
-            options.setChoices((current) => ({
-              ...current,
-              visibility: 'PRIVATE',
-            }))
-          }
-          link={can('links.create') ? link : null}
-          onShorten={(address) => {
-            handOff({ kind: 'link', url: address })
-            router.push('/dashboard/urls')
-          }}
-        />
-        <div className="border-t border-border/60 bg-muted/20 p-2.5 sm:p-3">
-          <UploadOptionsBar
-            state={options}
-            disabled={submitting}
-            passwordId="paste-password"
-            passwordRequest={passwordRequest}
-          >
-            <CreateButton submitting={submitting} blocked={blocked} mac={mac} />
-          </UploadOptionsBar>
-        </div>
-      </div>
-      <p id={hintId} className="sr-only">
-        Tab indents. Press Escape, then Tab, to leave the editor.{' '}
-        {mac ? 'Command' : 'Control'} and Enter creates the paste and copies its
-        link.
-      </p>
+        <p id={hintId} className="sr-only">
+          Tab indents. Press Escape, then Tab, to leave the editor.{' '}
+          {mac ? 'Command' : 'Control'} and Enter creates the paste and copies
+          its link.
+        </p>
 
-      {error && (
-        <Alert variant="destructive">
-          <AlertCircle aria-hidden="true" />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-    </form>
+        {error && (
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+      </form>
+    </>
   )
 }
 
@@ -510,15 +529,8 @@ function CreatedPaste({
 }) {
   return (
     <div className="overflow-hidden rounded-xl border bg-background/40">
-      <div
-        role="status"
-        className="flex flex-col gap-3 border-b border-border/60 p-3 sm:flex-row sm:items-center sm:px-4"
-      >
+      <div className="flex flex-col gap-3 border-b border-border/60 p-3 sm:flex-row sm:items-center sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-3">
-          <CheckCircle2
-            className="h-5 w-5 shrink-0 text-success"
-            aria-hidden="true"
-          />
           <div className="min-w-0">
             <a
               href={created.url}

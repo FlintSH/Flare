@@ -212,7 +212,8 @@ function actionTitle(
   answer: { queued?: number; status: SearchIndexStatus }
 ) {
   if (method === 'DELETE') return 'Indexing paused'
-  if (answer.queued) return `${count(answer.queued)} files queued for indexing`
+  if (answer.queued)
+    return `${count(answer.queued)} ${answer.queued === 1 ? 'file' : 'files'} queued for indexing`
   return answer.status.queued
     ? 'Files are already queued'
     : 'Every file is already indexed'
@@ -249,12 +250,14 @@ function Heading({
   queued,
   live,
   waitingForModel,
+  missing,
   disabled,
   onPause,
 }: {
   queued: number
   live: SearchIndexLive | undefined
   waitingForModel: boolean
+  missing: number
   disabled: boolean
   onPause: () => void
 }) {
@@ -262,10 +265,12 @@ function Heading({
     return (
       <div className="space-y-0.5">
         <h3 className="text-sm font-medium leading-none">Existing files</h3>
-        <p className="text-pretty text-sm text-muted-foreground">
-          New uploads are indexed as they arrive. Files uploaded before are
-          indexed in the background, newest first.
-        </p>
+        {missing > 0 && (
+          <p className="text-pretty text-sm text-muted-foreground">
+            New uploads are indexed automatically. Start indexing here to
+            include older files.
+          </p>
+        )}
       </div>
     )
   return (
@@ -457,12 +462,14 @@ export function SearchIndexing({
     return null
   const queued = live?.queued ?? status.queued
   const disabled = !canManage || busy
+  const missing = missingFiles(status)
 
   return (
     <div className="space-y-4 border-t pt-6">
       <Models status={status} />
       <Heading
         queued={queued}
+        missing={missing}
         live={live}
         waitingForModel={waitingForModel(status)}
         disabled={disabled}
@@ -472,7 +479,7 @@ export function SearchIndexing({
       <Meters status={status} running={running} />
       {queued === 0 && (
         <IndexAction
-          missing={missingFiles(status)}
+          missing={missing}
           disabled={disabled}
           onIndex={() => void act('POST')}
         />

@@ -1,14 +1,6 @@
 'use client'
 
-import {
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { format, isSameYear } from 'date-fns'
 import {
@@ -392,13 +384,24 @@ function LinkComposer({
     () => (code ? null : suggestEnding(address)),
     [address, code]
   )
-  const existing = useMemo(
+  const exact = useMemo(
     () =>
       address
-        ? links.find((link) => sameDestination(link.targetUrl, address))
+        ? links.find((link) => sameDestination(link.targetUrl, address, 'copy'))
         : undefined,
     [links, address]
   )
+  const existing = useMemo(
+    () =>
+      exact ??
+      (tracking
+        ? links.find((link) =>
+            sameDestination(link.targetUrl, tracking.cleaned, 'copy')
+          )
+        : undefined),
+    [exact, links, tracking]
+  )
+  const reuse = !code && exact
 
   const change = (next: string) => {
     setUrl(next)
@@ -406,8 +409,7 @@ function LinkComposer({
     if (error) setError('')
   }
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
+  const create = () => {
     if (busy) return
     setError('')
     let body: z.infer<typeof shortLinkInputSchema>
@@ -452,7 +454,12 @@ function LinkComposer({
 
   return (
     <form
-      onSubmit={submit}
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (busy) return
+        if (reuse) onCopyExisting(reuse)
+        else create()
+      }}
       noValidate
       className="rounded-xl border bg-background/40 p-3 transition-colors focus-within:border-ring/60 sm:p-4"
     >
@@ -495,13 +502,23 @@ function LinkComposer({
           {busy ? (
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
           ) : null}
-          Shorten
+          {reuse ? 'Copy existing link' : 'Shorten'}
           {!busy && (
             <kbd className="ml-1 hidden rounded border border-current/30 px-1 font-sans text-[11px] leading-4 opacity-70 [@media(pointer:fine)]:sm:inline">
               ↵
             </kbd>
           )}
         </Button>
+        {reuse && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={create}
+          >
+            Create another
+          </Button>
+        )}
       </div>
       <ComposerNotes
         carries={carries}
@@ -517,7 +534,8 @@ function LinkComposer({
           setUrl(undone.from)
           setRemoved(null)
         }}
-        onCopyExisting={onCopyExisting}
+        onCopyExisting={reuse ? undefined : onCopyExisting}
+        withoutTracking={!!existing && !exact}
       />
     </form>
   )
@@ -588,6 +606,7 @@ function ComposerNotes({
   error,
   onRemoveTracking,
   onUndo,
+  withoutTracking,
   onCopyExisting,
 }: {
   carries: string | null
@@ -597,7 +616,8 @@ function ComposerNotes({
   error: string
   onRemoveTracking: (tracking: Tracking) => void
   onUndo: (removed: Removed) => void
-  onCopyExisting: (link: ShortLink) => void
+  withoutTracking: boolean
+  onCopyExisting?: (link: ShortLink) => void
 }) {
   const notes = [
     carries && {
@@ -652,15 +672,18 @@ function ComposerNotes({
             <span className="font-mono text-foreground">
               /u/{existing.shortCode}
             </span>{' '}
-            for this ({clicks(existing.clicks)}).
+            for this{withoutTracking ? ' without tracking parameters' : ''} (
+            {clicks(existing.clicks)}).
           </span>
-          <button
-            type="button"
-            className="font-medium text-foreground underline underline-offset-4"
-            onClick={() => onCopyExisting(existing)}
-          >
-            Copy it
-          </button>
+          {onCopyExisting && (
+            <button
+              type="button"
+              className="font-medium text-foreground underline underline-offset-4"
+              onClick={() => onCopyExisting(existing)}
+            >
+              Copy it
+            </button>
+          )}
         </span>
       ),
     },
@@ -696,7 +719,7 @@ function EndingField({
 }) {
   const suggestionId = useId()
   return (
-    <div className="flex h-10 min-w-0 flex-1 items-center rounded-md bg-muted/30 font-mono text-sm focus-within:ring-1 focus-within:ring-ring">
+    <div className="flex h-10 min-w-0 sm:flex-1 items-center rounded-md bg-muted/30 font-mono text-sm focus-within:ring-1 focus-within:ring-ring">
       <span
         className="flex min-w-0 max-w-[60%] shrink-0 pl-3 text-muted-foreground"
         title={`${host}/u/`}

@@ -88,7 +88,9 @@ Below the switches, **Existing files** shows how far each enabled kind of search
 - **Images and videos**: how many visual search has indexed.
 - **Text in images**: how many images PP-OCRv6 has read. Images whose text Tesseract read are drawn as a paler part of the bar, with **N can be read again more accurately** under it.
 
-**Index existing files** queues every file that an enabled switch hasn't read yet, including images Tesseract read. Flare indexes them in the background, newest uploads first, one at a time. Files already queued keep their place, so choosing it again is safe. When nothing is left, the card shows **Every file is indexed.**
+New uploads are indexed automatically. To include older uploads, choose **Index existing files**. This queues every file that an enabled switch hasn't read yet, including images Tesseract read. Flare indexes them in the background, newest uploads first, one at a time. Files already queued keep their place, so choosing it again is safe. When nothing is left, the card shows **Every file is indexed.**
+
+<Screenshot src="/screenshots/workspace/index-existing.webp" alt="The Search settings show one older image waiting for text extraction and the Index existing files button." caption="Choose Index existing files to include older uploads." />
 
 While files wait, the card shows the work as it happens:
 
