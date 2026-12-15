@@ -46,6 +46,7 @@ import { FileViewer } from '@/components/file/viewer/file-viewer'
 import { FolderPicker } from '@/components/folders/folder-picker'
 import { TagPicker } from '@/components/tags/tag-picker'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
@@ -64,6 +65,7 @@ import { sheetNeighbor, sheetSeed, viewImage } from '@/lib/client/file-sheet'
 import { isEditable } from '@/lib/client/paste-claim'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import { fileKind, fileTypeDescription } from '@/lib/files/file-kind'
+import { renameExtension } from '@/lib/files/name'
 import { fileUrls, thumbnailLoader } from '@/lib/files/urls'
 import { folderPath } from '@/lib/folders/navigation'
 import { libraryChanged, onLibraryChange } from '@/lib/library/changes'
@@ -332,6 +334,121 @@ type Run = (
 
 type FileActions = ReturnType<typeof useFileActions>
 
+function FileSheetHeader({
+  file,
+  busy,
+  run,
+}: {
+  file: FileType
+  busy: string | null
+  run: Run
+}) {
+  const { can: permitted } = usePermissions()
+  const extension = renameExtension(file.name)
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <>
+      <header className="flex items-start gap-3 px-5 pb-4 pt-5 pr-14">
+        <div className="min-w-0 flex-1">
+          <SheetTitle
+            className="line-clamp-2 break-words text-base font-semibold leading-snug [overflow-wrap:anywhere]"
+            title={file.name}
+          >
+            {file.name}
+          </SheetTitle>
+          <SheetDescription className="text-xs">
+            {fileTypeDescription(file)} · {formatFileSize(file.size)} ·{' '}
+            {formatDistanceToNowStrict(new Date(file.uploadedAt), {
+              addSuffix: true,
+            })}
+          </SheetDescription>
+        </div>
+        {permitted('files.update') && draft === null && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!!busy}
+            onClick={() =>
+              setDraft(file.name.slice(0, file.name.length - extension.length))
+            }
+          >
+            Rename
+          </Button>
+        )}
+      </header>
+      {draft !== null && (
+        <form
+          data-inline-editor
+          className="space-y-2 px-5 pb-4"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && !busy) setDraft(null)
+          }}
+          action={async () => {
+            const saved = await run(
+              'rename',
+              async () => {
+                const updated = await apiRequest<{ name: string }>(
+                  `/api/files/${file.id}/name`,
+                  {
+                    method: 'PATCH',
+                    body: { name: draft.trim() + extension },
+                    fallback: 'Please try again.',
+                  }
+                )
+                return { name: updated.name }
+              },
+              'File renamed'
+            )
+            if (saved) setDraft(null)
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <Input
+              autoFocus
+              aria-label="File name"
+              required
+              maxLength={255 - extension.length}
+              className="min-w-0 flex-1"
+              value={draft}
+              disabled={!!busy}
+              onFocus={(event) => event.target.select()}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            {extension && (
+              <span className="text-sm text-muted-foreground">{extension}</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <p className="mr-auto text-xs text-muted-foreground">
+              The link stays the same.
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={!!busy}
+              onClick={() => setDraft(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={
+                !!busy ||
+                !draft.trim() ||
+                draft.trim() + extension === file.name
+              }
+            >
+              {busy === 'rename' ? 'Saving…' : 'Save'}
+            </Button>
+          </div>
+        </form>
+      )}
+    </>
+  )
+}
+
 function FileSheetBody({
   file,
   onClose,
@@ -421,22 +538,7 @@ function FileSheetBody({
 
   return (
     <>
-      <header className="flex items-start gap-3 px-5 pb-4 pt-5 pr-14">
-        <div className="min-w-0 flex-1">
-          <SheetTitle
-            className="line-clamp-2 break-words text-base font-semibold leading-snug [overflow-wrap:anywhere]"
-            title={file.name}
-          >
-            {file.name}
-          </SheetTitle>
-          <SheetDescription className="text-xs">
-            {fileTypeDescription(file)} · {formatFileSize(file.size)} ·{' '}
-            {formatDistanceToNowStrict(new Date(file.uploadedAt), {
-              addSuffix: true,
-            })}
-          </SheetDescription>
-        </div>
-      </header>
+      <FileSheetHeader file={file} busy={busy} run={run} />
 
       {/* The header and footer stay; what is between them scrolls. */}
       <div className="min-h-0 flex-1 overflow-y-auto">

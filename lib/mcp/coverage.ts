@@ -104,6 +104,7 @@ export const API_COVERAGE: Record<
     DELETE: tools('delete_files'),
   },
   '/api/files/{path}': { GET: tools('read_file'), OPTIONS: preflight },
+  '/api/files/{id}/name': { PATCH: browser },
   '/api/files/{id}/download': {
     GET: tools('read_file'),
     POST: tools('read_file'),

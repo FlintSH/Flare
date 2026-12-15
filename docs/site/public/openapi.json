@@ -2710,6 +2710,11 @@
     "authentication": "Interactive browser session only; no named API token or legacy upload credential.",
     "operations": [
       {
+        "method": "PATCH",
+        "path": "/api/files/{id}/name",
+        "access": "Own file with files.update. Send JSON with name including the unchanged extension. Returns id and name. See api/files#rename-a-file."
+      },
+      {
         "method": "GET",
         "path": "/api/profile/sessions",
         "access": "Own account; independent of profile.update."

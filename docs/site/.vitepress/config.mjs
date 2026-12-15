@@ -91,6 +91,7 @@ export default defineConfig({
         ['Search, sheets & paste anywhere', '/guide/moving-around'],
         ['Upload files', '/guide/uploading'],
         ['File library & timeline', '/guide/library'],
+        ['Rename a file', '/guide/library#rename-a-file'],
         ['Archives', '/guide/archives'],
         ['Sharing & privacy', '/guide/sharing'],
         ['Embeds & link previews', '/guide/embeds'],

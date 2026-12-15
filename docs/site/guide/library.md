@@ -19,6 +19,16 @@ Every card has the same layout and height, whether or not a file has tags or a f
 
 A card shows up to two labels: two tags, or the folder and one tag. **+N** counts the file's other tags; when your role can edit tags (`files.update` and `tags.manage`), choose it to open the file's sheet, whose **Tags** row lists every tag with **Edit**. Earlier versions opened a separate tags dialog. Labels are shortened when they don't fit; point at a label to see its full name. Choose a tag to [show every file with that tag](./tags#find-files-by-tag), or choose the folder to open it. Cards inside a folder leave out the name of the folder you are viewing.
 
+## Rename a file
+
+Open the file in **Files**, choose **Rename** beside its name, type the new name and choose **Save** or press <kbd>Enter</kbd>. **Cancel** or <kbd>Esc</kbd> discards your edit. You need `files.update` on your own account. Existing uploads work without a migration.
+
+Flare keeps the extension beside the field. For example, to rename `backup.tar.gz` to `photos.tar.gz`, enter just `photos`. Keeping `.tar.gz` together lets you keep browsing the files inside. Use up to 255 characters including the extension. If saving fails, remove slashes, control characters or a final period and try again. Your edit stays in the field so you can correct it.
+
+The new name appears in search, on the share page and in new downloads. **Existing links still work and may show the old name.** Renaming leaves the stored bytes, access, password, folder and tags alone. Filename rules don't run again automatically.
+
+<Screenshot src="/screenshots/continuity/rename.webp" alt="The file sheet with Design review in the name field, .txt beside it, and Cancel and Save below" caption="Rename Meeting notes.txt without changing the link." />
+
 ## Scroll through your library
 
 Scroll normally with your mouse, trackpad, or touch screen. More files load as you reach them, without a **Next page** button. You can browse every matching file without changing pages.
