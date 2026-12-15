@@ -37,6 +37,17 @@ function trayFile(overrides: Partial<TrayFile> & { key: number }): TrayFile {
 }
 
 describe('corner upload dock state', () => {
+  it('only offers batch controls for transfers that can still be stopped', () => {
+    const saved = trayFile({ key: 1, status: 'sending', uploaded: 1000 })
+    const finishing = batchSummary([saved], 1, null)
+    expect(finishing.going).toBe(true)
+    expect(finishing.canPause).toBe(false)
+    expect(canDismissWithoutConfirm(finishing, null)).toBe(true)
+    const mixed = batchSummary([saved, trayFile({ key: 2 })], 1, null)
+    expect(mixed.canPause).toBe(true)
+    expect(canDismissWithoutConfirm(mixed, null)).toBe(false)
+  })
+
   it('distinguishes backoff and a single failure from a paused queue', () => {
     const active = batchSummary(
       [trayFile({ key: 1, status: 'sending', uploaded: 1000, retrying: true })],
@@ -54,6 +65,12 @@ describe('corner upload dock state', () => {
     )
     const pause = { kind: 'error', key: 1, reason: 'Unavailable' } as const
     expect(queueIsPaused(failed, pause)).toBe(false)
+    const manual = { kind: 'user' } as const
+    expect(queueIsPaused(failed, manual)).toBe(true)
+    expect(batchStatus(failed, manual, null)[0]).toBe('Paused')
+    expect(dockHeading(failed, manual, null).title).toBe('Uploads paused')
+    expect(queueIsPaused(failed, { ...pause, key: 2 })).toBe(true)
+    expect(queueIsPaused(failed, { kind: 'offline' })).toBe(true)
     expect(batchStatus(failed, pause, null)).toEqual(['Upload failed', null])
     const queued = batchSummary(
       [...failed.newest, trayFile({ key: 2, status: 'waiting' })],

@@ -363,6 +363,26 @@ describe('chunked uploads', () => {
     expect(JSON.parse(start.body as string)).toMatchObject({ folderId: null })
   })
 
+  it('keeps the file finishing when only the completion reply needs retrying', async () => {
+    let attempts = 0
+    const onBackoff = vi.fn()
+    chunkServer({
+      complete(request) {
+        if (++attempts === 1) request.respond(503, '', 'Unavailable')
+        else request.respond(200, uploaded)
+      },
+    })
+    await expect(
+      uploadFile(sized(15 * MiB + 1), {}, undefined, undefined, {
+        maxRetries: 1,
+        retryBaseMs: 1,
+        onBackoff,
+      })
+    ).resolves.toEqual(uploaded)
+    expect(attempts).toBe(2)
+    expect(onBackoff).not.toHaveBeenCalled()
+  })
+
   it('send 5 MiB parts in parallel with a sliding window, and complete with parts in order', async () => {
     const waiting: FakeRequest[] = []
     chunkServer({
@@ -819,8 +839,8 @@ describe('refusals that a retry cannot fix', () => {
       ({ size: Math.max(0, end - start) }) as Blob) as File['slice']
 
     const initBodies: Array<{ partSize?: number }> = []
-    let seenProxyPartSizes: number[] = []
-    let abortedIds: string[] = []
+    const seenProxyPartSizes: number[] = []
+    const abortedIds: string[] = []
 
     FakeRequest.server = (request) => {
       if (request.method === 'POST' && request.url === '/api/files/chunks') {

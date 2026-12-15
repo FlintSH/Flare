@@ -1071,7 +1071,9 @@ async function sendParts(
       if (!succeeded(reply)) throw failure(reply, 'Failed to complete upload')
       return parseUploadResponse(reply.body)
     },
-    { maxRetries, retryBaseMs, signal, onBackoff }
+    // A lost completion reply can mean the file is already saved. Stay in
+    // Finishing while we retrieve its link, without reopening Cancel.
+    { maxRetries, retryBaseMs, signal }
   )
 }
 

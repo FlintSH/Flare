@@ -7,6 +7,7 @@ import {
   type BatchSummary,
   batchSummary,
   filterTrayFiles,
+  queueIsPaused,
 } from './batch-summary'
 
 export type DockFilter = 'all' | 'failed'
@@ -46,7 +47,7 @@ export function dockHeading(
   const failedCount = summary.failedCount
   const remainingCount = summary.waiting + summary.pausedCount
 
-  if (summary.singleFailure)
+  if (summary.singleFailure && !queueIsPaused(summary, pause))
     return { icon: 'failed', title: 'Upload failed', detail: null }
   if (summary.retrying && pause.kind === 'none')
     return { icon: 'uploading', title: 'Retrying…', detail: null }

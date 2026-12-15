@@ -1077,7 +1077,7 @@ function BatchActions({
     held,
     newest,
     finished,
-    going,
+    canPause,
     retryableFailedCount,
     hasPending,
   } = summary
@@ -1093,7 +1093,7 @@ function BatchActions({
           </Link>
         </Button>
       )}
-      {going && pause.kind === 'none' && (
+      {canPause && pause.kind === 'none' && (
         <Button
           type="button"
           variant="outline"

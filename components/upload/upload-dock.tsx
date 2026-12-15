@@ -304,7 +304,11 @@ export function UploadDock() {
     scan?.cancel()
     if (hadPending) tray.cancelPending()
     setConfirmTarget(null)
-    if (summary.done.length === 0 && (hadPending || !wasScanning)) {
+    if (
+      !summary.finishingCount &&
+      summary.done.length === 0 &&
+      (hadPending || !wasScanning)
+    ) {
       resetDismiss()
     }
   }
@@ -545,7 +549,7 @@ function DockHeader({
   onToggleCollapse: () => void
   onClose: () => void
 }) {
-  const showPause = !scan && summary.going && pause.kind === 'none'
+  const showPause = !scan && summary.canPause && pause.kind === 'none'
   const showResume = !scan && queuePaused && pause.kind !== 'offline'
 
   return (
@@ -776,7 +780,7 @@ function DockFooter({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
-        {pause.kind === 'error' && !summary.singleFailure && (
+        {pause.kind === 'error' && queueIsPaused(summary, pause) && (
           <Button
             type="button"
             variant="outline"

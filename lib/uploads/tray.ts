@@ -198,6 +198,14 @@ export function createUploadTray(
     number,
     { controller: AbortController; chunked: boolean }
   >()
+  // Bulk and automatic pauses must respect the same boundary as the file card.
+  function finishing(key: number) {
+    const idx = indexByKey.get(key)
+    const file = idx === undefined ? undefined : files[idx]
+    return (
+      file?.status === 'sending' && !file.retrying && file.uploaded >= file.size
+    )
+  }
   const pauseIntents = new Set<number>()
   const autoPausedKeys = new Set<number>()
   const offlinePausedKeys = new Set<number>()
@@ -626,6 +634,7 @@ export function createUploadTray(
             // Pause any sibling in-flight transfers cleanly so they return to
             // waiting with their uploaded parts preserved instead of failing.
             for (const [siblingKey, sibling] of active.entries()) {
+              if (finishing(siblingKey)) continue
               pauseIntents.add(siblingKey)
               autoPausedKeys.add(siblingKey)
               sibling.controller.abort(uploadPaused())
@@ -669,6 +678,7 @@ export function createUploadTray(
 
   const pauseAllActive = () => {
     for (const [activeKey, item] of active.entries()) {
+      if (finishing(activeKey)) continue
       pauseIntents.add(activeKey)
       item.controller.abort(uploadPaused())
     }
@@ -894,6 +904,7 @@ export function createUploadTray(
       if (idx === undefined) return
       const item = files[idx]!
       if (item.status === 'sending') {
+        if (finishing(key)) return
         pauseIntents.add(key)
         active.get(key)?.controller.abort(uploadPaused())
         return
@@ -1000,6 +1011,7 @@ export function createUploadTray(
       offlinePausedKeys.delete(key)
       const runningItem = active.get(key)
       if (runningItem) {
+        if (finishing(key)) return
         cancelIntents.add(key)
         runningItem.controller.abort(uploadCancelled())
         return
@@ -1016,6 +1028,7 @@ export function createUploadTray(
     cancelPending() {
       offlinePausedKeys.clear()
       for (const [activeKey, item] of active.entries()) {
+        if (finishing(activeKey)) continue
         cancelIntents.add(activeKey)
         item.controller.abort(uploadCancelled())
       }
