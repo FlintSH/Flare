@@ -1,4 +1,5 @@
 import { authorizeFile, serveFile } from '@/lib/files/delivery'
+import { fileRequester } from '@/lib/files/stream-guard'
 import { preflight } from '@/lib/http/cors'
 import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
@@ -32,6 +33,7 @@ async function serveContent(request: Request, { params }: Context) {
         ? 'public, max-age=31536000'
         : 'no-cache',
       count: download ? 'downloads' : undefined,
+      requester: fileRequester(request, grant.session?.user?.id),
     })
   } catch (error) {
     logger.error('File serve error:', error as Error)

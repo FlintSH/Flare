@@ -293,14 +293,19 @@ async function avatarImage(
   const chunks: Buffer[] = []
   let read = 0
   // One byte past the limit shows a file larger than its recorded size.
-  for await (const chunk of await storage.getFileStream(
+  const stream = await storage.getFileStream(
     file.path,
     { start: 0, end: maxBytes },
     request.signal
-  )) {
-    chunks.push(Buffer.from(chunk))
-    read += chunk.length
-    if (read > maxBytes) throw tooLarge(`over ${maxBytes} bytes in storage`)
+  )
+  try {
+    for await (const chunk of stream) {
+      chunks.push(Buffer.from(chunk))
+      read += chunk.length
+      if (read > maxBytes) throw tooLarge(`over ${maxBytes} bytes in storage`)
+    }
+  } finally {
+    stream.destroy()
   }
   const bytes = Buffer.concat(chunks)
   // The recorded type is what the uploader said; the bytes decide.

@@ -43,6 +43,8 @@ class TooLarge extends Unreadable {
   }
 }
 
+const READ_DEADLINE_MS = 60_000
+
 /**
  * An image's bytes from storage, once its signature shows a type that can
  * be decoded. Throws `StorageUnavailable` when storage doesn't answer, and
@@ -53,22 +55,31 @@ export async function readStoredImage(
   reader: string
 ): Promise<Buffer> {
   const storage = await getStorageProvider()
+  const deadline = AbortSignal.timeout(READ_DEADLINE_MS)
   let source: Buffer
   try {
-    if ((await storage.getFileSize(path)) > MAX_INDEXED_IMAGE_BYTES)
+    if ((await storage.getFileSize(path, deadline)) > MAX_INDEXED_IMAGE_BYTES)
       throw new TooLarge(reader)
-    const stream = await storage.getFileStream(path)
-    const chunks: Buffer[] = []
-    let size = 0
-    for await (const chunk of stream) {
-      size += chunk.length
-      if (size > MAX_INDEXED_IMAGE_BYTES) {
-        stream.destroy()
-        throw new TooLarge(reader)
+    const stream = await storage.getFileStream(path, undefined, deadline)
+    const stop = () => stream.destroy(deadline.reason)
+    if (deadline.aborted) stop()
+    else deadline.addEventListener('abort', stop, { once: true })
+    try {
+      const chunks: Buffer[] = []
+      let size = 0
+      for await (const chunk of stream) {
+        size += chunk.length
+        if (size > MAX_INDEXED_IMAGE_BYTES) {
+          stream.destroy()
+          throw new TooLarge(reader)
+        }
+        chunks.push(Buffer.from(chunk))
       }
-      chunks.push(Buffer.from(chunk))
+      source = Buffer.concat(chunks)
+    } finally {
+      deadline.removeEventListener('abort', stop)
+      stream.destroy()
     }
-    source = Buffer.concat(chunks)
   } catch (error) {
     if (error instanceof TooLarge) throw error
     throw new StorageUnavailable(error)

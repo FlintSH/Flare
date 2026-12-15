@@ -42,6 +42,50 @@ const UPLOAD_BUDGET = 64 * 1024 * 1024
 export const uploadQueueSize = (partSize: number) =>
   Math.min(4, Math.max(1, Math.floor(UPLOAD_BUDGET / partSize)))
 
+/**
+ * Socket pools and timeouts for S3/R2 requests. Streaming object reads use
+ * their own client so a burst of downloads cannot starve uploads, deletes, or
+ * metadata lookups.
+ */
+export const S3_CLIENT_LIMITS = {
+  readMaxSockets: 512,
+  readMaxFreeSockets: 128,
+  controlMaxSockets: 256,
+  controlMaxFreeSockets: 64,
+  keepAliveMsecs: 15_000,
+  readConnectionTimeoutMs: 10_000,
+  controlConnectionTimeoutMs: 15_000,
+  readHeadersTimeoutMs: 30_000,
+  controlRequestTimeoutMs: 600_000,
+  socketTimeoutMs: 60_000,
+  socketWarningTimeoutMs: 5_000,
+} as const
+
+function isAbortError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === 'AbortError' || error.name === 'ResponseAborted')
+  )
+}
+
+const handlerLogger = {
+  trace() {},
+  debug() {},
+  info() {},
+  warn(...content: unknown[]) {
+    logger.warn(content.map(String).join(' '))
+  },
+  error(...content: unknown[]) {
+    logger.error(content.map(String).join(' '))
+  },
+}
+
+type PendingSize = {
+  controller: AbortController
+  waiters: Set<object>
+  promise: Promise<number>
+}
+
 export class S3StorageProvider implements StorageProvider {
   readonly kind = 's3' as const
   readonly target: Readonly<Extract<StorageTarget, { provider: 's3' }>>
@@ -52,30 +96,68 @@ export class S3StorageProvider implements StorageProvider {
   cleanupDeadlineMs = 30_000
 
   private client: S3Client
+  private readClient: S3Client
   private bucket: string
   private endpoint?: string
+  private pendingSizes = new Map<string, PendingSize>()
 
   /** Build it through `createStorageProvider`, which checks the settings first. */
   constructor(config: S3Config) {
     this.target = Object.freeze(s3StorageTarget(config))
     this.bucket = config.bucket
     this.endpoint = config.endpoint
-    this.client = new S3Client({
+    const shared = {
       region: config.region,
       credentials: {
         accessKeyId: config.accessKeyId,
         secretAccessKey: config.secretAccessKey,
       },
-      requestHandler: {
-        requestTimeout: 600000,
-        connectionTimeout: 60000,
-      },
       maxAttempts: 5,
-      retryMode: 'adaptive',
+      retryMode: 'adaptive' as const,
       ...(config.endpoint && {
         endpoint: config.endpoint,
         forcePathStyle: config.forcePathStyle ?? false,
       }),
+    }
+    const controlAgent = {
+      keepAlive: true,
+      keepAliveMsecs: S3_CLIENT_LIMITS.keepAliveMsecs,
+      maxSockets: S3_CLIENT_LIMITS.controlMaxSockets,
+      maxFreeSockets: S3_CLIENT_LIMITS.controlMaxFreeSockets,
+    }
+    const readAgent = {
+      keepAlive: true,
+      keepAliveMsecs: S3_CLIENT_LIMITS.keepAliveMsecs,
+      maxSockets: S3_CLIENT_LIMITS.readMaxSockets,
+      maxFreeSockets: S3_CLIENT_LIMITS.readMaxFreeSockets,
+    }
+    this.client = new S3Client({
+      ...shared,
+      requestHandler: {
+        connectionTimeout: S3_CLIENT_LIMITS.controlConnectionTimeoutMs,
+        socketTimeout: S3_CLIENT_LIMITS.socketTimeoutMs,
+        requestTimeout: S3_CLIENT_LIMITS.controlRequestTimeoutMs,
+        throwOnRequestTimeout: true,
+        socketAcquisitionWarningTimeout:
+          S3_CLIENT_LIMITS.socketWarningTimeoutMs,
+        httpAgent: controlAgent,
+        httpsAgent: controlAgent,
+        logger: handlerLogger,
+      },
+    })
+    this.readClient = new S3Client({
+      ...shared,
+      requestHandler: {
+        connectionTimeout: S3_CLIENT_LIMITS.readConnectionTimeoutMs,
+        socketTimeout: S3_CLIENT_LIMITS.socketTimeoutMs,
+        requestTimeout: S3_CLIENT_LIMITS.readHeadersTimeoutMs,
+        throwOnRequestTimeout: true,
+        socketAcquisitionWarningTimeout:
+          S3_CLIENT_LIMITS.socketWarningTimeoutMs,
+        httpAgent: readAgent,
+        httpsAgent: readAgent,
+        logger: handlerLogger,
+      },
     })
   }
 
@@ -293,7 +375,7 @@ export class S3StorageProvider implements StorageProvider {
       ...options,
     })
     // The client itself retries what is worth retrying (maxAttempts above).
-    const response = await this.client
+    const response = await this.readClient
       .send(command, { abortSignal: signal })
       .catch((error: unknown) => {
         // Report why the read was cancelled, not the client's abort error.
@@ -308,8 +390,15 @@ export class S3StorageProvider implements StorageProvider {
     const stream = response.Body as Readable
 
     stream.on('error', (error) => {
+      if (signal?.aborted || isAbortError(error)) return
       logger.error(`S3 stream error for ${key}`, error as Error, { key })
     })
+
+    // Close the response body at once if the caller gave up as headers landed.
+    if (signal?.aborted) {
+      stream.destroy()
+      signal.throwIfAborted()
+    }
 
     // The consumer starts reading. Resuming before it attaches discards
     // bytes while callers prepare responses or await other work.
@@ -368,16 +457,76 @@ export class S3StorageProvider implements StorageProvider {
     })
   }
 
-  async getFileSize(path: string): Promise<number> {
+  async getFileSize(path: string, signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted()
     const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
 
-    const command = new HeadObjectCommand({
-      Bucket: this.bucket,
-      Key: key,
-    })
+    let entry = this.pendingSizes.get(key)
+    if (!entry) {
+      const controller = new AbortController()
+      const waiters = new Set<object>()
+      const created: PendingSize = {
+        controller,
+        waiters,
+        promise: Promise.resolve(0),
+      }
+      const command = new HeadObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+      })
+      created.promise = this.client
+        .send(command, {
+          abortSignal: controller.signal,
+          requestTimeout: S3_CLIENT_LIMITS.readHeadersTimeoutMs,
+        })
+        .then((response) => response.ContentLength || 0)
+        .finally(() => {
+          if (this.pendingSizes.get(key) === created)
+            this.pendingSizes.delete(key)
+        })
+      // Avoid an unhandled rejection if every caller aborts before S3 settles.
+      created.promise.catch(() => {})
+      this.pendingSizes.set(key, created)
+      entry = created
+    }
 
-    const response = await this.client.send(command)
-    return response.ContentLength || 0
+    const active = entry
+    const waiter = {}
+    active.waiters.add(waiter)
+
+    if (!signal) {
+      try {
+        return await active.promise
+      } finally {
+        active.waiters.delete(waiter)
+      }
+    }
+
+    return await new Promise<number>((resolve, reject) => {
+      const onAbort = () => {
+        active.waiters.delete(waiter)
+        if (active.waiters.size === 0) {
+          if (this.pendingSizes.get(key) === active)
+            this.pendingSizes.delete(key)
+          active.controller.abort(signal.reason)
+        }
+        reject(signal.reason)
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      active.promise.then(
+        (size) => {
+          signal.removeEventListener('abort', onAbort)
+          active.waiters.delete(waiter)
+          if (signal.aborted) reject(signal.reason)
+          else resolve(size)
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort)
+          active.waiters.delete(waiter)
+          reject(signal.aborted ? signal.reason : error)
+        }
+      )
+    })
   }
 
   async initializeMultipartUpload(

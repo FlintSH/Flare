@@ -23,6 +23,13 @@ import {
   retryAfterMinutes,
 } from './access'
 import { contentDisposition } from './content-disposition'
+import {
+  acquireFileStreamSlot,
+  busyStreamResponse,
+  fileRequester,
+  isStreamAbort,
+  toGuardedWebStream,
+} from './stream-guard'
 
 const logger = loggers.files
 
@@ -251,13 +258,129 @@ export async function checkPageAccess(
   return { session, access }
 }
 
-async function count(id: string, total: 'views' | 'downloads') {
+type PendingCount = {
+  amount: number
+  promise: Promise<void>
+  resolve: () => void
+  reject: (error: unknown) => void
+}
+
+type CounterEntry = {
+  inFlight: Promise<void>
+  pending?: PendingCount
+}
+
+// Route bundles share one per-file counter coalescer so a burst of concurrent
+// reads on one hot file uses at most one database row update at a time.
+const counterKey = Symbol.for('flare.files.counter-batches')
+const counterState = globalThis as typeof globalThis & {
+  [counterKey]?: Map<string, CounterEntry>
+}
+const counterBatches = (counterState[counterKey] ??= new Map())
+
+async function writeCount(
+  id: string,
+  total: 'views' | 'downloads',
+  amount: number
+): Promise<void> {
   await prisma.file.update({
     where: { id },
     data:
       total === 'views'
-        ? { views: { increment: 1 } }
-        : { downloads: { increment: 1 } },
+        ? { views: { increment: amount } }
+        : { downloads: { increment: amount } },
+  })
+}
+
+async function count(
+  id: string,
+  total: 'views' | 'downloads',
+  signal?: AbortSignal
+): Promise<void> {
+  signal?.throwIfAborted()
+  const key = `${total}:${id}`
+  const existing = counterBatches.get(key)
+  if (!existing) {
+    const entry: CounterEntry = { inFlight: Promise.resolve() }
+    const advance = () => {
+      const next = entry.pending
+      if (!next) {
+        if (counterBatches.get(key) === entry) counterBatches.delete(key)
+        return
+      }
+      entry.pending = undefined
+      if (next.amount <= 0) {
+        next.resolve()
+        advance()
+        return
+      }
+      entry.inFlight = writeCount(id, total, next.amount).then(
+        () => {
+          next.resolve()
+          advance()
+        },
+        (error: unknown) => {
+          next.reject(error)
+          advance()
+        }
+      )
+    }
+    const first = writeCount(id, total, 1)
+    entry.inFlight = first.then(advance, advance)
+    counterBatches.set(key, entry)
+    if (!signal) return await first
+    return await new Promise<void>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+      first.then(
+        () => {
+          signal.removeEventListener('abort', onAbort)
+          if (signal.aborted) reject(signal.reason)
+          else resolve()
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(signal.aborted ? signal.reason : error)
+        }
+      )
+    })
+  }
+
+  let pending = existing.pending
+  if (!pending) {
+    let resolve!: () => void
+    let reject!: (error: unknown) => void
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    promise.catch(() => {})
+    pending = { amount: 0, promise, resolve, reject }
+    existing.pending = pending
+  }
+  pending.amount++
+  const batch = pending
+
+  if (!signal) return await batch.promise
+
+  return await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      if (existing.pending === batch)
+        batch.amount = Math.max(0, batch.amount - 1)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    batch.promise.then(
+      () => {
+        signal.removeEventListener('abort', onAbort)
+        if (signal.aborted) reject(signal.reason)
+        else resolve()
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(signal.aborted ? signal.reason : error)
+      }
+    )
   })
 }
 
@@ -290,6 +413,11 @@ export type Delivery = {
   whole?: boolean
   /** More headers for full and partial content. */
   headers?: Record<string, string>
+  /**
+   * Who this stream counts against for per-requester fairness (`user:<id>` or
+   * `ip:<addr>`). Derived from client IP headers when omitted.
+   */
+  requester?: string | null
 }
 
 /**
@@ -318,9 +446,12 @@ export async function serveFile(
   file: DeliveredFile,
   delivery: Delivery
 ): Promise<Response> {
+  if (request.signal.aborted) return new Response(null, { status: 204 })
   const cacheControl = cacheHeaders(file, delivery.publicCache)
-  if (delivery.count === 'downloads') await count(file.id, 'downloads')
-  const storage = await getStorageProvider()
+  const requester =
+    delivery.requester !== undefined
+      ? delivery.requester
+      : fileRequester(request)
   const guard: Record<string, string> = {
     ...(delivery.sandbox ? { 'Content-Security-Policy': 'sandbox' } : {}),
     'X-Content-Type-Options': 'nosniff',
@@ -329,6 +460,9 @@ export async function serveFile(
   // files have always been sent without one.
   const name = sanitizeDisplayName(file.name)
   try {
+    if (delivery.count === 'downloads' && request.method !== 'HEAD')
+      await count(file.id, 'downloads', request.signal)
+    const storage = await getStorageProvider()
     if (delivery.signedRedirect) {
       const url = await storage.getDownloadUrl(file.path, name, file.mimeType)
       if (url)
@@ -346,15 +480,63 @@ export async function serveFile(
       ...delivery.headers,
       ...cacheControl,
     }
-    if (delivery.whole)
+    // Next.js answers HEAD by calling GET and dropping the response body
+    // without cancelling it. Never open a storage stream for HEAD.
+    if (request.method === 'HEAD') {
+      const size = await storage.getFileSize(file.path, request.signal)
+      if (delivery.whole)
+        return new Response(null, {
+          headers: { ...contentHeaders, 'Content-Length': String(size) },
+        })
+      const range = parseByteRange(request.headers.get('range'), size)
+      if (range === 'unsatisfiable')
+        return new Response(null, {
+          status: 416,
+          headers: {
+            'Content-Range': `bytes */${size}`,
+            'Accept-Ranges': 'bytes',
+            ...guard,
+          },
+        })
+      if (!range)
+        return new Response(null, {
+          headers: {
+            ...contentHeaders,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(size),
+          },
+        })
+      return new Response(null, {
+        status: 206,
+        headers: {
+          ...contentHeaders,
+          'Accept-Ranges': 'bytes',
+          'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+          'Content-Length': String(range.end - range.start + 1),
+        },
+      })
+    }
+    if (delivery.whole) {
+      const release = await acquireFileStreamSlot(requester, request.signal)
+      if (release === 'aborted') return new Response(null, { status: 204 })
+      if (release === 'busy') return busyStreamResponse()
+      let body: Readable
+      try {
+        body = await storage.getFileStream(file.path, undefined, request.signal)
+      } catch (error) {
+        release()
+        throw error
+      }
       return await respond(
         request,
         file,
         delivery,
-        await storage.getFileStream(file.path),
-        { headers: contentHeaders }
+        body,
+        { headers: contentHeaders },
+        release
       )
-    const size = await storage.getFileSize(file.path)
+    }
+    const size = await storage.getFileSize(file.path, request.signal)
     // HTTP defines ranges for GET only; Next.js answers HEAD with GET.
     const range =
       request.method === 'POST'
@@ -369,25 +551,38 @@ export async function serveFile(
           ...guard,
         },
       })
+    const release = await acquireFileStreamSlot(requester, request.signal)
+    if (release === 'aborted') return new Response(null, { status: 204 })
+    if (release === 'busy') return busyStreamResponse()
+    let body: Readable
+    try {
+      body = range
+        ? await storage.getFileStream(file.path, range, request.signal)
+        : await storage.getFileStream(file.path, undefined, request.signal)
+    } catch (error) {
+      release()
+      throw error
+    }
     if (!range)
       return await respond(
         request,
         file,
         delivery,
-        await storage.getFileStream(file.path),
+        body,
         {
           headers: {
             ...contentHeaders,
             'Accept-Ranges': 'bytes',
             'Content-Length': String(size),
           },
-        }
+        },
+        release
       )
     return await respond(
       request,
       file,
       delivery,
-      await storage.getFileStream(file.path, range),
+      body,
       {
         status: 206,
         headers: {
@@ -396,9 +591,12 @@ export async function serveFile(
           'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
           'Content-Length': String(range.end - range.start + 1),
         },
-      }
+      },
+      release
     )
   } catch (error) {
+    if (request.signal.aborted || isStreamAbort(error))
+      return new Response(null, { status: 204 })
     if (!isMissingObject(error)) throw error
     logger.error('File serve error:', error as Error)
     return new Response(null, { status: 404 })
@@ -407,41 +605,23 @@ export async function serveFile(
 
 /**
  * Answer with `body`, which this function owns until the response does: if
- * anything fails first, the stream is destroyed. Local files open
- * asynchronously, so a missing one fails here, before a view is counted.
+ * anything fails first, the stream is destroyed and `release` frees its slot.
+ * Local files open asynchronously, so a missing one fails here, before a view
+ * is counted.
  */
 async function respond(
   request: Request,
   file: DeliveredFile,
   delivery: Delivery,
   body: Readable,
-  init: ResponseInit
+  init: ResponseInit,
+  release: () => void
 ): Promise<Response> {
   let failure: Error | null = body.errored
   const onError = (error: Error) => {
     failure = error
   }
-  // Keep errors handled and bytes paused until the open and the count finish.
-  body.on('error', onError)
-  body.pause()
-  try {
-    if (body.destroyed)
-      throw failure ?? new Error('Storage stream closed before serving')
-    if (body instanceof ReadStream && body.pending) await once(body, 'open')
-    if (failure) throw failure
-    // Invalid headers throw here, before a view is counted.
-    const checkedHeaders = new Headers(init.headers)
-    if (delivery.count === 'views' && request.method === 'GET')
-      await count(file.id, 'views')
-    if (failure) throw failure
-    const response = new Response(
-      Readable.toWeb(body) as ReadableStream<Uint8Array>,
-      { ...init, headers: checkedHeaders }
-    )
-    // The response body now owns errors and cancellation.
-    body.off('error', onError)
-    return response
-  } catch (error) {
+  const destroyBody = () => {
     if (body.closed) {
       body.off('error', onError)
     } else {
@@ -449,6 +629,42 @@ async function respond(
       body.once('close', () => body.off('error', onError))
       body.destroy()
     }
+    release()
+  }
+  // Keep errors handled and bytes paused until the open and the count finish.
+  body.on('error', onError)
+  body.pause()
+  try {
+    if (request.signal.aborted) {
+      destroyBody()
+      return new Response(null, { status: 204 })
+    }
+    if (body.destroyed)
+      throw failure ?? new Error('Storage stream closed before serving')
+    if (body instanceof ReadStream && body.pending) await once(body, 'open')
+    if (failure) throw failure
+    // Invalid headers throw here, before a view is counted.
+    const checkedHeaders = new Headers(init.headers)
+    if (request.signal.aborted) {
+      destroyBody()
+      return new Response(null, { status: 204 })
+    }
+    if (delivery.count === 'views' && request.method === 'GET')
+      await count(file.id, 'views', request.signal)
+    if (failure) throw failure
+    if (request.signal.aborted) {
+      destroyBody()
+      return new Response(null, { status: 204 })
+    }
+    const stream = toGuardedWebStream(body, {
+      signal: request.signal,
+      onClose: release,
+    })
+    // The guarded response body now owns errors, cancellation, and `release`.
+    body.off('error', onError)
+    return new Response(stream, { ...init, headers: checkedHeaders })
+  } catch (error) {
+    destroyBody()
     throw error
   }
 }

@@ -48,7 +48,7 @@ export interface StorageProvider {
    * files by name. Only local storage has one.
    */
   localPath?(path: string): string
-  getFileSize(path: string): Promise<number>
+  getFileSize(path: string, signal?: AbortSignal): Promise<number>
   initializeMultipartUpload(path: string, mimeType: string): Promise<string>
   getPresignedPartUploadUrl(
     path: string,

@@ -390,11 +390,20 @@ export function utf8Window(bytes: Buffer, offset: number, atFileEnd: boolean) {
   }
 }
 
-async function readBytes(path: string, start: number, end: number) {
+async function readBytes(
+  path: string,
+  start: number,
+  end: number,
+  signal?: AbortSignal
+) {
   const storage = await getStorageProvider()
+  const stream = await storage.getFileStream(path, { start, end }, signal)
   const chunks: Buffer[] = []
-  for await (const chunk of await storage.getFileStream(path, { start, end }))
-    chunks.push(Buffer.from(chunk))
+  try {
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk))
+  } finally {
+    stream.destroy()
+  }
   return Buffer.concat(chunks)
 }
 
@@ -821,7 +830,12 @@ const readFile = defineTool({
       )
       const bytes =
         wanted > 0
-          ? await readBytes(file.path, offset, offset + wanted - 1)
+          ? await readBytes(
+              file.path,
+              offset,
+              offset + wanted - 1,
+              request.signal
+            )
           : Buffer.alloc(0)
       if (bytes.includes(0))
         missing =

@@ -149,6 +149,7 @@ async function read(
     return Buffer.concat(chunks)
   } finally {
     deadline.removeEventListener('abort', stop)
+    stream.destroy()
   }
 }
 

@@ -75,6 +75,8 @@ The public-facing route `/{userUrlId}/{filename}/raw` also enforces file access.
 
 Each successful raw-content `GET` adds one file view, including `206` range responses; denied requests, missing files, failures opening storage, and `HEAD` probes do not. This route uses public-file/password or browser-session access, not named-token authorization. The file-list `views` field includes these increments. See [raw request examples](./files#check-raw-view-counts) and the [view-count limitations](/guide/sharing#view-counts).
 
+`HEAD` requests on `/{userUrlId}/{filename}/raw`, `/api/files/{path}`, `/api/files/{id}/download`, `/api/files/{id}/thumbnail`, `/api/avatars/{filename}`, `/api/favicon`, and `/api/profile/export/prepared/download` return headers and `Content-Length` without opening a storage read stream. When a process's [file-stream capacity](/hosting/storage#connection-pools-and-stream-limits) is full under a heavy burst, streamed content endpoints answer `503 Service Unavailable` with `Retry-After: 1` and `Cache-Control: no-store`.
+
 When the stored object itself is gone (`ENOENT` on local storage, `NoSuchKey` or a `404` HEAD on S3), the raw, content, download, and thumbnail routes answer `404` with an empty body; earlier builds answered `500` from raw, download, and thumbnail requests. On S3, a download redirects to its signed URL without reading the object, so S3 answers a missing key itself. Another storage failure or a failed view-counter write returns `500` and closes the acquired storage stream; `/api/files/{path}` answers `404` for every failure. Resolve the [storage or database failure](/hosting/troubleshooting#raw-links-return-500) before retrying.
 
 ### OCR request limits

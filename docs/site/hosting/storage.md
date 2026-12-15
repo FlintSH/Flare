@@ -61,6 +61,24 @@ Thumbnail and other streamed reads keep the S3 response unread until their consu
 
 Reading an object retries only inside the AWS SDK: up to five attempts in all, with a short backoff, for throttling, server errors, and dropped connections. A missing object is not retried, so its `404` answers at once. Earlier versions repeated each failed read up to five times on top of that, waiting 2 to 16 seconds between tries, so a missing object took about 30 seconds to answer and a failing bucket could receive 25 requests for one read.
 
+### Connection pools and stream limits
+
+On S3 storage, Flare splits traffic across two keep-alive connection pools so heavy file reads cannot starve uploads, deletes, or metadata checks:
+
+- **Streaming reads (`GetObject`):** up to **512** open sockets per process, with a **10-second** connection timeout, a **30-second** response-header timeout, and a **60-second** socket inactivity timeout.
+- **Metadata, uploads, and deletes (`HeadObject`, `PutObject`, multipart calls, `DeleteObject`):** up to **256** open sockets per process, with a **15-second** connection timeout, a **60-second** socket inactivity timeout, and a **10-minute** per-request ceiling that aborts stalled writes.
+
+Both pools warn in the application logs when requests queue for a socket for more than **5 seconds**. Concurrent `HeadObject` size lookups for the same object share one in-flight S3 request, and when active storage switches back to local disk, recorded S3 targets reuse one pooled S3 client instead of creating a new client per request.
+
+Streamed file responses (`/{userUrlId}/{filename}/raw`, `/api/files/{path}`, local downloads, full-original thumbnails, local avatars, oversized legacy favicons, and local prepared exports) enforce strict stream cleanup and per-process bounds on both S3 and local storage:
+
+- **`HEAD` probes** read object size without opening a storage stream.
+- **Cancelled and idle streams** close immediately when the client disconnects (including before response piping starts) or after **60 seconds** without moving bytes. Paused media players simply request the next byte range when playback resumes.
+- **Per-process stream capacity:** each app process serves up to **256** active file streams at once (**64** per identified account or client IP) and queues up to **512** additional requests (**128** per requester) for up to **5 seconds**. Excess requests answer `503 Service Unavailable` with `Retry-After: 1` and `Cache-Control: no-store` instead of exhausting sockets or file descriptors. Requests from an anonymous client without a trusted client-IP header still follow the global 256/512 limits; keep your proxy's client-IP headers configured so per-requester fairness isolates busy clients.
+- **Hot-file view and download counters:** concurrent increments for the same file are coalesced into batched database updates (at most one active `UPDATE` per file ID) while still failing and closing streams if the database write fails.
+
+Earlier builds shared a single default 50-socket S3 pool across reads and writes, opened a `GetObject` stream on `HEAD` probes, and did not attach the request abort signal or an idle timeout to file delivery streams. Under heavy video range seeking or `HEAD` traffic, abandoned streams could fill all 50 sockets and stall reads and uploads until the process restarted. Updating and restarting resolves this with no bucket or database changes.
+
 ### Private files and signed links
 
 Keep uploaded file objects private. Flare checks file access before serving or redirecting to a signed URL. Ordinary S3 object and download links created by the current implementation generally last **six hours**; multipart part-upload URLs last **one hour**. A recipient who has an unexpired signed URL can continue using that URL until expiry, even if a later Flare permission change would deny a new request. Deleting the object removes the underlying bytes.

@@ -1,4 +1,5 @@
 import { authorizeFile, serveFile } from '@/lib/files/delivery'
+import { fileRequester } from '@/lib/files/stream-guard'
 import { preflight } from '@/lib/http/cors'
 import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
@@ -21,6 +22,7 @@ const download = api(
       disposition: 'attachment',
       count: 'downloads',
       signedRedirect: true,
+      requester: fileRequester(request, grant.session?.user?.id),
     })
   },
   { audit: { action: 'file.download', category: 'files' } }

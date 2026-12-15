@@ -73,9 +73,11 @@ If accounts and file records remain but bytes cannot be read, check your storage
 
 If accounts and settings also disappeared, inspect the PostgreSQL volume and database URL. You may be connected to a new empty database. Do not complete setup again until you have checked whether the original data still exists.
 
-## Raw links return 500
+## Raw links return 500 or 503 {#raw-links-return-500}
 
-`GET /{userUrlId}/{filename}/raw` checks access, opens the stored content, and saves one view before serving the response. A stored object that is gone, including a local file removed between the size check and opening it, returns `404` without counting a view and logs **File serve error**. A failed database counter write returns `500` without serving the content and logs `GET /[userUrlId]/[filename]/raw failed`. Both full and range responses close acquired streams on these failures so repeated requests do not retain file descriptors.
+`GET /{userUrlId}/{filename}/raw` checks access, opens the stored content, and saves one view before serving the response. A stored object that is gone, including a local file removed between the size check and opening it, returns `404` without counting a view and logs **File serve error**. A failed database counter write returns `500` without serving the content and logs `GET /[userUrlId]/[filename]/raw failed`. Both full and range responses close acquired streams on these failures, on client disconnect, and after 60 seconds of stream inactivity, so repeated or cancelled requests do not retain file descriptors or S3 sockets. `HEAD` probes read object size only and do not open a stream.
+
+A `503` with `Retry-After: 1` and `Cache-Control: no-store` means the process's [file-stream capacity](/hosting/storage#connection-pools-and-stream-limits) (256 active streams and 512 queued per process, or 64 active and 128 queued for one account or client IP) is temporarily full under a heavy burst. Wait briefly and retry, scale replicas if sustained traffic exceeds one process, and confirm your reverse proxy forwards real client IPs so unrelated visitors do not share one per-IP budget.
 
 Inspect those log entries, confirm that the original storage object exists and is readable, and check PostgreSQL availability and write permissions. Restore the missing object from your backup or resolve the storage/database problem, then retry the raw request and refresh the library. A failed counter write does not add a view. No re-upload or database migration is required for files whose bytes and metadata are intact.
 
@@ -125,15 +127,16 @@ A chat app or social network fetches a pasted link from its own servers to draw 
 
 ## S3 failures
 
-| Error or behavior                                     | Likely cause                                                                                                      |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Access denied for every upload                        | Incorrect credentials, bucket, region, or object permissions                                                      |
-| Signature mismatch                                    | Wrong region/endpoint, changed signed URL, proxy host rewriting, or clock skew                                    |
-| Browser cannot reach a preview/download URL           | The configured S3 endpoint is only reachable from the container or private network                                |
-| Ordinary uploads work but avatars fail                | Provider rejects the avatar `public-read` ACL; [see compatibility details](/hosting/storage#avatar-compatibility) |
-| Files fail immediately after changing provider/bucket | The bytes were not migrated; changing settings does not move objects                                              |
-| Every upload and download fails after an upgrade      | Saved S3 settings are incomplete; [complete them](/hosting/storage#s3-compatible-storage) in Settings             |
-| Expired signed link                                   | Open the original Flare share link again to obtain an authorized fresh URL                                        |
+| Error or behavior                                              | Likely cause                                                                                                                                                                                             |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Access denied for every upload                                 | Incorrect credentials, bucket, region, or object permissions                                                                                                                                             |
+| Signature mismatch                                             | Wrong region/endpoint, changed signed URL, proxy host rewriting, or clock skew                                                                                                                           |
+| Browser cannot reach a preview/download URL                    | The configured S3 endpoint is only reachable from the container or private network                                                                                                                       |
+| Ordinary uploads work but avatars fail                         | Provider rejects the avatar `public-read` ACL; [see compatibility details](/hosting/storage#avatar-compatibility)                                                                                        |
+| Files fail immediately after changing provider/bucket          | The bytes were not migrated; changing settings does not move objects                                                                                                                                     |
+| Every upload and download fails after an upgrade               | Saved S3 settings are incomplete; [complete them](/hosting/storage#s3-compatible-storage) in Settings                                                                                                    |
+| Reads and uploads hang until timeout after heavy media traffic | On older builds, cancelled or `HEAD` streams could exhaust the shared 50-socket S3 pool. Upgrade and restart; current builds isolate read/write pools and close cancelled or idle streams automatically. |
+| Expired signed link                                            | Open the original Flare share link again to obtain an authorized fresh URL                                                                                                                               |
 
 Use the endpoint your provider documents for its S3 API, not its web console or a bucket browsing URL. Test path-style access if required by that provider. Do not change a bucket to public as a blanket fix for access errors.
 

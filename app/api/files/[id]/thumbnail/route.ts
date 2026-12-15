@@ -1,5 +1,6 @@
 import { authorizeFile, cacheHeaders, serveFile } from '@/lib/files/delivery'
 import { fileKind } from '@/lib/files/file-kind'
+import { fileRequester } from '@/lib/files/stream-guard'
 import { resizedThumbnail, thumbnailWidth } from '@/lib/files/thumbnail'
 import { videoPoster } from '@/lib/files/video-poster'
 import { preflight } from '@/lib/http/cors'
@@ -93,6 +94,7 @@ export const GET = api(
       sandbox: true,
       publicCache,
       whole: true,
+      requester: fileRequester(request, grant.session?.user?.id),
     })
   },
   { audit: { action: 'file.thumbnail', category: 'files' } }

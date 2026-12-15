@@ -1,8 +1,14 @@
 import { once } from 'node:events'
 import { ReadStream } from 'node:fs'
-import { Readable } from 'node:stream'
+import type { Readable } from 'node:stream'
 
 import { contentDisposition } from '@/lib/files/content-disposition'
+import {
+  acquireFileStreamSlot,
+  busyStreamResponse,
+  isStreamAbort,
+  toGuardedWebStream,
+} from '@/lib/files/stream-guard'
 import { parseByteRange } from '@/lib/http/byte-range'
 import { HttpError } from '@/lib/http/errors'
 import { routes } from '@/lib/http/route'
@@ -69,7 +75,7 @@ export const GET = api(async (request) => {
     if (signed)
       return new Response(null, { status: 302, headers: { Location: signed } })
 
-    const size = await storage.getFileSize(prepared.path)
+    const size = await storage.getFileSize(prepared.path, request.signal)
     const headers: Record<string, string> = {
       'Content-Type': 'application/zip',
       'Content-Disposition': contentDisposition(filename, 'attachment'),
@@ -83,35 +89,65 @@ export const GET = api(async (request) => {
         headers: { ...headers, 'Content-Range': `bytes */${size}` },
       })
     if (left() <= 0) throw gone()
-    const body = await storage.getFileStream(
-      prepared.path,
-      range ?? undefined,
+    const length = range ? range.end - range.start + 1 : size
+    const responseHeaders = {
+      ...headers,
+      'Content-Length': String(length),
+      ...(range && {
+        'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+      }),
+    }
+    if (request.method === 'HEAD')
+      return new Response(null, {
+        status: range ? 206 : 200,
+        headers: responseHeaders,
+      })
+
+    const release = await acquireFileStreamSlot(
+      `user:${user.id}`,
       request.signal
     )
-    // A ZIP deleted since its size was read answers 404, not a download
-    // that breaks after its headers were sent.
-    if (body instanceof ReadStream && body.pending)
-      await once(body, 'open').catch((error: unknown) => {
-        body.destroy()
-        throw error
-      })
-    // Opening may have taken it past its time.
-    if (left() <= 0) {
-      body.destroy()
-      throw gone()
+    if (release === 'aborted') return new Response(null, { status: 204 })
+    if (release === 'busy') return busyStreamResponse()
+
+    let body: Readable
+    try {
+      body = await storage.getFileStream(
+        prepared.path,
+        range ?? undefined,
+        request.signal
+      )
+    } catch (error) {
+      release()
+      throw error
     }
-    const length = range ? range.end - range.start + 1 : size
-    return new Response(Readable.toWeb(body) as ReadableStream<Uint8Array>, {
-      status: range ? 206 : 200,
-      headers: {
-        ...headers,
-        'Content-Length': String(length),
-        ...(range && {
-          'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
-        }),
-      },
-    })
+    try {
+      // A ZIP deleted since its size was read answers 404, not a download
+      // that breaks after its headers were sent.
+      if (body instanceof ReadStream && body.pending) await once(body, 'open')
+      // Opening may have taken it past its time.
+      if (left() <= 0) throw gone()
+      if (request.signal.aborted) {
+        body.destroy()
+        release()
+        return new Response(null, { status: 204 })
+      }
+      const stream = toGuardedWebStream(body, {
+        signal: request.signal,
+        onClose: release,
+      })
+      return new Response(stream, {
+        status: range ? 206 : 200,
+        headers: responseHeaders,
+      })
+    } catch (error) {
+      body.destroy()
+      release()
+      throw error
+    }
   } catch (error) {
+    if (request.signal.aborted || isStreamAbort(error))
+      return new Response(null, { status: 204 })
     // The ZIP is gone, or the storage it was written to has been replaced.
     if (isMissingObject(error) || error instanceof StorageTargetChangedError)
       throw gone()

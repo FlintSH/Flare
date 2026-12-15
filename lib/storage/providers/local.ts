@@ -315,6 +315,7 @@ export class LocalStorageProvider implements StorageProvider {
     range?: RangeOptions,
     signal?: AbortSignal
   ): Promise<Readable> {
+    signal?.throwIfAborted()
     const validPath = validateStoragePath(path)
     const fullPath = workingPath(validPath)
     const options: { start?: number; end?: number } = {}
@@ -374,7 +375,8 @@ export class LocalStorageProvider implements StorageProvider {
     return null
   }
 
-  async getFileSize(path: string): Promise<number> {
+  async getFileSize(path: string, signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted()
     const validPath = validateStoragePath(path)
     const fullPath = workingPath(validPath)
     const stats = await stat(fullPath)

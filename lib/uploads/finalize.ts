@@ -117,7 +117,11 @@ export async function prepareUpload(
       { start: 0, end: TYPE_CHECK_BYTES - 1 },
       input.signal
     )
-    for await (const chunk of head) chunks.push(Buffer.from(chunk))
+    try {
+      for await (const chunk of head) chunks.push(Buffer.from(chunk))
+    } finally {
+      head.destroy()
+    }
   }
   const normalizedClaim =
     mimeType.split(';', 1)[0]?.trim().toLowerCase() || UNNAMED_TYPE

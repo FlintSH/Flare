@@ -1,4 +1,5 @@
 import { authorizeFile, serveFile } from '@/lib/files/delivery'
+import { fileRequester } from '@/lib/files/stream-guard'
 import { preflight } from '@/lib/http/cors'
 import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
@@ -19,6 +20,7 @@ export const GET = api(
       disposition: 'inline',
       sandbox: true,
       count: 'views',
+      requester: fileRequester(request, grant.session?.user?.id),
       headers: {
         Connection: 'keep-alive',
         'Keep-Alive': 'timeout=300, max=1000',
