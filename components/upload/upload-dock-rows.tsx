@@ -26,6 +26,7 @@ import type { TrayFile, UploadTray } from '@/lib/uploads/tray'
 import { cn, formatBytes } from '@/lib/utils'
 
 import { fileExtension, progressLine, progressOf } from './tray-display'
+import { UploadFilename } from './upload-filename'
 import { useLazyPreview } from './use-lazy-preview'
 
 const DOCK_ROW_HEIGHT = 52
@@ -211,16 +212,16 @@ function DockRowBody({
           type="button"
           onClick={openUploaded}
           title={file.name}
-          className="block max-w-full truncate text-left text-xs font-medium text-foreground outline-none hover:underline focus-visible:underline"
+          className="block w-full text-left text-xs font-medium text-foreground outline-none hover:underline focus-visible:underline"
         >
-          {file.name}
+          <UploadFilename name={file.name} />
         </button>
       ) : (
         <p
           className="truncate text-xs font-medium text-foreground"
           title={file.name}
         >
-          {file.name}
+          <UploadFilename name={file.name} />
         </p>
       )}
       <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -251,7 +252,7 @@ function DockRowBody({
         ) : (
           <span className="truncate tabular-nums">
             {progressLine(file)}
-            {sending && !finishing && ` · ${file.progress}%`}
+            {sending && !file.retrying && !finishing && ` · ${file.progress}%`}
           </span>
         )}
       </div>
@@ -307,7 +308,7 @@ function DockRowActions({
             size="icon"
             className="h-7 w-7"
             aria-label={`Retry ${file.name}`}
-            title={file.uploaded > 0 ? 'Resume' : 'Retry'}
+            title="Retry"
             onClick={() => callbacks.onRetry(file.key)}
           >
             <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />

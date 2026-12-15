@@ -297,6 +297,25 @@ describe('upload tray', () => {
     expect(tray.getState().files.map((f) => f.name)).toEqual(['a.txt'])
   })
 
+  it('keeps finishing links through individual and bulk pause or cancel', async () => {
+    const client = fakeClient()
+    const tray = createUploadTray(client.send, { concurrency: 1 })
+    tray.add([file('saved.txt'), file('pending.txt')], 100, publicly())
+    const first = await client.next()
+    first.progress(first.file.size)
+    const key = tray.getState().files[0]!.key
+    tray.pause(key)
+    tray.cancel(key)
+    tray.pauseAll()
+    tray.cancelPending()
+    expect(first.signal?.aborted).toBe(false)
+    first.succeed()
+    await settle()
+    expect(tray.getState().files.map((f) => f.result?.name)).toEqual([
+      'saved.txt',
+    ])
+  })
+
   it('cancels all remaining files while keeping already finished links', async () => {
     const client = fakeClient()
     const tray = createUploadTray(client.send, { concurrency: 1 })

@@ -231,7 +231,7 @@ function RowStatusLine({ file }: { file: TrayFile }) {
       ) : (
         <span className="truncate tabular-nums">
           {progressLine(file)}
-          {sending && !finishing && ` · ${file.progress}%`}
+          {sending && !file.retrying && !finishing && ` · ${file.progress}%`}
         </span>
       )}
     </div>
@@ -296,7 +296,7 @@ function RowActions({
             onClick={onRetry}
           >
             <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-            {file.uploaded > 0 ? 'Resume' : 'Retry'}
+            Retry
           </Button>
         )}
         <Button

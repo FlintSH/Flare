@@ -34,6 +34,7 @@ const uploaded = {
 }
 
 type ProgressListener = (event: {
+  total: number
   lengthComputable: boolean
   loaded: number
 }) => void
@@ -94,9 +95,9 @@ class FakeRequest {
     queueMicrotask(() => FakeRequest.server(this))
   }
 
-  progress(loaded: number) {
+  progress(loaded: number, total = 5) {
     for (const listener of this.progressListeners)
-      listener({ lengthComputable: true, loaded })
+      listener({ lengthComputable: true, loaded, total })
   }
   respond(
     status: number,
@@ -254,11 +255,27 @@ describe('whole-file uploads', () => {
     ])
   })
 
+  it('clears sent bytes and exposes backoff only between attempts', async () => {
+    const events: (number | boolean)[] = []
+    FakeRequest.server = (request) => {
+      request.progress(549, 549)
+      if (FakeRequest.sent.length === 1)
+        request.respond(503, { error: 'Unavailable' })
+      else request.respond(200, { data: uploaded })
+    }
+    await uploadFile(sized(186), {}, (bytes) => events.push(bytes), undefined, {
+      maxRetries: 1,
+      retryBaseMs: 1,
+      onBackoff: (waiting) => events.push(waiting),
+    })
+    expect(events).toEqual([186, 0, true, false, 186, 186])
+  })
+
   it('report progress, then the whole file once the server accepts it', async () => {
     const progress: number[] = []
     FakeRequest.server = (request) => {
-      request.progress(2)
-      request.progress(5)
+      request.progress(200, 500)
+      request.progress(500, 500)
       request.respond(200, { data: uploaded })
     }
     await expect(
@@ -344,6 +361,26 @@ describe('chunked uploads', () => {
     await uploadFile(sized(10 * MiB + 1), { folderId: null })
     const [start] = FakeRequest.sent
     expect(JSON.parse(start.body as string)).toMatchObject({ folderId: null })
+  })
+
+  it('keeps the file finishing when only the completion reply needs retrying', async () => {
+    let attempts = 0
+    const onBackoff = vi.fn()
+    chunkServer({
+      complete(request) {
+        if (++attempts === 1) request.respond(503, '', 'Unavailable')
+        else request.respond(200, uploaded)
+      },
+    })
+    await expect(
+      uploadFile(sized(15 * MiB + 1), {}, undefined, undefined, {
+        maxRetries: 1,
+        retryBaseMs: 1,
+        onBackoff,
+      })
+    ).resolves.toEqual(uploaded)
+    expect(attempts).toBe(2)
+    expect(onBackoff).not.toHaveBeenCalled()
   })
 
   it('send 5 MiB parts in parallel with a sliding window, and complete with parts in order', async () => {
@@ -443,6 +480,25 @@ describe('chunked uploads', () => {
       '/api/files/chunks/abc123/part/3',
       '/api/files/chunks/abc123/part/4',
     ])
+  })
+
+  it('pairs backoff notifications for concurrent chunk retries', async () => {
+    const attempts = new Set<number>()
+    const waiting: boolean[] = []
+    chunkServer({
+      part: (request, number) => {
+        if (number <= 2 && !attempts.has(number)) {
+          attempts.add(number)
+          request.respond(503, '', 'Unavailable')
+        } else request.respond(200, { data: { etag: `"etag-${number}"` } })
+      },
+    })
+    await uploadFile(sized(10 * MiB + 1), {}, undefined, undefined, {
+      maxRetries: 1,
+      retryBaseMs: 1,
+      onBackoff: (value) => waiting.push(value),
+    })
+    expect(waiting).toEqual([true, true, false, false])
   })
 
   it('retries transient part errors automatically without restarting the whole file', async () => {
@@ -783,8 +839,8 @@ describe('refusals that a retry cannot fix', () => {
       ({ size: Math.max(0, end - start) }) as Blob) as File['slice']
 
     const initBodies: Array<{ partSize?: number }> = []
-    let seenProxyPartSizes: number[] = []
-    let abortedIds: string[] = []
+    const seenProxyPartSizes: number[] = []
+    const abortedIds: string[] = []
 
     FakeRequest.server = (request) => {
       if (request.method === 'POST' && request.url === '/api/files/chunks') {

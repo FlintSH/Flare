@@ -50,6 +50,7 @@ import {
   progressLine,
   progressOf,
 } from './tray-display'
+import { UploadFilename } from './upload-filename'
 import { useLazyPreview } from './use-lazy-preview'
 
 /**
@@ -395,13 +396,13 @@ export function TileName({ file }: { file: TrayFile }) {
         event.preventDefault()
         openFileSheet(sheetId)
       }}
-      className="truncate rounded-sm text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      className="block min-w-0 rounded-sm text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
     >
-      {name}
+      <UploadFilename name={name} />
     </a>
   ) : (
     <p className="truncate text-sm font-medium" title={name}>
-      {name}
+      <UploadFilename name={name} />
     </p>
   )
 }
@@ -469,7 +470,7 @@ function TileFailure({
           onClick={onRetry}
         >
           <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-          {file.uploaded > 0 ? 'Resume' : 'Retry'}
+          Retry
         </Button>
       )}
     </div>
