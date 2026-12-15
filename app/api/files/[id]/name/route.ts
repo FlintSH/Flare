@@ -9,21 +9,19 @@ import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
 
-const schema = z
-  .object({
-    name: z
-      .string()
-      .trim()
-      .min(1, 'Enter a file name.')
-      .max(255, 'Use 255 characters or fewer.')
-      .refine(
-        (name) =>
-          !/[\\/\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(name) &&
-          !name.endsWith('.'),
-        'Remove slashes, control characters and trailing periods.'
-      ),
-  })
-  .strict()
+const schema = z.strictObject({
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Enter a file name.')
+    .max(255, 'Use 255 characters or fewer.')
+    .refine(
+      (name) =>
+        !/[\\/\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(name) &&
+        !name.endsWith('.'),
+      'Remove slashes, control characters and trailing periods.'
+    ),
+})
 
 const api = routes('/api/files/[id]/name', {
   failure: { message: 'Failed to rename file' },
@@ -35,8 +33,10 @@ export const PATCH = api(
     const { user } = await requireSession(request, 'files.update', {
       refuseApiCredentials: true,
     })
-    const { id } = await params
-    const { name } = await readJson(request, schema)
+    const [{ id }, { name }] = await Promise.all([
+      params,
+      readJson(request, schema),
+    ])
     const where = { id, userId: user.id }
     const file = await prisma.file.findUnique({ where, select: { name: true } })
     if (!file) throw new HttpError(404, 'File not found')
