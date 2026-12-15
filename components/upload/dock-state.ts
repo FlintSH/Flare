@@ -46,6 +46,10 @@ export function dockHeading(
   const failedCount = summary.failedCount
   const remainingCount = summary.waiting + summary.pausedCount
 
+  if (summary.singleFailure)
+    return { icon: 'failed', title: 'Upload failed', detail: null }
+  if (summary.retrying && pause.kind === 'none')
+    return { icon: 'uploading', title: 'Retrying…', detail: null }
   if (pause.kind === 'offline') {
     return {
       icon: 'offline',
@@ -83,8 +87,8 @@ export function dockHeading(
       icon: 'uploading',
       title:
         totalCount === 1
-          ? 'Uploading 1 item'
-          : `Uploading ${current.toLocaleString()} of ${totalCount.toLocaleString()}`,
+          ? 'Uploading'
+          : `Uploading ${current.toLocaleString()}/${totalCount.toLocaleString()}`,
       detail: null,
     }
   }

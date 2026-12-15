@@ -95,6 +95,8 @@ export type UploadTransferOptions = {
   accountId?: string | null
   /** Parallel part streams for a chunked upload (default 6). */
   partConcurrency?: number
+  /** Paired notifications for each request waiting in backoff. */
+  onBackoff?: (waiting: boolean) => void
   /** Automatic retries per transient part/completion failure (default 0 unless enabled by caller). */
   maxRetries?: number
   /** Base backoff delay in ms for retries (default 500). */
@@ -267,7 +269,7 @@ function send(
   url: string,
   body: XMLHttpRequestBodyInit | null,
   headers: Record<string, string>,
-  onProgress?: Progress,
+  onProgress?: (loaded: number, total: number) => void,
   signal?: AbortSignal,
   { withCredentials }: { withCredentials?: boolean } = {}
 ) {
@@ -279,7 +281,7 @@ function send(
     const settle = () => signal?.removeEventListener('abort', cancel)
     if (onProgress)
       request.upload.addEventListener('progress', (event) => {
-        if (event.lengthComputable) onProgress(event.loaded)
+        if (event.lengthComputable) onProgress(event.loaded, event.total)
       })
     request.addEventListener('load', () => {
       settle()
@@ -352,11 +354,13 @@ async function withRetry<T>(
     maxRetries = 0,
     retryBaseMs = 500,
     signal,
+    onBackoff,
     shouldRetry = isTransientError,
   }: {
     maxRetries?: number
     retryBaseMs?: number
     signal?: AbortSignal
+    onBackoff?: UploadTransferOptions['onBackoff']
     shouldRetry?: (error: unknown) => boolean
   }
 ): Promise<T> {
@@ -377,8 +381,13 @@ async function withRetry<T>(
         Math.min(15_000, retryBaseMs * 2 ** attempt + jitter)
       )
       attempt += 1
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- waits out backoff before the next retry attempt
-      await waitForBackoff(delayMs, signal)
+      onBackoff?.(true)
+      try {
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- waits out backoff before the next retry attempt
+        await waitForBackoff(delayMs, signal)
+      } finally {
+        onBackoff?.(false)
+      }
     }
   }
 }
@@ -442,9 +451,13 @@ async function uploadWhole(
           '/api/files',
           multipartBody(file, options),
           selectionHeaders(options),
-          (loaded) => {
-            if (loaded >= file.size) sentAllBytes = true
-            onProgress?.(loaded)
+          (loaded, total) => {
+            // XHR counts the multipart envelope. Scale its fraction to file bytes.
+            if (loaded >= total) sentAllBytes = true
+            if (total > 0)
+              onProgress?.(
+                Math.min(file.size, Math.floor((loaded / total) * file.size))
+              )
           },
           signal
         )
@@ -466,6 +479,10 @@ async function uploadWhole(
       {
         maxRetries,
         retryBaseMs: transfer.retryBaseMs ?? 500,
+        onBackoff: (waiting) => {
+          if (waiting) onProgress?.(0)
+          transfer.onBackoff?.(waiting)
+        },
         signal,
         // Never blindly retry a lost connection after 100% of bytes left on a
         // non-idempotent POST; explicit retryable HTTP statuses (429/502/503/504)
@@ -827,7 +844,7 @@ async function uploadInParts(
         : undefined)
     const created = await withRetry(
       () => startChunkedUpload(file, options, desiredPartSize, signal),
-      { maxRetries, retryBaseMs, signal }
+      { maxRetries, retryBaseMs, signal, onBackoff: transfer.onBackoff }
     )
     if (accountId && optDigest) {
       fingerprint ??= await fingerprintFile(file)
@@ -853,6 +870,7 @@ async function uploadInParts(
         partConcurrency: transfer.partConcurrency ?? DEFAULT_PART_CONCURRENCY,
         maxRetries,
         retryBaseMs,
+        onBackoff: transfer.onBackoff,
         allowDirectS3,
       })
       forgetResumeSession(accountId, session.uploadId)
@@ -928,11 +946,13 @@ async function sendParts(
     partConcurrency,
     maxRetries,
     retryBaseMs,
+    onBackoff,
     allowDirectS3,
   }: {
     partConcurrency: number
     maxRetries: number
     retryBaseMs: number
+    onBackoff?: UploadTransferOptions['onBackoff']
     allowDirectS3: boolean
   }
 ) {
@@ -996,6 +1016,7 @@ async function sendParts(
             {
               maxRetries,
               retryBaseMs,
+              onBackoff,
               signal: groupController.signal,
             }
           )
@@ -1050,7 +1071,7 @@ async function sendParts(
       if (!succeeded(reply)) throw failure(reply, 'Failed to complete upload')
       return parseUploadResponse(reply.body)
     },
-    { maxRetries, retryBaseMs, signal }
+    { maxRetries, retryBaseMs, signal, onBackoff }
   )
 }
 

@@ -89,6 +89,7 @@ import {
   filesLabel,
   filterTrayFiles,
   linksLabel,
+  queueIsPaused,
 } from './batch-summary'
 import { LinkFormatMenu, useLinkFormat } from './link-format'
 import { UploadOptionsBar } from './options-bar'
@@ -546,8 +547,7 @@ export function UploadForm({
     () => batchSummary(trayFiles, batch, batchRootFolder),
     [trayFiles, batch, batchRootFolder]
   )
-  const isPaused =
-    pause.kind !== 'none' || (summary.pausedCount > 0 && !summary.going)
+  const isPaused = queueIsPaused(summary, pause)
   useTabTitleProgress(summary.going, isPaused, summary.sent, summary.total)
 
   const actions = useTrayActions(tray, format)
@@ -999,7 +999,7 @@ function BatchHeading({
 }) {
   const { failed, going, held, done, newest } = summary
   const [status, detail] = batchStatus(summary, pause, speed)
-  const paused = pause.kind !== 'none' || (summary.pausedCount > 0 && !going)
+  const paused = queueIsPaused(summary, pause)
   return (
     <>
       <h2
@@ -1078,11 +1078,10 @@ function BatchActions({
     newest,
     finished,
     going,
-    pausedCount,
     retryableFailedCount,
     hasPending,
   } = summary
-  const queuePaused = pause.kind !== 'none' || (pausedCount > 0 && !going)
+  const queuePaused = queueIsPaused(summary, pause)
 
   return (
     <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
@@ -1116,19 +1115,21 @@ function BatchActions({
           Resume
         </Button>
       )}
-      {retryableFailedCount > 0 && pause.kind !== 'error' && (
-        <Button
-          type="button"
-          variant="outline"
-          className="px-3"
-          onClick={() => tray.retryFailed()}
-        >
-          <RotateCw className="h-4 w-4" aria-hidden="true" />
-          {retryableFailedCount === 1
-            ? 'Retry failed'
-            : `Retry ${retryableFailedCount.toLocaleString()} failed`}
-        </Button>
-      )}
+      {retryableFailedCount > 0 &&
+        summary.newest.length > 1 &&
+        pause.kind !== 'error' && (
+          <Button
+            type="button"
+            variant="outline"
+            className="px-3"
+            onClick={() => tray.retryFailed()}
+          >
+            <RotateCw className="h-4 w-4" aria-hidden="true" />
+            {retryableFailedCount === 1
+              ? 'Retry failed'
+              : `Retry ${retryableFailedCount.toLocaleString()} failed`}
+          </Button>
+        )}
       {held.length > 0 ? (
         <Button
           className="px-3"

@@ -34,6 +34,7 @@ export function batchSummary(
   const publicDone: TrayFile[] = []
   const held: TrayFile[] = []
   let sending: TrayFile | undefined
+  let retryingCount = 0
   let sendingCount = 0
   let failed: TrayFile | undefined
   let failedCount = 0
@@ -68,6 +69,7 @@ export function batchSummary(
         break
       case 'sending':
         sending ??= file
+        if (file.retrying) retryingCount += 1
         sendingCount += 1
         sent += file.uploaded
         break
@@ -98,8 +100,10 @@ export function batchSummary(
     held,
     sending,
     sendingCount,
+    retrying: retryingCount > 0 && retryingCount === sendingCount,
     failed,
     failedCount,
+    singleFailure: newest.length === 1 && failedCount === 1,
     retryableFailedCount,
     pausedCount,
     waiting: waitingCount,
@@ -118,6 +122,14 @@ export function batchSummary(
 }
 
 export type BatchSummary = ReturnType<typeof batchSummary>
+
+// A lone failure has its own Retry action, which also clears the error pause.
+export function queueIsPaused(summary: BatchSummary, pause: PauseState) {
+  return (
+    (pause.kind !== 'none' && !summary.singleFailure) ||
+    (summary.pausedCount > 0 && !summary.going)
+  )
+}
 
 /** The batch's heading: where it stands, and the quieter detail beside it. */
 export function batchStatus(
@@ -139,6 +151,8 @@ export function batchStatus(
     waiting,
   } = summary
   const speed = aggregateSpeed ?? sending?.speed ?? null
+  if (summary.singleFailure) return ['Upload failed', null]
+  if (summary.retrying && pause.kind === 'none') return ['Retrying…', null]
   if (held.length) return [`${filesLabel(held.length)} waiting`, null]
   if (pause.kind === 'offline') {
     const rest = waiting + pausedCount

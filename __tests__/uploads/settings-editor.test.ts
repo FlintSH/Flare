@@ -248,24 +248,31 @@ describe('the chips of saved settings', () => {
 })
 
 describe('UploadTips', () => {
-  const tip = (shown: { tools: boolean; createProfile: boolean }) => {
-    render(createElement(UploadTips, { shown, onHide: () => {} }))
-    return screen
-      .getByRole('complementary', { name: 'Upload tips' })
-      .querySelector('p')?.textContent
-  }
-
-  it('is one sentence, whichever of its two parts apply', () => {
-    expect(tip({ tools: true, createProfile: true })).toBe(
-      'Set up a screenshot tool or save settings as a profile.'
-    )
-    cleanup()
-    expect(tip({ tools: true, createProfile: false })).toBe(
-      'Set up a screenshot tool.'
-    )
-    cleanup()
-    expect(tip({ tools: false, createProfile: true })).toBe(
-      'Save settings as a profile.'
-    )
-  })
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+  ])(
+    'keeps allowed links behind Upload tips (tools %s, profile %s)',
+    (tools, createProfile) => {
+      const onHide = vi.fn()
+      render(
+        createElement(UploadTips, { shown: { tools, createProfile }, onHide })
+      )
+      expect(screen.queryByRole('link')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Upload tips' }))
+      expect(
+        Boolean(
+          screen.queryByRole('link', { name: 'Set up a screenshot tool' })
+        )
+      ).toBe(tools)
+      expect(
+        Boolean(
+          screen.queryByRole('link', { name: 'Save settings as a profile' })
+        )
+      ).toBe(createProfile)
+      fireEvent.click(screen.getByRole('button', { name: 'Hide these tips' }))
+      expect(onHide).toHaveBeenCalledOnce()
+    }
+  )
 })

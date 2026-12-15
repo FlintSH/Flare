@@ -47,7 +47,7 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 import { useUploadTray } from '@/hooks/use-upload-tray'
 
-import { type BatchSummary, linksLabel } from './batch-summary'
+import { type BatchSummary, linksLabel, queueIsPaused } from './batch-summary'
 import {
   type CancelConfirmTarget,
   type DockFilter,
@@ -278,8 +278,7 @@ export function UploadDock() {
 
   if (!visible) return null
 
-  const queuePaused =
-    pause.kind !== 'none' || (summary.pausedCount > 0 && !summary.going)
+  const queuePaused = queueIsPaused(summary, pause)
   const showProgressBar =
     !scan && (summary.going || queuePaused) && summary.total > 0
 
@@ -433,7 +432,7 @@ function DockBody({
             className="h-1"
           />
           <p className="mt-1.5 flex items-center justify-between gap-2 text-[11px] tabular-nums text-muted-foreground">
-            <span className="truncate">{progress.metrics}</span>
+            <span className="text-pretty">{progress.metrics}</span>
             <span className="shrink-0">{progress.percent}%</span>
           </p>
         </div>
@@ -558,7 +557,7 @@ function DockHeader({
         className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
       >
         <DockStatusGlyph icon={heading.icon} />
-        <span className="min-w-0 flex-1 truncate text-sm font-medium tracking-tight tabular-nums">
+        <span className="min-w-0 flex-1 text-sm font-medium tracking-tight tabular-nums text-balance">
           {heading.title}
         </span>
         {heading.detail && (
@@ -777,7 +776,7 @@ function DockFooter({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
-        {pause.kind === 'error' && (
+        {pause.kind === 'error' && !summary.singleFailure && (
           <Button
             type="button"
             variant="outline"
@@ -789,18 +788,20 @@ function DockFooter({
             Resume
           </Button>
         )}
-        {summary.retryableFailedCount > 0 && pause.kind !== 'error' && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 px-2 text-xs"
-            onClick={onRetryFailed}
-          >
-            <RotateCw className="h-3 w-3" aria-hidden="true" />
-            Retry
-          </Button>
-        )}
+        {summary.retryableFailedCount > 0 &&
+          summary.newest.length > 1 &&
+          pause.kind !== 'error' && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={onRetryFailed}
+            >
+              <RotateCw className="h-3 w-3" aria-hidden="true" />
+              Retry
+            </Button>
+          )}
         {summary.done.length > 0 && (
           <Button
             type="button"

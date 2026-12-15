@@ -53,6 +53,7 @@ export type TrayFile = {
   readonly size: number
   readonly type: string
   readonly status: TrayStatus
+  readonly retrying?: boolean
   /** Bytes sent in the current attempt or preserved across a pause. */
   readonly uploaded: number
   /** Whole percent sent. */
@@ -484,6 +485,7 @@ export function createUploadTray(
       key,
       {
         status: 'sending',
+        retrying: false,
         uploaded: initialBytes,
         progress: percent(file.size, initialBytes),
         speed: measure(initialBytes),
@@ -493,12 +495,19 @@ export function createUploadTray(
       true
     )
 
+    let backoffs = 0
     const transferOptions: UploadTransferOptions = {
       resume: entry.resume,
       accountId: owner,
       partConcurrency: partConcurrencyFor(),
       maxRetries,
       retryBaseMs,
+      onBackoff: (waiting) => {
+        // Several part workers can be waiting at once.
+        backoffs += waiting ? 1 : -1
+        if (!controller.signal.aborted)
+          mutateFile(key, { retrying: backoffs > 0 })
+      },
       onSession: (session, resumed) => {
         const currentEntry = entries.get(key)
         if (currentEntry) currentEntry.resume = session

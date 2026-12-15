@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { batchSummary } from '@/components/upload/batch-summary'
+import {
+  batchStatus,
+  batchSummary,
+  queueIsPaused,
+} from '@/components/upload/batch-summary'
 import {
   canDismissWithoutConfirm,
   cancelConfirmTarget,
@@ -11,6 +15,7 @@ import {
   isConfirmStillActive,
   isDockVisible,
 } from '@/components/upload/dock-state'
+import { progressLine, progressOf } from '@/components/upload/tray-display'
 
 import { setUploadDockMounted, uploadDockState } from '@/lib/uploads/activity'
 import type { PauseState, TrayFile } from '@/lib/uploads/tray'
@@ -32,6 +37,33 @@ function trayFile(overrides: Partial<TrayFile> & { key: number }): TrayFile {
 }
 
 describe('corner upload dock state', () => {
+  it('distinguishes backoff and a single failure from a paused queue', () => {
+    const active = batchSummary(
+      [trayFile({ key: 1, status: 'sending', uploaded: 1000, retrying: true })],
+      1,
+      null
+    )
+    expect(progressOf(active.sending!).finishing).toBe(false)
+    expect(progressLine(active.sending!)).toBe('Retrying…')
+    expect(batchStatus(active, NO_PAUSE, null)).toEqual(['Retrying…', null])
+    expect(dockHeading(active, NO_PAUSE, null).title).toBe('Retrying…')
+    const failed = batchSummary(
+      [trayFile({ key: 1, status: 'failed' })],
+      1,
+      null
+    )
+    const pause = { kind: 'error', key: 1, reason: 'Unavailable' } as const
+    expect(queueIsPaused(failed, pause)).toBe(false)
+    expect(batchStatus(failed, pause, null)).toEqual(['Upload failed', null])
+    const queued = batchSummary(
+      [...failed.newest, trayFile({ key: 2, status: 'waiting' })],
+      1,
+      null
+    )
+    expect(queueIsPaused(queued, pause)).toBe(true)
+    expect(dockHeading(failed, pause, null).title).toBe('Upload failed')
+  })
+
   it('formats concise headings across scan, active, paused, offline, held, failed, and done states', () => {
     const empty = batchSummary([], 1, null)
     expect(
@@ -49,7 +81,7 @@ describe('corner upload dock state', () => {
     )
     expect(dockHeading(singleUploading, NO_PAUSE, null)).toEqual({
       icon: 'uploading',
-      title: 'Uploading 1 item',
+      title: 'Uploading',
       detail: null,
     })
 
@@ -70,7 +102,7 @@ describe('corner upload dock state', () => {
     )
     expect(dockHeading(multiUploading, NO_PAUSE, null)).toEqual({
       icon: 'uploading',
-      title: 'Uploading 2 of 3',
+      title: 'Uploading 2/3',
       detail: null,
     })
 
