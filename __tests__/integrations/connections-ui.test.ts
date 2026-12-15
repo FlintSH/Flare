@@ -193,6 +193,26 @@ describe('starting a connection', () => {
     expect(kinds().at(-1)).toBe('AI agent')
   })
 
+  it('keeps the mobile picker and desktop tools in sync when changing kind', async () => {
+    await panel(snapshot())
+    await click(button('New connection'))
+    const picker = () =>
+      screen.getByRole<HTMLSelectElement>('combobox', {
+        name: 'What to connect',
+      })
+    expect(picker().value).toBe('token')
+    fireEvent.change(picker(), { target: { value: 'flameshot' } })
+    expect(
+      screen
+        .getByRole('radio', { name: 'Flameshot' })
+        .getAttribute('aria-checked')
+    ).toBe('true')
+    expect(button('Download script')).toBeTruthy()
+    await click(screen.getByRole('radio', { name: 'iTake' }))
+    expect(picker().value).toBe('itake')
+    expect(button('Download config')).toBeTruthy()
+  })
+
   it('offers a role that cannot upload only a token', async () => {
     session.permissions = ['tokens.manage']
     await panel(snapshot())
@@ -312,6 +332,10 @@ describe('starting a connection', () => {
   it.each([
     ['token', 'API token'],
     ['tool', 'ShareX'],
+    ['flameshot', 'Flameshot'],
+    ['itake', 'iTake'],
+    ['spectacle', 'Spectacle'],
+    ['bash', 'Bash script'],
     ['agent', 'AI agent'],
   ])('opens on what the address asks for: ?new=%s', async (kind, chosen) => {
     address.search = `new=${kind}`

@@ -22,11 +22,11 @@ Your invites live in **Profile → Invites**. If you can also open **Users**, th
 4. Choose **Expires after**. A shorter lifetime limits the damage if the link is forwarded.
 5. If you can assign roles, optionally select **Roles for new accounts**. Everyone applies automatically, so leave this empty for an ordinary account.
 6. Choose **Create invite**.
-7. In **Your invite link is ready**, choose **Copy link**, or **Share…** when your browser offers system sharing. Send the link privately to the person you are inviting, then choose **Done**.
+7. In **Your invite link is ready**, review the expiry and roles, then choose **Copy and close**. If your browser blocks copying, the dialog stays open so you can select the link and copy it manually. You can also use **Share…** when your browser offers system sharing. Send the link privately to the person you are inviting.
 
 <Screenshot src="/screenshots/invites/create-invite.webp" alt="New invite dialog with the note For Sam Rivera, Uses set to 1 person, Expires after set to 7 days, and the Moderator role selected" caption="Choose uses, an expiry, and optional roles before creating the link." />
 
-<Screenshot src="/screenshots/invites/invite-ready.webp" alt="Your invite link is ready dialog showing a blurred invite link, a Copied button, and the summary Single use, an expiry date, and Grants Moderator" caption="The link is ready to copy. The token is blurred in this screenshot." />
+<Screenshot src="/screenshots/invites/invite-ready.webp" alt="Your invite link is ready dialog showing a blurred invite link, a Copy and close button, and the summary Single use, an expiry date, and Grants Moderator" caption="The link is ready to copy. The token is blurred in this screenshot." />
 
 An invite link looks like `https://files.example.com/auth/register?invite=…`, using your instance's address. **Anyone who has the link can use it** until it is used up, expires, or is revoked. Treat it like a password: avoid public channels, and prefer a single use and a short expiry.
 

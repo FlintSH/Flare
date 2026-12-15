@@ -43,7 +43,7 @@ Type what you want to make, in your own words, and search offers to start it. Mo
 | `new folder`, `create directory`                      | **New folder**                                        | Opens **Files**, naming a new folder inside the folder that's open               | `folders.manage`                                          |
 | `new tag`, `add tag rule`                             | **New tag**                                           | Opens the tag manager over the page, on a new tag                                | `tags.manage`                                             |
 | `new token`, `create api key`, `generate token`       | **New API token**                                     | Opens **New connection** in **Profile → Integrations** with **API token** chosen | `tokens.manage`                                           |
-| `connect sharex`, `set up flameshot`                  | **Connect a screenshot tool**                         | Opens **New connection** on **ShareX**, with the other tools beside it           | `tokens.manage` and `files.upload`                        |
+| `connect sharex`, `set up flameshot`                  | **Connect ShareX**, **Connect Flameshot**             | Opens **New connection** with your tool already selected                         | `tokens.manage` and `files.upload`                        |
 | `connect an ai agent`, `connect claude`, `set up mcp` | **Connect an AI agent**                               | Opens **New connection** in **Profile → Integrations** on **AI agent**           | `tokens.manage`, and the [MCP server](./agents) turned on |
 | `new upload profile`, `create preset`                 | **New upload profile**                                | Opens **New profile** in **Profile → Uploads**                                   | `uploadProfiles.manage`                                   |
 | `new webhook`, `add hook`                             | **New webhook**                                       | Opens **New webhook** in **Profile → Integrations**                              | `webhooks.manage`                                         |
@@ -85,7 +85,7 @@ Pages and settings are matched in your browser. Your own files, links and folder
 Search never reads the contents of pastes. Some things you type are not sent at all, and on **Files** they don't become the library's search either:
 
 - **Something that looks like a secret**, such as an API key or token: search says **That looks like a secret, so it wasn't searched.** A link that carries one says **That link carries a token, so it isn't searched or shortened here.**, with **Open this link in Paste** (as a private paste) when your role can't use Links.
-- **A web address** (with `https://` or `www.`, a path such as `example.com/page`, or a site ending such as `.com`, `.org`, `.io` or `.dev`; a lone `canyon.jpg` or `notes.md` is searched as a name): search offers **Shorten** instead, which makes a short link with a random ending and copies it (the notice shows the link and **Manage** opens its sheet), or **Open this link in Links** when it carries a password or token.
+- **A web address** (with `https://` or `www.`, a path such as `example.com/page`, or a site ending such as `.com`, `.org`, `.io` or `.dev`; a lone `canyon.jpg` or `notes.md` is searched as a name): **Shorten** makes a [short link](./short-links#shorten-a-link) with a random ending and copies it. **Choose an ending** opens Links with the address filled in if you can view links. For an address carrying a password or token, **Open this link in Links** replaces both actions.
 - **Text on several lines, or longer than 200 characters**: search offers **Open this text in Paste**.
 
 Clicking away from the field on **Files** keeps what you typed as the library's search. The list's own lookups go to your own instance in the request body, so they don't appear in web server access logs. On **Files**, though, the words you type become the library's search: they go in the page's address (`?search=`) and in the library's list requests, so they can appear in browser history and access logs there. Typing replaces the address in place instead of adding a history step for each letter, so **Back** leaves the search rather than undoing it a letter at a time. Secrets, links and long text never reach either. A key typed by hand is sent a few characters at a time until it looks like a key; the check is meant for keys you paste. Search is for signed-in browsers only. API tokens use the [file](../api/files) and [short link](../api/short-links) list endpoints instead.
@@ -111,7 +111,7 @@ Some pastes are handled more carefully:
 
 Files dropped or pasted while **Files** has a folder open go into that folder when your role can organize folders (`folders.manage`), as dropping does. Anywhere else, they go where your Default says: its folder, or unfiled. The card only offers what your role allows: without `links.create` a pasted address opens in Paste, and without `pastes.create` pasted text gets no card.
 
-**Upload**, **Paste** and **Links** keep their own paste handling: pasting files on Upload uploads them, on Paste, paste into the editor (pasting elsewhere on that page does nothing), and pasting on Links fills in the link to shorten.
+**Upload** takes pasted files immediately with the settings on the page. Pasted links and text get the same card as elsewhere. On **Paste**, paste into the editor. On **Links**, pasting a web address fills in the link to shorten.
 
 ## A sheet for every file and link
 
@@ -188,7 +188,7 @@ Flare has no single-key shortcuts outside fields, so typing never triggers one b
 
 ## Troubleshooting
 
-- **Nothing happens when I paste.** A field, menu or dialog has focus, or you're on Upload, Paste or Links, which handle pastes themselves. Click an empty part of the page and paste again. Your role may also not allow what you pasted.
+- **Nothing happens when I paste.** A field, menu or dialog may have focus. Paste and Links handle pastes themselves. Click an empty part of the page and paste again. Your role may also not allow what you pasted.
 - **Search shows "Couldn't search."** The search request failed; pages and settings still appear. Choose **Try again**. A very fast typist can reach the limit of 120 searches a minute; wait a moment.
 - **A sheet says "Couldn't open it".** The sheet's code didn't reach your browser, usually because the connection dropped. Choose **Try again**, or close the sheet and open the file or link again; either starts a fresh attempt.
 - **A sheet says "This file isn't here".** It was deleted, or the address names another account's file.

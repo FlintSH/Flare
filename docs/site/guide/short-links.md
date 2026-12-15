@@ -16,7 +16,13 @@ description: Shorten a link under your Flare domain, choose its ending, change w
 3. Check the ending after `/u/`. Flare suggests one from the address's words when it can: `https://github.com/FlintSH/Flare/releases/tag/v3.1.0` suggests `flare-releases-v3-1-0`. Press <kbd>Tab</kbd> in the ending field, or choose **Tab** (**Use** on a touch screen) at its end, to take it. Type your own instead, or leave it empty for a random six-character ending.
 4. Press <kbd>Enter</kbd> or choose **Shorten**. If **Copy existing link** appears instead, <kbd>Enter</kbd> copies that link. Choose **Create another** for a fresh random ending, or type a new ending and choose **Shorten**.
 
-Shortening also copies the new link, so it's ready to paste. To shorten without opening Links, paste the address on any other dashboard page and press <kbd>Enter</kbd> on the card that appears, or type it into [search](./moving-around#search-everything) and choose **Shorten**: both use a random ending, and the notice's **Manage** opens the new link's [sheet](./moving-around#a-sheet-for-every-file-and-link) ([paste anywhere](./moving-around#paste-anywhere)). The link appears at the top of the list, briefly highlighted, with **Copied** on its button. If the browser didn't allow the copy, **Link created** appears instead and the row's **Copy** works as usual. If a search is active, creating a link clears it so the new one shows.
+Shortening also copies the new link, so it's ready to paste. The link appears at the top of the list, briefly highlighted, with **Copied** on its button. If the browser didn't allow the copy, **Link created** appears instead and the row's **Copy** works as usual. If a search is active, creating a link clears it so the new one shows.
+
+You can also shorten a link without leaving **Upload**, **Files** or another dashboard page. Paste it [outside a field](./moving-around#paste-anywhere) or in [search](./moving-around#search-everything). **Shorten** copies a random short link. **Choose an ending** opens Links with the address filled in if your role can view links. A link carrying a password or token always needs review before shortening.
+
+<Screenshot src="/screenshots/continuity/find-link.webp" alt="Search with example.com/team/field-notes and two choices, Shorten and Choose an ending" caption="Choose an ending takes the address to Links, ready to edit." />
+
+If the browser blocks copying from the card or search, choose **Copy** in the notice. This retries the copy without making another link. If copying is still blocked, select the full address in the notice and copy it manually. After a successful copy, **Manage** opens the [link sheet](./moving-around#a-sheet-for-every-file-and-link) if your role can view links.
 
 While you compose, Flare reads the address in your browser, without visiting it:
 

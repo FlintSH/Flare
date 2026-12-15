@@ -16,10 +16,9 @@ import {
 
 import { dropFolder } from '@/components/dashboard/drop-folder'
 import { QuickUploadSummary } from '@/components/dashboard/global-drop-zone'
+import { showShortLink } from '@/components/links/short-link-result'
 import { Button } from '@/components/ui/button'
-import { ToastAction } from '@/components/ui/toast'
 
-import { openLinkSheet } from '@/lib/client/file-sheet'
 import { type Gift, readGift, shortenAndCopy } from '@/lib/client/give'
 import { handOff } from '@/lib/client/handoff'
 import { isEditable, pasteClaimed } from '@/lib/client/paste-claim'
@@ -216,13 +215,18 @@ export function PasteAnywhere({
   useEffect(() => {
     const paste = (event: ClipboardEvent) => {
       if (
-        event.defaultPrevented ||
         pasteClaimed() ||
         isEditable(event.target) ||
         somethingOpen() ||
         !event.clipboardData
       )
         return
+      if (event.defaultPrevented) {
+        // Upload already started the pasted files. Retire the earlier
+        // text/link card so Enter can't still confirm it.
+        if (gift && event.clipboardData.files.length) dismiss()
+        return
+      }
       const next = readGift({
         files: Array.from(event.clipboardData.files),
         text: event.clipboardData.getData('text/plain'),
@@ -241,8 +245,9 @@ export function PasteAnywhere({
       setBusy(false)
       shownAt.current = performance.now()
     }
-    document.addEventListener('paste', paste)
-    return () => document.removeEventListener('paste', paste)
+    // Upload takes files on document first, regardless of component mount order.
+    window.addEventListener('paste', paste)
+    return () => window.removeEventListener('paste', paste)
   })
 
   // Moving to another page puts the card away.
@@ -297,18 +302,7 @@ export function PasteAnywhere({
     const sent = generation.current
     try {
       const made = await shortenAndCopy(url)
-      toast({
-        title: made.copied ? 'Short link copied' : 'Short link made',
-        description: made.link.replace(/^https?:\/\//, ''),
-        action: !viewLinks ? undefined : (
-          <ToastAction
-            altText="Manage the link"
-            onClick={() => openLinkSheet(made.id)}
-          >
-            Manage
-          </ToastAction>
-        ),
-      })
+      showShortLink(made, viewLinks)
       if (generation.current === sent) dismiss()
     } catch (failure) {
       if (generation.current !== sent) return
@@ -450,7 +444,15 @@ function PasteCard({
             )}
           </span>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium" title={title}>
+            <p
+              className={cn(
+                'text-sm font-medium',
+                gift.kind === 'link'
+                  ? 'line-clamp-2 [overflow-wrap:anywhere]'
+                  : 'truncate'
+              )}
+              title={title}
+            >
               {title}
             </p>
             <p className="mt-0.5 text-pretty text-xs text-muted-foreground">

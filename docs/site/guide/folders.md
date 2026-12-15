@@ -70,9 +70,14 @@ A folder chosen for an upload must still exist when the upload finishes. If it i
 Folders start private. To publish a collection:
 
 1. Open the folder, and choose **Share** beside its path or **Share folder** in its menu (**⋯**).
-2. Choose **Create share link**.
-3. Copy the generated URL and send it to your recipients.
-4. Review the page in a signed-out browser window to check what visitors see.
+2. Choose **Create and copy link**. When you see **Link copied**, paste the link into your message.
+3. Check what visitors see in a signed-out browser window before sending.
+
+If your browser blocks copying, the link is still active. Select **Folder link** to copy it manually. To copy an existing link, reopen **Share** and choose **Copy folder link**.
+
+<div style="max-width: 320px; margin-inline: auto">
+<Screenshot src="/screenshots/sharing/create-folder-link.webp" alt="The Share folder dialog on a phone shows which files will be visible and offers Create and copy link or Cancel." caption="Review what visitors can see before creating the link." />
+</div>
 
 **Share** and **Share folder** appear only when your role has both `folders.share` and `folders.manage`, the permissions Flare checks when it creates or disables a link. Earlier versions showed them with `folders.share` alone, and creating or disabling the link then failed.
 

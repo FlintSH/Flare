@@ -136,7 +136,14 @@ function Option({
         {row.icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{row.title}</span>
+        <span
+          className={cn(
+            'block font-medium',
+            row.whole ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate'
+          )}
+        >
+          {row.title}
+        </span>
         {row.meta && (
           <span
             className={cn(

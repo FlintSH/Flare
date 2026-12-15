@@ -56,8 +56,14 @@ export function ConnectionsCard({
   // The forms need the lists to have loaded: which profiles exist, and
   // whether agents can connect.
   useNewIntent('token', () => setStart('token'), !!data)
-  // A screenshot tool: the dialog opens on the first, with the rest beside it.
-  useNewIntent('tool', () => setStart(UPLOADER_CLIENT_IDS[0]), !!data)
+  // Keep the tool named in Find. Generic links still start on the first.
+  useNewIntent(
+    ['tool', ...UPLOADER_CLIENT_IDS] as const,
+    (tool) => {
+      if (env.tools) setStart(tool === 'tool' ? UPLOADER_CLIENT_IDS[0] : tool)
+    },
+    !!data
+  )
   // An agent, while agents can connect. Asked for while they cannot, nothing
   // opens, and the request is still used up: it must not open the dialog
   // later, when the server is turned on.

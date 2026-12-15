@@ -55,11 +55,9 @@ import {
 import { Progress } from '@/components/ui/progress'
 
 import { copyText } from '@/lib/client/clipboard'
-import { handOff, onHandoff, takeHandoff } from '@/lib/client/handoff'
-import { claimPaste } from '@/lib/client/paste-claim'
+import { onHandoff, takeHandoff } from '@/lib/client/handoff'
 import { apiRequest } from '@/lib/client/request'
 import { folderDestination, libraryHref } from '@/lib/library/contract'
-import { loneLink } from '@/lib/paste/insights'
 import { expiryLabel, pinnedUploadOptions } from '@/lib/uploads/choices'
 import { namePastedFile, pasteBelongsElsewhere } from '@/lib/uploads/clipboard'
 import {
@@ -222,72 +220,20 @@ function useDropAnywhere(onSnapshot: (snapshot: DropSnapshot) => void) {
   return dragging
 }
 
-/**
- * Ctrl/⌘+V adds copied files and screenshots; text and links are offered
- * to the tool they belong to.
- */
-function usePasteAnywhere(add: (selected: readonly File[]) => void) {
-  const { can } = usePermissions()
-  const { toast } = useToast()
-  const router = useRouter()
-  const canPaste = can('pastes.create')
-  const canShorten = can('links.create')
+/** Upload owns files. Text and links bubble to the dashboard's paste card. */
+function usePasteFiles(add: (selected: readonly File[]) => void) {
   useEffect(() => {
     const paste = (event: ClipboardEvent) => {
-      if (pasteBelongsElsewhere(event.target)) return
+      if (event.defaultPrevented || pasteBelongsElsewhere(event.target)) return
       const pasted = Array.from(event.clipboardData?.files ?? [])
-      if (pasted.length) {
-        event.preventDefault()
-        const now = new Date()
-        add(pasted.map((file) => namePastedFile(file, now)))
-        return
-      }
-      const text = event.clipboardData?.getData('text/plain') ?? ''
-      if (!text.trim()) return
-      const link = loneLink(text)
-      if (link && canShorten) {
-        event.preventDefault()
-        toast({
-          title: 'That’s a link, not a file',
-          action: (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                handOff({ kind: 'link', url: link })
-                router.push('/dashboard/urls')
-              }}
-            >
-              Shorten it
-            </Button>
-          ),
-        })
-      } else if (!link && canPaste) {
-        event.preventDefault()
-        toast({
-          title: 'That’s text, not a file',
-          action: (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                handOff({ kind: 'text', text })
-                router.push('/dashboard/paste')
-              }}
-            >
-              Make a paste
-            </Button>
-          ),
-        })
-      }
+      if (!pasted.length) return
+      event.preventDefault()
+      const now = new Date()
+      add(pasted.map((file) => namePastedFile(file, now)))
     }
-    const release = claimPaste()
     document.addEventListener('paste', paste)
-    return () => {
-      release()
-      document.removeEventListener('paste', paste)
-    }
-  }, [add, canPaste, canShorten, router, toast])
+    return () => document.removeEventListener('paste', paste)
+  }, [add])
 }
 
 /** Keeps the browser tab title synced with upload progress or paused state. */
@@ -541,7 +487,7 @@ export function UploadForm({
   }, [tray, maxSize, setRefused])
 
   const dragging = useDropAnywhere(ingestion.handleDropSnapshot)
-  usePasteAnywhere(ingestion.addFlatFiles)
+  usePasteFiles(ingestion.addFlatFiles)
 
   const summary = useMemo(
     () => batchSummary(trayFiles, batch, batchRootFolder),

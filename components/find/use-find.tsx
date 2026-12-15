@@ -40,7 +40,7 @@ import { useTheme } from 'next-themes'
 
 import { PERSONAL_APPEARANCE } from '@/components/customization/personal-appearance'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
-import { ToastAction } from '@/components/ui/toast'
+import { showShortLink } from '@/components/links/short-link-result'
 
 import { copyText } from '@/lib/client/clipboard'
 import { openFileSheet, openLinkSheet } from '@/lib/client/file-sheet'
@@ -769,21 +769,7 @@ function useShortenLink(
     shortening.current = true
     return whileBusy(setBusy, async () => {
       try {
-        // The same ending as a pasted link's: the address, and the link's
-        // sheet.
-        const made = await shortenAndCopy(url)
-        toast({
-          title: made.copied ? 'Short link copied' : 'Short link made',
-          description: made.link.replace(/^https?:\/\//, ''),
-          action: !allows(user, 'viewLinks') ? undefined : (
-            <ToastAction
-              altText="Manage the link"
-              onClick={() => openLinkSheet(made.id)}
-            >
-              Manage
-            </ToastAction>
-          ),
-        })
+        showShortLink(await shortenAndCopy(url), allows(user, 'viewLinks'))
         // The link leaves the field it was in. Words typed while it was
         // being made stay: the field is theirs now.
         if (isLatest(words)) done()
@@ -890,39 +876,38 @@ function heldGroups(
   const privatePaste = allows(user, 'createPaste') && allows(user, 'shareFiles')
   const url = reason === 'link' ? asLink(trimmed) : null
   const carries = url ? linkCarriesCredential(url) : null
-  if (url && carries && can('links.create') && allows(user, 'viewLinks'))
-    // A link holding a token is never shortened from a key press here:
-    // Links shows it, and making it public there is a deliberate step.
-    groups.push({
-      heading: 'Link',
-      rows: [
-        {
-          value: 'do:open-in-links',
-          icon: <ShieldAlert className="h-4 w-4" />,
-          title: 'Open this link in Links',
-          meta: `It carries ${carries}, so it isn’t shortened from here`,
-          run: () => {
-            handOff({ kind: 'link', url })
-            go('/dashboard/urls')
-          },
+  if (url && can('links.create')) {
+    const rows: FindRow[] = []
+    // A link holding a token must go through review in Links.
+    if (!carries)
+      rows.push({
+        value: 'do:shorten-this',
+        icon: <LinkIcon className="h-4 w-4" />,
+        title: `Shorten ${readable(url)}`,
+        meta: 'Copies the short link',
+        whole: true,
+        run: () => shorten(url),
+      })
+    if (allows(user, 'viewLinks'))
+      rows.push({
+        value: 'do:open-in-links',
+        icon: carries ? (
+          <ShieldAlert className="h-4 w-4" />
+        ) : (
+          <ArrowRight className="h-4 w-4" />
+        ),
+        title: carries ? 'Open this link in Links' : 'Choose an ending',
+        whole: true,
+        meta: carries
+          ? `It carries ${carries}, so it isn’t shortened from here`
+          : 'Opens in Links',
+        run: () => {
+          handOff({ kind: 'link', url })
+          go('/dashboard/urls')
         },
-      ],
-    })
-  // Never shortened from here when it carries a credential, whatever
-  // else the role may do.
-  else if (url && !carries && can('links.create'))
-    groups.push({
-      heading: 'Link',
-      rows: [
-        {
-          value: 'do:shorten-this',
-          icon: <LinkIcon className="h-4 w-4" />,
-          title: `Shorten ${readable(url)}`,
-          meta: 'Makes a short link and copies it',
-          run: () => shorten(url),
-        },
-      ],
-    })
+      })
+    if (rows.length) groups.push({ heading: 'Link', rows })
+  }
   // Without short links, a link can still become a paste.
   else if (url && !carries && allows(user, 'createPaste'))
     groups.push({
