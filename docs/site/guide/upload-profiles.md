@@ -69,6 +69,12 @@ A role with neither permission sees **Your role can’t change upload settings.*
 3. Set the chips the profile should decide. A chip you leave alone is inherited from your account's own settings and Flare's starting values, not from your Default.
 4. Choose **Save**. **… saved** confirms it, and the profile joins the list.
 
+To start from a named profile, choose **More for …** → **Duplicate**. Enter a new **Name**, adjust the chips and choose **Save**. The copy keeps the original’s saved choices, including folders and tags. Inherited settings stay inherited. Your Default and existing connections stay as they were.
+
+<div style="max-width: 390px; margin-inline: auto">
+<Screenshot src="/screenshots/preferences/duplicate-profile.webp" alt="Duplicate profile on a phone with the new name Design previews, private access, deletion after one week and random names" caption="Change any of the copied settings before saving the new profile." />
+</div>
+
 You can also save what you already chose on **Upload**: see the next section. Search starts the same form with phrases such as `new upload profile` or `create preset`.
 
 ## Save from the Upload page

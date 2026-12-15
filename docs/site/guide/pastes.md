@@ -28,7 +28,7 @@ Text that is only spaces or empty lines can't be created. While the paste is bei
 
 What you've written stays while you move around Flare: open **Files** and come back, and the text and name are still there. Reloading the page, closing the tab or signing out ends the draft, so while it has text the browser asks first, on whichever Flare page is open. A paste that finishes after you left and came back clears its own text only, not anything you typed since. Drafts are kept in the tab's memory only, never in browser storage, because pastes often hold logs, keys and other private text.
 
-Text sent from [Upload](./uploading#upload-from-your-browser) with **Make a paste**, or [pasted on another dashboard page](./moving-around#paste-anywhere) and opened with **Open in Paste**, is added after a blank line at the end of a draft you already have, never in its place, and Flare says so. Text is never shared from another page without passing through Paste.
+Choose **Open in Paste** on [Upload](./uploading#upload-from-your-browser) or any other [paste card](./moving-around#paste-anywhere). If you already have a draft, Flare adds the text after a blank line and tells you. If the text appears to contain a credential, the whole draft starts private. Review it before sharing.
 
 Earlier versions used a plain text box, offered no expiration, folder or tag choice, and lost the text when you left the page. Before this version you named the language yourself, and creating a paste replaced the text with its link.
 
@@ -41,10 +41,13 @@ Everything here happens in your browser. Nothing about the text leaves the page 
 - **A credential.** If the text looks like it holds a private key, an access token or key from a well-known service (GitHub, GitLab, Slack, Stripe, Google, AWS, OpenAI and others, or a Flare token), a password inside an address, or lines such as `DB_PASSWORD=…`, and the paste would be public without a password, a warning under the editor names what it found, with **Add a password** and **Make private**. A password lets the people you send it to open it; private means only you can. The warning never stops you creating the paste, and its absence doesn't mean the text is safe to share.
 <Screenshot src="/screenshots/workspace/paste-secret.png" alt="Paste page with an environment file detected as INI, named paste.ini, and under the editor a warning that it looks like it has a password or secret in it and anyone with the link could read it, with Add a password and Make private" caption="A credential in a public paste is pointed out before you share it." />
 
-- **A single link.** If the whole paste is one web address, **Shorten it instead** opens [Links](./short-links) with it filled in.
+- **A single link.** A web address stays in your draft like any other text. To shorten it, paste it in [Links](./short-links).
+
+<Screenshot src="/screenshots/continuity/url-as-text.webp" alt="Paste editor containing a web address on the first line with Create paste available" caption="A web address stays in the editor as text." />
+
 - **A file.** Pasting a copied file or screenshot into the editor offers **Upload it**, which opens [Upload](./uploading) with the file waiting there until you check the options and choose **Upload**. Your draft stays as it was.
 
-Hand-offs between pages keep the text, link or file in the tab's memory, never in the address bar.
+Hand-offs between pages keep the text or file in the tab's memory, never in the address bar.
 
 ## Choose a useful filename
 

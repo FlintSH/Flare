@@ -189,7 +189,7 @@ function NewConnection({
   const unsaved = draftUnsaved(draft, opened, tool ? TOOL_COPY[tool].name : '')
   const lead = kinds.length > 1 && (
     <ChipRadio
-      compact={kind === 'agent'}
+      compact
       label="What to connect"
       value={kind}
       onValueChange={(next) => {

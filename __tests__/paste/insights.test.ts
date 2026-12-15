@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { findSecret, loneLink } from '@/lib/paste/insights'
+import { findSecret } from '@/lib/paste/insights'
 
 // Assembled so this file doesn't itself look like it holds credentials.
 const fake = (prefix: string, body: string) => `${prefix}${body}`
@@ -59,23 +59,5 @@ describe('findSecret', () => {
     const start = performance.now()
     expect(findSecret(text)).toBeNull()
     expect(performance.now() - start).toBeLessThan(200)
-  })
-})
-
-describe('loneLink', () => {
-  it('finds a paste that is only a web link', () => {
-    expect(loneLink('  https://example.com/a?b=c  \n')).toBe(
-      'https://example.com/a?b=c'
-    )
-  })
-
-  it.each([
-    'https://example.com and more',
-    'see https://example.com',
-    'example.com',
-    'ftp://example.com/file',
-    'https://example.com\nhttps://example.org',
-  ])('ignores %j', (text) => {
-    expect(loneLink(text)).toBeNull()
   })
 })

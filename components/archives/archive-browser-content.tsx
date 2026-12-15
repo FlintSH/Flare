@@ -236,7 +236,23 @@ export function ArchiveBrowserContent({
         <>
           {indexing && <IndexingProgress progress={indexing} />}
           <TruncationNotice listing={listing} />
-          <ArchiveSearch search={search} onSearchChange={setSearch} />
+          <ArchiveSearch
+            search={search}
+            onSearchChange={(value) => {
+              setSearch(value)
+              scrollRef.current?.scrollTo({ top: 0 })
+            }}
+            matchCount={rows.length}
+            indexing={Boolean(indexing)}
+            onOpenMatch={() => {
+              choose(rows[0])
+              requestAnimationFrame(() =>
+                scrollRef.current
+                  ?.querySelector<HTMLButtonElement>('[data-row="0"]')
+                  ?.focus({ preventScroll: true })
+              )
+            }}
+          />
           <ArchiveBreadcrumbs
             directory={directory}
             search={search}
@@ -699,9 +715,15 @@ function TruncationNotice({ listing }: { listing: ArchiveListing | null }) {
 function ArchiveSearch({
   search,
   onSearchChange,
+  matchCount,
+  indexing,
+  onOpenMatch,
 }: {
+  matchCount: number
+  indexing: boolean
   search: string
   onSearchChange: (search: string) => void
+  onOpenMatch: () => void
 }) {
   return (
     <div className="relative">
@@ -712,6 +734,19 @@ function ArchiveSearch({
       <Input
         value={search}
         onChange={(event) => onSearchChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (
+            event.key !== 'Enter' ||
+            event.nativeEvent.isComposing ||
+            indexing ||
+            !search.trim() ||
+            matchCount !== 1
+          )
+            return
+          event.preventDefault()
+          onOpenMatch()
+        }}
+        enterKeyHint="search"
         aria-label="Search archive"
         placeholder="Search archive"
         className="pl-9 pr-10"

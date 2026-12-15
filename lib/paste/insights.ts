@@ -66,15 +66,3 @@ export function findSecret(text: string): string | null {
   }
   return null
 }
-
-/** The address when the whole text is one web link, which Links shortens. */
-export function loneLink(text: string): string | null {
-  const value = text.trim()
-  if (value.length > 4096 || !/^https?:\/\/\S+$/i.test(value)) return null
-  try {
-    new URL(value)
-    return value
-  } catch {
-    return null
-  }
-}

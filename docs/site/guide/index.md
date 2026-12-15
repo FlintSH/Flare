@@ -42,7 +42,7 @@ Continue with [uploading files](./uploading) and [sharing and privacy](./sharing
 
 The bar at the top of the dashboard holds your own places: **Files**, **Upload**, **Paste**, and **Links**. If your roles let you help run the instance, an **Admin** menu follows after a thin divider. Your avatar at the right opens the account menu, with **Search**, **Profile**, your [theme](./appearance#choose-your-workspace-theme) (when your roles let you choose one) and **Sign out**.
 
-You don't need to know where something lives. Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>) and type what you're after, a file or a setting such as `sharex`. Click any file or short link to open its sheet, where everything about it can change. Paste a file, link or text on any page and Flare offers the one thing to do with it. See [Search, sheets and paste anywhere](./moving-around).
+You don't need to know where something lives. Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>) and type what you're after, a file or a setting such as `sharex`. Click any file or short link to open its sheet, where everything about it can change. You can paste files and text across the dashboard. Paste web addresses in [Links](./short-links) to shorten them. See [Search, sheets and paste anywhere](./moving-around).
 
 <Screenshot src="/screenshots/navigation/admin-menu.webp" alt="Dashboard bar with Files, Upload, Paste, and Links, then a divider and an open Admin menu listing Users, Roles, Audit log, and Settings, each with a short description" caption="Administration pages share one Admin menu, so the bar stays the same length however much access you have." />
 

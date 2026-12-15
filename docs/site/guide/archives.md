@@ -28,12 +28,12 @@ The screenshots below show real operations with disposable demonstration files. 
 
 1. Upload a supported archive, or find one already in **Files**.
 2. Open its menu and choose **Browse archive**. The same action is available among the card's preview actions.
-3. Open folders and use the breadcrumbs to return toward **Archive root**. **Search archive** finds files and folders anywhere in the archive by their paths. In the entry list, the up and down arrow keys, **Home**, and **End** move between entries. Rolling builds from December 5 to 7, 2026 opened this list empty, in the library and on share pages; no tagged release was affected. Update Flare if you see an empty list for an archive that has files.
+3. Open folders and use the breadcrumbs to return toward **Archive root**. **Search archive** finds files and folders anywhere in the archive by their paths. Once indexing finishes, press <kbd>Enter</kbd> in the search field to open a single match. With several matches, choose one from the list. In the entry list, the up and down arrow keys, **Home**, and **End** move between entries. Rolling builds from December 5 to 7, 2026 opened this list empty, in the library and on share pages; no tagged release was affected. Update Flare if you see an empty list for an archive that has files.
 4. Select a file to preview it. Use **Download entry** to save that member to your device under its own name, dots included: `notes..txt` stays `notes..txt`. Earlier versions dropped the `..`.
 
 <Screenshot src="/screenshots/archives/browse.webp" alt="Archive browser showing Field kit.zip with four files, four folders, path search, and Extract all" caption="Browse the archive hierarchy before deciding whether to add its contents to your library." />
 
-<Screenshot src="/screenshots/archives/entry-preview.webp" alt="Search for README in Field kit.zip showing the guide/README.md text and Download entry action" caption="Search matches entry paths. This Markdown file is previewed directly from the archive." />
+<Screenshot src="/screenshots/archives/entry-preview.webp" alt="Search for README in Field kit.zip showing the guide/README.md text and Download entry action" caption="Enter opens the only match for README directly in the archive." />
 
 Browsing and downloading an entry do not create new library files or folders. Previews depend on the file type:
 

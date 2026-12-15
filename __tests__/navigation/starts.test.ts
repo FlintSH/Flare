@@ -329,6 +329,24 @@ describe('listPlaces', () => {
     })
   })
 
+  it.each([
+    ['set up Flameshot', 'Connect Flameshot', 'flameshot'],
+    ['connect sharex', 'Connect ShareX', 'sharex'],
+    ['install itake', 'Connect iTake', 'itake'],
+    ['spectacle', 'Connect Spectacle', 'spectacle'],
+    ['bash script', 'Connect a Bash script', 'bash'],
+    ['connect a tool', 'Connect a screenshot tool', 'tool'],
+  ])('opens the tool requested by “%s”', (query, title, intent) => {
+    const row = matchStarts(all, query).find(
+      ({ start }) => start.id === 'connect-tool'
+    )
+    expect(row?.start).toMatchObject({
+      title,
+      href: `/dashboard/profile?section=integrations&new=${intent}#connections`,
+    })
+    expect(matchStarts(starts(user('tokens.manage')), query)).toEqual([])
+  })
+
   it('keeps a place first when the words only name the thing', () => {
     expect(shown('token')).toEqual({
       goTo: [],
@@ -480,7 +498,7 @@ describe('every start opens a form', () => {
     ),
   ])('%s → ?new=%s', (_id, kind) => {
     expect(
-      new RegExp(`useNewIntent\\(\\s*'${kind}'`).test(source),
+      new RegExp(`useNewIntent\\(\\s*\\[?'${kind}'`).test(source),
       `no page calls useNewIntent('${kind}', …)`
     ).toBe(true)
   })

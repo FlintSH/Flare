@@ -21,7 +21,7 @@ const features = [
   [
     'Share',
     'Paste anywhere',
-    'Paste a file, link or text on any page and press Enter to upload it, shorten it, or open it in Paste, with what it will get shown first.',
+    'Paste a file or text across the dashboard to upload it or open a draft in Paste. Shorten web addresses in Links.',
     '/guide/moving-around',
   ],
   [

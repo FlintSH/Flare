@@ -369,6 +369,13 @@ function Profiles() {
                 disabled={busy}
                 swaps={!plain}
                 onDefault={(on) => void makeDefault(row, on)}
+                onDuplicate={() => {
+                  if (row.profile)
+                    editor.show(
+                      { kind: 'new', copy: row.profile.options },
+                      menuButton(row.profile.id)
+                    )
+                }}
                 onDelete={() => {
                   setDeleteError('')
                   setDeleting(row)
@@ -553,6 +560,7 @@ function RowMenu({
   disabled,
   swaps,
   onDefault,
+  onDuplicate,
   onDelete,
 }: {
   row: SettingsRow
@@ -565,6 +573,7 @@ function RowMenu({
    */
   swaps: boolean
   onDefault: (on: boolean) => void
+  onDuplicate: () => void
   onDelete: () => void
 }) {
   return (
@@ -595,6 +604,9 @@ function RowMenu({
           </DropdownMenuItem>
         )}
         {/* Inset only beside a tick, so the labels line up. */}
+        <DropdownMenuItem inset={swaps} onSelect={onDuplicate}>
+          Duplicate
+        </DropdownMenuItem>
         <DropdownMenuItem inset={swaps} asChild>
           <a
             href={`/api/upload-profiles/${encodeURIComponent(profileId)}/export`}

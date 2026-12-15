@@ -1,11 +1,11 @@
 ---
 title: Search, sheets and paste anywhere
-description: Search everything with Ctrl K, manage any file or link from its sheet, and hand Flare a file, link or text on any page.
+description: Search with Ctrl K, manage a file or link from its sheet, and paste files and text across the dashboard.
 ---
 
 # Search, sheets and paste anywhere
 
-Flare works the same way wherever you are in the dashboard. One search finds anything: files, links, folders, pages and settings. Every file and short link has one sheet that shows it and holds everything you can change about it. And whatever you paste on a page, Flare offers the one thing to do with it.
+Flare works the same way wherever you are in the dashboard. One search finds anything: files, links, folders, pages and settings. Every file and short link has one sheet that shows it and holds everything you can change about it.
 
 <Screenshot src="/screenshots/continuity/find-files.webp" alt="Search open over the Upload page with canyon typed: four image files with thumbnails, age, size and visibility, the first one chosen, then the Canyon trip folder and a short link with its destination" caption="Search opens over the page you're on. Files come first, with what tells them apart." />
 
@@ -39,11 +39,11 @@ Type what you want to make, in your own words, and search offers to start it. Mo
 | ----------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | `upload`                                              | **Upload files**                                      | Opens **Upload**                                                                 | `files.upload`                                            |
 | `new paste`, `new snippet`                            | **New paste**                                         | Opens **Paste**                                                                  | `pastes.create`                                           |
-| `shorten`, `new link`                                 | **Shorten a link**                                    | Opens **Links**                                                                  | `links.create`                                            |
+| `new link`                                            | **Shorten a link**                                    | Opens **Links**                                                                  | `links.create`                                            |
 | `new folder`, `create directory`                      | **New folder**                                        | Opens **Files**, naming a new folder inside the folder that's open               | `folders.manage`                                          |
 | `new tag`, `add tag rule`                             | **New tag**                                           | Opens the tag manager over the page, on a new tag                                | `tags.manage`                                             |
 | `new token`, `create api key`, `generate token`       | **New API token**                                     | Opens **New connection** in **Profile → Integrations** with **API token** chosen | `tokens.manage`                                           |
-| `connect sharex`, `set up flameshot`                  | **Connect a screenshot tool**                         | Opens **New connection** on **ShareX**, with the other tools beside it           | `tokens.manage` and `files.upload`                        |
+| `connect sharex`, `set up flameshot`                  | **Connect ShareX**, **Connect Flameshot**             | Opens **New connection** with your tool already selected                         | `tokens.manage` and `files.upload`                        |
 | `connect an ai agent`, `connect claude`, `set up mcp` | **Connect an AI agent**                               | Opens **New connection** in **Profile → Integrations** on **AI agent**           | `tokens.manage`, and the [MCP server](./agents) turned on |
 | `new upload profile`, `create preset`                 | **New upload profile**                                | Opens **New profile** in **Profile → Uploads**                                   | `uploadProfiles.manage`                                   |
 | `new webhook`, `add hook`                             | **New webhook**                                       | Opens **New webhook** in **Profile → Integrations**                              | `webhooks.manage`                                         |
@@ -70,7 +70,7 @@ The grid below is the list of matching files, so the list that opens under the f
 
 No row is chosen until you press <kbd>↓</kbd>, so <kbd>Enter</kbd> keeps your words as the library's search and puts the list away. That holds for a filter's name too: `png` finds files with "png" in their name until you choose the **PNG** row with <kbd>↓</kbd> and <kbd>Enter</kbd>. When the words find no file and are a filter's whole name, such as `today`, the empty library's button is the filter: **Filter by Today**.
 
-While the list is open, <kbd>Esc</kbd> puts it away and keeps your words. Pressed again, it undoes the words you typed since you entered the field, and once more leaves the field. When what you typed is something to act on, such as a web address to **Shorten**, the library keeps the search it had, and shows it again once you leave the field. Links to Files with `?search=` still work.
+While the list is open, <kbd>Esc</kbd> puts it away and keeps your words. Pressed again, it undoes the words you typed since you entered the field, and once more leaves the field. When you enter a web address, the library keeps the search it had, and shows it again once you leave the field. Links to Files with `?search=` still work.
 
 ### What search looks through, and what it never sends
 
@@ -84,34 +84,30 @@ Pages and settings are matched in your browser. Your own files, links and folder
 
 Search never reads the contents of pastes. Some things you type are not sent at all, and on **Files** they don't become the library's search either:
 
-- **Something that looks like a secret**, such as an API key or token: search says **That looks like a secret, so it wasn't searched.** A link that carries one says **That link carries a token, so it isn't searched or shortened here.**, with **Open this link in Paste** (as a private paste) when your role can't use Links.
-- **A web address** (with `https://` or `www.`, a path such as `example.com/page`, or a site ending such as `.com`, `.org`, `.io` or `.dev`; a lone `canyon.jpg` or `notes.md` is searched as a name): search offers **Shorten** instead, which makes a short link with a random ending and copies it (the notice shows the link and **Manage** opens its sheet), or **Open this link in Links** when it carries a password or token.
+- **Something that looks like a secret**, such as an API key or token. Search warns you and keeps the value in your browser.
+- **A web address** such as `https://example.com`, `www.example.com` or `example.com/page`. You can still search for filenames such as `canyon.jpg` or `notes.md`.
 - **Text on several lines, or longer than 200 characters**: search offers **Open this text in Paste**.
 
 Clicking away from the field on **Files** keeps what you typed as the library's search. The list's own lookups go to your own instance in the request body, so they don't appear in web server access logs. On **Files**, though, the words you type become the library's search: they go in the page's address (`?search=`) and in the library's list requests, so they can appear in browser history and access logs there. Typing replaces the address in place instead of adding a history step for each letter, so **Back** leaves the search rather than undoing it a letter at a time. Secrets, links and long text never reach either. A key typed by hand is sent a few characters at a time until it looks like a key; the check is meant for keys you paste. Search is for signed-in browsers only. API tokens use the [file](../api/files) and [short link](../api/short-links) list endpoints instead.
 
 ## Paste anywhere
 
-Copy something and press <kbd>Ctrl</kbd>+<kbd>V</kbd> (<kbd>⌘</kbd>+<kbd>V</kbd>) on any dashboard page while no field has focus. A card opens under the bar saying what you pasted and the one thing to do with it:
+Copy files or text and press <kbd>Ctrl</kbd>+<kbd>V</kbd> (<kbd>⌘</kbd>+<kbd>V</kbd>) on the dashboard while no field has focus. A standalone web address opens no card. To shorten it, paste it in [Links](./short-links).
 
-| You paste             | The card shows                                                                                                                             | Its action                                                                               |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| Files or a screenshot | How many, their size, and what they'll get from your Default: visibility, expiration, folder, tags, and the profile's name when it has one | **Upload**, with those settings                                                          |
-| One web address       | The address, with `https://` added if it was missing                                                                                       | **Shorten**: a random ending, copied. **Choose an ending** opens Links with the address. |
-| Other text            | Its lines, the name it would get, and a preview                                                                                            | **Open in Paste**, which opens [Paste](./pastes) with the text as your draft             |
+| You paste             | The card shows                                                                                                                             | Its action                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Files or a screenshot | How many, their size, and what they'll get from your Default: visibility, expiration, folder, tags, and the profile's name when it has one | **Upload**, with those settings                                              |
+| Other text            | Its lines, the name it would get, and a preview                                                                                            | **Open in Paste**, which opens [Paste](./pastes) with the text as your draft |
 
 <Screenshot src="/screenshots/continuity/paste-file.webp" alt="A card under the dashboard bar for one pasted image, 80 KB, Public, Never expires, Unfiled, with an Upload button" caption="A pasted screenshot says where it will go before it uploads." />
 
 Press <kbd>Enter</kbd> or choose the action, or press <kbd>Esc</kbd> or **×** to dismiss the card. Nothing you pasted leaves the page until you choose the action. The settings it shows are your [Default](./upload-profiles#account-upload-defaults) as it is now, read again as the card opens (until they arrive it shows only the folder); the server applies the Default in effect when each upload starts, so a change made in another tab at that moment still wins. To stop a stray paste and Enter from doing something you didn't mean, Enter does nothing for the first moment after the card appears.
 
-Some pastes are handled more carefully:
+**Text is never shared from the card.** It always opens in Paste first, where you choose who can open it. If it looks like it holds a secret (a key, a token, or a link that carries one), the card says what it found, for example **Looks like a GitHub token**, shows no preview, and opens it in Paste as a private paste; that needs `pastes.create` and `files.share`, and without them the card only warns. Search does the same for long text.
 
-- **Text is never shared from the card.** It always opens in Paste first, where you choose who can open it. If it looks like it holds a secret (a key, a token, or a link that carries one), the card says what it found, for example **Looks like a GitHub token**, shows no preview, and opens it in Paste as a private paste; that needs `pastes.create` and `files.share`, and without them the card only warns. Search does the same for long text.
-- **A link that carries a password or token**, such as a password-reset link or one with `token=`, `code=`, `key=`, `pwd=` (a Zoom invite) or `ticket=` (also as `resetToken=` or in the `#` part) or a signature in it, is never shortened from the card or from search. The card shows it with its token hidden, says **This link carries a token**, and offers **Open in Links**, where making it public is a step you take yourself. When your role can't use Links, it offers **Open in Paste**, which starts the paste as private (this needs `pastes.create` and `files.share`); with neither, the card only warns. Pasted text that contains such a link is treated like text holding a secret: no preview, and a warning in Paste. Earlier builds of this card let a click shorten it.
+Files dropped or pasted while **Files** has a folder open go into that folder when your role can organize folders (`folders.manage`), as dropping does. Anywhere else, they go where your Default says: its folder, or unfiled. Pasted text needs `pastes.create`.
 
-Files dropped or pasted while **Files** has a folder open go into that folder when your role can organize folders (`folders.manage`), as dropping does. Anywhere else, they go where your Default says: its folder, or unfiled. The card only offers what your role allows: without `links.create` a pasted address opens in Paste, and without `pastes.create` pasted text gets no card.
-
-**Upload**, **Paste** and **Links** keep their own paste handling: pasting files on Upload uploads them, on Paste, paste into the editor (pasting elsewhere on that page does nothing), and pasting on Links fills in the link to shorten.
+**Upload** takes pasted files immediately with the settings on the page. Pasted text gets the same card as elsewhere. On **Paste**, paste into the editor. On **Links**, pasting a web address fills in the link to shorten.
 
 ## A sheet for every file and link
 
@@ -136,7 +132,7 @@ On an image's corner, **Extract text** reads the text in it; an archive's previe
 
 The card in **Files** keeps only the quick things in its **⋯** menu: **Browse archive** for archives, a copy item, **Download** and **Delete file**. The copy item follows the format you last chose beside **Copy**: **Copy link**, **Copy direct link** or **Copy Markdown**. Clicking a card with <kbd>Ctrl</kbd>, <kbd>⌘</kbd> or <kbd>Shift</kbd> held opens its share page instead, as a link does.
 
-Short links have the same kind of sheet, opened from a row on **Links**, from search, or with **Manage** after shortening a pasted link. It's titled by the site the link leads to, and shows the short link with **Copy**, where it leads with **Change** (needs `links.create` and `links.delete`), its clicks, and its QR code with **Download**. Choosing where it leads opens it in a new tab without counting a click; **Delete** is at the bottom. A link row's **⋯** keeps **Open destination** and **Delete**.
+Short links have the same kind of sheet, opened from a row on **Links** or from search. It's titled by the site the link leads to, and shows the short link with **Copy**, where it leads with **Change** (needs `links.create` and `links.delete`), its clicks, and its QR code with **Download**. Choosing where it leads opens it in a new tab without counting a click; **Delete** is at the bottom. A link row's **⋯** keeps **Open destination** and **Delete**.
 
 <Screenshot src="/screenshots/continuity/link-sheet.webp" alt="A link sheet titled github.com, Short link made 12 days ago, the short link files.example.com/u/release-notes with Copy, Leads to the v3.1.0 release address with Change, Clicks 97, and a QR code with Download" caption="A short link's sheet: where it leads, its clicks, and its QR code." />
 
@@ -188,7 +184,7 @@ Flare has no single-key shortcuts outside fields, so typing never triggers one b
 
 ## Troubleshooting
 
-- **Nothing happens when I paste.** A field, menu or dialog has focus, or you're on Upload, Paste or Links, which handle pastes themselves. Click an empty part of the page and paste again. Your role may also not allow what you pasted.
+- **Nothing happens when I paste.** For a web address, open **Links**. For files or text, a field, menu or dialog may have focus. Paste and Links handle pastes themselves. Click an empty part of the page and paste again. Your role may also not allow what you pasted.
 - **Search shows "Couldn't search."** The search request failed; pages and settings still appear. Choose **Try again**. A very fast typist can reach the limit of 120 searches a minute; wait a moment.
 - **A sheet says "Couldn't open it".** The sheet's code didn't reach your browser, usually because the connection dropped. Choose **Try again**, or close the sheet and open the file or link again; either starts a fresh attempt.
 - **A sheet says "This file isn't here".** It was deleted, or the address names another account's file.

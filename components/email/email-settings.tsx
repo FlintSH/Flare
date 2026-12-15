@@ -413,6 +413,14 @@ function SettingsStatus({
   )
 }
 
+function startsRequiringVerification(config: EmailConfig, saved: EmailConfig) {
+  return (
+    config.enabled &&
+    config.verification.mode === 'all_users' &&
+    (!saved.enabled || saved.verification.mode !== 'all_users')
+  )
+}
+
 export function EmailSettings({
   setup = false,
   onComplete,
@@ -541,15 +549,23 @@ export function EmailSettings({
     }
   }
 
-  const enablingAll =
-    config.enabled &&
-    config.verification.mode === 'all_users' &&
-    (!settings.config.enabled ||
-      settings.config.verification.mode !== 'all_users')
+  const enablingAll = startsRequiringVerification(config, settings.config)
   const blocked = enablingAll && (!applyToExisting || !impact)
 
   return (
     <form className="space-y-5" onSubmit={save}>
+      {setup && onSkip && (
+        <Button
+          type="button"
+          variant="link"
+          className="h-auto p-0"
+          disabled={Boolean(busy)}
+          onClick={onSkip}
+        >
+          Skip for now
+          <ArrowRight aria-hidden="true" />
+        </Button>
+      )}
       <FeaturesCard
         kit={kit}
         setup={setup}

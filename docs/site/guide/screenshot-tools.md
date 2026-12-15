@@ -25,13 +25,17 @@ Connecting a screenshot tool needs `tokens.manage` and `files.upload`. Your acco
 
 ## Connect a tool
 
-1. Open **Profile → Integrations** and choose **New connection**. Search finds the same form with phrases such as `connect sharex` or `set up flameshot`.
-2. Under **What to connect**, choose your tool. The dialog says where it runs and what to do with its file.
+1. Open **Profile → Integrations** and choose **New connection**. To skip the tool picker, search for `set up flameshot` and choose **Connect Flameshot**. This works for ShareX, iTake, Spectacle and Bash too.
+2. Choose your tool under **What to connect**. On a phone, open the menu at the top of the form. It starts on **API token** unless you picked a specific tool in search. The dialog says where the tool runs and what to do with its file.
 3. Check **Name**. It starts as the tool's name; give each computer its own, such as **ShareX (work laptop)**, so you can tell them apart later.
 4. Set the tool's own switches, if it has any. They are described under each tool below.
 5. Under **Upload settings**, leave the chips alone to follow your Default, or pick a **Profile** and change chips for this tool. See [what a connection's settings do](#what-a-connections-settings-do).
 6. Choose **Download config** or **Download script**. The file downloads, a notice such as **ShareX config downloaded** confirms it, and the connection appears in the list.
 7. Import or run the file as described for your tool.
+
+<div style="max-width: 390px; margin-inline: auto">
+<Screenshot src="/screenshots/preferences/profile-tool-picker.webp" alt="New connection on a phone with Flameshot selected, its environment switches, upload settings and Download script button" caption="Search opens the tool you picked. Use the menu above Name to switch tools." />
+</div>
 
 Each download is named after your account name, for example `alex-morgan-sharex.sxcu`, `alex-morgan-flameshot.sh`, or `alex-morgan-spectacle-recording.sh`.
 

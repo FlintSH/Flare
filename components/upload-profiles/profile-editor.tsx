@@ -43,7 +43,7 @@ import {
 /** What the editor is open on. */
 export type EditorTarget =
   /** A profile that doesn't exist yet. */
-  | { kind: 'new' }
+  | { kind: 'new'; copy?: UploadSettingsOptions }
   /** A profile under its own name; `isDefault` when uploads use it. */
   | { kind: 'profile'; profile: UploadProfileView; isDefault: boolean }
   /** The Default: the profile that holds it, or none when saving makes it. */
@@ -107,7 +107,8 @@ export function ProfileEditor({
 }
 
 function editorTitle(target: EditorTarget) {
-  if (target.kind === 'new') return 'New profile'
+  if (target.kind === 'new')
+    return target.copy ? 'Duplicate profile' : 'New profile'
   return target.kind === 'profile' ? 'Edit profile' : DEFAULT_PROFILE_NAME
 }
 
@@ -122,7 +123,7 @@ function editorDescription(target: EditorTarget) {
 function savedDraft(target: EditorTarget): EditorDraft {
   if (target.kind === 'account')
     return { name: '', options: accountDefaultsOptions(target.account) }
-  if (target.kind === 'new') return { name: '', options: {} }
+  if (target.kind === 'new') return { name: '', options: target.copy ?? {} }
   return {
     name: target.kind === 'profile' ? target.profile.name : '',
     options: target.profile?.options ?? {},
@@ -208,7 +209,7 @@ function EditorBody({
         </p>
       )}
       <DialogFooter className="sm:items-center">
-        {target.kind === 'new' && (
+        {target.kind === 'new' && !target.copy && (
           <ImportFromFile
             disabled={busy}
             onRead={(read) => {

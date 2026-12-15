@@ -58,7 +58,6 @@ import { RadioGroup } from '@/components/ui/radio-group'
 import { Switch } from '@/components/ui/switch'
 
 import { refusal } from '@/lib/client/request'
-import type { EmailConfig } from '@/lib/email/schema'
 import {
   SETUP_STEPS,
   type SetupResumeStep,
@@ -231,6 +230,7 @@ export function SetupWizard({
   const markSetupComplete = useMarkSetupComplete()
   const [step, setStep] = useState<SetupStep>(resumeStep ?? 'account')
   const [data, setData] = useState<SetupData>(initialData)
+  const [customize, setCustomize] = useState(false)
   const [created, setCreated] = useState(resumeStep !== undefined)
   const [busy, setBusy] = useState(false)
   const [needsSignIn, setNeedsSignIn] = useState(false)
@@ -300,7 +300,7 @@ export function SetupWizard({
           // An account that exists but couldn't sign in continues after
           // signing in again.
           if (outcome === 'created') setNeedsSignIn(true)
-          go('appearance')
+          go(customize ? 'appearance' : 'ready')
         },
         (cause: unknown) => {
           showValidation(
@@ -360,7 +360,8 @@ export function SetupWizard({
                 onSkip={() => go('email')}
               />
             ) : step === 'email' ? (
-              <EmailStep
+              <EmailSettings
+                setup
                 onSkip={() => go('ready')}
                 onComplete={(config) => {
                   setEmailEnabled(config.enabled)
@@ -403,6 +404,8 @@ export function SetupWizard({
 
                 {step === 'access' && (
                   <AccessStep
+                    customize={customize}
+                    onCustomizeChange={setCustomize}
                     data={data}
                     busy={busy}
                     errorField={error?.field}
@@ -484,7 +487,7 @@ function StepRail({
             style={{ '--setup-steps': stepColumns } as CSSProperties}
           >
             {steps.map((item, position) => {
-              const done = position < index
+              const done = position < index && !item.optional
               const active = position === index
               const canReturn = !created && position < index && !busy
               return (
@@ -920,11 +923,15 @@ function StorageStep({
 }
 
 function AccessStep({
+  customize,
+  onCustomizeChange,
   data,
   busy,
   errorField,
   onRegistrationsChange,
 }: {
+  customize: boolean
+  onCustomizeChange: (enabled: boolean) => void
   data: SetupData
   busy: boolean
   errorField?: string
@@ -990,9 +997,6 @@ function AccessStep({
       <Card>
         <CardHeader>
           <CardTitle>Summary</CardTitle>
-          <CardDescription>
-            Appearance and email come next. Both are optional.
-          </CardDescription>
         </CardHeader>
         <CardContent>
           <dl className="grid gap-4 text-sm sm:grid-cols-2">
@@ -1011,6 +1015,26 @@ function AccessStep({
               </dd>
             </div>
           </dl>
+          <div className="mt-5 flex items-center justify-between gap-4 border-t pt-4">
+            <div className="space-y-1">
+              <Label htmlFor="setup-customize">
+                Set up appearance and email now
+              </Label>
+              <p
+                id="setup-customize-help"
+                className="text-sm text-muted-foreground"
+              >
+                You can also do this later in Settings.
+              </p>
+            </div>
+            <Switch
+              id="setup-customize"
+              aria-describedby="setup-customize-help"
+              checked={customize}
+              onCheckedChange={onCustomizeChange}
+              disabled={busy}
+            />
+          </div>
         </CardContent>
       </Card>
     </>
@@ -1091,33 +1115,10 @@ function StepIntro({
       {(needsSignIn || current.description) && (
         <p className="max-w-2xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
           {needsSignIn
-            ? 'Your instance is created. Sign in with the email and password you just chose to finish the optional steps.'
+            ? 'Your instance is created. Sign in with the email and password you just chose to continue.'
             : current.description}
         </p>
       )}
-    </div>
-  )
-}
-
-function EmailStep({
-  onSkip,
-  onComplete,
-}: {
-  onSkip: () => void
-  onComplete: (config: EmailConfig) => void
-}) {
-  return (
-    <div className="space-y-5">
-      {/* The form is long, so say where the way to skip it is:
-          the footer every step shares. */}
-      <Alert variant="info" role="status">
-        <InfoIcon aria-hidden="true" />
-        <AlertDescription>
-          To skip this, choose <strong>Set up email later</strong> at the end of
-          this step.
-        </AlertDescription>
-      </Alert>
-      <EmailSettings setup onSkip={onSkip} onComplete={onComplete} />
     </div>
   )
 }

@@ -6,7 +6,6 @@ import { type UseQueryResult } from '@tanstack/react-query'
 import { formatDistanceToNow } from 'date-fns'
 import {
   AlertCircle,
-  Check,
   Copy,
   InfoIcon,
   Link2,
@@ -337,7 +336,8 @@ function CreateInviteDialog({
   const [saving, setSaving] = useState(false)
   const [created, setCreated] = useState<InviteView | null>(null)
   const [link, setLink] = useState('')
-  const [copied, setCopied] = useState(false)
+  const { toast } = useToast()
+  const copyRequest = useRef<symbol | null>(null)
   const roles = useRoles({ enabled: open && policy.canGrantRoles })
   const grantable = (roles.data?.roles ?? []).filter((role) =>
     canGrantRole(user, role)
@@ -355,7 +355,7 @@ function CreateInviteDialog({
     setError('')
     setCreated(null)
     setLink('')
-    setCopied(false)
+    copyRequest.current = null
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -388,10 +388,17 @@ function CreateInviteDialog({
   }
 
   async function copyLink() {
+    const request = Symbol()
+    copyRequest.current = request
     try {
       await navigator.clipboard.writeText(link)
-      setCopied(true)
+      // A late clipboard result must not close a subsequent invite.
+      if (copyRequest.current !== request) return
+      onOpenChange(false)
+      reset()
+      toast({ title: 'Invite link copied' })
     } catch {
+      if (copyRequest.current !== request) return
       setError('Your browser blocked clipboard access. Select and copy it.')
     }
   }
@@ -416,14 +423,9 @@ function CreateInviteDialog({
           <CreatedInvite
             created={created}
             link={link}
-            copied={copied}
             error={error}
             brandName={brand.name}
             onCopy={() => void copyLink()}
-            onDone={() => {
-              onOpenChange(false)
-              reset()
-            }}
           />
         ) : (
           <InviteForm
@@ -841,19 +843,15 @@ function RevokeInviteDialog({
 function CreatedInvite({
   created,
   link,
-  copied,
   error,
   brandName,
   onCopy,
-  onDone,
 }: {
   created: InviteView
   link: string
-  copied: boolean
   error: string
   brandName: string
   onCopy: () => void
-  onDone: () => void
 }) {
   return (
     <>
@@ -865,23 +863,13 @@ function CreatedInvite({
       </DialogHeader>
       <div className="space-y-3">
         <Label htmlFor="created-invite-link">Invite link</Label>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Input
-            id="created-invite-link"
-            readOnly
-            value={link}
-            onFocus={(event) => event.currentTarget.select()}
-            className="font-mono text-xs"
-          />
-          <Button onClick={onCopy} className="shrink-0">
-            {copied ? (
-              <Check className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <Copy className="h-4 w-4" aria-hidden="true" />
-            )}
-            {copied ? 'Copied' : 'Copy link'}
-          </Button>
-        </div>
+        <Input
+          id="created-invite-link"
+          readOnly
+          value={link}
+          onFocus={(event) => event.currentTarget.select()}
+          className="font-mono text-xs"
+        />
         <MetaLine
           className="text-sm text-muted-foreground"
           items={[
@@ -924,7 +912,10 @@ function CreatedInvite({
               Share…
             </Button>
           )}
-        <Button onClick={onDone}>Done</Button>
+        <Button onClick={onCopy}>
+          <Copy aria-hidden="true" />
+          Copy and close
+        </Button>
       </DialogFooter>
     </>
   )

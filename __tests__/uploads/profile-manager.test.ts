@@ -489,6 +489,31 @@ describe('Use as default', () => {
 })
 
 describe('what the address can open', () => {
+  it('duplicates a named default with only its saved choices, after naming it', async () => {
+    show(createElement(ProfileManager))
+    await openMenu('Work')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Duplicate profile',
+    })
+    const name = within(dialog).getByLabelText<HTMLInputElement>('Name')
+    expect(name.value).toBe('')
+    expect(within(dialog).queryByText('Import from file')).toBeNull()
+    expect(calls('/api/upload-profiles', 'POST')).toHaveLength(0)
+    fetchMock.mockImplementation(async (_url, init) =>
+      init?.method === 'POST'
+        ? json({ data: { id: 'copy', name: 'Project', options: {} } }, 201)
+        : json(profiles)
+    )
+    fireEvent.change(name, { target: { value: 'Project' } })
+    fireEvent.keyDown(name, { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(sentTo('/api/upload-profiles', 'POST')).toEqual([
+      { name: 'Project', options: profiles.profiles[1].options },
+    ])
+    expect(calls('/api/upload-profiles/p2', 'PUT')).toHaveLength(0)
+  })
+
   it('opens a new profile when the address asks for one, once', async () => {
     harness.search = 'new=profile'
     window.history.replaceState(

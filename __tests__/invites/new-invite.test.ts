@@ -94,6 +94,31 @@ describe('new invite', () => {
     expect(screen.getByRole('button', { name: 'Create invite' })).toBeTruthy()
   })
 
+  it('keeps the link available on clipboard refusal and closes on retry', async () => {
+    const writeText = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('blocked'))
+      .mockResolvedValue(undefined)
+    vi.stubGlobal(
+      'navigator',
+      Object.create(window.navigator, { clipboard: { value: { writeText } } })
+    )
+    await show('/dashboard/profile?section=invites&new=invite')
+    await waitFor(() => expect(dialog()).not.toBeNull())
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({ invite: { token: 'demo', maxUses: 1, roles: [] } })
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Create invite' }))
+    const copy = await screen.findByRole('button', { name: 'Copy and close' })
+    fireEvent.click(copy)
+    await screen.findByText(/browser blocked clipboard access/)
+    const link = screen.getByLabelText('Invite link') as HTMLInputElement
+    expect(link.value).toContain('/auth/register?invite=demo')
+    fireEvent.click(copy)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(writeText).toHaveBeenLastCalledWith(link.value)
+  })
+
   it('opens from an address that asks for one, and takes the request out of it', async () => {
     await show('/dashboard/profile?section=invites&new=invite')
     await waitFor(() => expect(dialog()).not.toBeNull())

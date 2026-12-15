@@ -4,12 +4,8 @@
  * was pasted anywhere until the person chooses the action. Browser-safe.
  */
 import { withScheme } from '@/lib/links/compose'
-import { type ShortLink, shortLinkUrl } from '@/lib/links/schema'
 import { findSecret } from '@/lib/paste/insights'
 import { FIND_MINIMUM } from '@/lib/search/contract'
-
-import { copyWhenReady } from './clipboard'
-import { apiRequest } from './request'
 
 /** An address that starts anywhere, even inside a word. */
 const ADDRESS_INSIDE = /(?:https?:\/\/|www\.)[^\s<>"'`]+/gi
@@ -47,12 +43,6 @@ export const SEARCHABLE_MAX = 200
 
 export type Gift =
   | { kind: 'files'; files: File[] }
-  | {
-      kind: 'link'
-      url: string
-      /** Why the link shouldn't be shortened on a key press: what it seems to carry. */
-      carries: string | null
-    }
   | {
       kind: 'text'
       text: string
@@ -184,45 +174,20 @@ export function asLink(text: string): string | null {
   }
 }
 
-/**
- * What a paste holds, in the order Flare acts on it: files first, then a
- * lone link, then text. Null when there's nothing to act on.
- */
+/** Outside Links a standalone address needs no paste card. */
 export function readGift(payload: {
   files: readonly File[]
   text: string
 }): Gift | null {
   if (payload.files.length) return { kind: 'files', files: [...payload.files] }
   const text = payload.text
-  if (!text.trim()) return null
-  const url = asLink(text)
-  if (url) return { kind: 'link', url, carries: linkCarriesCredential(url) }
+  if (!text.trim() || asLink(text)) return null
   return {
     kind: 'text',
     text,
     lines: text.replace(/\n$/, '').split('\n').length,
     secret: findSecret(text) ?? credentialIn(text),
   }
-}
-
-/**
- * Shortens `url` under a random ending and copies the short link, asking for
- * the clipboard within the key press or click that called this.
- */
-export async function shortenAndCopy(url: string) {
-  const creating = apiRequest<ShortLink>('/api/urls', {
-    body: { url },
-    fallback: 'Could not create the link. Try again.',
-  })
-  const copying = copyWhenReady(
-    creating.then((link) =>
-      shortLinkUrl(link.shortCode, window.location.origin)
-    )
-  )
-  const link = await creating
-  window.dispatchEvent(new Event(LINKS_CHANGED))
-  const made = shortLinkUrl(link.shortCode, window.location.origin)
-  return { id: link.id, link: made, copied: await copying }
 }
 
 /**

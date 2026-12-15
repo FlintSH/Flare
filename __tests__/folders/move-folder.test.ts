@@ -81,8 +81,10 @@ beforeEach(() => {
   )
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  // Let Radix restore focus before jsdom tears down the document.
+  await new Promise((resolve) => setTimeout(resolve, 0))
   vi.unstubAllGlobals()
 })
 
@@ -264,4 +266,49 @@ describe('removing a folder', () => {
     expect(screen.queryByText(/^Used by/)).toBeNull()
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/folders'])
   })
+})
+
+describe('sharing a folder', () => {
+  it.each([true, false])(
+    'creates once and offers the link when copying succeeds: %s',
+    async (allowed) => {
+      harness.permissions.push('folders.share')
+      let creates = 0
+      const writeText = vi.fn(async () => {
+        if (!allowed) throw new Error('clipboard blocked')
+      })
+      vi.stubGlobal('navigator', { clipboard: { writeText } })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_input: string, init?: RequestInit) => {
+          if (init?.method === 'PATCH') {
+            creates++
+            return json({ data: { ...folders[3], shareToken: 'trip' } })
+          }
+          return json({
+            data: creates ? [{ ...folders[3], shareToken: 'trip' }] : folders,
+          })
+        })
+      )
+      mountDialog(
+        createElement(FolderDialog, {
+          action: { kind: 'share', folder: folders[3] },
+          onClose: vi.fn(),
+          onCreated: vi.fn(),
+          onDeleted: vi.fn(),
+        })
+      )
+      fireEvent.click(await screen.findByText('Create and copy link'))
+      await screen.findByText(allowed ? 'Link copied' : /copy it manually/)
+      const link = screen.getByLabelText('Folder link') as HTMLInputElement
+      expect(link.value).toBe(window.location.origin + '/s/folders/trip')
+      expect(writeText).toHaveBeenCalledWith(link.value)
+      if (!allowed) {
+        writeText.mockResolvedValueOnce(undefined)
+        fireEvent.click(screen.getByLabelText('Copy folder link'))
+        await screen.findByText('Link copied')
+      }
+      expect(creates).toBe(1)
+    }
+  )
 })

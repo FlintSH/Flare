@@ -179,11 +179,11 @@ When you confirm **Delete file**, the file's size stops counting toward your sto
 
 ## Work with several files
 
-Choose **Select**, then select individual cards or **Select visible files**. The latter selects loaded cards currently on screen, up to the selection limit; it does not select your whole library or files loaded just beyond the screen. Scroll to add files from another part of the library. Your selection stays selected as cards leave the screen, and the selection bar remains available while you scroll.
+Choose **Select**, then tap anywhere on a preview to select or deselect that file. With the keyboard, focus its checkbox and press <kbd>Space</kbd>. The filename still opens the file’s sheet. **Select visible files** selects loaded cards currently on screen, up to the selection limit; it does not select your whole library or files loaded just beyond the screen. Scroll to add files from another part of the library. Your selection stays selected as cards leave the screen, and the selection bar remains available while you scroll.
 
 On phones, **Select visible** is the same checkbox. Open **Actions** to see the available commands. Tap **Actions** again to make room for more cards without losing your selection. **Delete** opens a confirmation dialog. Choose **Keep files** to cancel.
 
-<Screenshot src="/screenshots/timeline/files-compact.webp" alt="Phone selection bar with Select visible, the selection count, Done and Actions above file cards showing the revision numbers and .txt endings" caption="Keep the commands folded while you pick files." />
+<Screenshot src="/screenshots/timeline/files-compact.webp" alt="Phone selection bar with Select visible, the selection count, Done and Actions above file cards showing the revision numbers and .txt endings" caption="Tap a preview to select it. Open Actions when you’re ready." />
 
 You can select up to **100 files** at a time, then choose **Create archive**, **Move**, **Edit tags**, **Access and expiration**, or **Delete** where your permissions allow. Deselect individual files to make room, or finish the current batch before starting another.
 

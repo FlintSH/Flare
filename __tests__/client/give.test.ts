@@ -22,11 +22,16 @@ describe('readGift', () => {
     })
   })
 
-  it('reads a lone address as a link, adding the scheme', () => {
-    expect(readGift({ files: [], text: '  example.com/a/b  ' })).toEqual({
-      kind: 'link',
-      url: 'https://example.com/a/b',
-      carries: null,
+  it.each([
+    '  example.com/a/b  ',
+    'https://example.com',
+    'https://example.com/reset?token=sample',
+    'www.example.org',
+  ])('leaves a standalone URL alone: %s', (text) => {
+    expect(readGift({ files: [], text })).toBeNull()
+    expect(readGift({ files: [file], text })).toEqual({
+      kind: 'files',
+      files: [file],
     })
   })
 

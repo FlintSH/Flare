@@ -18,6 +18,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+import { copyText, copyWhenReady } from '@/lib/client/clipboard'
 import { apiRequest } from '@/lib/client/request'
 import { sharedFolderUrl } from '@/lib/files/urls'
 import { FOLDER_NAME_MAX_LENGTH, type FolderView } from '@/lib/folders/schema'
@@ -67,16 +68,20 @@ function useShareToken(
   const [token, setToken] = useState(() =>
     fresh ? serverToken : (existing?.shareToken ?? null)
   )
-  const [copied, setCopied] = useState(false)
+  const [copiedToken, setCopiedToken] = useState<string | null>(null)
   const [syncedKey, setSyncedKey] = useState(syncKey)
   if (syncedKey !== syncKey) {
     setSyncedKey(syncKey)
     if (fresh) {
       setToken(serverToken)
-      setCopied(false)
     }
   }
-  return [token, setToken, copied, setCopied] as const
+  return [
+    token,
+    setToken,
+    !!token && token === copiedToken,
+    setCopiedToken,
+  ] as const
 }
 
 /** Unavailable means the folder (or the parent to create in) is gone. */
@@ -422,6 +427,46 @@ function FolderMovePanel({
 }
 
 /** The folder's link: making it, copying it, and turning it off. */
+function ShareActions({
+  shared,
+  busy,
+  blocked,
+  onClose,
+  share,
+}: Pick<PanelProps, 'blocked' | 'onClose'> & {
+  shared: boolean
+  busy: boolean
+  share: (sharing: boolean) => void
+}) {
+  return (
+    <DialogFooter>
+      {shared && (
+        <Button
+          variant="outline"
+          className="text-destructive hover:text-destructive"
+          disabled={busy || blocked}
+          onClick={() => void share(false)}
+        >
+          Disable link
+        </Button>
+      )}
+      <Button
+        variant={shared ? 'default' : 'outline'}
+        disabled={busy}
+        onClick={onClose}
+      >
+        {shared ? 'Done' : 'Cancel'}
+      </Button>
+      {!shared && (
+        <Button disabled={busy || blocked} onClick={() => void share(true)}>
+          {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          Create and copy link
+        </Button>
+      )}
+    </DialogFooter>
+  )
+}
+
 function FolderSharePanel({
   folder,
   current,
@@ -436,7 +481,7 @@ function FolderSharePanel({
 }) {
   const { changed } = useFolders()
   const { toast } = useToast()
-  const [token, setToken, copied, setCopied] = useShareToken(
+  const [token, setToken, copied, setCopiedToken] = useShareToken(
     fresh,
     current,
     folder
@@ -446,22 +491,37 @@ function FolderSharePanel({
     token && typeof window !== 'undefined'
       ? sharedFolderUrl(token, { origin: window.location.origin })
       : ''
+  function reportCopy(linkToken: string, success: boolean) {
+    setCopiedToken(success ? linkToken : null)
+    if (!success)
+      throw new Error(
+        'The link is active. Select the folder link and copy it manually.'
+      )
+  }
   const share = (sharing: boolean) =>
     request.run(async () => {
-      const saved = await apiRequest<FolderView>(`/api/folders/${folder.id}`, {
+      const saving = apiRequest<FolderView>(`/api/folders/${folder.id}`, {
         method: 'PATCH',
         body: { sharing },
         fallback: FOLDER_REQUEST_FAILED,
       })
+      // Ask for clipboard access during the click, before the link arrives.
+      const copying = sharing
+        ? copyWhenReady(
+            saving.then(({ shareToken }) => {
+              if (!shareToken) throw new Error(FOLDER_REQUEST_FAILED)
+              return sharedFolderUrl(shareToken, {
+                origin: window.location.origin,
+              })
+            })
+          )
+        : null
+      const saved = await saving
       setToken(saved.shareToken)
-      setCopied(false)
       void changed()
-      toast({ title: sharing ? 'Folder link created' : 'Folder link disabled' })
-    })
-  const copy = () =>
-    request.run(async () => {
-      await navigator.clipboard.writeText(shareUrl)
-      setCopied(true)
+      if (copying && saved.shareToken)
+        reportCopy(saved.shareToken, await copying)
+      else toast({ title: 'Folder link disabled' })
     })
   return (
     <div className="space-y-5">
@@ -495,7 +555,11 @@ function FolderSharePanel({
               size="icon"
               aria-label="Copy folder link"
               disabled={busy || blocked}
-              onClick={() => void copy()}
+              onClick={() =>
+                void request.run(async () =>
+                  reportCopy(token, await copyText(shareUrl))
+                )
+              }
             >
               {copied ? (
                 <Check className="h-4 w-4" />
@@ -521,19 +585,13 @@ function FolderSharePanel({
         </div>
       )}
       <FormError error={request.error} />
-      <DialogFooter>
-        <Button variant="outline" disabled={busy} onClick={onClose}>
-          Done
-        </Button>
-        <Button
-          variant={token ? 'destructive' : 'default'}
-          disabled={busy || blocked}
-          onClick={() => void share(!token)}
-        >
-          {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          {token ? 'Disable link' : 'Create share link'}
-        </Button>
-      </DialogFooter>
+      <ShareActions
+        shared={Boolean(token)}
+        busy={busy}
+        blocked={blocked}
+        onClose={onClose}
+        share={share}
+      />
     </div>
   )
 }

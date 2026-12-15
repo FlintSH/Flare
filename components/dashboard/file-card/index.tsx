@@ -142,27 +142,31 @@ export function FileCard({
       )}
     >
       <div className="relative">
-        <Link
-          prefetch={false}
-          href={urls.page}
-          aria-label={`Open ${file.name}`}
-          aria-haspopup="dialog"
-          data-sheet-opener={file.id}
-          onClick={openSheet}
-          className="relative block aspect-[4/3] overflow-hidden bg-muted/50 after:pointer-events-none after:absolute after:inset-0 after:z-10 after:hidden after:ring-2 after:ring-inset after:ring-ring focus-visible:outline-none focus-visible:after:block"
-        >
-          <CardPreview file={file} thumbnail={urls.thumbnail} />
-        </Link>
-        {onSelect && (
-          <label className="absolute left-2 top-2 z-10 flex cursor-pointer items-center rounded-lg border border-border/50 bg-background/95 p-2 shadow-sm">
-            <input
-              type="checkbox"
-              checked={!!selected}
-              onChange={onSelect}
-              aria-label={`Select ${file.name}`}
-              className="h-4 w-4 cursor-pointer accent-primary"
-            />
+        {onSelect ? (
+          <label className="relative block aspect-[4/3] cursor-pointer overflow-hidden bg-muted/50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring">
+            <CardPreview file={file} thumbnail={urls.thumbnail} />
+            <span className="absolute left-2 top-2 z-10 flex items-center rounded-lg border border-border/50 bg-background/95 p-2 shadow-sm">
+              <input
+                type="checkbox"
+                checked={!!selected}
+                onChange={onSelect}
+                aria-label={`Select ${file.name}`}
+                className="h-4 w-4 cursor-pointer accent-primary"
+              />
+            </span>
           </label>
+        ) : (
+          <Link
+            prefetch={false}
+            href={urls.page}
+            aria-label={`Open ${file.name}`}
+            aria-haspopup="dialog"
+            data-sheet-opener={file.id}
+            onClick={openSheet}
+            className="relative block aspect-[4/3] overflow-hidden bg-muted/50 after:pointer-events-none after:absolute after:inset-0 after:z-10 after:hidden after:ring-2 after:ring-inset after:ring-ring focus-visible:outline-none focus-visible:after:block"
+          >
+            <CardPreview file={file} thumbnail={urls.thumbnail} />
+          </Link>
         )}
         <div className="absolute right-2 top-2">
           <DropdownMenu>
@@ -193,6 +197,7 @@ export function FileCard({
             prefetch={false}
             href={urls.page}
             title={file.name}
+            data-sheet-opener={onSelect ? file.id : undefined}
             aria-label={file.name}
             aria-haspopup="dialog"
             onClick={openSheet}

@@ -38,6 +38,10 @@ Allow registration for an open community instance, or close registration and cre
 
 You can go back and edit the first three steps before creating the instance. Creation saves the administrator and core configuration together. After it succeeds, these choices are managed in Settings and Users rather than rerunning account creation.
 
+Choose **Create my instance** to go straight to [Ready](#_6-open-your-workspace). To choose a starting look or configure email during setup, turn on **Set up appearance and email now** before creating the instance. You can still skip either step. Leaving the switch off keeps the default appearance and leaves email off. You can configure both in Settings later.
+
+<Screenshot src="/screenshots/documentation-links/setup-access.webp" alt="Access step with registration choices, the administrator and storage summary, and the optional appearance and email switch off" caption="Leave the switch off to open your workspace after creation." />
+
 ## 4. Make it yours, or keep the defaults
 
 Choose an instance name, tagline, and starting look. The preview is local until **Save and continue** publishes it. **Set up appearance later** keeps the published design unchanged. Choosing the Flare default retains the original theme. The other looks match the studio's Orbit, Tide, and Ember presets described in [Appearance](./appearance#theme).
@@ -48,7 +52,7 @@ For paired palettes, typography, backgrounds, logos, share-page layouts, and por
 
 ## 5. Add account email, optionally
 
-Choose **Password recovery only** or **Recovery + verify new users** to turn email on with that policy, or choose **Set up email later** to skip the step. **Set up email later** is beside **Save and continue** at the end of the step; a note at the top points to it. To enable email, configure SMTP and test the connection, then send a test message and check the inbox. Save when it works.
+Choose **Password recovery only** or **Recovery + verify new users** to turn email on with that policy, or choose **Set up email later** to skip the step. You can also choose **Skip for now** above the form without scrolling through the mail settings. To enable email, configure SMTP and test the connection, then send a test message and check the inbox. Save when it works.
 
 <Screenshot src="/screenshots/documentation-links/setup-email.webp" alt="Optional email setup with email left for later and the Setup guide link still available" caption="Choose whether to configure account email now or set it up later." />
 

@@ -59,7 +59,7 @@ Moving a file preserves its individual share link. [Read the folders guide](./gu
 <details class="demo-transcript">
 <summary>Transcript</summary>
 
-1. Open a folder, choose **Share**, and choose **Create share link**.
+1. Open a folder, choose **Share**, and choose **Create share link**. In the current app, **Create and copy link** copies the new link in the same step.
 2. Open the shared folder link. It shows what any recipient sees: the public files, and a password-protected file as a generic locked tile.
 3. Return to the folder, choose **Share**, and choose **Disable link**.
 4. Revisit the link to confirm the shared page is unavailable.
@@ -221,7 +221,7 @@ This recording uses an anonymous visitor and a real unprotected public archive. 
 5. Choose **Create invite link**. **Your invite link is ready** shows the link, blurred in this recording. Choose **Copy link**; the button changes to **Copied**. The summary reads **Single use**, the expiry date, and **Grants Moderator**.
 6. Choose **Done**. **For Sam Rivera** appears as **Active** with **0 of 1 use** and the **Moderator** role.
 
-Today the button in step 3 is **New invite**, and the dialog's button in step 5 is **Create invite**. This recording performs real settings and invite operations on an isolated instance whose registration is closed. Turning on the switch grants Create invites to the Everyone role. [Read the administrator guide](./admin/users#invite-links).
+Today the button in step 3 is **New invite**, and the dialog's button in step 5 is **Create invite**. **Copy and close** now combines Copy link and Done. This recording performs real settings and invite operations on an isolated instance whose registration is closed. Turning on the switch grants Create invites to the Everyone role. [Read the administrator guide](./admin/users#invite-links).
 
 </details>
 
@@ -254,7 +254,7 @@ Afterward the single-use link is spent: opening it again shows **Invite unavaila
 4. Choose **Create invite link**, then **Copy link**. The link is blurred in this recording.
 5. Choose **Done**. **For Priya** appears as **Active** with **Copy link** and **Revoke** buttons.
 
-Today the button in step 2 is **New invite**, and the dialog's button in step 4 is **Create invite**. The member has no role picker because they cannot assign roles. [Read about member limits](./guide/invites#limits-for-members).
+Today the button in step 2 is **New invite**, and the dialog's button in step 4 is **Create invite**. **Copy and close** now combines Copy link and Done. The member has no role picker because they cannot assign roles. [Read about member limits](./guide/invites#limits-for-members).
 
 </details>
 

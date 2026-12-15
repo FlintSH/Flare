@@ -88,6 +88,19 @@ describe('file card actions', () => {
     expect(all).toContain('aria-haspopup="dialog"')
   })
 
+  it('makes the preview a selection target and leaves details on the filename', () => {
+    session.permissions = ['files.read']
+    const html = renderToStaticMarkup(
+      React.createElement(FileCard, { file, onSelect: noop, selected: true })
+    )
+    expect(html).toMatch(
+      /<label[^>]*>.*type="checkbox".*aria-label="Select bundle.zip".*checked="".*<\/label>/
+    )
+    expect(html).not.toContain('aria-label="Open bundle.zip"')
+    expect(html).toContain('aria-label="bundle.zip"')
+    expect(html).toContain('data-sheet-opener="cmfilecard0001"')
+  })
+
   it('opens the tag editor from the hidden-tag count only where the role can tag', () => {
     const tagged = {
       ...file,

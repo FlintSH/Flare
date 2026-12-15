@@ -14,6 +14,10 @@ import {
   ROLE_DEFAULTS,
   canManageRole,
 } from '@/lib/permissions/policy'
+import {
+  UPLOADER_CLIENT_IDS,
+  uploaderClients,
+} from '@/lib/uploads/uploader-clients'
 
 import { type NewIntent, newIntentHref } from '@/hooks/use-new-intent'
 
@@ -292,6 +296,22 @@ export interface StartMatch {
   asked: boolean
 }
 
+/** Once a tool is named, the result and its dialog agree on which one. */
+function toolStart(start: Start, words: string): Start {
+  const tool = UPLOADER_CLIENT_IDS.find(
+    (id) => id === words || (id === 'bash' && words === 'bash script')
+  )
+  if (!tool || !start.href) return start
+  return {
+    ...start,
+    title:
+      tool === 'bash'
+        ? 'Connect a Bash script'
+        : `Connect ${uploaderClients[tool].label}`,
+    href: newIntentHref(start.href, tool),
+  }
+}
+
 /** The fewest letters that name a thing: one letter names too many. */
 const NAMED_FROM = 2
 
@@ -318,8 +338,12 @@ export function matchStarts(
       const rest = afterVerb(start, query)
       const asked = rest !== null && (!rest || named(rest))
       if (!asked && !(query.length >= NAMED_FROM && named(query))) return []
-      const titled = normalizeQuery(start.title).startsWith(query)
-      return [{ start, asked, index, rank: asked ? (titled ? 2 : 1) : 0 }]
+      const matched =
+        start.id === 'connect-tool' ? toolStart(start, rest ?? query) : start
+      const titled = normalizeQuery(matched.title).startsWith(query)
+      return [
+        { start: matched, asked, index, rank: asked ? (titled ? 2 : 1) : 0 },
+      ]
     })
     .sort((a, b) => b.rank - a.rank || a.index - b.index)
     .map(({ start, asked }) => ({ start, asked }))
