@@ -1,13 +1,22 @@
+import { once } from 'node:events'
+import { ReadStream } from 'node:fs'
+import { isIPv6 } from 'node:net'
 import { Readable } from 'node:stream'
 
+import { markAuditOverload } from '@/lib/audit'
 import { clientIp } from '@/lib/security/client-ip'
 
 /**
- * Per-process bounds on active storage-backed file streams so a burst of
- * downloads, stalled readers, or one hot client cannot exhaust S3 sockets,
- * local file descriptors, or memory.
+ * Per-process bounds on file-delivery requests and active storage-backed
+ * streams so a burst of downloads, stalled readers, or one noisy client
+ * cannot exhaust database connections, S3 sockets, local file descriptors, or
+ * memory.
  */
 export const FILE_STREAM_LIMITS = {
+  /** Concurrent in-flight file-delivery requests admitted before DB/storage work. */
+  maxInFlight: 768,
+  /** Concurrent in-flight file-delivery requests admitted per client IP (/64 for IPv6). */
+  perIpInFlight: 192,
   /** Active file responses streaming from storage at once per process. */
   total: 256,
   /** Active streams one identified requester (account or IP) may hold at once. */
@@ -18,8 +27,12 @@ export const FILE_STREAM_LIMITS = {
   perRequesterWaiting: 128,
   /** How long a request waits for a stream slot before answering 503. */
   queueWaitMs: 5_000,
+  /** How long pre-response opening and counter writes may hold a stream slot. */
+  prepareTimeoutMs: 30_000,
   /** How long a streamed response may go without moving bytes before closing. */
   idleMs: 60_000,
+  /** Minimum average bytes/second required once a stream stays open past `idleMs`. */
+  minBytesPerSecond: 1024,
 } as const
 
 export type FileStreamLimits = {
@@ -28,6 +41,11 @@ export type FileStreamLimits = {
   maxWaiting: number
   perRequesterWaiting: number
   queueWaitMs: number
+}
+
+export type FileAdmissionLimits = {
+  maxInFlight: number
+  perIpInFlight: number
 }
 
 type Waiter = {
@@ -44,16 +62,27 @@ type StreamSlotState = {
   waitingByRequester: Map<string, number>
 }
 
+type InFlightState = {
+  total: number
+  byIp: Map<string, number>
+}
+
 // Route bundles each load their own copy of this module; they share one gate.
 const stateKey = Symbol.for('flare.files.stream-slots')
+const inFlightKey = Symbol.for('flare.files.in-flight-requests')
 const processState = globalThis as typeof globalThis & {
   [stateKey]?: StreamSlotState
+  [inFlightKey]?: InFlightState
 }
 const state: StreamSlotState = (processState[stateKey] ??= {
   total: 0,
   requesters: new Map(),
   waiting: [],
   waitingByRequester: new Map(),
+})
+const inFlight: InFlightState = (processState[inFlightKey] ??= {
+  total: 0,
+  byIp: new Map(),
 })
 
 function increment(counts: Map<string, number>, key: string | null) {
@@ -66,6 +95,39 @@ function decrement(counts: Map<string, number>, key: string | null) {
   const next = (counts.get(key) ?? 1) - 1
   if (next > 0) counts.set(key, next)
   else counts.delete(key)
+}
+
+/**
+ * Normalize a client IP for fairness bucketing. IPv6 addresses collapse to
+ * their `/64` prefix so rotating host bits within one allocation cannot
+ * multiply per-requester limits. IPv4-mapped IPv6 addresses stay per-IPv4.
+ */
+export function normalizeRequesterIp(ip: string | null): string | null {
+  if (!ip) return null
+  if (!isIPv6(ip)) return ip
+  const withoutZone = ip.split('%', 1)[0].toLowerCase()
+  const v4Mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(withoutZone)
+  if (v4Mapped) return v4Mapped[1]
+  const [leftRaw, rightRaw] = withoutZone.split('::')
+  const left = leftRaw ? leftRaw.split(':') : []
+  let right = rightRaw ? rightRaw.split(':') : []
+  if (right.length && right[right.length - 1].includes('.')) {
+    const octets = right.pop()!.split('.').map(Number)
+    if (octets.length === 4) {
+      right = [
+        ...right,
+        ((octets[0] << 8) | octets[1]).toString(16),
+        ((octets[2] << 8) | octets[3]).toString(16),
+      ]
+    }
+  }
+  const missing = Math.max(0, 8 - left.length - right.length)
+  const full = [...left, ...Array<string>(missing).fill('0'), ...right]
+  if (full.length < 4) return withoutZone
+  return `${full
+    .slice(0, 4)
+    .map((part) => part.padStart(4, '0'))
+    .join(':')}::/64`
 }
 
 function grantWaiting() {
@@ -102,17 +164,67 @@ function makeRelease(requester: string | null): () => void {
 
 /**
  * Who a file stream is counted against for fairness: the signed-in account,
- * else the client IP when headers carry one, else null (global cap only, so
- * proxies that omit client-IP headers do not force unrelated visitors into
- * one per-requester cap).
+ * else the normalized client IP (`/64` for IPv6) when headers carry one, else
+ * null (global cap only, so proxies that omit client-IP headers do not force
+ * unrelated visitors into one per-requester cap).
  */
 export function fileRequester(
   request: Request,
   userId?: string | null
 ): string | null {
   if (userId) return `user:${userId}`
-  const ip = clientIp(request.headers)
+  const ip = normalizeRequesterIp(clientIp(request.headers))
   return ip ? `ip:${ip}` : null
+}
+
+/**
+ * Instant, zero-I/O admission gate run at the start of file-delivery routes
+ * before session lookups, Prisma queries, or S3 metadata calls. Returns an
+ * idempotent release function, `'aborted'` when the client already left, or
+ * `'busy'` when the process or client IP is saturated.
+ */
+export function admitFileRequest(
+  request: Request,
+  limits: FileAdmissionLimits = FILE_STREAM_LIMITS,
+  options: { allowAborted?: boolean } = {}
+): (() => void) | 'busy' | 'aborted' {
+  if (!options.allowAborted && request.signal.aborted) return 'aborted'
+  const ip = normalizeRequesterIp(clientIp(request.headers))
+  const ipActive = ip ? (inFlight.byIp.get(ip) ?? 0) : 0
+  if (
+    inFlight.total >= limits.maxInFlight ||
+    (ip && ipActive >= limits.perIpInFlight)
+  )
+    return 'busy'
+  inFlight.total++
+  increment(inFlight.byIp, ip)
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    inFlight.total = Math.max(0, inFlight.total - 1)
+    decrement(inFlight.byIp, ip)
+  }
+}
+
+/** Run a file-delivery handler behind the pre-authorization admission gate. */
+export async function withFileAdmission(
+  request: Request,
+  run: () => Promise<Response>,
+  options: { limits?: FileAdmissionLimits; allowAborted?: boolean } = {}
+): Promise<Response> {
+  const release = admitFileRequest(
+    request,
+    options.limits ?? FILE_STREAM_LIMITS,
+    { allowAborted: options.allowAborted }
+  )
+  if (release === 'aborted') return new Response(null, { status: 204 })
+  if (release === 'busy') return busyStreamResponse()
+  try {
+    return await run()
+  } finally {
+    release()
+  }
 }
 
 /**
@@ -200,6 +312,7 @@ export async function acquireFileStreamSlot(
 }
 
 export function busyStreamResponse(): Response {
+  markAuditOverload()
   return new Response(
     'Too many files are being served right now. Try again shortly.',
     {
@@ -220,14 +333,72 @@ export function isStreamAbort(error: unknown): boolean {
 }
 
 /**
+ * Read a Node `Readable` into a Buffer with an independent per-chunk idle
+ * deadline (not reliant on Smithy's deferred socket timeout), optional byte
+ * cap, caller abort support, and guaranteed destruction in `finally`.
+ */
+export async function readBoundedStream(
+  stream: Readable,
+  options: {
+    idleMs?: number
+    maxBytes?: number
+    signal?: AbortSignal
+  } = {}
+): Promise<Buffer | null> {
+  const idleMs = options.idleMs ?? 30_000
+  const { maxBytes, signal } = options
+  if (signal?.aborted) {
+    stream.destroy()
+    signal.throwIfAborted()
+  }
+  const onAbort = () =>
+    stream.destroy(
+      signal?.reason instanceof Error
+        ? signal.reason
+        : new Error('Stream read aborted')
+    )
+  signal?.addEventListener('abort', onAbort, { once: true })
+  const timer =
+    idleMs > 0
+      ? setTimeout(
+          () =>
+            stream.destroy(
+              Object.assign(
+                new Error(`Storage stream timed out after ${idleMs} ms idle`),
+                { name: 'TimeoutError' }
+              )
+            ),
+          idleMs
+        )
+      : undefined
+  try {
+    const chunks: Buffer[] = []
+    let size = 0
+    for await (const chunk of stream) {
+      timer?.refresh()
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      size += buf.length
+      if (maxBytes !== undefined && size > maxBytes) return null
+      chunks.push(buf)
+    }
+    return Buffer.concat(chunks, size)
+  } finally {
+    if (timer) clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+    stream.destroy()
+  }
+}
+
+/**
  * Wrap a paused Node `Readable` in a Web `ReadableStream` that never leaks its
  * underlying socket or file descriptor:
  * - Keeps `body` paused until the consumer actually pulls, so delayed readers
  *   do not lose initial chunks.
  * - Destroys `body` when `signal` aborts, even if the framework skips reading
  *   the response body after a pre-pipe client disconnect.
- * - Destroys `body` if no bytes move for `idleMs` (an unread response, a
- *   paused client, or stalled storage).
+ * - Destroys `body` if no bytes move for `idleMs`, or if a trickle reader
+ *   averages less than `minBytesPerSecond` after `idleMs`.
+ * - Refreshes one timer per chunk instead of allocating a new timer each time.
  * - Invokes `onClose` exactly once when the underlying stream ends or aborts.
  */
 export function toGuardedWebStream(
@@ -235,10 +406,15 @@ export function toGuardedWebStream(
   options: {
     signal?: AbortSignal
     idleMs?: number
+    minBytesPerSecond?: number
     onClose?: () => void
   } = {}
 ): ReadableStream<Uint8Array> {
   const idleMs = options.idleMs ?? FILE_STREAM_LIMITS.idleMs
+  const minBytesPerSecond =
+    options.minBytesPerSecond ?? FILE_STREAM_LIMITS.minBytesPerSecond
+  const startedAt = Date.now()
+  let bytesMoved = 0
   let released = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
@@ -247,7 +423,7 @@ export function toGuardedWebStream(
   const release = () => {
     if (released) return
     released = true
-    clearTimeout(timer)
+    if (timer) clearTimeout(timer)
     options.signal?.removeEventListener('abort', onAbort)
     options.onClose?.()
   }
@@ -259,16 +435,20 @@ export function toGuardedWebStream(
 
   const onAbort = () => destroy()
 
-  const arm = () => {
-    clearTimeout(timer)
+  const touch = () => {
     if (released || idleMs <= 0) return
-    timer = setTimeout(
-      () => destroy(new Error('Storage stream timed out while idle')),
-      idleMs
-    )
+    if (!timer) {
+      timer = setTimeout(
+        () => destroy(new Error('Storage stream timed out while idle')),
+        idleMs
+      )
+    } else {
+      timer.refresh()
+    }
     // Keep the timer alive while a reader is actively waiting for a chunk;
     // unref while idle so an unconsumed test response does not delay exit.
-    if (!pulling) timer.unref?.()
+    if (pulling) timer.ref?.()
+    else timer.unref?.()
   }
 
   // Keep errors handled even if nobody reads the stream before it fails.
@@ -283,14 +463,14 @@ export function toGuardedWebStream(
     release()
   } else {
     options.signal?.addEventListener('abort', onAbort, { once: true })
-    arm()
+    touch()
   }
 
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       reader ??= source.getReader()
       pulling = true
-      arm()
+      touch()
       try {
         const { done, value } = await reader.read()
         pulling = false
@@ -299,7 +479,22 @@ export function toGuardedWebStream(
           controller.close()
           return
         }
-        arm()
+        bytesMoved += value.byteLength
+        const elapsedMs = Date.now() - startedAt
+        if (
+          idleMs > 0 &&
+          minBytesPerSecond > 0 &&
+          elapsedMs >= idleMs &&
+          (bytesMoved * 1000) / elapsedMs < minBytesPerSecond
+        ) {
+          const slow = new Error(
+            'Storage stream closed after falling below minimum throughput'
+          )
+          destroy(slow)
+          controller.error(slow)
+          return
+        }
+        touch()
         controller.enqueue(value)
       } catch (error) {
         pulling = false
@@ -319,4 +514,70 @@ export function toGuardedWebStream(
       if (!body.destroyed) body.destroy()
     },
   })
+}
+
+/**
+ * Open a storage stream (waiting for local `ReadStream` `open` under a bounded
+ * preparation deadline) and return a guarded `Response`, destroying the stream
+ * and releasing its slot on any failure or abort.
+ */
+export async function openGuardedStreamResponse(
+  request: Request,
+  stream: Readable,
+  init: ResponseInit,
+  release: () => void,
+  options: {
+    prepareTimeoutMs?: number
+    onReady?: () => void | Promise<void>
+  } = {}
+): Promise<Response> {
+  const prepareTimeoutMs =
+    options.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
+  let failure: Error | null = stream.errored
+  const onError = (error: Error) => {
+    failure = error
+  }
+  const destroyStream = () => {
+    if (stream.closed) stream.off('error', onError)
+    else {
+      stream.once('close', () => stream.off('error', onError))
+      stream.destroy()
+    }
+    release()
+  }
+  stream.on('error', onError)
+  stream.pause()
+  const prepareDeadline = AbortSignal.timeout(prepareTimeoutMs)
+  const prepareSignal = AbortSignal.any([request.signal, prepareDeadline])
+  try {
+    if (request.signal.aborted) {
+      destroyStream()
+      return new Response(null, { status: 204 })
+    }
+    if (stream.destroyed)
+      throw failure ?? new Error('Storage stream closed before serving')
+    if (stream instanceof ReadStream && stream.pending)
+      await once(stream, 'open', { signal: prepareSignal })
+    if (failure) throw failure
+    await options.onReady?.()
+    if (failure) throw failure
+    if (request.signal.aborted) {
+      destroyStream()
+      return new Response(null, { status: 204 })
+    }
+    const body = toGuardedWebStream(stream, {
+      signal: request.signal,
+      onClose: release,
+    })
+    stream.off('error', onError)
+    return new Response(body, init)
+  } catch (error) {
+    destroyStream()
+    if (failure) throw failure
+    if (prepareDeadline.aborted && !request.signal.aborted)
+      throw prepareDeadline.reason instanceof Error
+        ? prepareDeadline.reason
+        : new Error('File response preparation timed out')
+    throw error
+  }
 }

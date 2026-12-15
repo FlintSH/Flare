@@ -141,6 +141,7 @@ export async function entryResponse(options: {
 }): Promise<Response> {
   const { source, index, entry, release, signal } = options
   let handed = false
+  let activeStream: Readable | null = null
   const finish = () => {
     release()
     void source.close().catch(() => {})
@@ -191,6 +192,7 @@ export async function entryResponse(options: {
       return new Response(null, { status: range ? 206 : 200, headers })
     }
     const stream = await openEntryRange(source, index, entry, start, end)
+    activeStream = stream
     if (end - start <= BUFFERED_RESPONSE_BYTES) {
       // Small reads (text previews, icons) finish before any header is sent,
       // so damage becomes a clear error instead of a cut-off body.
@@ -205,6 +207,12 @@ export async function entryResponse(options: {
     }
     signal.throwIfAborted()
     await options.prepared?.(start, end - start)
+    signal.throwIfAborted()
+    if (stream.destroyed || stream.closed)
+      throw new ArchiveError(
+        'The archive stream closed before the response started.',
+        500
+      )
     const body = Readable.toWeb(stream) as ReadableStream<Uint8Array>
     const onAbort = () => stream.destroy()
     signal.addEventListener('abort', onAbort, { once: true })
@@ -217,15 +225,20 @@ export async function entryResponse(options: {
     }
     stream.on('data', active)
     stream.on(SLICE_PROGRESS, active)
-    stream.once('close', () => {
+    const done = () => {
       clearTimeout(idle)
       signal.removeEventListener('abort', onAbort)
       finish()
-    })
+    }
+    stream.once('close', done)
+    if (stream.closed) done()
     handed = true
     return new Response(body, { status: range ? 206 : 200, headers })
   } catch (error) {
-    if (!handed) finish()
+    if (!handed) {
+      activeStream?.destroy()
+      finish()
+    }
     throw error
   }
 }

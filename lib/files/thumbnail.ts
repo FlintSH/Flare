@@ -2,6 +2,7 @@ import { fileTypeFromBuffer } from 'file-type'
 import { availableParallelism } from 'node:os'
 import type { Readable } from 'node:stream'
 
+import { readBoundedStream } from '@/lib/files/stream-guard'
 import { loggers } from '@/lib/logger'
 import { getStorageProvider } from '@/lib/storage'
 
@@ -130,27 +131,11 @@ async function read(
   stream: Readable,
   deadline: AbortSignal
 ): Promise<Buffer | null> {
-  // Storage that honors the signal ends the stream itself; this covers a
-  // body that stalls after its headers arrived.
-  const stop = () => stream.destroy(deadline.reason)
-  if (deadline.aborted) stop()
-  else deadline.addEventListener('abort', stop, { once: true })
-  try {
-    const chunks: Buffer[] = []
-    let size = 0
-    for await (const chunk of stream) {
-      size += chunk.length
-      if (size > MAX_SOURCE_BYTES) {
-        stream.destroy()
-        return null
-      }
-      chunks.push(chunk)
-    }
-    return Buffer.concat(chunks)
-  } finally {
-    deadline.removeEventListener('abort', stop)
-    stream.destroy()
-  }
+  return readBoundedStream(stream, {
+    idleMs: MAX_SECONDS * 1000,
+    maxBytes: MAX_SOURCE_BYTES,
+    signal: deadline,
+  })
 }
 
 async function resize(source: Buffer, width: number): Promise<Thumbnail> {

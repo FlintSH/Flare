@@ -19,6 +19,7 @@ import {
   readPersonalEmbed,
 } from '@/lib/embeds/schema'
 import { EMBED_PLACEHOLDERS } from '@/lib/embeds/template'
+import { readBoundedStream } from '@/lib/files/stream-guard'
 import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
 import { getStorageProvider } from '@/lib/storage'
@@ -290,24 +291,18 @@ async function avatarImage(
     requireShareable(now, ' It was hidden while the call was running.')
   }
   const storage = await getStorageProvider()
-  const chunks: Buffer[] = []
-  let read = 0
   // One byte past the limit shows a file larger than its recorded size.
   const stream = await storage.getFileStream(
     file.path,
     { start: 0, end: maxBytes },
     request.signal
   )
-  try {
-    for await (const chunk of stream) {
-      chunks.push(Buffer.from(chunk))
-      read += chunk.length
-      if (read > maxBytes) throw tooLarge(`over ${maxBytes} bytes in storage`)
-    }
-  } finally {
-    stream.destroy()
-  }
-  const bytes = Buffer.concat(chunks)
+  const bytes = await readBoundedStream(stream, {
+    idleMs: 30_000,
+    maxBytes,
+    signal: request.signal,
+  })
+  if (!bytes) throw tooLarge(`over ${maxBytes} bytes in storage`)
   // The recorded type is what the uploader said; the bytes decide.
   const type = imageType(bytes)
   if (!type || !types.includes(type)) throw notAnImage

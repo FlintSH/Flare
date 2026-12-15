@@ -112,6 +112,8 @@ export interface StorageProvider {
     /** When `expiresIn` counts from; now when not given. */
     signedAt?: Date
   ): Promise<string | null>
+  /** Close idle pooled connections after this provider is replaced. */
+  retire?(): void
 }
 
 export interface S3Config {

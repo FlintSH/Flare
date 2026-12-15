@@ -1,5 +1,8 @@
-import { Readable } from 'node:stream'
-
+import { markAuditOverload } from '@/lib/audit'
+import {
+  acquireFileStreamSlot,
+  toGuardedWebStream,
+} from '@/lib/files/stream-guard'
 import { HttpError } from '@/lib/http/errors'
 import { getStorageProvider } from '@/lib/storage'
 
@@ -18,13 +21,46 @@ export async function exportAccountData(
   userId: string,
   { signal }: { signal: AbortSignal }
 ): Promise<{ filename: string; body: ReadableStream<Uint8Array> }> {
-  const account = await findExportedAccount(userId)
-  if (!account) throw new HttpError(404, 'User not found')
-  const storage = await getStorageProvider()
-  const snapshotAt = new Date()
-  const { archive } = accountArchive(account, { storage, snapshotAt, signal })
-  return {
-    filename: exportFilename(snapshotAt),
-    body: Readable.toWeb(archive) as ReadableStream<Uint8Array>,
+  const release = await acquireFileStreamSlot(`user:${userId}`, signal)
+  if (release === 'aborted') {
+    signal.throwIfAborted()
+    throw Object.assign(new Error('Export aborted'), { name: 'AbortError' })
+  }
+  if (release === 'busy') {
+    markAuditOverload()
+    throw new HttpError(
+      503,
+      'Too many exports or file streams are open right now. Try again shortly.',
+      { headers: { 'Cache-Control': 'no-store', 'Retry-After': '1' } }
+    )
+  }
+  const stop = new AbortController()
+  const onAbort = () => stop.abort(signal.reason)
+  signal.addEventListener('abort', onAbort, { once: true })
+  const cleanup = () => {
+    signal.removeEventListener('abort', onAbort)
+    if (!stop.signal.aborted) stop.abort()
+    release()
+  }
+  try {
+    const account = await findExportedAccount(userId)
+    if (!account) throw new HttpError(404, 'User not found')
+    const storage = await getStorageProvider()
+    const snapshotAt = new Date()
+    const { archive } = accountArchive(account, {
+      storage,
+      snapshotAt,
+      signal: stop.signal,
+    })
+    return {
+      filename: exportFilename(snapshotAt),
+      body: toGuardedWebStream(archive, {
+        signal: stop.signal,
+        onClose: cleanup,
+      }),
+    }
+  } catch (error) {
+    cleanup()
+    throw error
   }
 }

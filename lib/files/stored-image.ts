@@ -1,5 +1,6 @@
 import { fileTypeFromBuffer } from 'file-type'
 
+import { readBoundedStream } from '@/lib/files/stream-guard'
 import { getStorageProvider } from '@/lib/storage'
 
 /** Larger images are not read into memory for indexing. */
@@ -61,25 +62,13 @@ export async function readStoredImage(
     if ((await storage.getFileSize(path, deadline)) > MAX_INDEXED_IMAGE_BYTES)
       throw new TooLarge(reader)
     const stream = await storage.getFileStream(path, undefined, deadline)
-    const stop = () => stream.destroy(deadline.reason)
-    if (deadline.aborted) stop()
-    else deadline.addEventListener('abort', stop, { once: true })
-    try {
-      const chunks: Buffer[] = []
-      let size = 0
-      for await (const chunk of stream) {
-        size += chunk.length
-        if (size > MAX_INDEXED_IMAGE_BYTES) {
-          stream.destroy()
-          throw new TooLarge(reader)
-        }
-        chunks.push(Buffer.from(chunk))
-      }
-      source = Buffer.concat(chunks)
-    } finally {
-      deadline.removeEventListener('abort', stop)
-      stream.destroy()
-    }
+    const bytes = await readBoundedStream(stream, {
+      idleMs: READ_DEADLINE_MS,
+      maxBytes: MAX_INDEXED_IMAGE_BYTES,
+      signal: deadline,
+    })
+    if (!bytes) throw new TooLarge(reader)
+    source = bytes
   } catch (error) {
     if (error instanceof TooLarge) throw error
     throw new StorageUnavailable(error)

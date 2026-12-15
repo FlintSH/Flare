@@ -15,6 +15,7 @@ import {
 import { fileKind } from '@/lib/files/file-kind'
 import { urlSafeFilename } from '@/lib/files/filename'
 import { hashFilePassword } from '@/lib/files/password-hash'
+import { readBoundedStream } from '@/lib/files/stream-guard'
 import { videoPoster } from '@/lib/files/video-poster'
 import { validateOwnedFolderId } from '@/lib/folders/service'
 import { tokenUsable } from '@/lib/integrations/tokens'
@@ -109,7 +110,7 @@ export async function prepareUpload(
   const { storage, filePath, mimeType, size, options } = input
   if (!Number.isSafeInteger(size) || size < 0)
     throw new UploadError('Invalid file size.')
-  const chunks: Buffer[] = []
+  let sample: Buffer = Buffer.alloc(0)
   // S3 rejects a byte-range request for an empty object with HTTP 416.
   if (size > 0) {
     const head = await storage.getFileStream(
@@ -117,15 +118,15 @@ export async function prepareUpload(
       { start: 0, end: TYPE_CHECK_BYTES - 1 },
       input.signal
     )
-    try {
-      for await (const chunk of head) chunks.push(Buffer.from(chunk))
-    } finally {
-      head.destroy()
-    }
+    sample =
+      (await readBoundedStream(head, {
+        idleMs: 30_000,
+        signal: input.signal,
+      })) ?? Buffer.alloc(0)
   }
   const normalizedClaim =
     mimeType.split(';', 1)[0]?.trim().toLowerCase() || UNNAMED_TYPE
-  const type = await validateFileType(Buffer.concat(chunks), normalizedClaim)
+  const type = await validateFileType(sample, normalizedClaim)
   const adoptUnnamed =
     !type.valid &&
     input.adoptDetectedType !== false &&

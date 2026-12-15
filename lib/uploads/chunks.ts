@@ -593,7 +593,8 @@ export async function completeChunkUpload(
         metadata.s3UploadId,
         parts.sort((a, b) => a.PartNumber - b.PartNumber)
       )
-      const size = await storage.getFileSize(metadata.fileKey)
+      const deadline = AbortSignal.timeout(60_000)
+      const size = await storage.getFileSize(metadata.fileKey, deadline)
       if (size !== metadata.totalSize)
         throw new UploadError(
           'Uploaded size does not match the declared file size.'
@@ -608,6 +609,7 @@ export async function completeChunkUpload(
         mimeType: metadata.mimeType,
         size,
         options,
+        signal: deadline,
         passwordHash:
           overrides.password !== undefined ? undefined : metadata.passwordHash,
       })

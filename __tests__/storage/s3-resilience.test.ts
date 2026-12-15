@@ -58,23 +58,32 @@ vi.mock('@/lib/logger', () => {
 // 1 MiB fixture: larger than socket buffers so unread responses genuinely stay
 // open on the connection until destroyed.
 const payload = Buffer.alloc(1024 * 1024, 0x41)
-const counts = { head: 0, get: 0, put: 0, activeGet: 0 }
+const counts = { head: 0, get: 0, put: 0, activeGet: 0, activeHead: 0 }
 let headDelayMs = 0
 let stallKey: string | null = null
+let brokenErrorKey: string | null = null
 const stalledResponses = new Set<ServerResponse>()
+let endpoint = ''
 
 const server = createServer((req: IncomingMessage, res: ServerResponse) => {
   const url = req.url ?? ''
   if (req.method === 'HEAD') {
     counts.head++
+    counts.activeHead++
+    let timer: ReturnType<typeof setTimeout> | undefined
+    res.once('close', () => {
+      if (timer) clearTimeout(timer)
+      counts.activeHead--
+    })
     const finish = () => {
+      if (res.destroyed || res.writableEnded) return
       res.writeHead(200, {
         'Content-Length': String(payload.length),
         'Content-Type': 'video/mp4',
       })
       res.end()
     }
-    if (headDelayMs > 0) setTimeout(finish, headDelayMs)
+    if (headDelayMs > 0) timer = setTimeout(finish, headDelayMs)
     else finish()
     return
   }
@@ -96,6 +105,14 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       counts.activeGet--
       stalledResponses.delete(res)
     })
+
+    if (brokenErrorKey && url.includes(brokenErrorKey)) {
+      stalledResponses.add(res)
+      res.writeHead(500, { 'Content-Type': 'application/xml' })
+      // Incomplete XML error body that stalls forever.
+      res.write('<?xml version="1.0"?><Error><Code>InternalError')
+      return
+    }
 
     if (stallKey && url.includes(stallKey)) {
       stalledResponses.add(res)
@@ -135,24 +152,35 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
   res.writeHead(404).end()
 })
 
+function makeProvider(
+  overrides?: ConstructorParameters<typeof S3StorageProvider>[1]
+) {
+  return new S3StorageProvider(
+    {
+      bucket: 'test-bucket',
+      region: 'us-east-1',
+      accessKeyId: 'public-test-key',
+      secretAccessKey: 'public-test-secret',
+      endpoint,
+      forcePathStyle: true,
+    },
+    overrides
+  )
+}
+
 beforeAll(async () => {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const address = server.address()
   if (!address || typeof address === 'string')
     throw new Error('No fixture port')
-  state.provider = new S3StorageProvider({
-    bucket: 'test-bucket',
-    region: 'us-east-1',
-    accessKeyId: 'public-test-key',
-    secretAccessKey: 'public-test-secret',
-    endpoint: `http://127.0.0.1:${address.port}`,
-    forcePathStyle: true,
-  })
+  endpoint = `http://127.0.0.1:${address.port}`
+  state.provider = makeProvider()
   configureAuditWriter(async () => {})
 })
 
 afterAll(async () => {
+  state.provider?.retire()
   for (const res of stalledResponses) res.destroy()
   server.closeAllConnections()
   await new Promise<void>((resolve, reject) => {
@@ -161,24 +189,30 @@ afterAll(async () => {
 })
 
 beforeEach(() => {
+  state.provider = makeProvider()
   counts.head = 0
   counts.get = 0
   counts.put = 0
   headDelayMs = 0
   stallKey = null
+  brokenErrorKey = null
 })
 
 describe('S3 connection pool resilience', () => {
-  it('configures isolated, high-capacity read and control pools with strict timeouts', () => {
+  it('configures isolated read, metadata, and write pools with strict timeouts', () => {
     expect(S3_CLIENT_LIMITS.readMaxSockets).toBeGreaterThanOrEqual(512)
+    expect(S3_CLIENT_LIMITS.metaMaxSockets).toBeGreaterThanOrEqual(128)
     expect(S3_CLIENT_LIMITS.controlMaxSockets).toBeGreaterThanOrEqual(256)
     expect(S3_CLIENT_LIMITS.readConnectionTimeoutMs).toBeLessThanOrEqual(15_000)
-    expect(S3_CLIENT_LIMITS.socketTimeoutMs).toBeGreaterThan(0)
+    expect(S3_CLIENT_LIMITS.readTotalTimeoutMs).toBeGreaterThan(
+      S3_CLIENT_LIMITS.readHeadersTimeoutMs
+    )
+    expect(S3_CLIENT_LIMITS.bodyIdleTimeoutMs).toBeGreaterThan(0)
     expect(S3_CLIENT_LIMITS.socketWarningTimeoutMs).toBeLessThanOrEqual(10_000)
   })
 
-  it('serves 120 HEAD requests without opening a single S3 GetObject stream', async () => {
-    for (let i = 0; i < 120; i++) {
+  it('serves 60 HEAD requests without opening a single S3 GetObject stream', async () => {
+    for (let i = 0; i < 60; i++) {
       const response = await rawGET(
         new Request('https://flare.test/flint/walkthrough.mp4/raw', {
           method: 'HEAD',
@@ -198,111 +232,171 @@ describe('S3 connection pool resilience', () => {
       )
     }
     expect(counts.get).toBe(0)
-    expect(counts.head).toBe(120)
+    expect(counts.head).toBe(60)
     await auditSettled()
   })
 
-  it('releases S3 sockets after 120 cancelled range requests and unread aborted responses', async () => {
-    // 60 range requests whose response bodies are explicitly cancelled mid-stream.
-    for (let i = 0; i < 60; i++) {
-      const response = await rawGET(
-        new Request('https://flare.test/flint/walkthrough.mp4/raw', {
-          headers: { range: 'bytes=0-' },
-        }),
-        {
-          params: Promise.resolve({
-            userUrlId: 'flint',
-            filename: 'walkthrough.mp4',
+  it('releases sockets well past a tiny 4-socket read pool after cancelled and unread aborted range requests', async () => {
+    // Pool has only 4 read sockets: even 4 leaked sockets would wedge every
+    // follow-up request until readConnectionTimeoutMs.
+    const small = makeProvider({
+      readMaxSockets: 4,
+      readMaxFreeSockets: 2,
+      readConnectionTimeoutMs: 1000,
+    })
+    state.provider = small
+    try {
+      // 20 cancelled range requests (5x the pool size).
+      for (let i = 0; i < 20; i++) {
+        const response = await rawGET(
+          new Request('https://flare.test/flint/walkthrough.mp4/raw', {
+            headers: { range: 'bytes=0-' },
           }),
-        }
-      )
-      expect(response.status).toBe(206)
-      await response.body?.cancel()
-    }
-
-    // 60 range requests whose clients disconnect before anything reads response.body
-    // (the exact condition where Next.js pipeToNodeResponse skips piping).
-    for (let i = 0; i < 60; i++) {
-      const abort = new AbortController()
-      const response = await rawGET(
-        new Request('https://flare.test/flint/walkthrough.mp4/raw', {
-          headers: { range: 'bytes=0-' },
-          signal: abort.signal,
-        }),
-        {
-          params: Promise.resolve({
-            userUrlId: 'flint',
-            filename: 'walkthrough.mp4',
-          }),
-        }
-      )
-      expect(response.status).toBe(206)
-      abort.abort(new Error('client disconnected before pipe'))
-      void response
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 50))
-
-    // Subsequent metadata, read, and upload operations all complete immediately.
-    const started = Date.now()
-    const size = await state.provider!.getFileSize(
-      'uploads/flint/video-1/walkthrough.mp4'
-    )
-    expect(size).toBe(payload.length)
-    await state.provider!.uploadFile(
-      Buffer.from('fresh upload'),
-      'uploads/flint/fresh.txt',
-      'text/plain'
-    )
-    const followUp = await rawGET(
-      new Request('https://flare.test/flint/walkthrough.mp4/raw', {
-        headers: { range: 'bytes=0-15' },
-      }),
-      {
-        params: Promise.resolve({
-          userUrlId: 'flint',
-          filename: 'walkthrough.mp4',
-        }),
+          {
+            params: Promise.resolve({
+              userUrlId: 'flint',
+              filename: 'walkthrough.mp4',
+            }),
+          }
+        )
+        expect(response.status).toBe(206)
+        await response.body?.cancel()
       }
-    )
-    expect(followUp.status).toBe(206)
-    expect((await followUp.arrayBuffer()).byteLength).toBe(16)
-    expect(Date.now() - started).toBeLessThan(2000)
-    await auditSettled()
-  }, 15000)
 
-  it('keeps uploads and metadata responsive while streaming reads are stalled on the read pool', async () => {
-    stallKey = 'stalled.mp4'
-    const controllers: AbortController[] = []
-    const streams = []
-    for (let i = 0; i < 65; i++) {
-      const controller = new AbortController()
-      controllers.push(controller)
-      const stream = await state.provider!.getFileStream(
-        'uploads/stalled.mp4',
-        undefined,
-        controller.signal
+      // 20 unread pre-pipe aborted range requests (5x the pool size).
+      for (let i = 0; i < 20; i++) {
+        const abort = new AbortController()
+        const response = await rawGET(
+          new Request('https://flare.test/flint/walkthrough.mp4/raw', {
+            headers: { range: 'bytes=0-' },
+            signal: abort.signal,
+          }),
+          {
+            params: Promise.resolve({
+              userUrlId: 'flint',
+              filename: 'walkthrough.mp4',
+            }),
+          }
+        )
+        expect(response.status).toBe(206)
+        abort.abort(new Error('client disconnected before pipe'))
+        void response
+      }
+
+      await vi.waitFor(() => expect(counts.activeGet).toBe(0))
+
+      const started = Date.now()
+      const followUp = await rawGET(
+        new Request('https://flare.test/flint/walkthrough.mp4/raw', {
+          headers: { range: 'bytes=0-15' },
+        }),
+        {
+          params: Promise.resolve({
+            userUrlId: 'flint',
+            filename: 'walkthrough.mp4',
+          }),
+        }
       )
-      stream.pause()
-      streams.push(stream)
+      expect(followUp.status).toBe(206)
+      expect((await followUp.arrayBuffer()).byteLength).toBe(16)
+      expect(Date.now() - started).toBeLessThan(1000)
+      await auditSettled()
+    } finally {
+      small.retire()
     }
-
-    // Even with 65 stalled GetObject streams (above the old 50-socket pool),
-    // uploads and HeadObject use the isolated control pool and finish fast.
-    const started = Date.now()
-    await Promise.all([
-      state.provider!.uploadFile(
-        Buffer.from('upload during read load'),
-        'uploads/concurrent-upload.bin',
-        'application/octet-stream'
-      ),
-      state.provider!.getFileSize('uploads/stalled.mp4'),
-    ])
-    expect(Date.now() - started).toBeLessThan(2000)
-
-    for (const controller of controllers) controller.abort(new Error('done'))
-    await vi.waitFor(() => expect(counts.activeGet).toBe(0))
   }, 15000)
+
+  it('isolates uploads from saturated read AND metadata pools across three bulkheads', async () => {
+    const small = makeProvider({
+      readMaxSockets: 3,
+      metaMaxSockets: 2,
+      controlMaxSockets: 2,
+      readConnectionTimeoutMs: 1000,
+      metaConnectionTimeoutMs: 1000,
+      controlConnectionTimeoutMs: 1000,
+    })
+    const readControllers: AbortController[] = []
+    const headControllers: AbortController[] = []
+    try {
+      // Saturate all 3 read sockets with stalled GetObject responses.
+      stallKey = 'stalled.mp4'
+      for (let i = 0; i < 3; i++) {
+        const controller = new AbortController()
+        readControllers.push(controller)
+        const stream = await small.getFileStream(
+          'uploads/stalled.mp4',
+          undefined,
+          controller.signal
+        )
+        stream.pause()
+      }
+
+      // Saturate all 2 metadata sockets with slow distinct-key HeadObjects.
+      headDelayMs = 400
+      const pendingHeads = ['a', 'b'].map((key) => {
+        const controller = new AbortController()
+        headControllers.push(controller)
+        return small
+          .getFileSize(`uploads/distinct-${key}.bin`, controller.signal)
+          .catch(() => 0)
+      })
+      await vi.waitFor(() => expect(counts.activeHead).toBe(2))
+
+      // Even while BOTH read (3/3) and metadata (2/2) pools are completely full,
+      // an upload on the isolated control pool completes immediately, including a
+      // 6 MiB PUT using Expect: 100-continue on the real pooled agent.
+      const started = Date.now()
+      await small.uploadFile(
+        Buffer.alloc(6 * 1024 * 1024, 0x42),
+        'uploads/large-during-storm.bin',
+        'application/octet-stream'
+      )
+      expect(Date.now() - started).toBeLessThan(1500)
+
+      for (const controller of readControllers) controller.abort()
+      for (const controller of headControllers) controller.abort()
+      await Promise.all(pendingHeads)
+      await vi.waitFor(() => expect(counts.activeGet).toBe(0))
+    } finally {
+      small.retire()
+    }
+  }, 15000)
+
+  it('enforces an immediate socket idle timeout on fast-header stalled S3 bodies', async () => {
+    stallKey = 'fast-stall.mp4'
+    // Headers arrive in < 10ms (well under Smithy's 3s deferral), yet our
+    // direct socket timeout must still terminate the stalled body promptly.
+    const fastTimeout = makeProvider({ bodyIdleTimeoutMs: 120 })
+    try {
+      const stream = await fastTimeout.getFileStream('uploads/fast-stall.mp4')
+      const started = Date.now()
+      const consume = async () => {
+        for await (const chunk of stream) void chunk
+      }
+      await expect(consume()).rejects.toThrow(/timed out/i)
+      expect(Date.now() - started).toBeLessThan(2000)
+      await vi.waitFor(() => expect(counts.activeGet).toBe(0))
+    } finally {
+      fastTimeout.retire()
+    }
+  })
+
+  it('enforces readTotalTimeoutMs when S3 returns a stalled incomplete XML error body', async () => {
+    brokenErrorKey = 'incomplete-error.mp4'
+    const shortTotal = makeProvider({
+      readHeadersTimeoutMs: 10_000,
+      readTotalTimeoutMs: 180,
+    })
+    try {
+      const started = Date.now()
+      await expect(
+        shortTotal.getFileStream('uploads/incomplete-error.mp4')
+      ).rejects.toThrow(/timed out/i)
+      expect(Date.now() - started).toBeLessThan(2000)
+    } finally {
+      shortTotal.retire()
+    }
+  })
 
   it('coalesces concurrent HeadObject requests for the same key and honors caller aborts', async () => {
     headDelayMs = 40

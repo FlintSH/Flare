@@ -20,6 +20,7 @@ import { fileKind, isTextKind } from '@/lib/files/file-kind'
 import { fileListItem, fileListSelect } from '@/lib/files/gallery-navigation'
 import { accountFileTypes, fileListPage } from '@/lib/files/list'
 import { accountFilesPage } from '@/lib/files/manage'
+import { readBoundedStream } from '@/lib/files/stream-guard'
 import { resizedThumbnail } from '@/lib/files/thumbnail'
 import { fileUrls } from '@/lib/files/urls'
 import { videoPoster } from '@/lib/files/video-poster'
@@ -398,13 +399,10 @@ async function readBytes(
 ) {
   const storage = await getStorageProvider()
   const stream = await storage.getFileStream(path, { start, end }, signal)
-  const chunks: Buffer[] = []
-  try {
-    for await (const chunk of stream) chunks.push(Buffer.from(chunk))
-  } finally {
-    stream.destroy()
-  }
-  return Buffer.concat(chunks)
+  return (
+    (await readBoundedStream(stream, { idleMs: 30_000, signal })) ??
+    Buffer.alloc(0)
+  )
 }
 
 /** The entries of an archive one call lists. */

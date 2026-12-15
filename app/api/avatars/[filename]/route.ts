@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
 
-import { once } from 'node:events'
-import { ReadStream } from 'node:fs'
 import type { Readable } from 'node:stream'
 
 import {
@@ -9,8 +7,10 @@ import {
   busyStreamResponse,
   fileRequester,
   isStreamAbort,
-  toGuardedWebStream,
+  openGuardedStreamResponse,
+  withFileAdmission,
 } from '@/lib/files/stream-guard'
+import { keepContentLength } from '@/lib/http/content-length'
 import { loggers } from '@/lib/logger'
 import { sanitizeFilename } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
@@ -33,104 +33,81 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ filename: string }> }
 ) {
-  if (request.signal.aborted) return new Response(null, { status: 204 })
-  try {
-    const { filename } = await params
-
-    let safeFilename: string
+  return withFileAdmission(request, async () => {
     try {
-      safeFilename = sanitizeFilename(filename)
-    } catch {
-      return new Response(null, { status: 400 })
-    }
+      const { filename } = await params
 
-    const avatar = await findAvatar(safeFilename)
-    if (!avatar) return new Response(null, { status: 404 })
-    // Historical avatars have no provenance; keep their existing read behavior.
-    // New uploads always resolve their captured target, never another backend.
-    if (avatar.recorded && !avatar.target)
-      return new Response(null, { status: 503 })
-    const storageProvider = avatar.target
-      ? await getStorageProviderForTarget(avatar.target)
-      : await getStorageProvider()
+      let safeFilename: string
+      try {
+        safeFilename = sanitizeFilename(filename)
+      } catch {
+        return new Response(null, { status: 400 })
+      }
 
-    const publicUrl = await storageProvider.getPublicUrl(avatar.path)
-    if (publicUrl) {
-      return NextResponse.redirect(publicUrl)
-    }
+      const avatar = await findAvatar(safeFilename)
+      if (!avatar) return new Response(null, { status: 404 })
+      // Historical avatars have no provenance; keep their existing read behavior.
+      // New uploads always resolve their captured target, never another backend.
+      if (avatar.recorded && !avatar.target)
+        return new Response(null, { status: 503 })
+      const storageProvider = avatar.target
+        ? await getStorageProviderForTarget(avatar.target)
+        : await getStorageProvider()
 
-    if (request.method === 'HEAD') {
-      const size = await storageProvider.getFileSize(
-        avatar.path,
+      const publicUrl = await storageProvider.getPublicUrl(avatar.path)
+      if (publicUrl) {
+        return NextResponse.redirect(publicUrl)
+      }
+
+      if (request.method === 'HEAD') {
+        const size = await storageProvider.getFileSize(
+          avatar.path,
+          request.signal
+        )
+        return keepContentLength(
+          new Response(null, {
+            headers: { ...avatarHeaders, 'Content-Length': String(size) },
+          })
+        )
+      }
+
+      const release = await acquireFileStreamSlot(
+        fileRequester(request),
         request.signal
       )
-      return new Response(null, {
-        headers: { ...avatarHeaders, 'Content-Length': String(size) },
-      })
-    }
+      if (release === 'aborted') return new Response(null, { status: 204 })
+      if (release === 'busy') return busyStreamResponse()
 
-    const release = await acquireFileStreamSlot(
-      fileRequester(request),
-      request.signal
-    )
-    if (release === 'aborted') return new Response(null, { status: 204 })
-    if (release === 'busy') return busyStreamResponse()
+      let stream: Readable
+      try {
+        stream = await storageProvider.getFileStream(
+          avatar.path,
+          undefined,
+          request.signal
+        )
+      } catch (error) {
+        release()
+        throw error
+      }
 
-    let stream: Readable
-    try {
-      stream = await storageProvider.getFileStream(
-        avatar.path,
-        undefined,
-        request.signal
+      return keepContentLength(
+        await openGuardedStreamResponse(
+          request,
+          stream,
+          { headers: avatarHeaders },
+          release
+        )
       )
     } catch (error) {
-      release()
-      throw error
-    }
-
-    let failure: Error | null = stream.errored
-    const onError = (error: Error) => {
-      failure = error
-    }
-    const destroyStream = () => {
-      if (stream.closed) stream.off('error', onError)
-      else {
-        stream.once('close', () => stream.off('error', onError))
-        stream.destroy()
-      }
-      release()
-    }
-    stream.on('error', onError)
-    stream.pause()
-    try {
-      if (request.signal.aborted) {
-        destroyStream()
+      if (request.signal.aborted || isStreamAbort(error))
         return new Response(null, { status: 204 })
-      }
-      if (stream.destroyed)
-        throw failure ?? new Error('Avatar stream closed before serving')
-      if (stream instanceof ReadStream && stream.pending)
-        await once(stream, 'open')
-      if (failure) throw failure
-      const body = toGuardedWebStream(stream, {
-        signal: request.signal,
-        onClose: release,
+      if (error instanceof StorageTargetChangedError)
+        return new Response(null, { status: 503 })
+      if (isMissingObject(error)) return new Response(null, { status: 404 })
+      logger.error('Avatar serve error', error as Error, {
+        filename: (await params).filename,
       })
-      stream.off('error', onError)
-      return new Response(body, { headers: avatarHeaders })
-    } catch (error) {
-      destroyStream()
-      throw error
+      return new Response(null, { status: 500 })
     }
-  } catch (error) {
-    if (request.signal.aborted || isStreamAbort(error))
-      return new Response(null, { status: 204 })
-    if (error instanceof StorageTargetChangedError)
-      return new Response(null, { status: 503 })
-    if (isMissingObject(error)) return new Response(null, { status: 404 })
-    logger.error('Avatar serve error', error as Error, {
-      filename: (await params).filename,
-    })
-    return new Response(null, { status: 500 })
-  }
+  })
 }

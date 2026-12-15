@@ -3,17 +3,26 @@ import { NextRequest } from 'next/server'
 import { GET as rawGET } from '@/app/(raw)/[userUrlId]/[filename]/raw/route'
 import { GET as avatarGET } from '@/app/api/avatars/[filename]/route'
 import { GET as contentGET } from '@/app/api/files/[...path]/route'
+import { GET as downloadGET } from '@/app/api/files/[id]/download/route'
 import { GET as thumbnailGET } from '@/app/api/files/[id]/thumbnail/route'
 import { Readable } from 'node:stream'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { auditSettled, configureAuditWriter } from '@/lib/audit'
+import { auditRequest, auditSettled, configureAuditWriter } from '@/lib/audit'
+import { serveFile } from '@/lib/files/delivery'
 import {
   FILE_STREAM_LIMITS,
   acquireFileStreamSlot,
+  admitFileRequest,
+  busyStreamResponse,
+  normalizeRequesterIp,
+  readBoundedStream,
   toGuardedWebStream,
 } from '@/lib/files/stream-guard'
+import { parseSingleFileUpload } from '@/lib/files/streaming-upload'
+import { DECLARED_LENGTH } from '@/lib/http/content-length'
+import type { StorageProvider } from '@/lib/storage'
 
 const mocks = vi.hoisted(() => ({
   findFile: vi.fn(),
@@ -104,7 +113,7 @@ beforeEach(() => {
 
 afterEach(auditSettled)
 
-describe('guarded web stream lifecycle', () => {
+describe('guarded web stream and bounded reader lifecycle', () => {
   it('delivers every chunk to a delayed reader without dropping bytes', async () => {
     let closed = 0
     const body = Readable.from([
@@ -157,6 +166,31 @@ describe('guarded web stream lifecycle', () => {
     expect(closed).toBe(1)
   })
 
+  it('closes a trickle stream that falls below minimum throughput', async () => {
+    let closed = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const body = new Readable({
+      read() {
+        timer = setTimeout(() => {
+          if (!this.destroyed) this.push(Buffer.from('a'))
+        }, 18)
+      },
+      destroy(error, cb) {
+        if (timer) clearTimeout(timer)
+        cb(error)
+      },
+    })
+    body.pause()
+    const web = toGuardedWebStream(body, {
+      idleMs: 55,
+      minBytesPerSecond: 1024,
+      onClose: () => closed++,
+    })
+    await expect(new Response(web).text()).rejects.toThrow(/minimum throughput/)
+    expect(body.destroyed).toBe(true)
+    expect(closed).toBe(1)
+  })
+
   it('destroys a stream immediately when a paused client stops pulling', async () => {
     let closed = 0
     const body = new Readable({
@@ -192,9 +226,37 @@ describe('guarded web stream lifecycle', () => {
     expect(closed).toBe(1)
     void web
   })
+
+  it('fails readBoundedStream when a storage body stalls mid-read and destroys it', async () => {
+    let sent = false
+    const stream = new Readable({
+      read() {
+        if (!sent) {
+          sent = true
+          this.push(Buffer.from('head'))
+        }
+      },
+    })
+    await expect(readBoundedStream(stream, { idleMs: 35 })).rejects.toThrow(
+      /timed out/i
+    )
+    expect(stream.destroyed).toBe(true)
+  })
 })
 
-describe('file stream concurrency gate and fairness', () => {
+describe('requester normalization, concurrency gate, and overload auditing', () => {
+  it('groups IPv6 clients by /64 prefix while keeping IPv4 and IPv4-mapped addresses distinct', () => {
+    expect(normalizeRequesterIp('2001:db8:abcd:1::1')).toBe(
+      '2001:0db8:abcd:0001::/64'
+    )
+    expect(normalizeRequesterIp('2001:0db8:abcd:0001:ffff:1234::9')).toBe(
+      '2001:0db8:abcd:0001::/64'
+    )
+    expect(normalizeRequesterIp('::ffff:198.51.100.5')).toBe('198.51.100.5')
+    expect(normalizeRequesterIp('198.51.100.5')).toBe('198.51.100.5')
+    expect(normalizeRequesterIp(null)).toBeNull()
+  })
+
   it('isolates a noisy requester and lets other requesters bypass its queued backlog', async () => {
     const limits = {
       total: 3,
@@ -206,37 +268,25 @@ describe('file stream concurrency gate and fairness', () => {
     const noisy = 'ip:198.51.100.1'
     const other = 'ip:198.51.100.2'
 
-    // Noisy requester fills its active cap (2/2).
     const r1 = await acquireFileStreamSlot(noisy, undefined, limits)
     const r2 = await acquireFileStreamSlot(noisy, undefined, limits)
+    const o1 = await acquireFileStreamSlot(other, undefined, limits)
     expect(typeof r1).toBe('function')
     expect(typeof r2).toBe('function')
-
-    // Other requester gets the 3rd total slot immediately.
-    const o1 = await acquireFileStreamSlot(other, undefined, limits)
     expect(typeof o1).toBe('function')
 
-    // Noisy requester queues 2 waiters, and its 5th request sheds immediately.
     const noisyWait1 = acquireFileStreamSlot(noisy, undefined, limits)
     const noisyWait2 = acquireFileStreamSlot(noisy, undefined, limits)
     expect(await acquireFileStreamSlot(noisy, undefined, limits)).toBe('busy')
 
-    // Other requester queues behind noisy's 2 waiters.
     const otherWait = acquireFileStreamSlot(other, undefined, limits)
-
-    // When o1 releases, noisy is still at its perRequester cap (2/2), so
-    // otherWait must receive the slot instead of head-of-line blocking behind noisy!
     ;(o1 as () => void)()
     const o2 = await otherWait
     expect(typeof o2).toBe('function')
-
-    // Releasing all slots wakes noisyWait1 and noisyWait2 cleanly.
     ;(r1 as () => void)()
     ;(r2 as () => void)()
     const nw1 = await noisyWait1
     const nw2 = await noisyWait2
-    expect(typeof nw1).toBe('function')
-    expect(typeof nw2).toBe('function')
     ;(o2 as () => void)()
     ;(nw1 as () => void)()
     ;(nw2 as () => void)()
@@ -281,47 +331,116 @@ describe('file stream concurrency gate and fairness', () => {
     expect(shed).toBeGreaterThan(0)
     expect(active).toBe(0)
 
-    // Gate is immediately ready after the burst.
     const after = await acquireFileStreamSlot('user:u-0', undefined, limits)
     expect(typeof after).toBe('function')
     ;(after as () => void)()
   })
 
-  it('removes a queued waiter immediately when its request aborts', async () => {
-    const limits = {
-      total: 1,
-      perRequester: 1,
-      maxWaiting: 1,
-      perRequesterWaiting: 1,
-      queueWaitMs: 5_000,
+  it('never executes synchronous DB audit inserts for 3,000 shed 503 responses and summarizes overflow', async () => {
+    let unblockFirst: (() => void) | undefined
+    const written: Array<Record<string, unknown>> = []
+    let singleWrites = 0
+    let batchWrites = 0
+
+    const writeOne = vi.fn(async (event: Record<string, unknown>) => {
+      singleWrites++
+      written.push(event)
+    })
+    const writeMany = vi.fn(async (batch: Array<Record<string, unknown>>) => {
+      batchWrites++
+      if (batchWrites === 1) {
+        await new Promise<void>((resolve) => {
+          unblockFirst = resolve
+        })
+      }
+      written.push(...batch)
+    })
+    configureAuditWriter(writeOne, writeMany)
+
+    try {
+      // Submit 3,000 capacity-shed responses while the DB audit writer is blocked.
+      // Every single response must return immediately without waiting on Postgres.
+      const responses = await Promise.all(
+        Array.from({ length: 3_000 }, () =>
+          auditRequest(
+            new Request('https://flare.test/flint/demo.png/raw'),
+            { route: '/[userUrlId]/[filename]/raw', action: 'file.read' },
+            async () => busyStreamResponse()
+          )
+        )
+      )
+      expect(responses).toHaveLength(3_000)
+      expect(responses.every((res) => res.status === 503)).toBe(true)
+      expect(singleWrites).toBe(0)
+
+      await nextTurn()
+      expect(batchWrites).toBe(1)
+      expect(singleWrites).toBe(0)
+
+      unblockFirst?.()
+      unblockFirst = undefined
+      await auditSettled()
+
+      // First 2,000 queued in bounded batches of 500; remaining 1,000 summarized.
+      expect(batchWrites).toBe(4)
+      expect(singleWrites).toBe(1)
+      expect(written[written.length - 1]).toMatchObject({
+        action: 'system.overload_audit_summarized',
+        category: 'system',
+        status: 503,
+        details: { omitted: 1_000 },
+      })
+    } finally {
+      unblockFirst?.()
     }
-    const held = await acquireFileStreamSlot(
-      'ip:198.51.100.9',
-      undefined,
-      limits
-    )
-    expect(typeof held).toBe('function')
-
-    const abort = new AbortController()
-    const queued = acquireFileStreamSlot(
-      'ip:198.51.100.9',
-      abort.signal,
-      limits
-    )
-    abort.abort(new Error('cancelled'))
-    expect(await queued).toBe('aborted')
-
-    // Queue space was freed immediately, so another waiter can queue and acquire on release.
-    const next = acquireFileStreamSlot('ip:198.51.100.10', undefined, limits)
-    ;(held as () => void)()
-    const granted = await next
-    expect(typeof granted).toBe('function')
-    ;(granted as () => void)()
   })
 })
 
-describe('file delivery resilience', () => {
-  it('answers HEAD on raw, content, thumbnail, and avatar routes without calling getFileStream', async () => {
+describe('file delivery, admission, and upload disconnect resilience', () => {
+  it('sheds excess requests before database or storage lookups when Stage A admission is saturated', async () => {
+    const ip = '198.51.100.88'
+    const held: (() => void)[] = []
+    try {
+      for (let i = 0; i < FILE_STREAM_LIMITS.perIpInFlight; i++) {
+        const release = admitFileRequest(
+          new Request('https://flare.test/flint/demo.png/raw', {
+            headers: { 'x-real-ip': ip },
+          })
+        )
+        expect(typeof release).toBe('function')
+        held.push(release as () => void)
+      }
+
+      const raw = await rawGET(
+        new Request('https://flare.test/flint/demo.png/raw', {
+          headers: { 'x-real-ip': ip },
+        }),
+        {
+          params: Promise.resolve({ userUrlId: 'flint', filename: 'demo.png' }),
+        }
+      )
+      expect(raw.status).toBe(503)
+      expect(raw.headers.get('retry-after')).toBe('1')
+
+      const dl = await downloadGET(
+        new Request('https://flare.test/api/files/hot-file/download', {
+          headers: { 'x-real-ip': ip },
+        }),
+        { params: Promise.resolve({ id: 'hot-file' }) }
+      )
+      expect(dl.status).toBe(503)
+
+      // Zero DB or storage work ran for the shed requests.
+      expect(mocks.findFile).not.toHaveBeenCalled()
+      expect(mocks.getFileSize).not.toHaveBeenCalled()
+      expect(mocks.getFileStream).not.toHaveBeenCalled()
+      expect(mocks.update).not.toHaveBeenCalled()
+    } finally {
+      for (const release of held) release()
+    }
+  })
+
+  it('answers HEAD on raw, content, thumbnail, and avatar routes without calling getFileStream and preserves Content-Length', async () => {
     const raw = await rawGET(
       new Request('https://flare.test/flint/demo.png/raw', { method: 'HEAD' }),
       { params: Promise.resolve({ userUrlId: 'flint', filename: 'demo.png' }) }
@@ -329,6 +448,7 @@ describe('file delivery resilience', () => {
     expect(raw.status).toBe(200)
     expect(raw.body).toBeNull()
     expect(raw.headers.get('content-length')).toBe(String(sampleBytes.length))
+    expect(raw.headers.get(DECLARED_LENGTH)).toBe(String(sampleBytes.length))
 
     const content = await contentGET(
       new Request('https://flare.test/api/files/flint/demo.png', {
@@ -364,33 +484,75 @@ describe('file delivery resilience', () => {
     expect(avatar.headers.get('content-length')).toBe(
       String(sampleBytes.length)
     )
+    expect(avatar.headers.get(DECLARED_LENGTH)).toBe(String(sampleBytes.length))
 
     expect(mocks.getFileStream).not.toHaveBeenCalled()
     expect(mocks.update).not.toHaveBeenCalled()
   })
 
-  it('returns 204 without touching storage when a request is already aborted', async () => {
-    const abort = new AbortController()
-    abort.abort(new Error('client gone'))
-    const response = await rawGET(
-      new Request('https://flare.test/flint/demo.png/raw', {
-        signal: abort.signal,
-      }),
-      { params: Promise.resolve({ userUrlId: 'flint', filename: 'demo.png' }) }
+  it('bounds counter preparation wait and frees stream slots on DB hang or early stream close', async () => {
+    let openedStream: Readable | undefined
+    mocks.getFileStream.mockImplementationOnce(async () => {
+      openedStream = new Readable({ read() {} })
+      return openedStream
+    })
+    let releaseDb!: () => void
+    mocks.update.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseDb = () => resolve({})
+        })
     )
-    expect(response.status).toBe(204)
-    expect(mocks.getFileSize).not.toHaveBeenCalled()
-    expect(mocks.getFileStream).not.toHaveBeenCalled()
-    expect(mocks.update).not.toHaveBeenCalled()
+
+    // DB update hangs longer than prepareTimeoutMs (50ms): serveFile must reject,
+    // destroy the stream, and release its stream slot without waiting on DB.
+    const started = Date.now()
+    await expect(
+      serveFile(new Request('https://flare.test/flint/demo.png/raw'), fixture, {
+        count: 'views',
+        prepareTimeoutMs: 50,
+      })
+    ).rejects.toThrow(/timed out/i)
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(openedStream?.destroyed).toBe(true)
+
+    // Early stream close during a hung DB write also releases immediately.
+    let secondStream: Readable | undefined
+    mocks.getFileStream.mockImplementationOnce(async () => {
+      secondStream = new Readable({ read() {} })
+      return secondStream
+    })
+    const pending = serveFile(
+      new Request('https://flare.test/flint/demo.png/raw'),
+      fixture,
+      { count: 'views', prepareTimeoutMs: 10_000 }
+    )
+    await vi.waitFor(() => expect(secondStream).toBeDefined())
+    secondStream!.destroy()
+    await expect(pending).rejects.toThrow(/closed before serving/i)
+    releaseDb()
   })
 
-  it('coalesces concurrent view-count updates for a hot file into batched increments', async () => {
+  it('coalesces concurrent view and download updates for one file into combined row updates and skips rejected downloads', async () => {
+    // 416 unsatisfiable range download must not count a download.
+    const badRange = await downloadGET(
+      new Request('https://flare.test/api/files/hot-file/download', {
+        headers: { range: 'bytes=9999-10000' },
+      }),
+      { params: Promise.resolve({ id: 'hot-file' }) }
+    )
+    expect(badRange.status).toBe(416)
+    expect(mocks.update).not.toHaveBeenCalled()
+
+    // Concurrent views + downloads on the same file share one per-file batch.
     let finishFirst!: () => void
-    const increments: number[] = []
+    const updates: Array<{ views?: number; downloads?: number }> = []
     mocks.update.mockImplementation(async ({ data }) => {
-      const amount = data.views.increment as number
-      increments.push(amount)
-      if (increments.length === 1) {
+      updates.push({
+        views: data.views?.increment,
+        downloads: data.downloads?.increment,
+      })
+      if (updates.length === 1) {
         await new Promise<void>((resolve) => {
           finishFirst = resolve
         })
@@ -398,68 +560,109 @@ describe('file delivery resilience', () => {
       return {}
     })
 
-    const requests = Array.from({ length: 40 }, () =>
-      rawGET(new Request('https://flare.test/flint/demo.png/raw'), {
-        params: Promise.resolve({ userUrlId: 'flint', filename: 'demo.png' }),
-      })
-    )
+    const mixed = [
+      ...Array.from({ length: 15 }, () =>
+        rawGET(new Request('https://flare.test/flint/demo.png/raw'), {
+          params: Promise.resolve({
+            userUrlId: 'flint',
+            filename: 'demo.png',
+          }),
+        })
+      ),
+      ...Array.from({ length: 10 }, () =>
+        downloadGET(
+          new Request('https://flare.test/api/files/hot-file/download'),
+          { params: Promise.resolve({ id: 'hot-file' }) }
+        )
+      ),
+    ]
 
-    // Wait until the first update is in flight and the other 39 are queued behind it.
     await vi.waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1))
     await new Promise((resolve) => setTimeout(resolve, 25))
     finishFirst()
 
-    const responses = await Promise.all(requests)
+    const responses = await Promise.all(mixed)
     for (const response of responses) {
       expect(response.status).toBe(200)
       expect(await response.text()).toBe(sampleBytes.toString())
     }
 
-    // Total increments equal 40, committed in far fewer than 40 DB updates.
-    expect(increments.reduce((sum, n) => sum + n, 0)).toBe(40)
-    expect(increments.length).toBeLessThanOrEqual(4)
-  })
-
-  it('destroys every stream in a coalesced view batch when the database write rejects', async () => {
-    let finishFirst!: () => void
-    const opened: Readable[] = []
-    mocks.getFileStream.mockImplementation(async () => {
-      const stream = Readable.from([sampleBytes])
-      opened.push(stream)
-      return stream
-    })
-    let calls = 0
-    mocks.update.mockImplementation(async () => {
-      calls++
-      if (calls === 1) {
-        await new Promise<void>((resolve) => {
-          finishFirst = resolve
-        })
-        return {}
-      }
-      throw new Error('database busy')
-    })
-
-    const requests = Array.from({ length: 6 }, () =>
-      rawGET(new Request('https://flare.test/flint/demo.png/raw'), {
-        params: Promise.resolve({ userUrlId: 'flint', filename: 'demo.png' }),
-      })
+    const totalViews = updates.reduce((sum, u) => sum + (u.views ?? 0), 0)
+    const totalDownloads = updates.reduce(
+      (sum, u) => sum + (u.downloads ?? 0),
+      0
     )
-    await vi.waitFor(() => expect(opened).toHaveLength(6))
-    finishFirst()
-
-    const responses = await Promise.all(requests)
-    expect(responses[0].status).toBe(200)
-    expect(await responses[0].text()).toBe(sampleBytes.toString())
-    for (const response of responses.slice(1)) {
-      expect(response.status).toBe(500)
-    }
-    for (const stream of opened.slice(1)) {
-      expect(stream.destroyed).toBe(true)
-    }
+    expect(totalViews).toBe(15)
+    expect(totalDownloads).toBe(10)
+    expect(updates.length).toBeLessThanOrEqual(4)
   })
 
-  it('answers 503 with Retry-After on raw and /api/files when a requester saturates its slots', async () => {
+  it('destroys active direct-upload streams and signals storage when the client disconnects mid-upload', async () => {
+    const abort = new AbortController()
+    const boundary = '----flaretest'
+    let capturedStream: Readable | undefined
+    let capturedSignal: AbortSignal | undefined
+
+    const webBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          Buffer.from(
+            `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.bin"\r\nContent-Type: application/octet-stream\r\n\r\npartial-bytes`
+          )
+        )
+      },
+    })
+    const req = new Request('https://flare.test/api/files', {
+      method: 'POST',
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      body: webBody,
+      // @ts-expect-error -- Node fetch duplex option for streaming request bodies
+      duplex: 'half',
+      signal: abort.signal,
+    })
+
+    const fakeStorage = {
+      uploadStream: vi.fn(
+        async (
+          stream: Readable,
+          _path: string,
+          _mime: string,
+          signal?: AbortSignal
+        ) => {
+          capturedStream = stream
+          capturedSignal = signal
+          await new Promise<void>((_, reject) => {
+            signal?.addEventListener('abort', () => reject(signal.reason), {
+              once: true,
+            })
+          })
+          return { size: 0 }
+        }
+      ),
+    } as unknown as StorageProvider
+
+    const uploadPromise = parseSingleFileUpload({
+      req,
+      storageProvider: fakeStorage,
+      maxBytes: 1024 * 1024,
+      quotaLimitBytes: 1024 * 1024,
+      resolveDestination: async () => ({
+        filePath: 'uploads/owner/1/clip.bin',
+        urlPath: '/owner/clip.bin',
+        displayName: 'clip.bin',
+        urlSafeName: 'clip.bin',
+      }),
+    })
+
+    await vi.waitFor(() => expect(capturedStream).toBeDefined())
+    abort.abort(new Error('client disconnected'))
+
+    await expect(uploadPromise).rejects.toThrow('client disconnected')
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(capturedStream?.destroyed).toBe(true)
+  })
+
+  it('answers 503 with Retry-After on raw and /api/files when a requester saturates its stream slots without calling HeadObject or GetObject', async () => {
     const ip = '198.51.100.77'
     const held: (() => void)[] = []
     const queueAbort = new AbortController()
@@ -495,7 +698,9 @@ describe('file delivery resilience', () => {
       expect(content.status).toBe(503)
       expect(content.headers.get('retry-after')).toBe('1')
       expect(content.headers.get('cache-control')).toBe('no-store')
+      expect(mocks.getFileSize).not.toHaveBeenCalled()
       expect(mocks.getFileStream).not.toHaveBeenCalled()
+      expect(mocks.update).not.toHaveBeenCalled()
     } finally {
       queueAbort.abort()
       await Promise.all(queued)

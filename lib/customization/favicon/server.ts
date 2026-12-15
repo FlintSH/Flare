@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { Readable } from 'node:stream'
-import { buffer } from 'node:stream/consumers'
 
 import { applyConfigUpdate, getConfig, readConfig } from '@/lib/config'
 import { lockSettings } from '@/lib/database/locks'
@@ -10,6 +9,7 @@ import {
   busyStreamResponse,
   fileRequester,
   isStreamAbort,
+  readBoundedStream,
   toGuardedWebStream,
 } from '@/lib/files/stream-guard'
 import { loggers } from '@/lib/logger'
@@ -171,11 +171,13 @@ async function readIcon(
       }
     }
     const stream = await storage.getFileStream(key, undefined, request.signal)
-    try {
-      return { kind: 'buffer', bytes: await buffer(stream) }
-    } finally {
-      stream.destroy()
-    }
+    const bytes = await readBoundedStream(stream, {
+      idleMs: 30_000,
+      maxBytes: FAVICON_MAX_BYTES,
+      signal: request.signal,
+    })
+    if (!bytes) return null
+    return { kind: 'buffer', bytes }
   } catch (error) {
     if (request.signal.aborted || isStreamAbort(error))
       return { kind: 'aborted' }

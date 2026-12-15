@@ -58,6 +58,7 @@ export async function parseSingleFileUpload({
   if (!req.body) {
     throw new Error('Request has no body')
   }
+  req.signal.throwIfAborted()
 
   const nodeStream = Readable.fromWeb(
     req.body as unknown as Parameters<typeof Readable.fromWeb>[0]
@@ -76,14 +77,29 @@ export async function parseSingleFileUpload({
     })
 
     const fields: Record<string, string> = {}
+    const uploadAbort = new AbortController()
+    let activeFileStream: Readable | null = null
     let upload: ParsedUpload | null = null
     let filePromise: Promise<void> = Promise.resolve()
     let limitHit: UploadLimit = null
     let settled = false
 
+    const stopStreams = (reason: Error) => {
+      if (!uploadAbort.signal.aborted) uploadAbort.abort(reason)
+      activeFileStream?.destroy(reason)
+      nodeStream.unpipe(bb)
+      if (!nodeStream.destroyed) nodeStream.destroy()
+      if (!bb.destroyed) bb.destroy()
+    }
+
+    const cleanup = () => {
+      req.signal.removeEventListener('abort', onRequestAbort)
+    }
+
     const finish = (result: ParseUploadResult) => {
       if (settled) return
       settled = true
+      cleanup()
       resolve(result)
     }
 
@@ -93,12 +109,24 @@ export async function parseSingleFileUpload({
       // expected (we abort the request on purpose), so surface the limit instead.
       if (limitHit) {
         settled = true
+        cleanup()
         resolve({ upload: null, fields, limitHit })
         return
       }
       settled = true
+      cleanup()
+      stopStreams(error)
       reject(error)
     }
+
+    const onRequestAbort = () => {
+      const reason =
+        req.signal.reason instanceof Error
+          ? req.signal.reason
+          : Object.assign(new Error('Upload aborted'), { name: 'AbortError' })
+      fail(reason)
+    }
+    req.signal.addEventListener('abort', onRequestAbort, { once: true })
 
     bb.on('field', (name, value) => {
       fields[name] = value
@@ -110,6 +138,7 @@ export async function parseSingleFileUpload({
         return
       }
 
+      activeFileStream = fileStream
       const mimeType = info.mimeType || 'application/octet-stream'
 
       // Listen before any await: busboy can reach the limit while the
@@ -121,7 +150,9 @@ export async function parseSingleFileUpload({
       fileStream.on('limit', () => {
         limitHit = quotaIsBinding ? 'quota' : 'size'
         // Abort the in-progress storage write and stop reading the client.
-        fileStream.destroy(new Error('FILE_SIZE_LIMIT'))
+        const limitError = new Error('FILE_SIZE_LIMIT')
+        if (!uploadAbort.signal.aborted) uploadAbort.abort(limitError)
+        fileStream.destroy(limitError)
         nodeStream.unpipe(bb)
         nodeStream.destroy()
         filePromise
@@ -134,12 +165,16 @@ export async function parseSingleFileUpload({
           filename: uploadDisplayName(info.filename) ?? 'file',
           mimeType,
         })
-        if (limitHit || settled) return
+        if (limitHit || settled || uploadAbort.signal.aborted) {
+          fileStream.destroy()
+          return
+        }
 
         const { size } = await storageProvider.uploadStream(
           fileStream,
           destination.filePath,
-          mimeType
+          mimeType,
+          uploadAbort.signal
         )
 
         upload = { ...destination, mimeType, size }
