@@ -354,6 +354,11 @@ async function auditFlow(browser) {
   await expect(
     page.getByRole('region', { name: 'Audit events' })
   ).toHaveAttribute('aria-busy', 'false')
+  const filters = page.getByRole('button', { name: /^Filters( |$)/ })
+  await expect(filters).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByLabel('Outcome', { exact: true })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Apply filters' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Clear filters' })).toBeHidden()
   await shot(page, 'audit-desktop')
   await page
     .getByLabel('Search activity', { exact: true })
@@ -375,7 +380,10 @@ async function auditFlow(browser) {
   await deleted.scrollIntoViewIfNeeded()
   await shot(page, 'audit-details', deleted)
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
+  await filters.click()
   await page.getByLabel('Outcome', { exact: true }).selectOption('denied')
+  if (videos) await page.waitForTimeout(1400)
+  await filters.click()
   await page.getByRole('button', { name: 'Apply filters', exact: true }).click()
   await expect(
     page.getByRole('region', { name: 'Audit events' })
@@ -400,7 +408,6 @@ async function auditFlow(browser) {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.evaluate(() => scrollTo(0, 0))
     await noOverflow(page)
-    const filters = page.getByRole('button', { name: 'Filters', exact: true })
     await expect(filters).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByLabel('Outcome', { exact: true })).toBeHidden()
     await expect(

@@ -325,8 +325,8 @@ describe('starting a connection', () => {
         .getAttribute('aria-checked')
     ).toBe('true')
     await click(
-      within(dialog).getByText(kind === 'agent' ? 'Close' : 'Cancel', {
-        selector: 'button',
+      within(dialog).getByRole('button', {
+        name: kind === 'agent' ? 'Close' : 'Cancel',
       })
     )
     await vi.waitFor(() =>
@@ -334,11 +334,40 @@ describe('starting a connection', () => {
     )
   })
 
+  it('copies just the configured MCP link without creating a credential', async () => {
+    const url = 'https://files.example.com/api/mcp'
+    const writeText = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Denied'))
+      .mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    await panel(
+      snapshot({ mcp: { enabled: true, url, administration: false } })
+    )
+    await click(button('New connection'))
+    await click(screen.getByRole('radio', { name: 'AI agent' }))
+    expect(screen.queryByRole('combobox', { name: 'Client' })).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Use a token instead' })
+    ).toBeNull()
+    await click(button('Copy link'))
+    expect(screen.getByText(url)).toBeTruthy()
+    await click(button('Copy failed'))
+    expect(writeText).toHaveBeenLastCalledWith(url)
+    expect(button('Copied')).toBeTruthy()
+    await click(button('Manual setup'))
+    expect(button('Use a token instead')).toBeTruthy()
+    await click(button('Back'))
+    expect(button('Copy link')).toBeTruthy()
+    expect(commands).toEqual([])
+  })
+
   it('keeps the compact agent menus in sync with the desktop choices', async () => {
     address.search = 'new=agent'
     await panel(
       snapshot({ mcp: { enabled: true, url: null, administration: false } })
     )
+    await click(await screen.findByRole('button', { name: 'Manual setup' }))
     const client = await screen.findByRole('combobox', { name: 'Client' })
     fireEvent.change(client, { target: { value: 'codex' } })
     expect(
@@ -738,6 +767,7 @@ describe('dirty-close guard and one-time secret dialogs', () => {
     await screen.findByText('No connections yet.')
     await click(button('New connection'))
     await click(screen.getByRole('radio', { name: 'AI agent' }))
+    await click(button('Manual setup'))
     await click(screen.getByRole('radio', { name: 'Claude Code' }))
     await click(button('Use a token instead'))
     await click(button('Create token'))

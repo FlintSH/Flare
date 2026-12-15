@@ -89,13 +89,7 @@ const TOKEN_CLIENTS: readonly AgentClient[] = AGENT_CLIENTS.filter(
   (client) => client.method === 'token'
 )
 
-/**
- * Connect an agent, inside the New connection dialog: pick the client and
- * follow its steps. The agent signs in through the browser, so nothing is
- * created here. "Use a token instead" swaps the steps for a form that
- * creates a named token and then shows that client's steps with the token
- * filled in.
- */
+/** Copying the endpoint grants no access. Clients can also be set up by hand. */
 export function ConnectAgent({
   url,
   administration,
@@ -119,6 +113,7 @@ export function ConnectAgent({
   const id = useId()
   const { busy, close: onClose } = dialog
   const { can } = usePermissions()
+  const [manual, setManual] = useState(false)
   const [clientId, setClientId] = useState<AgentClientId>(AGENT_CLIENTS[0].id)
   const client = agentClient(clientId)
   // Only a client that takes a token is ever asked for one.
@@ -167,7 +162,9 @@ export function ConnectAgent({
   if (created)
     return <CreatedSteps created={created} url={url} onClose={onClose} />
 
-  const blocked = withToken ? null : outOfReach(client, url)
+  if (!manual)
+    return <ServerLink url={url} lead={lead} onManual={() => setManual(true)} />
+
   return (
     <>
       <ConnectionHeader withToken={withToken} />
@@ -237,14 +234,8 @@ export function ConnectAgent({
                 </div>
               </div>
             </>
-          ) : blocked ? (
-            <Alert variant="info" role="status">
-              <Info aria-hidden="true" />
-              <AlertDescription>{blocked}</AlertDescription>
-            </Alert>
           ) : (
-            // Keyed, so one client's opened "other ways" do not carry over.
-            <SetupSteps key={client.id} setup={client.signIn(url)} />
+            <ClientSteps key={client.id} client={client} url={url} />
           )}
           <FormError error={error} />
         </div>
@@ -261,10 +252,62 @@ export function ConnectAgent({
           <SignInFooter
             tokenOffered={client.method === 'token'}
             onUseToken={() => setWithToken(true)}
-            onClose={onClose}
+            onBack={() => setManual(false)}
           />
         )}
       </form>
+    </>
+  )
+}
+
+function ClientSteps({ client, url }: { client: AgentClient; url: string }) {
+  const blocked = outOfReach(client, url)
+  if (blocked)
+    return (
+      <Alert variant="info" role="status">
+        <Info aria-hidden="true" />
+        <AlertDescription>{blocked}</AlertDescription>
+      </Alert>
+    )
+  return <SetupSteps setup={client.signIn(url)} />
+}
+
+function ServerLink({
+  url,
+  lead,
+  onManual,
+}: {
+  url: string
+  lead?: ReactNode
+  onManual: () => void
+}) {
+  return (
+    <>
+      <DialogHeader className="shrink-0">
+        <DialogTitle>New connection</DialogTitle>
+      </DialogHeader>
+      <div ref={scrollFadeRef} className={formDialogBodyClassName}>
+        {lead && <div>{lead}</div>}
+        <div className="space-y-2">
+          <DialogDescription className="text-pretty text-foreground">
+            Ask your agent to add this MCP server. You approve access in Flare.
+          </DialogDescription>
+          <code className="block select-all rounded-lg border bg-background px-3 py-2.5 text-sm [overflow-wrap:anywhere]">
+            {url}
+          </code>
+        </div>
+      </div>
+      <DialogFooter className="shrink-0 sm:justify-between">
+        <Button type="button" variant="ghost" onClick={onManual}>
+          Manual setup
+        </Button>
+        <CopyButton
+          name="MCP server link"
+          label="Copy link"
+          value={url}
+          variant="default"
+        />
+      </DialogFooter>
     </>
   )
 }
@@ -333,27 +376,24 @@ function TokenFooter({
 function SignInFooter({
   tokenOffered,
   onUseToken,
-  onClose,
+  onBack,
 }: {
   tokenOffered: boolean
   onUseToken: () => void
-  onClose: () => void
+  onBack: () => void
 }) {
   return (
     <DialogFooter
-      className={cn(
-        formDialogFooterClassName,
-        tokenOffered && 'sm:justify-between'
-      )}
+      className={cn(formDialogFooterClassName, 'sm:justify-between')}
     >
+      <Button type="button" variant="outline" onClick={onBack}>
+        Back
+      </Button>
       {tokenOffered && (
         <Button type="button" variant="ghost" onClick={onUseToken}>
           Use a token instead
         </Button>
       )}
-      <Button type="button" onClick={onClose}>
-        Close
-      </Button>
     </DialogFooter>
   )
 }

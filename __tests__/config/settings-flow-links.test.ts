@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InstanceSettings } from '@/components/settings/instance-settings'
+import { SearchIndexing } from '@/components/settings/search-indexing'
 
 import { DEFAULT_CONFIG, type FlareConfig } from '@/lib/config'
 
@@ -101,7 +102,7 @@ describe('the MCP server card', () => {
       config.settings.general.mcp = { enabled: true, administration: false }
     })
     expect(link('Connect an agent')?.getAttribute('href')).toBe(
-      '/dashboard/profile?section=integrations#connections'
+      '/dashboard/profile?section=integrations&new=agent#connections'
     )
   })
 
@@ -174,5 +175,85 @@ describe('the storage quotas card', () => {
     show('storage')
     expect(screen.getByText(/Bypass storage quota/)).toBeTruthy()
     expect(link('Manage roles')).toBeNull()
+  })
+})
+describe('existing files in Search settings', () => {
+  const saved = { visualSearch: false, ocr: true }
+  const showIndex = (queued = 48, failed = 0) => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity } },
+    })
+    client.setQueryData(['settings', 'search-index', false, true], {
+      queued,
+      failed,
+      accounts: [],
+      accountCount: 0,
+      failures: [],
+      ocr: {
+        enabled: true,
+        model: { status: 'ready' },
+        files: 55,
+        read: 7,
+        older: 0,
+      },
+      visualSearch: { enabled: false },
+    })
+    client.setQueryData(['settings', 'search-index', 'live'], {
+      queued,
+      now: [],
+      recent: [],
+      throughput: [0],
+      perMinute: 0,
+    })
+    render(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(SearchIndexing, { canManage: true, saved })
+      )
+    )
+    return screen.getByRole('button', { name: /existing files/i })
+  }
+
+  beforeEach(() => localStorage.clear())
+
+  it('remembers both choices and never opens itself when work starts', () => {
+    const toggle = showIndex(0)
+    expect(toggle.textContent).toContain('Ready to index')
+    expect(screen.queryByText('Index existing files')).toBeNull()
+    fireEvent.click(toggle)
+    expect(screen.getByText('Index existing files')).toBeTruthy()
+    cleanup()
+    const active = showIndex()
+    expect(active.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('Pause')).toBeTruthy()
+    fireEvent.click(active)
+    cleanup()
+    const closed = showIndex(44, 2)
+    expect(closed.getAttribute('aria-expanded')).toBe('false')
+    expect(closed.textContent).toContain('44 left · 2 failed')
+    expect(screen.queryByText('Pause')).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/settings/search-index',
+      expect.objectContaining({ method: 'GET' })
+    )
+  })
+
+  it('still opens and closes when browser storage is blocked', () => {
+    const denied = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(() => {
+        throw new Error('blocked')
+      })
+    try {
+      const toggle = showIndex()
+      fireEvent.click(toggle)
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      fireEvent.click(toggle)
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    } finally {
+      denied.mockRestore()
+    }
   })
 })

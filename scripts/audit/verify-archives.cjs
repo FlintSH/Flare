@@ -162,7 +162,10 @@ async function main() {
     )
     const page = await admin.newPage()
     await page.goto(origin + '/dashboard/audit')
+    const filters = page.getByRole('button', { name: /^Filters( |$)/ })
+    await filters.click()
     await page.getByLabel('Category', { exact: true }).selectOption('archives')
+    await filters.click()
     await page
       .getByRole('button', { name: 'Apply filters', exact: true })
       .click()

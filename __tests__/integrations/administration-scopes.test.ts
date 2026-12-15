@@ -288,6 +288,7 @@ describe('the 90-day rule for tokens with an administration scope', () => {
         .getByRole('radio', { name: 'AI agent' })
         .getAttribute('aria-checked')
     ).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Manual setup' }))
     fireEvent.click(screen.getByRole('radio', { name: 'Claude Code' }))
     fireEvent.click(screen.getByRole('button', { name: 'Use a token instead' }))
     fireEvent.change(screen.getByLabelText('Token expires'), {

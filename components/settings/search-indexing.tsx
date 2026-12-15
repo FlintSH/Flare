@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CircleCheck } from 'lucide-react'
+import { ChevronDown, CircleCheck } from 'lucide-react'
 
 import {
   JustFinished,
@@ -17,6 +17,11 @@ import {
   useRunningNumber,
 } from '@/components/settings/indexing-numbers'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 
 import { apiRequest } from '@/lib/client/request'
 import type { SearchIndexLive } from '@/lib/search/activity'
@@ -25,6 +30,8 @@ import type {
   SearchIndexStatus,
 } from '@/lib/search/visual/indexer'
 
+import { usePermissions } from '@/hooks/use-permissions'
+import { useRememberedExpansion } from '@/hooks/use-remembered-expansion'
 import { useToast } from '@/hooks/use-toast'
 
 const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`
@@ -246,6 +253,20 @@ function Models({ status }: { status: SearchIndexStatus }) {
   )
 }
 
+function indexSummary(status: SearchIndexStatus) {
+  const models = [status.ocr, status.visualSearch].filter(
+    (kind) => kind.enabled
+  )
+  if (models.some((kind) => kind.model.status === 'failed'))
+    return 'Download failed'
+  const counts = []
+  if (status.queued) counts.push(`${count(status.queued)} left`)
+  if (status.failed) counts.push(`${count(status.failed)} failed`)
+  if (counts.length) return counts.join(' · ')
+  if (waitingForModel(status)) return 'Preparing model'
+  return missingFiles(status) ? 'Ready to index' : 'Up to date'
+}
+
 function Heading({
   queued,
   live,
@@ -262,17 +283,12 @@ function Heading({
   onPause: () => void
 }) {
   if (queued === 0)
-    return (
-      <div className="space-y-0.5">
-        <h3 className="text-sm font-medium leading-none">Existing files</h3>
-        {missing > 0 && (
-          <p className="text-pretty text-sm text-muted-foreground">
-            New uploads are indexed automatically. Start indexing here to
-            include older files.
-          </p>
-        )}
-      </div>
-    )
+    return missing > 0 ? (
+      <p className="text-pretty text-sm text-muted-foreground">
+        New uploads are indexed automatically. Start indexing here to include
+        older files.
+      </p>
+    ) : null
   return (
     <div className="flex items-center gap-3">
       <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden>
@@ -280,10 +296,13 @@ function Heading({
         <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-primary" />
       </span>
       <div className="min-w-0 flex-1">
-        <h3 className="text-sm font-medium leading-snug">
-          Indexing existing files
-        </h3>
-        {live && <Progress live={live} waitingForModel={waitingForModel} />}
+        {live ? (
+          <Progress live={live} waitingForModel={waitingForModel} />
+        ) : (
+          <span className="text-sm text-muted-foreground">
+            {count(queued)} left
+          </span>
+        )}
       </div>
       {live && <Throughput spans={live.throughput} />}
       <Button
@@ -382,7 +401,10 @@ function FailedFiles({ status }: { status: SearchIndexStatus }) {
 }
 
 /** The indexing status and live view, and pausing or starting indexing. */
-function useSearchIndex(saved: { visualSearch: boolean; ocr: boolean }) {
+function useSearchIndex(
+  saved: { visualSearch: boolean; ocr: boolean },
+  expanded: boolean
+) {
   const STATUS_KEY = ['settings', 'search-index', saved.visualSearch, saved.ocr]
   const LIVE_KEY = ['settings', 'search-index', 'live']
   const queryClient = useQueryClient()
@@ -394,14 +416,14 @@ function useSearchIndex(saved: { visualSearch: boolean; ocr: boolean }) {
     queryKey: LIVE_KEY,
     queryFn: () =>
       apiRequest<SearchIndexLive>('/api/settings/search-index/live'),
-    enabled,
+    enabled: enabled && expanded,
     // Every second while files wait, so the view follows the work; slowly
     // otherwise, so indexing another administrator starts shows up here and
     // finished files leave the list.
     refetchInterval: (query) =>
       (query.state.data?.queued ?? 0) > 0 ? 1000 : 15_000,
   })
-  const running = (live?.queued ?? 0) > 0
+  const running = expanded && (live?.queued ?? 0) > 0
 
   const { data: status } = useQuery({
     queryKey: STATUS_KEY,
@@ -410,8 +432,7 @@ function useSearchIndex(saved: { visualSearch: boolean; ocr: boolean }) {
     refetchInterval: (query) => statusInterval(query.state.data, running),
   })
 
-  // The counts are read once more when the queue empties, so they end on
-  // the finished numbers.
+  // Refresh the summary when work ends or the live panel closes.
   const wasRunning = useRef(false)
   useEffect(() => {
     if (wasRunning.current && !running)
@@ -457,7 +478,11 @@ export function SearchIndexing({
   /** The saved switches, so saving them reads the status again. */
   saved: { visualSearch: boolean; ocr: boolean }
 }) {
-  const { status, live, running, busy, act } = useSearchIndex(saved)
+  const { user } = usePermissions()
+  const [expanded, toggle] = useRememberedExpansion(
+    `flare:search-index:${user?.id ?? 'anonymous'}`
+  )
+  const { status, live, running, busy, act } = useSearchIndex(saved, expanded)
   if (!status || !(status.visualSearch.enabled || status.ocr.enabled))
     return null
   const queued = live?.queued ?? status.queued
@@ -465,30 +490,55 @@ export function SearchIndexing({
   const missing = missingFiles(status)
 
   return (
-    <div className="space-y-4 border-t pt-6">
-      <Models status={status} />
-      <Heading
-        queued={queued}
-        missing={missing}
-        live={live}
-        waitingForModel={waitingForModel(status)}
-        disabled={disabled}
-        onPause={() => void act('DELETE')}
-      />
-      {running && <NowIndexing work={live?.now ?? []} />}
-      <Meters status={status} running={running} />
-      {queued === 0 && (
-        <IndexAction
+    <Collapsible
+      open={expanded}
+      onOpenChange={toggle}
+      className="border-t pt-2"
+    >
+      <h3>
+        <CollapsibleTrigger
+          type="button"
+          className="group flex min-h-11 w-full items-center gap-3 rounded-md text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span>
+            {expanded && queued > 0
+              ? 'Indexing existing files'
+              : 'Existing files'}
+          </span>
+          <span className="ml-auto text-right font-normal tabular-nums text-muted-foreground">
+            {!expanded && indexSummary(status)}
+          </span>
+          <ChevronDown
+            className="size-4 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180"
+            aria-hidden
+          />
+        </CollapsibleTrigger>
+      </h3>
+      <CollapsibleContent className="space-y-4 pt-2">
+        <Models status={status} />
+        <Heading
+          queued={queued}
           missing={missing}
+          live={live}
+          waitingForModel={waitingForModel(status)}
           disabled={disabled}
-          onIndex={() => void act('POST')}
+          onPause={() => void act('DELETE')}
         />
-      )}
-      <JustFinished recent={live?.recent ?? []} />
-      {queued > 0 && (
-        <Accounts accounts={status.accounts} total={status.accountCount} />
-      )}
-      <FailedFiles status={status} />
-    </div>
+        {running && <NowIndexing work={live?.now ?? []} />}
+        <Meters status={status} running={running} />
+        {queued === 0 && (
+          <IndexAction
+            missing={missing}
+            disabled={disabled}
+            onIndex={() => void act('POST')}
+          />
+        )}
+        <JustFinished recent={live?.recent ?? []} />
+        {queued > 0 && (
+          <Accounts accounts={status.accounts} total={status.accountCount} />
+        )}
+        <FailedFiles status={status} />
+      </CollapsibleContent>
+    </Collapsible>
   )
 }

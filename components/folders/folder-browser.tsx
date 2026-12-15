@@ -1,12 +1,6 @@
 'use client'
 
-import {
-  type RefObject,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { type RefObject, useId, useRef, useState } from 'react'
 
 import Link from 'next/link'
 
@@ -45,45 +39,7 @@ import { cn } from '@/lib/utils'
 
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
-
-// Whether the folder list is open, remembered per user and folder. Storage is
-// a convenience: a private window or blocked storage keeps it in memory.
-const expansionWatchers = new Set<() => void>()
-const expansionMemory = new Map<string, boolean>()
-
-function readExpanded(key: string) {
-  try {
-    return localStorage.getItem(key) === 'open'
-  } catch {
-    return expansionMemory.get(key) ?? false
-  }
-}
-
-function writeExpanded(key: string, open: boolean) {
-  try {
-    localStorage.setItem(key, open ? 'open' : 'closed')
-  } catch {
-    /* Storage can be disabled. The control still works. */
-    expansionMemory.set(key, open)
-  }
-  expansionWatchers.forEach((watch) => watch())
-}
-
-function watchExpanded(watch: () => void) {
-  expansionWatchers.add(watch)
-  return () => {
-    expansionWatchers.delete(watch)
-  }
-}
-
-function useFolderExpansion(key: string) {
-  const expanded = useSyncExternalStore(
-    watchExpanded,
-    () => readExpanded(key),
-    () => false
-  )
-  return [expanded, () => writeExpanded(key, !expanded)] as const
-}
+import { useRememberedExpansion } from '@/hooks/use-remembered-expansion'
 
 /** Opens a folder dialog. `from` opened it, and gets the focus back. */
 type OpenAction = (action: FolderAction, from?: HTMLElement | null) => void
@@ -169,7 +125,7 @@ export function FolderBrowser({
   const canShare = allows(user, 'shareFolders')
   const root = useRef<HTMLDivElement>(null)
   const { open, dialog } = useFolderDialog({ root, value, onChange })
-  const [expanded, toggleExpanded] = useFolderExpansion(
+  const [expanded, toggleExpanded] = useRememberedExpansion(
     `flare:folders:${user?.id ?? 'anonymous'}:${value ?? 'all'}`
   )
 

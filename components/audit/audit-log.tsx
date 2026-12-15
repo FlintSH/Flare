@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 
 import { useSearchParams } from 'next/navigation'
 
@@ -784,61 +784,48 @@ function FilterForm({
   const pendingFilters = JSON.stringify(draft) !== JSON.stringify(active)
   const activeCount = countActive(active)
   const [expanded, setExpanded] = useState(false)
+  const toggle = useRef<HTMLButtonElement>(null)
   return (
     <form
       className={cn(pagePanelClassName, 'space-y-4')}
       onSubmit={(event) => {
         event.preventDefault()
+        // The Apply button disappears on submit. Keep keyboard focus here
+        // while Enter in a field leaves focus in that field.
+        if (document.activeElement?.matches('button[type="submit"]'))
+          toggle.current?.focus()
         onApply({ ...draft })
       }}
     >
-      <div className="hidden sm:flex items-center gap-2">
-        <h2 className="text-base font-semibold">Filter activity</h2>
-        {activeCount > 0 && (
-          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-            {activeCount} active
-          </span>
-        )}
+      <div
+        role="group"
+        aria-label="Investigation presets"
+        className="flex flex-wrap gap-2"
+      >
+        {INVESTIGATIONS.map((preset) => (
+          <Button
+            key={preset.label}
+            type="button"
+            variant={matchesPreset(active, preset) ? 'secondary' : 'outline'}
+            aria-pressed={matchesPreset(active, preset)}
+            disabled={loading}
+            onClick={() =>
+              onApply({
+                ...draft,
+                category: preset.category,
+                action: preset.action,
+                outcome: preset.outcome,
+              })
+            }
+            className="rounded-lg"
+          >
+            {preset.label}
+          </Button>
+        ))}
       </div>
-      <div className="space-y-2">
-        <div
-          role="group"
-          aria-label="Investigation presets"
-          className="flex flex-wrap gap-2"
-        >
-          {INVESTIGATIONS.map((preset) => (
-            <Button
-              key={preset.label}
-              type="button"
-              variant={matchesPreset(active, preset) ? 'secondary' : 'outline'}
-              aria-pressed={matchesPreset(active, preset)}
-              disabled={loading}
-              onClick={() =>
-                onApply({
-                  ...draft,
-                  category: preset.category,
-                  action: preset.action,
-                  outcome: preset.outcome,
-                })
-              }
-              className="rounded-lg"
-            >
-              {preset.label}
-            </Button>
-          ))}
-        </div>
-        <p
-          className={cn(
-            'text-xs leading-relaxed text-muted-foreground',
-            !expanded && 'hidden sm:block'
-          )}
-        >
-          For access refusals, choose Denied under Outcome.
-        </p>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="space-y-2 sm:col-span-2">
-          <Label className="max-sm:sr-only" htmlFor="audit-search">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="min-w-0 flex-1">
+          <Label className="sr-only" htmlFor="audit-search">
             Search activity
           </Label>
           <div className="relative">
@@ -856,9 +843,11 @@ function FilterForm({
             />
           </div>
         </div>
-        <button
+        <Button
+          ref={toggle}
           type="button"
-          className="flex min-h-10 items-center justify-between rounded-md text-sm font-medium sm:hidden"
+          variant="outline"
+          className="max-sm:justify-between max-sm:border-none max-sm:px-0 max-sm:shadow-none"
           aria-expanded={expanded}
           aria-controls="audit-advanced"
           onClick={() => setExpanded(!expanded)}
@@ -868,11 +857,10 @@ function FilterForm({
             aria-hidden
             className={cn('h-4 w-4', expanded && 'rotate-180')}
           />
-        </button>
-        <div
-          id="audit-advanced"
-          className={expanded ? 'contents' : 'hidden sm:contents'}
-        >
+        </Button>
+      </div>
+      <div id="audit-advanced" hidden={!expanded}>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <AdvancedFilters
             draft={draft}
             result={result}
@@ -881,29 +869,34 @@ function FilterForm({
             onPersonPicked={onPersonPicked}
           />
         </div>
+        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+          For access refusals, choose Denied under Outcome.
+        </p>
       </div>
       {pendingFilters && (
         <p role="status" className="text-xs text-warning">
           These filters aren’t applied yet.
         </p>
       )}
-      <div
-        className={cn(
-          'flex-wrap gap-2',
-          pendingFilters || activeCount || expanded ? 'flex' : 'hidden sm:flex'
-        )}
-      >
-        <Button type="submit" disabled={loading}>
-          Apply filters
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => onApply(emptyFilters)}
-        >
-          Clear filters
-        </Button>
-      </div>
+      {(pendingFilters || activeCount > 0) && (
+        <div className="flex flex-wrap gap-2">
+          {pendingFilters && (
+            <Button type="submit" disabled={loading}>
+              Apply filters
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              toggle.current?.focus()
+              onApply(emptyFilters)
+            }}
+          >
+            Clear filters
+          </Button>
+        </div>
+      )}
     </form>
   )
 }

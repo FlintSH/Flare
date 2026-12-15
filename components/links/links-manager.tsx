@@ -194,10 +194,16 @@ function AccountLinks() {
     )
   }
 
-  const copy = async (link: ShortLink) => {
-    if (await copyText(shortLinkUrl(link.shortCode, window.location.origin))) {
-      showCopied(link)
-      toast({ title: 'Link copied' })
+  const copy = async (link: ShortLink, source: 'row' | 'composer') => {
+    const url = shortLinkUrl(link.shortCode, window.location.origin)
+    setAnnouncement('')
+    if (await copyText(url)) {
+      // The composer can match a row outside the viewport or search results.
+      if (source === 'composer') toast({ title: 'Link copied' })
+      else {
+        showCopied(link)
+        setAnnouncement(`Copied ${url}`)
+      }
     } else
       toast({
         title: 'Couldn’t copy the link',
@@ -259,7 +265,7 @@ function AccountLinks() {
             <LinkComposer
               origin={origin}
               links={links}
-              onCopyExisting={(link) => void copy(link)}
+              onCopyExisting={(link) => void copy(link, 'composer')}
               onCreated={(link, copying) => {
                 setLinks((current) => [link, ...current])
                 // The new link always shows, whatever was searched for.
@@ -326,7 +332,7 @@ function AccountLinks() {
                   fresh={fresh === link.id}
                   copied={copied === link.id}
                   canDelete={canDelete}
-                  onCopy={() => void copy(link)}
+                  onCopy={() => void copy(link, 'row')}
                   onDelete={() => setDeleting(link)}
                 />
               ))}
@@ -849,7 +855,7 @@ function LinkRow({
         type="button"
         variant="outline"
         size="sm"
-        className="shrink-0"
+        className="shrink-0 sm:min-w-24"
         aria-label={`Copy ${shortLinkUrl(link.shortCode, origin)}`}
         onClick={onCopy}
       >
