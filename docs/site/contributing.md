@@ -333,6 +333,18 @@ To refresh the screenshots and silent recordings, set `FLARE_TIMELINE_SCREENSHOT
 
 Run these tools from a source checkout. The timeline fixture/capture scripts, their evidence directories, and the handbook tooling are excluded from Flare's Docker build context and application image.
 
+## Search indexing database checks
+
+Use a **dedicated disposable local database** ending in `_test`. The suite clears users and indexing activity, changes the database time zone and claims pending files. It uses real PostgreSQL locks with simulated model responses.
+
+```sh
+export FLARE_VISUAL_SEARCH_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_visual_search_test'
+DATABASE_URL="$FLARE_VISUAL_SEARCH_DATABASE_URL" pnpm exec prisma migrate deploy
+pnpm test __tests__/search/visual-index-database.test.ts
+```
+
+The indexer runs with one connection. A separate client holds the settings lock in a transaction and checks that the file row remains available. Committing or rolling back releases the lock before the test waits for indexing to finish.
+
 ## Archive browser checks and demos
 
 The [archive workspace](/guide/archives) uses real uploads, sessions, storage, and database publication. Its local browser script creates ZIP, TAR.GZ, and GZIP fixtures, exercises owner-library browsing and extraction, packages selected files, and checks both private defaults and an explicitly selected public upload profile. It also tests anonymous share-page browsing, file-password protection with the unlock cookie, and individual entry downloads without offering extraction to recipients. A cut-off ZIP and a ZIP with one damaged member check the archive-level and per-entry errors.
