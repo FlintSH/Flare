@@ -1009,6 +1009,12 @@ function AuditError({
   )
 }
 
+function activityStatus(loading: boolean, error: string | null, total = 0) {
+  if (loading) return 'Loading activity…'
+  if (error) return 'Activity unavailable'
+  return `${total.toLocaleString('en-US')} matching ${total === 1 ? 'event' : 'events'} · newest first`
+}
+
 function ActivitySection({
   result,
   loading,
@@ -1038,11 +1044,7 @@ function ActivitySection({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-6 py-4">
         <h2 className={cardTitleClassName}>Activity</h2>
         <p className="text-xs tabular-nums text-muted-foreground" role="status">
-          {loading
-            ? 'Loading activity…'
-            : error
-              ? 'Activity unavailable'
-              : `${(result?.total ?? 0).toLocaleString('en-US')} matching ${result?.total === 1 ? 'event' : 'events'} · newest first`}
+          {activityStatus(loading, error, result?.total)}
         </p>
       </div>
       {activeCriteria.length > 0 && (

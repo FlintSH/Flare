@@ -11,6 +11,8 @@ The header warns that the log includes private filenames and past account names.
 
 <Screenshot src="/screenshots/audit/audit-desktop.webp" alt="Flare Audit log on desktop showing investigation presets, search, filters, and compact recorded HTTP request events" caption="Choose Requests to focus on recorded HTTP activity, or another preset to investigate account and instance activity." />
 
+**Activity unavailable** means the request failed. Choose **Refresh** to retry with the same filters. If you see **No activity matches these filters**, widen the time range or clear the filters.
+
 The viewer resets its filters and displayed events when you switch accounts or sign in with a new browser session. When the tab detects sign-out or loss of `audit.read`, it clears the previous viewer; a refresh rejected for either reason also clears the loaded events. Sign in with an authorized account before reopening the log. These checks do not remove events from the instance’s history.
 
 ## Find an event

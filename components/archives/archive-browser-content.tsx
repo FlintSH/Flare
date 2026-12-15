@@ -201,18 +201,7 @@ export function ArchiveBrowserContent({
   const indexing = state.status === 'indexing' ? state.update.progress : null
   const selectedEntry = asPreviewable(selected)
 
-  if (unsupported)
-    return (
-      <PreviewPlaceholder
-        icon={FileArchive}
-        title="Archive preview unavailable"
-        description={
-          source.kind === 'owner'
-            ? 'To open RAR or 7z files, close this dialog and choose Download file from the file’s menu in Files.'
-            : 'Download RAR and 7z files to open them. Flare can browse ZIP, TAR, TAR.GZ (TGZ), and GZIP.'
-        }
-      />
-    )
+  if (unsupported) return <UnsupportedArchive owner={sourceKind === 'owner'} />
 
   return (
     <div className="min-w-0 space-y-5">
@@ -296,6 +285,20 @@ export function ArchiveBrowserContent({
         />
       )}
     </div>
+  )
+}
+
+function UnsupportedArchive({ owner }: { owner: boolean }) {
+  return (
+    <PreviewPlaceholder
+      icon={FileArchive}
+      title="Archive preview unavailable"
+      description={
+        owner
+          ? 'To open RAR or 7z files, close this dialog and choose Download file from the file’s menu in Files.'
+          : 'Download RAR and 7z files to open them. Flare can browse ZIP, TAR, TAR.GZ (TGZ), and GZIP.'
+      }
+    />
   )
 }
 

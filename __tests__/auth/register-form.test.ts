@@ -74,3 +74,15 @@ it('preserves the verification step after a successful sign-in', async () => {
       .hasAttribute('disabled')
   ).toBe(true)
 })
+
+it('allows retry when the registration request fails', async () => {
+  mocks.register.mockRejectedValueOnce(new Error('Offline'))
+  submit()
+  expect((await screen.findByRole('alert')).textContent).toContain('Offline')
+  const button = screen.getByRole('button', { name: 'Create account' })
+  expect(button.hasAttribute('disabled')).toBe(false)
+  mocks.register.mockResolvedValueOnce({})
+  mocks.signIn.mockResolvedValueOnce({ ok: true })
+  fireEvent.submit(button.closest('form')!)
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/dashboard'))
+})

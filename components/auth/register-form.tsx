@@ -63,14 +63,14 @@ export function RegisterForm({
   verificationRequired: boolean
 }) {
   const router = useRouter()
-  const [isLoading, setIsLoading] = useState(false)
-  const [needsSignIn, setNeedsSignIn] = useState(false)
+  const [status, setStatus] = useState<'idle' | 'submitting' | 'sign-in'>(
+    'idle'
+  )
+  const isLoading = status === 'submitting'
   const [error, setError] = useState<string | null>(null)
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setIsLoading(true)
-    setError(null)
 
     const formData = new FormData(event.currentTarget)
     const email = formData.get('email') as string
@@ -80,16 +80,16 @@ export function RegisterForm({
 
     if (password !== confirmPassword) {
       setError('Enter the same password in both fields.')
-      setIsLoading(false)
       return
     }
 
     if (password.length < ACCOUNT_PASSWORD_MIN_LENGTH) {
       setError(`Use at least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters.`)
-      setIsLoading(false)
       return
     }
 
+    setStatus('submitting')
+    setError(null)
     try {
       const { nextAction, signedIn } = await registerAndSignIn({
         email,
@@ -98,7 +98,7 @@ export function RegisterForm({
         ...(invite ? { invite } : {}),
       })
       if (!signedIn) {
-        setNeedsSignIn(true)
+        setStatus('sign-in')
         return
       }
       router.push(
@@ -106,11 +106,11 @@ export function RegisterForm({
       )
     } catch (error) {
       setError(registerError(error))
-      setIsLoading(false)
+      setStatus('idle')
     }
   }
 
-  if (needsSignIn) {
+  if (status === 'sign-in') {
     return (
       <div className="space-y-5">
         <Alert variant="info" role="status">
