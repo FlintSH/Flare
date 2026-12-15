@@ -666,6 +666,7 @@ function FilterForm({
   const categories = choices(result?.filters.categories, draft.category)
   const actions = choices(result?.filters.actions, draft.action)
   const activeCount = countActive(active)
+  const [expanded, setExpanded] = useState(false)
   return (
     <form
       className={cn(pagePanelClassName, 'space-y-4')}
@@ -674,7 +675,7 @@ function FilterForm({
         onApply({ ...draft })
       }}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="hidden sm:flex items-center gap-2">
         <h2 className="text-base font-semibold">Filter activity</h2>
         {activeCount > 0 && (
           <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
@@ -709,13 +710,20 @@ function FilterForm({
             </Button>
           ))}
         </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">
+        <p
+          className={cn(
+            'text-xs leading-relaxed text-muted-foreground',
+            !expanded && 'hidden sm:block'
+          )}
+        >
           For access refusals, choose Denied under Outcome.
         </p>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="space-y-2 sm:col-span-2">
-          <Label htmlFor="audit-search">Search activity</Label>
+          <Label className="max-sm:sr-only" htmlFor="audit-search">
+            Search activity
+          </Label>
           <div className="relative">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -731,108 +739,135 @@ function FilterForm({
             />
           </div>
         </div>
-        <FilterSelect
-          label="Category"
-          value={draft.category}
-          onChange={(value) => update('category', value)}
+        <button
+          type="button"
+          className="flex min-h-10 items-center justify-between rounded-md text-sm font-medium sm:hidden"
+          aria-expanded={expanded}
+          aria-controls="audit-advanced"
+          onClick={() => setExpanded(!expanded)}
         >
-          <option value="">All categories</option>
-          {categories.map((value) => (
-            <option key={value} value={value}>
-              {value}
-            </option>
-          ))}
-        </FilterSelect>
-        <FilterSelect
-          label="Outcome"
-          value={draft.outcome}
-          onChange={(value) => update('outcome', value)}
-        >
-          <option value="">All outcomes</option>
-          {AUDIT_OUTCOMES.map((outcome) => (
-            <option key={outcome} value={outcome}>
-              {OUTCOME_LABELS[outcome]}
-            </option>
-          ))}
-        </FilterSelect>
-        <FilterSelect
-          label="Action"
-          value={draft.action}
-          onChange={(value) => update('action', value)}
-        >
-          <option value="">All actions</option>
-          {actions.map((value) => (
-            <option key={value} value={value}>
-              {describeAction(value)}
-            </option>
-          ))}
-        </FilterSelect>
-        <FilterSelect
-          label="Time range"
-          value={draft.range}
-          onChange={(value) => update('range', value)}
-        >
-          <option value="all">All time</option>
-          <option value="1">Last 24 hours</option>
-          <option value="7">Last 7 days</option>
-          <option value="30">Last 30 days</option>
-          <option value="custom">Custom range</option>
-        </FilterSelect>
-        {canFindPeople && (
-          <PersonFilter
-            id={draft.actorId}
-            name={draft.actorId ? personName(draft.actorId) : null}
-            onChange={(person) => {
-              if (person?.name) onPersonPicked({ ...person, name: person.name })
-              update('actorId', person?.id ?? '')
-            }}
+          {activeCount ? `Filters (${activeCount} active)` : 'Filters'}
+          <ChevronDown
+            aria-hidden
+            className={cn('h-4 w-4', expanded && 'rotate-180')}
           />
-        )}
-        {draft.range === 'custom' &&
-          (['from', 'to'] as const).map((field) => (
-            <div className="space-y-2" key={field}>
-              <Label htmlFor={`audit-${field}`}>
-                {field === 'from' ? 'From' : 'To'} (local time)
-              </Label>
-              <Input
-                id={`audit-${field}`}
-                type="datetime-local"
-                value={draft[field]}
-                onChange={(event) => update(field, event.target.value)}
-              />
-            </div>
-          ))}
-      </div>
-      <details open={idFilters.some(([field]) => draft[field]) || undefined}>
-        <summary
-          data-flare-control
-          className="w-fit cursor-pointer rounded-sm text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        </button>
+        <div
+          id="audit-advanced"
+          className={expanded ? 'contents' : 'hidden sm:contents'}
         >
-          {canFindPeople
-            ? 'Filter by target or request ID'
-            : 'Filter by actor, target, or request ID'}
-        </summary>
-        <div className="mt-4 grid gap-4 sm:grid-cols-3">
-          {idFilters.map(([field, label]) => (
-            <div className="space-y-2" key={field}>
-              <Label htmlFor={`filter-${field}`}>{label}</Label>
-              <Input
-                id={`filter-${field}`}
-                value={draft[field]}
-                maxLength={200}
-                onChange={(event) => update(field, event.target.value)}
-                placeholder="Exact ID"
-              />
+          <FilterSelect
+            label="Category"
+            value={draft.category}
+            onChange={(value) => update('category', value)}
+          >
+            <option value="">All categories</option>
+            {categories.map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </FilterSelect>
+          <FilterSelect
+            label="Outcome"
+            value={draft.outcome}
+            onChange={(value) => update('outcome', value)}
+          >
+            <option value="">All outcomes</option>
+            {AUDIT_OUTCOMES.map((outcome) => (
+              <option key={outcome} value={outcome}>
+                {OUTCOME_LABELS[outcome]}
+              </option>
+            ))}
+          </FilterSelect>
+          <FilterSelect
+            label="Action"
+            value={draft.action}
+            onChange={(value) => update('action', value)}
+          >
+            <option value="">All actions</option>
+            {actions.map((value) => (
+              <option key={value} value={value}>
+                {describeAction(value)}
+              </option>
+            ))}
+          </FilterSelect>
+          <FilterSelect
+            label="Time range"
+            value={draft.range}
+            onChange={(value) => update('range', value)}
+          >
+            <option value="all">All time</option>
+            <option value="1">Last 24 hours</option>
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="custom">Custom range</option>
+          </FilterSelect>
+          {canFindPeople && (
+            <PersonFilter
+              id={draft.actorId}
+              name={draft.actorId ? personName(draft.actorId) : null}
+              onChange={(person) => {
+                if (person?.name)
+                  onPersonPicked({ ...person, name: person.name })
+                update('actorId', person?.id ?? '')
+              }}
+            />
+          )}
+          {draft.range === 'custom' &&
+            (['from', 'to'] as const).map((field) => (
+              <div className="space-y-2" key={field}>
+                <Label htmlFor={`audit-${field}`}>
+                  {field === 'from' ? 'From' : 'To'} (local time)
+                </Label>
+                <Input
+                  id={`audit-${field}`}
+                  type="datetime-local"
+                  value={draft[field]}
+                  onChange={(event) => update(field, event.target.value)}
+                />
+              </div>
+            ))}
+          <details
+            className="col-span-full"
+            open={idFilters.some(([field]) => draft[field]) || undefined}
+          >
+            <summary
+              data-flare-control
+              className="w-fit cursor-pointer rounded-sm text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              {canFindPeople
+                ? 'Filter by target or request ID'
+                : 'Filter by actor, target, or request ID'}
+            </summary>
+            <div className="mt-4 grid gap-4 sm:grid-cols-3">
+              {idFilters.map(([field, label]) => (
+                <div className="space-y-2" key={field}>
+                  <Label htmlFor={`filter-${field}`}>{label}</Label>
+                  <Input
+                    id={`filter-${field}`}
+                    value={draft[field]}
+                    maxLength={200}
+                    onChange={(event) => update(field, event.target.value)}
+                    placeholder="Exact ID"
+                  />
+                </div>
+              ))}
             </div>
-          ))}
+          </details>
         </div>
-      </details>
+      </div>
       {pendingFilters && (
         <p role="status" className="text-xs text-warning">
           These filters aren’t applied yet.
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div
+        className={cn(
+          'flex-wrap gap-2',
+          pendingFilters || activeCount || expanded ? 'flex' : 'hidden sm:flex'
+        )}
+      >
         <Button type="submit" disabled={loading}>
           Apply filters
         </Button>

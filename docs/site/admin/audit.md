@@ -134,10 +134,10 @@ These records are ordinary application database data. Operators with database ac
 
 ## Investigate from a phone
 
-Open the navigation menu, select **Audit log** under **Admin**, and use the same filters and event details. Narrowing the result first helps when reviewing a busy instance on a small screen.
+Open **Admin → Audit log**. On a phone, the presets and search sit above the newest events. Open **Filters** for category, outcome, action, time range, person and exact IDs. Closing it keeps your draft. Choose **Apply filters** to update the list. The count on **Filters** and the summary above the events show what’s applied.
 
 <div style="max-width: 390px; margin-inline: auto">
-<Screenshot src="/screenshots/audit/audit-mobile.webp" alt="Mobile Audit log with activity presets, search, and category filtering in a single-column layout" caption="Event filtering and details remain available on narrow screens." />
+<Screenshot src="/screenshots/audit/audit-mobile.webp" alt="Audit log on a phone with presets, search and a collapsed Filters button above the newest events" caption="Open Filters for more ways to narrow the list." />
 </div>
 
 [Watch the recorded investigation](/demos#investigate-instance-activity) or use the [browser-session request examples](/api/activity#audit-query) against a disposable instance.

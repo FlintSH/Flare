@@ -239,12 +239,12 @@ export function suggestEnding(address: string): string | null {
   return shorten(kept.join('-'), MAX_SUGGESTED) || null
 }
 
-/**
- * Whether a link already made leads to this address: the same text, apart
- * from the letter case of the scheme and host, which never matters, or the
- * same once tracking parameters are removed from the new one.
- */
-export function sameDestination(existing: string, address: string) {
+/** Only suggest a tracking-free alternative. Copying by default needs the exact destination. */
+export function sameDestination(
+  existing: string,
+  address: string,
+  mode: 'suggest' | 'copy' = 'suggest'
+) {
   const key = (value: string) => {
     // A user name and password before `@` keep their case; only the
     // scheme and host ignore it.
@@ -258,6 +258,7 @@ export function sameDestination(existing: string, address: string) {
   }
   const target = key(existing)
   if (target === key(address)) return true
+  if (mode === 'copy') return false
   const cleaned = trackingParameters(address)?.cleaned
   return !!cleaned && target === key(cleaned)
 }
