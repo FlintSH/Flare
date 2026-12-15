@@ -468,6 +468,9 @@ export function toGuardedWebStream(
     const wake = abortPull
     abortPull = null
     release()
+    // Pause before destroying so a queued resume tick cannot push buffered
+    // bytes through Readable.toWeb() into a closed controller on Node 24.
+    body.pause()
     if (!body.destroyed) body.destroy(error)
     wake?.(err)
   }
@@ -584,9 +587,11 @@ export function toGuardedWebStream(
       const wake = abortPull
       abortPull = null
       release()
-      // Detach Readable.toWeb's data listener via cancel() BEFORE destroying
-      // `body` so buffered chunks on the next tick cannot enqueue into a closed
-      // controller, while never awaiting a hung local filesystem read().
+      // On Node 24, Readable.toWeb() leaves its `data` listener attached across
+      // cancel(). Pausing `body` first stops any queued resume tick from
+      // enqueuing buffered bytes into the closed controller (ERR_INVALID_STATE),
+      // while never awaiting a hung local filesystem read().
+      body.pause()
       void (reader ? reader.cancel(reason) : source.cancel(reason)).catch(
         () => {}
       )

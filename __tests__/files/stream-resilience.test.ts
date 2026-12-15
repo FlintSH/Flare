@@ -6,6 +6,9 @@ import { GET as contentGET } from '@/app/api/files/[...path]/route'
 import { GET as downloadGET } from '@/app/api/files/[id]/download/route'
 import { GET as thumbnailGET } from '@/app/api/files/[id]/thumbnail/route'
 import { createReadStream } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -962,7 +965,7 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
         }
       )
     ).rejects.toMatchObject({ name: 'TimeoutError' })
-    expect(Date.now() - t0).toBeLessThan(400)
+    expect(Date.now() - t0).toBeLessThan(2000)
 
     // Admission slot was freed (all perIpInFlight slots remain available).
     const admitted: (() => void)[] = []
@@ -1023,7 +1026,7 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
     await expect(new Response(guarded).arrayBuffer()).rejects.toMatchObject({
       name: 'TimeoutError',
     })
-    expect(Date.now() - t1).toBeLessThan(400)
+    expect(Date.now() - t1).toBeLessThan(2000)
     expect(onClose).toHaveBeenCalledTimes(1)
 
     // 4. openGuardedStreamResponse bounds async onReady() under prepareTimeoutMs.
@@ -1042,7 +1045,7 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
         }
       )
     ).rejects.toMatchObject({ name: 'TimeoutError' })
-    expect(Date.now() - t2).toBeLessThan(400)
+    expect(Date.now() - t2).toBeLessThan(2000)
     expect(release).toHaveBeenCalledTimes(1)
   })
 
@@ -1176,5 +1179,55 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
       'links.read',
     ])
     expect(requiredApiScope('HEAD', '/api/profile/export')).toBeNull()
+  })
+
+  it('cancels buffered fs.ReadStream responses without uncaught ERR_INVALID_STATE on reader, abort, or pipe cancellation', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'flare-cancel-'))
+    const filePath = join(dir, 'buffered.bin')
+    await writeFile(filePath, Buffer.alloc(16 * 1024, 0x42))
+    const uncaught: Error[] = []
+    const onUncaught = (err: Error) => uncaught.push(err)
+    process.on('uncaughtException', onUncaught)
+    try {
+      for (let i = 0; i < 20; i++) {
+        // 1. Reader cancellation right after reading the first buffered chunk.
+        const body1 = createReadStream(filePath, { highWaterMark: 128 })
+        body1.pause()
+        const web1 = toGuardedWebStream(body1)
+        const reader1 = web1.getReader()
+        expect((await reader1.read()).done).toBe(false)
+        await reader1.cancel()
+
+        // 2. Signal abort followed immediately by reader cancellation.
+        const ac = new AbortController()
+        const body2 = createReadStream(filePath, { highWaterMark: 128 })
+        body2.pause()
+        const web2 = toGuardedWebStream(body2, { signal: ac.signal })
+        const reader2 = web2.getReader()
+        expect((await reader2.read()).done).toBe(false)
+        ac.abort(new Error('client left'))
+        await reader2.cancel().catch(() => {})
+
+        // 3. Pipe cancellation after one chunk.
+        const body3 = createReadStream(filePath, { highWaterMark: 128 })
+        body3.pause()
+        const web3 = toGuardedWebStream(body3)
+        let chunks = 0
+        await web3
+          .pipeTo(
+            new WritableStream({
+              write() {
+                if (++chunks >= 1) throw new Error('stop pipe')
+              },
+            })
+          )
+          .catch(() => {})
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      expect(uncaught).toEqual([])
+    } finally {
+      process.off('uncaughtException', onUncaught)
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

@@ -70,6 +70,14 @@ export function savedS3Provider(storage: SavedStorage): StorageProvider {
     const provider = createStorageProvider({ ...storage, provider: 's3' })
     slot = { settings, provider }
     processState[s3SlotKey] = slot
+    const active = processState[slotKey]
+    if (
+      previous &&
+      active &&
+      'provider' in active &&
+      active.provider === previous
+    )
+      processState[slotKey] = undefined
     previous?.retire?.()
   }
   return slot.provider

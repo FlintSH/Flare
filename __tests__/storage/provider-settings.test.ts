@@ -154,4 +154,22 @@ describe('reaching a recorded S3 target', () => {
     expect(restored).toBe(historical)
     expect(restored).not.toBe(initial)
   })
+
+  it('invalidates the active S3 cache when a historical S3 lookup retires it under changed credentials', async () => {
+    save({ provider: 's3', s3 })
+    const initialA = await getStorageProvider()
+
+    // Switch to local with different S3 config B without calling getStorageProvider(),
+    // then run a historical lookup for B (which retires A in savedS3Provider).
+    const s3B = { ...s3, bucket: 'other-files' }
+    const targetB = { ...target, bucket: 'other-files' }
+    save({ provider: 'local', s3: s3B })
+    const historicalB = await getStorageProviderForTarget(targetB)
+    expect(historicalB).not.toBe(initialA)
+
+    // Restoring original S3 config A must build a fresh provider, never return retired A.
+    save({ provider: 's3', s3 })
+    const restoredA = await getStorageProvider()
+    expect(restoredA).not.toBe(initialA)
+  })
 })
