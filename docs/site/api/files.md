@@ -13,7 +13,7 @@ Archive uploads use the same upload contract and remain single stored files. [Ar
 
 ## Rename a file
 
-`PATCH /api/files/{id}/name` requires a same-origin browser session with `files.update`. Named tokens and legacy upload credentials cannot call it. From a signed-in Flare page, pass the file ID from the upload response:
+`PATCH /api/files/{id}/name` requires a same-origin browser session with `files.update`. Named tokens and legacy upload credentials cannot call it. MCP has no rename tool. From a signed-in Flare page, pass the file ID from the upload response:
 
 ```js
 async function renameFile(id) {
@@ -28,7 +28,7 @@ async function renameFile(id) {
 }
 ```
 
-A successful request returns **200** with `{ "id": "cm_example", "name": "Design review.txt" }`. Send only the complete new name. Extra fields return **400**. After trimming it must contain 1–255 UTF-16 code units, with no slashes, control characters, directional overrides or trailing period. Keep the final extension exactly as uploaded (1–16 ASCII letters or digits after a non-leading dot). Invalid names return **400**, missing sessions or authorization headers **401**, insufficient permission or foreign origins **403**, and missing or unowned files **404**. The stored URL stays the same. Existing clients need no changes and no upload event fires.
+A successful request returns **200** with `{ "id": "cm_example", "name": "Design review.txt" }`. Send only the complete new name. Extra fields return **400**. After trimming it must contain 1–255 UTF-16 code units, with no slashes, control characters, directional overrides or trailing period. Keep the final extension exactly as uploaded (1–16 ASCII letters or digits after a non-leading dot). Flare treats `.tar.gz` as one extension, including mixed-case spellings. Changing between `.gz` and `.tar.gz` would change how the archive is read and is refused. Invalid names return **400**, missing sessions or authorization headers **401**, insufficient permission or foreign origins **403**, and missing or unowned files **404**. The stored URL stays the same. Existing clients need no changes and no upload event fires.
 
 ## Upload one file
 

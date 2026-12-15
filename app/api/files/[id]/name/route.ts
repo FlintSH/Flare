@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
 import { prisma } from '@/lib/database/prisma'
-import { fileExtension } from '@/lib/files/name'
+import { renameExtension } from '@/lib/files/name'
 import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
@@ -40,7 +40,7 @@ export const PATCH = api(
     const where = { id, userId: user.id }
     const file = await prisma.file.findUnique({ where, select: { name: true } })
     if (!file) throw new HttpError(404, 'File not found')
-    if (fileExtension(file.name) !== fileExtension(name))
+    if (renameExtension(file.name) !== renameExtension(name))
       throw new HttpError(400, 'Keep the original file extension.')
     const result = await prisma.file.updateMany({ where, data: { name } })
     if (!result.count) throw new HttpError(404, 'File not found')

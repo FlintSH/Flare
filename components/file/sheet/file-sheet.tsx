@@ -65,7 +65,7 @@ import { sheetNeighbor, sheetSeed, viewImage } from '@/lib/client/file-sheet'
 import { isEditable } from '@/lib/client/paste-claim'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import { fileKind, fileTypeDescription } from '@/lib/files/file-kind'
-import { fileExtension } from '@/lib/files/name'
+import { renameExtension } from '@/lib/files/name'
 import { fileUrls, thumbnailLoader } from '@/lib/files/urls'
 import { folderPath } from '@/lib/folders/navigation'
 import { libraryChanged, onLibraryChange } from '@/lib/library/changes'
@@ -344,7 +344,7 @@ function FileSheetHeader({
   run: Run
 }) {
   const { can: permitted } = usePermissions()
-  const extension = fileExtension(file.name)
+  const extension = renameExtension(file.name)
   const [draft, setDraft] = useState<string | null>(null)
   return (
     <>

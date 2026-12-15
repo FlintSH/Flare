@@ -5,3 +5,8 @@ export function fileExtension(name: string) {
     ? name.slice(dot)
     : ''
 }
+
+/** The archive reader distinguishes a TAR bundle from a single GZIP member by name. */
+export function renameExtension(name: string) {
+  return /\.tar\.gz$/i.test(name) ? name.slice(-7) : fileExtension(name)
+}

@@ -23,7 +23,7 @@ A card shows up to two labels: two tags, or the folder and one tag. **+N** count
 
 Open the file in **Files**, choose **Rename** beside its name, type the new name and choose **Save** or press <kbd>Enter</kbd>. **Cancel** or <kbd>Esc</kbd> discards your edit. You need `files.update` on your own account. Existing uploads work without a migration.
 
-Flare keeps the extension beside the field. Use up to 255 characters including the extension. If saving fails, remove slashes, control characters or a final period and try again. Your edit stays in the field so you can correct it.
+Flare keeps the extension beside the field. For example, to rename `backup.tar.gz` to `photos.tar.gz`, enter just `photos`. Keeping `.tar.gz` together lets you keep browsing the files inside. Use up to 255 characters including the extension. If saving fails, remove slashes, control characters or a final period and try again. Your edit stays in the field so you can correct it.
 
 The new name appears in search, on the share page and in new downloads. **Existing links still work and may show the old name.** Renaming leaves the stored bytes, access, password, folder and tags alone. Filename rules don't run again automatically.
 

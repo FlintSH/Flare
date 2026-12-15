@@ -362,6 +362,24 @@ describe('renaming an upload', () => {
     })
   })
 
+  it.each([
+    ['backup.tar.gz', 'renamed.gz'],
+    ['backup.gz', 'renamed.tar.gz'],
+    ['backup.TAR.GZ', 'renamed.GZ'],
+  ])('prevents changing archive format from %s to %s', async (name, next) => {
+    signIn('owner', 'files.update')
+    files.findUnique.mockResolvedValue({ name })
+    expect((await change(next)).status).toBe(400)
+    expect(files.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('keeps the complete archive suffix on rename', async () => {
+    signIn('owner', 'files.update')
+    files.findUnique.mockResolvedValue({ name: 'backup.Tar.Gz' })
+    files.updateMany.mockResolvedValue({ count: 1 })
+    expect((await change('renamed.Tar.Gz')).status).toBe(200)
+  })
+
   it('requires an owner session with update permission', async () => {
     expect((await change('new.txt')).status).toBe(403)
     signIn('other', 'files.update')
