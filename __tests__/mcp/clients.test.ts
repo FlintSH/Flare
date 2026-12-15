@@ -853,11 +853,14 @@ describe('permission presets', () => {
     expect(
       AGENT_PRESETS.map(({ id, description }) => [id, description])
     ).toEqual([
-      ['read', 'Find and read files, and list short links.'],
-      ['upload', 'Read only, plus uploading files and pastes.'],
+      ['read', 'List files and short links and read private file contents.'],
+      [
+        'upload',
+        'Read private file contents, list files and short links, and upload files.',
+      ],
       [
         'all',
-        'All file, short link and account setting actions, deleting included.',
+        'Read private file contents, manage and delete files and short links, and change account settings.',
       ],
     ])
     // Everything names each kind of scope it holds, account settings too.
@@ -872,7 +875,8 @@ describe('permission presets', () => {
       expect(description).toContain(word)
     for (const { description: sentence } of AGENT_PRESETS) {
       expect(sentence).toMatch(/^[A-Z][^.!?]*\.$/)
-      expect(sentence.length).toBeLessThanOrEqual(70)
+      expect(sentence.length).toBeLessThanOrEqual(100)
+      expect(sentence).toContain('private file contents')
       expect(sentence).not.toMatch(/[\u2013\u2014]/)
     }
   })
@@ -883,6 +887,23 @@ describe('permission presets', () => {
         expect(MCP_SCOPES).toContain(scope)
         expect(scope).not.toBe('mcp')
       }
+  })
+
+  it('describes only the actions a restricted role can grant', () => {
+    const restricted = offeredPresets([
+      'files:read',
+      'files:upload',
+      'files:share',
+    ])
+    expect(restricted.map(({ description }) => description)).toEqual([
+      'List files and metadata.',
+      'Upload files. List files and metadata.',
+      'Upload files. List files and metadata. Change sharing.',
+    ])
+    expect(offeredPresets(['files:upload'])[0].label).toBe('Upload only')
+    expect(offeredPresets(['files:content'])[0].description).toBe(
+      'Read private file contents.'
+    )
   })
 
   it('offers a role only the presets it can tell apart', () => {

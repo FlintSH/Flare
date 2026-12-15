@@ -324,10 +324,35 @@ describe('starting a connection', () => {
         .getByRole('radio', { name: chosen })
         .getAttribute('aria-checked')
     ).toBe('true')
-    await click(within(dialog).getByRole('button', { name: /Cancel|Done/ }))
+    await click(
+      within(dialog).getByText(kind === 'agent' ? 'Close' : 'Cancel', {
+        selector: 'button',
+      })
+    )
     await vi.waitFor(() =>
       expect(document.activeElement).toBe(button('New connection'))
     )
+  })
+
+  it('keeps the compact agent menus in sync with the desktop choices', async () => {
+    address.search = 'new=agent'
+    await panel(
+      snapshot({ mcp: { enabled: true, url: null, administration: false } })
+    )
+    const client = await screen.findByRole('combobox', { name: 'Client' })
+    fireEvent.change(client, { target: { value: 'codex' } })
+    expect(
+      screen.getByRole('radio', { name: 'Codex' }).getAttribute('aria-checked')
+    ).toBe('true')
+    expect(
+      screen.getByRole('dialog').querySelector('pre')?.textContent
+    ).toContain('codex mcp add')
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'What to connect' }),
+      { target: { value: 'token' } }
+    )
+    expect(screen.queryByRole('combobox', { name: 'Client' })).toBeNull()
+    expect(button('Create token')).toBeTruthy()
   })
 
   it('ignores ?new=agent while the MCP server is off', async () => {

@@ -4,10 +4,14 @@
  * this table, so a client's syntax is written once. Every client signs in
  * through the browser; most can take a named token instead.
  *
- * Import nothing here except types: the dialog bundles this module for the
- * browser, and the handbook loads it where no other module can be resolved.
+ * Keep imports browser-safe: the dialog bundles this module for the
+ * browser, and the handbook tests load the same client definitions.
  */
-import { type ApiScope, isAdminScope } from '@/lib/integrations/bearer-routes'
+import {
+  API_SCOPE_CATALOG,
+  type ApiScope,
+  isAdminScope,
+} from '@/lib/integrations/bearer-routes'
 
 /** The name clients list the server under. */
 export const MCP_SERVER_NAME = 'flare'
@@ -645,20 +649,21 @@ export const AGENT_PRESETS = [
   {
     id: 'read',
     label: 'Read only',
-    description: 'Find and read files, and list short links.',
+    description: 'List files and short links and read private file contents.',
     scopes: ['files:read', 'files:content', 'urls:read'],
   },
   {
     id: 'upload',
     label: 'Read and upload',
-    description: 'Read only, plus uploading files and pastes.',
+    description:
+      'Read private file contents, list files and short links, and upload files.',
     scopes: ['files:read', 'files:content', 'urls:read', 'files:upload'],
   },
   {
     id: 'all',
     label: 'Everything in my account',
     description:
-      'All file, short link and account setting actions, deleting included.',
+      'Read private file contents, manage and delete files and short links, and change account settings.',
     scopes: [
       'files:upload',
       'files:read',
@@ -705,8 +710,24 @@ export function offeredPresets(available: readonly string[]): OfferedPreset[] {
   for (const preset of AGENT_PRESETS) {
     const held = new Set<string>(preset.scopes)
     const scopes = available.filter((scope) => held.has(scope))
-    if (scopes.length && scopes.length !== presets.at(-1)?.scopes.length)
-      presets.push({ ...preset, scopes })
+    if (!scopes.length || scopes.length === presets.at(-1)?.scopes.length)
+      continue
+    const description =
+      scopes.length === preset.scopes.length
+        ? preset.description
+        : API_SCOPE_CATALOG.filter(({ scope }) => scopes.includes(scope))
+            .map(({ scope, label }) => {
+              if (scope === 'files:content')
+                return 'Read private file contents.'
+              if (scope === 'files:read') return 'List files and metadata.'
+              return label + '.'
+            })
+            .join(' ')
+    const label =
+      preset.id === 'upload' && scopes.length === 1
+        ? 'Upload only'
+        : preset.label
+    presets.push({ ...preset, label, description, scopes })
   }
   return presets
 }
