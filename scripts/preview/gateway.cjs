@@ -361,4 +361,4 @@ if (require.main === module) {
   createGateway().listen(port, '::')
 }
 
-module.exports = { createGateway, pathname, MAX_BODY }
+module.exports = { createGateway, MAX_BODY }

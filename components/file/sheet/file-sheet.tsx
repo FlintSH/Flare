@@ -4,36 +4,19 @@ import {
   type KeyboardEvent,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react'
 
-import Link from 'next/link'
-
 import { FileType } from '@/types/components/file'
 import { useQueryClient } from '@tanstack/react-query'
 import { formatDistanceToNowStrict } from 'date-fns'
-import {
-  ArrowUpRight,
-  Check,
-  Copy,
-  Download,
-  Loader2,
-  ScanText,
-  Trash2,
-} from 'lucide-react'
+import { ArrowUpRight, Download, Loader2, Trash2 } from 'lucide-react'
 
-import { isArchiveCandidate } from '@/components/archives/archive-utils'
 import { fileActionAllowed } from '@/components/dashboard/file-card/actions'
 import { ArchiveBrowserDialog } from '@/components/dashboard/library-dialogs'
 import { useFileActions } from '@/components/file/actions/use-file-actions'
-import { FileTypeIcon } from '@/components/file/file-type-icon'
-import { ExpiryRow } from '@/components/file/sheet/expiry-row'
-import {
-  expirySummary,
-  keepForInlineEditor,
-} from '@/components/file/sheet/row-helpers'
+import { keepForInlineEditor } from '@/components/file/sheet/row-helpers'
 import {
   AccessSegments,
   PasswordRow,
@@ -42,41 +25,30 @@ import {
   sheetClassName,
   sheetOverlayClassName,
 } from '@/components/file/sheet/rows'
-import { FileViewer } from '@/components/file/viewer/file-viewer'
-import { FolderPicker } from '@/components/folders/folder-picker'
-import { TagPicker } from '@/components/tags/tag-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
 import {
   Sheet,
   SheetContent,
   SheetDescription,
   SheetTitle,
 } from '@/components/ui/sheet'
-import { LinkFormatMenu, useLinkFormat } from '@/components/upload/link-format'
 
-import { copyText } from '@/lib/client/clipboard'
-import { sheetNeighbor, sheetSeed, viewImage } from '@/lib/client/file-sheet'
+import { sheetNeighbor, sheetSeed } from '@/lib/client/file-sheet'
 import { isEditable } from '@/lib/client/paste-claim'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
-import { fileKind, fileTypeDescription } from '@/lib/files/file-kind'
+import { fileTypeDescription } from '@/lib/files/file-kind'
 import { renameExtension } from '@/lib/files/name'
-import { fileUrls, thumbnailLoader } from '@/lib/files/urls'
-import { folderPath } from '@/lib/folders/navigation'
+import { fileUrls } from '@/lib/files/urls'
 import { libraryChanged, onLibraryChange } from '@/lib/library/changes'
-import { libraryHref } from '@/lib/library/contract'
-import { formatLink } from '@/lib/uploads/link-formats'
 import { uploadTray } from '@/lib/uploads/tray'
 import { cn, formatFileSize } from '@/lib/utils'
 
-import { useFolders } from '@/hooks/use-folders'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
+
+import { FileExpiryRow, FolderRow, TagsRow } from './file-rows'
+import { LinkBar, SheetPreview } from './sheet-preview'
 
 const problem = (failure: unknown) =>
   failure instanceof RefusedRequest || failure instanceof Error
@@ -332,13 +304,13 @@ export function FileSheet({
  * no `done` the caller says how it went itself: nothing is toasted, and a
  * failure is thrown to it.
  */
-type Run = (
+export type Run = (
   key: string,
   work: () => Promise<Partial<FileType> | void>,
   done: string | (() => string) | null
 ) => Promise<boolean | undefined>
 
-type FileActions = ReturnType<typeof useFileActions>
+export type FileActions = ReturnType<typeof useFileActions>
 
 function FileSheetHeader({
   file,
@@ -624,393 +596,6 @@ function FileSheetBody({
         <ArchiveBrowserDialog file={file} onClose={() => setBrowsing(false)} />
       )}
     </>
-  )
-}
-
-/** The file itself, as large as the sheet allows, or its icon. */
-function SheetPreview({
-  file,
-  actions,
-  canBrowseArchive,
-  onBrowse,
-}: {
-  file: FileType
-  actions: FileActions
-  canBrowseArchive: boolean
-  onBrowse: () => void
-}) {
-  // A still picture is shown at the sheet's size, not downloaded whole for
-  // each step; an animation or a drawing is shown as it is. The original
-  // when the smaller copy can't be made.
-  const sized = /^image\/(jpeg|png|webp|avif|heic|heif|tiff|bmp)$/.test(
-    file.mimeType
-  )
-  const [sizedFailed, setSizedFailed] = useState<string | null>(null)
-  const kind = fileKind(file)
-  const urls = fileUrls(file)
-  return (
-    <div className="relative shrink-0">
-      <div className="max-h-[27dvh] min-h-24 shrink-0 overflow-auto border-y border-border/60 bg-muted/20 sm:max-h-[42dvh]">
-        {kind.kind === 'archive' ||
-        kind.kind === 'other' ||
-        kind.kind === 'unsupported-archive' ? (
-          <div className="flex flex-col items-center gap-3 p-8">
-            <FileTypeIcon
-              file={file}
-              className="h-10 w-10 text-muted-foreground"
-            />
-            {isArchiveCandidate(file.name, file.mimeType) &&
-              canBrowseArchive && (
-                <Button variant="outline" size="sm" onClick={onBrowse}>
-                  Browse archive
-                </Button>
-              )}
-          </div>
-        ) : kind.kind === 'image' ? (
-          // The whole picture, fitted, rather than the share page's frame.
-          // The content route, which counts no view: looking at your own
-          // file isn't a visit. Its one action sits on its corner.
-          <div className="relative mx-auto w-fit max-w-full">
-            <a
-              href={urls.content}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="View full size"
-              // In the library, its viewer, which steps through the images.
-              onClick={(event) => {
-                if (
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.shiftKey ||
-                  event.altKey
-                )
-                  return
-                if (viewImage(file)) event.preventDefault()
-              }}
-            >
-              <img
-                src={
-                  sized && sizedFailed !== file.id
-                    ? thumbnailLoader({ src: urls.thumbnail, width: 960 })
-                    : urls.content
-                }
-                onError={() => {
-                  if (sized) setSizedFailed(file.id)
-                }}
-                alt={file.name}
-                className="mx-auto max-h-[27dvh] w-auto max-w-full object-contain sm:max-h-[42dvh]"
-              />
-            </a>
-            {actions.offered('ocr') && (
-              // What you can do with the picture, on it.
-              <Button
-                variant="secondary"
-                size="sm"
-                className="absolute bottom-2 right-2 h-8 shadow-sm"
-                disabled={actions.ocrBusy}
-                onClick={actions.offered('ocr')?.run}
-              >
-                <ScanText className="h-4 w-4" aria-hidden="true" />
-                {actions.ocrBusy ? 'Extracting text…' : 'Extract text'}
-              </Button>
-            )}
-          </div>
-        ) : (
-          <FileViewer
-            ownView
-            file={{
-              id: file.id,
-              name: file.name,
-              urlPath: file.urlPath,
-              mimeType: file.mimeType,
-              visibility: file.visibility,
-              size: Math.round(file.size * 1024 * 1024),
-              ...kind,
-            }}
-          />
-        )}
-      </div>
-    </div>
-  )
-}
-
-/** The file's link, to copy in the format chosen. */
-function LinkBar({ file, link }: { file: FileType; link: string }) {
-  const { toast } = useToast()
-  const [format, setFormat] = useLinkFormat()
-  const [copied, setCopied] = useState(false)
-  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => () => clearTimeout(copiedTimer.current), [])
-  const copyLink = async () => {
-    const text = formatLink(format, {
-      link,
-      name: file.name,
-      type: file.mimeType,
-    })
-    if (await copyText(text)) {
-      setCopied(true)
-      // Each copy shows Copied for its own two seconds.
-      clearTimeout(copiedTimer.current)
-      copiedTimer.current = setTimeout(() => setCopied(false), 2000)
-      toast({ title: 'Link copied' })
-    } else
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Select the link and copy it manually.',
-        variant: 'destructive',
-      })
-  }
-  return (
-    <div className="flex items-center gap-2 px-5 py-4">
-      <code
-        className="min-w-0 flex-1 truncate rounded-lg border border-border/60 bg-background/60 px-3 py-2 font-mono text-xs text-muted-foreground"
-        title={link}
-      >
-        {/* On a phone the path, which tells files apart, gets the room. */}
-        <span className="max-sm:hidden">
-          {link.replace(/^https?:\/\//, '').split('/')[0]}
-        </span>
-        {link.replace(/^https?:\/\/[^/]+/, '')}
-      </code>
-      <Button size="sm" className="h-9" onClick={() => void copyLink()}>
-        {copied ? (
-          <Check className="h-4 w-4" aria-hidden="true" />
-        ) : (
-          <Copy className="h-4 w-4" aria-hidden="true" />
-        )}
-        {copied ? 'Copied' : 'Copy'}
-      </Button>
-      <LinkFormatMenu
-        format={format}
-        onChange={(next) => {
-          setFormat(next)
-          setCopied(false)
-        }}
-      />
-    </div>
-  )
-}
-
-function FileExpiryRow({
-  file,
-  busy,
-  run,
-}: {
-  file: FileType
-  busy: string | null
-  run: Run
-}) {
-  // One Date per value: the date dialog resets to it whenever it changes.
-  const expires = useMemo(
-    () => (file.expiresAt ? new Date(file.expiresAt) : null),
-    [file.expiresAt]
-  )
-  const outcome = file.expiryAction ?? 'DELETE'
-  return (
-    <ExpiryRow
-      expires={expires}
-      outcome={outcome}
-      pending={expires !== null}
-      summary={expirySummary(expires, outcome)}
-      saving={busy === 'expiry'}
-      locked={!!busy}
-      save={(at, action) =>
-        run(
-          'expiry',
-          async () => {
-            await apiRequest(`/api/files/${file.id}/expiry`, {
-              ...(at
-                ? { body: { expiresAt: at.toISOString(), action } }
-                : { method: 'DELETE' }),
-              fallback: 'Try again.',
-            })
-            return at
-              ? {
-                  expiresAt: at.toISOString(),
-                  expiryAction: action as FileType['expiryAction'],
-                }
-              : { expiresAt: null }
-          },
-          at ? 'Expiration set' : 'It no longer expires'
-        )
-      }
-    />
-  )
-}
-
-function FolderRow({
-  file,
-  busy,
-  canMove,
-  run,
-}: {
-  file: FileType
-  busy: string | null
-  canMove: boolean
-  run: Run
-}) {
-  const { folders } = useFolders()
-  const [choosing, setChoosing] = useState(false)
-  const folder = folders.find(({ id }) => id === file.folderId)
-  // A folder made in the list is chosen before this row hears of it, so the
-  // toast reads its name from the folders as they are once the move saved.
-  const listed = useRef(folders)
-  useEffect(() => {
-    listed.current = folders
-  }, [folders])
-  const move = (folderId: string | null) => {
-    setChoosing(false)
-    if (folderId === (file.folderId ?? null)) return
-    void run(
-      'move',
-      async () => {
-        await apiRequest('/api/files/folders', {
-          body: { fileIds: [file.id], folderId },
-          fallback: 'Try again.',
-        })
-        return { folderId }
-      },
-      () =>
-        folderId
-          ? `Moved to ${
-              listed.current.some(({ id }) => id === folderId)
-                ? folderPath(listed.current, folderId)
-                : 'the folder'
-            }`
-          : 'Moved to Unfiled'
-    )
-  }
-  return (
-    <Row label="Folder" busy={busy === 'move'}>
-      <div className={cn(rowTextClassName, 'gap-1')}>
-        <Link
-          href={libraryHref({ folder: file.folderId ?? 'unfiled' })}
-          className="flex-1 truncate underline-offset-4 hover:underline"
-        >
-          {folder?.name ?? 'Unfiled'}
-        </Link>
-        {canMove && (
-          <Popover
-            open={choosing}
-            // Not while its own move saves: the list would offer a second.
-            onOpenChange={(open) => setChoosing(open && busy !== 'move')}
-          >
-            <PopoverTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8"
-                // Its own move leaves it able to take focus: the list
-                // closes onto it, so the keys stay in the sheet.
-                disabled={!!busy && busy !== 'move'}
-                aria-disabled={busy === 'move' || undefined}
-              >
-                Move
-              </Button>
-            </PopoverTrigger>
-            {/* Inside the sheet, where the list scrolls and takes the keys. */}
-            <PopoverContent
-              inDialog
-              align="end"
-              className="w-72 max-w-[calc(100vw-2rem)] p-2"
-            >
-              {/* The list the selection's Move has: a folder that isn't
-                  there yet is made in it, and the file moves into it. */}
-              <FolderPicker value={file.folderId ?? null} onChange={move} />
-            </PopoverContent>
-          </Popover>
-        )}
-      </div>
-    </Row>
-  )
-}
-
-function TagsRow({
-  file,
-  busy,
-  canEdit,
-  run,
-}: {
-  file: FileType
-  busy: string | null
-  canEdit: boolean
-  run: Run
-}) {
-  const fileTags = file.tags ?? []
-  const retag = async (
-    tag: { id: string; name: string },
-    action: 'add' | 'remove'
-  ) => {
-    // The list says what it added or removed, and shows a failure under its
-    // field, as it does for a selection: no toast as well.
-    const saved = await run(
-      'tags',
-      async () => {
-        await apiRequest('/api/files/tags', {
-          method: 'PATCH',
-          body: { fileIds: [file.id], tagId: tag.id, action },
-          fallback: 'Try again.',
-        })
-        // The file's tags as they now are, shown before the reload.
-        return {
-          tags:
-            action === 'remove'
-              ? fileTags.filter(({ id }) => id !== tag.id)
-              : fileTags.some(({ id }) => id === tag.id)
-                ? fileTags
-                : [...fileTags, { id: tag.id, name: tag.name }],
-        }
-      },
-      null
-    )
-    // Another change to this file was still saving.
-    if (saved === undefined) throw new Error('Try again.')
-  }
-  return (
-    <Row label="Tags" busy={busy === 'tags'}>
-      <div className={cn(rowTextClassName, 'flex-wrap gap-1.5')}>
-        {fileTags.length ? (
-          fileTags.map((tag) => (
-            <Link
-              key={tag.id}
-              href={libraryHref({ tag: tag.id })}
-              className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-0.5 text-xs hover:bg-muted"
-            >
-              {tag.name}
-            </Link>
-          ))
-        ) : (
-          <span className="text-muted-foreground">None</span>
-        )}
-        {canEdit && (
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="ml-auto h-8"
-                // A tag saving from the list leaves its button as it is.
-                disabled={!!busy && busy !== 'tags'}
-              >
-                {fileTags.length ? 'Edit' : 'Add'}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              inDialog
-              align="end"
-              className="w-72 max-w-[calc(100vw-2rem)] p-2"
-            >
-              {/* The list the selection's Edit tags has: a name that isn't a
-                  tag yet is created and added to the file with Enter. */}
-              <TagPicker
-                value={fileTags.map(({ id }) => id)}
-                onToggle={retag}
-              />
-            </PopoverContent>
-          </Popover>
-        )}
-      </div>
-    </Row>
   )
 }
 
