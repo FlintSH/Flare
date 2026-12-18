@@ -333,6 +333,7 @@ export async function initializeChunkUpload(
     hashFilePassword(options.password),
     fingerprint(),
   ])
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- must not open an S3 multipart upload before password hashing and storage fingerprinting succeed
   const s3UploadId = await storage.initializeMultipartUpload(
     destination.filePath,
     mimeType
@@ -553,9 +554,11 @@ export async function getChunkUploadStatus(
           ? String((error as { name: unknown }).name)
           : ''
       if (code === 'NoSuchUpload') {
-        const finishedNow = await prisma.file.findFirst({
-          where: { userId: user.id, path: metadata.fileKey },
-        })
+        const finishedNow = await withUploadLock(id, (tx) =>
+          tx.file.findFirst({
+            where: { userId: user.id, path: metadata.fileKey },
+          })
+        )
         if (finishedNow) return completedStatus(finishedNow)
         throw new UploadError('Upload not found.', 404)
       }
@@ -648,9 +651,9 @@ export async function withUploadLock<T>(
       { timeout: 120000, maxWait: 10000 }
     )
   } finally {
-    for (const metadata of postAborts) {
-      await abortUploadSessionStorage(metadata)
-    }
+    await Promise.all(
+      postAborts.map((metadata) => abortUploadSessionStorage(metadata))
+    )
   }
 }
 

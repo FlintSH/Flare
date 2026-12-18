@@ -24,7 +24,7 @@ let emailEnabled = true
 
 // --- Public registration TOCTOU state ---
 let publicRegTx: PublicRegStage = 'idle'
-let registeredWhileClosed = false
+let publicRegistrations = 0
 
 // --- Invite state (single-use invite under maxActiveInvites = 1) ---
 let creatorCanInvite = true
@@ -35,8 +35,6 @@ let invMaxUses = 1
 let invRevoked = false
 let invExpired = false
 let invGrantsRole = false
-let redeemedWhilePaused = false
-let activeLimitExceeded = false
 
 // --- Two accounts' email & public ID claims ---
 let u1Email: EmailVal = 'none'
@@ -46,8 +44,10 @@ let u1VanityId: PublicIdVal = 'none'
 let u2UrlId: PublicIdVal = 'id2'
 let u2VanityId: PublicIdVal = 'none'
 
-// --- updateUser role mutation edge-case witness ---
-let updateUserRoleConflictAllowed = false
+// --- updateUser role mutation last-decision state ---
+let lastUpdateHadRoleIds = false
+let lastUpdateHadDelta = false
+let lastUpdateAccepted = false
 
 function coreInviteStatus(): InviteCoreStatus {
   if (!invExists) return 'none'
@@ -102,8 +102,9 @@ export function adminCloseRegistrations() {
 export function finishPublicRegister() {
   if (publicRegTx !== 'hashing') return
   publicRegTx = 'idle'
-  // FIXED: Re-reads registrations.enabled under lockRoleChanges(tx) and aborts (404) if closed!
+  // Re-reads registrations.enabled under lockRoleChanges(tx) and aborts (404) if closed.
   if (!registrationsEnabled) return
+  if (publicRegistrations < 2) publicRegistrations += 1
 }
 
 // --- Actions: Invite creation, redemption, expiration, revocation, creator demotion ---
@@ -120,7 +121,6 @@ export function createInvite(grantsRole: boolean) {
   invRevoked = false
   invExpired = false
   invGrantsRole = grantsRole
-  if (activeInviteCount() > 1) activeLimitExceeded = true
 }
 
 export function redeemInvite(emailAlreadyTaken: boolean) {
@@ -130,7 +130,6 @@ export function redeemInvite(emailAlreadyTaken: boolean) {
   if (isInvitePaused()) return
   // Duplicate email rolls back the entire transaction without spending a use
   if (emailAlreadyTaken) return
-  if (isInvitePaused()) redeemedWhilePaused = true
   invUses += 1
 }
 
@@ -207,10 +206,9 @@ export function checkUpdateUserRolePayload(
   hasDelta: boolean
 ) {
   // lib/users/admin.ts:266 refuses sending both roleIds and addRoleIds/removeRoleIds
-  const accepted = !(hasRoleIds && hasDelta)
-  if (accepted && hasRoleIds && hasDelta) {
-    updateUserRoleConflictAllowed = true
-  }
+  lastUpdateHadRoleIds = hasRoleIds
+  lastUpdateHadDelta = hasDelta
+  lastUpdateAccepted = !(hasRoleIds && hasDelta)
 }
 
 // --- Invariants ---
@@ -220,14 +218,48 @@ export function setupCreatesAtMostOneInitialAdmin(): boolean {
   return setupWinners <= 1 && (!setupComplete || setupWinners === 1)
 }
 
-/** Public registration without an invite never succeeds after registrations are closed. */
-export function noPublicRegisterWhenClosed(): boolean {
-  return !registeredWhileClosed
+/** Public registration without an invite never succeeds after registrations are closed.
+ * @always
+ */
+export function noPublicRegisterWhenClosed(before: {
+  publicRegistrations: number
+  registrationsEnabled: boolean
+}): boolean {
+  return (
+    publicRegistrations === before.publicRegistrations ||
+    before.registrationsEnabled
+  )
 }
 
-/** Invite redemptions never exceed maxUses and never run while paused. */
-export function inviteUsesAndPauseSafe(): boolean {
-  return invUses <= invMaxUses && !redeemedWhilePaused && !activeLimitExceeded
+/** Invite redemptions never exceed maxUses and active invites stay within the limit. */
+export function inviteUsesAndLimitSafe(): boolean {
+  return invUses <= invMaxUses && activeInviteCount() <= 1
+}
+
+/** Paused invites are never redeemed.
+ * @always
+ */
+export function noRedeemWhilePaused(before: {
+  invExists: boolean
+  invRevoked: boolean
+  invUses: number
+  invMaxUses: number
+  invExpired: boolean
+  creatorCanInvite: boolean
+  creatorCanGrantRole: boolean
+  invGrantsRole: boolean
+}): boolean {
+  if (invUses === before.invUses) return true
+  const wasActive =
+    before.invExists &&
+    !before.invRevoked &&
+    before.invUses < before.invMaxUses &&
+    !before.invExpired
+  const wasPaused =
+    wasActive &&
+    (!before.creatorCanInvite ||
+      (before.invGrantsRole && !before.creatorCanGrantRole))
+  return wasActive && !wasPaused
 }
 
 /** URL IDs and vanity IDs share one disjoint namespace and exclude reserved routes. */
@@ -257,7 +289,7 @@ export function caseInsensitiveEmailUnique(): boolean {
 
 /** updateUser never accepts both roleIds and addRoleIds/removeRoleIds together. */
 export function updateUserRejectsConflictingRoleModes(): boolean {
-  return !updateUserRoleConflictAllowed
+  return !(lastUpdateHadRoleIds && lastUpdateHadDelta && lastUpdateAccepted)
 }
 
 // --- Temporal action properties ---

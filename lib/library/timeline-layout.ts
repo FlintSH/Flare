@@ -94,6 +94,54 @@ export function timelineLayout(
   }
 }
 
+const UTC_FORMATTERS: Record<FileGrouping, Intl.DateTimeFormat> = {
+  none: new Intl.DateTimeFormat(undefined, {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: 'long',
+  }),
+  year: new Intl.DateTimeFormat(undefined, {
+    timeZone: 'UTC',
+    year: 'numeric',
+  }),
+  month: new Intl.DateTimeFormat(undefined, {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: 'long',
+  }),
+  week: new Intl.DateTimeFormat(undefined, {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  }),
+}
+
+const bucketFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function bucketFormatter(
+  grouping: FileGrouping,
+  timezone: string
+): Intl.DateTimeFormat {
+  const key = `${grouping}:${timezone}`
+  const cached = bucketFormatters.get(key)
+  if (cached) return cached
+  try {
+    // react-doctor-disable-next-line react-doctor/js-hoist-intl -- cached by grouping and viewer timezone
+    const formatter = new Intl.DateTimeFormat(undefined, {
+      timeZone: timezone,
+      year: 'numeric',
+      ...(grouping !== 'year' && { month: 'long' }),
+      ...(grouping === 'week' && { day: 'numeric' }),
+    })
+    if (bucketFormatters.size >= 64) bucketFormatters.clear()
+    bucketFormatters.set(key, formatter)
+    return formatter
+  } catch {
+    return UTC_FORMATTERS[grouping]
+  }
+}
+
 export function bucketLabel(
   bucket: FileTimelineBucket,
   grouping: FileGrouping,
@@ -102,20 +150,6 @@ export function bucketLabel(
   if (!bucket?.from) return 'All files'
   const date = new Date(bucket.from)
   if (Number.isNaN(date.getTime())) return 'All files'
-  const options: Intl.DateTimeFormatOptions = {
-    timeZone: timezone,
-    year: 'numeric',
-    ...(grouping !== 'year' && { month: 'long' }),
-    ...(grouping === 'week' && { day: 'numeric' }),
-  }
-  let label: string
-  try {
-    label = new Intl.DateTimeFormat(undefined, options).format(date)
-  } catch {
-    label = new Intl.DateTimeFormat(undefined, {
-      ...options,
-      timeZone: 'UTC',
-    }).format(date)
-  }
+  const label = bucketFormatter(grouping, timezone).format(date)
   return grouping === 'week' ? `Week of ${label}` : label
 }

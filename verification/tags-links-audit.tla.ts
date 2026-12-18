@@ -36,7 +36,8 @@ let c2Done = false
 let del1Checked = false
 let del2Checked = false
 let followRead = false
-let unhandled500 = false
+let lastDeleteStatus: 0 | 204 | 404 | 500 = 0
+let lastFollowOutcome: 'none' | 'redirect' | 'not_found' | 'error' = 'none'
 
 // Case-insensitive custom code creation under `lockShortCode`.
 export const createCustomLink = (who: 'c1' | 'c2', code: CaseVariant) => {
@@ -76,10 +77,11 @@ export const deleteLinkCommit = (who: 'd1' | 'd2') => {
     del2Checked = false
   }
   if (!linkExists) {
-    // Caught P2025 -> clean 404 (not unhandled 500).
+    lastDeleteStatus = 404
     return
   }
   linkExists = false
+  lastDeleteStatus = 204
 }
 
 export const followLinkRead = () => {
@@ -92,10 +94,11 @@ export const followLinkIncrement = () => {
   if (mode !== 'links' || !followRead) return
   followRead = false
   if (!linkExists) {
-    // Caught P2025 -> clean null / 404 (not unhandled 500).
+    lastFollowOutcome = 'not_found'
     return
   }
   if (linkClicks < 1) linkClicks += 1
+  lastFollowOutcome = 'redirect'
 }
 
 // --- Part 2: Tags (`lib/tags/service.ts`, `manage.ts`, `ocr.ts`) ---
@@ -190,8 +193,16 @@ export const checkAuditSanitize = (
 
 // --- Invariants ---
 
-/** Concurrent delete/follow races on short links never throw unhandled 500 (P2025). */
-export const noUnhandledLink500 = () => !unhandled500
+/** Concurrent delete/follow races on short links never produce 500 or increment clicks on a deleted link.
+ * @always
+ */
+export const noUnhandledLink500 = (before: {
+  linkExists: boolean
+  linkClicks: number
+}) =>
+  lastDeleteStatus !== 500 &&
+  lastFollowOutcome !== 'error' &&
+  (linkClicks === before.linkClicks || before.linkExists)
 
 /** Custom short codes are unique case-insensitively across concurrent creates. */
 export const customCodesCaseInsensitiveUnique = () => {

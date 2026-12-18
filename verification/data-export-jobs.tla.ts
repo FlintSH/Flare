@@ -61,8 +61,7 @@ let w2: {
   zip: 0,
 }
 
-let phantomZipAllocated = false
-let clobberedActiveRun = false
+let lastWriterLease = 0
 let readyZipDeleted = false
 
 function setZipState(z: number, s: number) {
@@ -217,6 +216,7 @@ export const commitReady = (w: 'w1' | 'w2') => {
     rowStatus === 'running' &&
     leaseId === worker.lease
   ) {
+    lastWriterLease = worker.lease
     rowStatus = 'ready'
     leaseId = 0
     leaseExpired = false
@@ -229,6 +229,7 @@ export const recordFailure = (w: 'w1' | 'w2') => {
   if (worker.phase !== 'failed') return
   setWorker(w, { phase: 'idle', lease: 0, rowId: 0, attempts: 0, zip: 0 })
   if (rowId === worker.rowId && leaseId === worker.lease) {
+    lastWriterLease = worker.lease
     const oldZip = rowZip
     rowZip = 0
     leaseId = 0
@@ -263,8 +264,11 @@ export const expireExport = () => {
 /** Invariant: `attempts` never exceeds `EXPORT_ATTEMPTS`. */
 export const attemptsBounded = () => attempts <= EXPORT_ATTEMPTS
 
-/** Invariant: no phantom ZIP path is allocated after `EXPORT_ATTEMPTS` are exhausted. */
-export const noPhantomZip = () => !phantomZipAllocated
+/** Temporal action property: a new ZIP path is only allocated when `attempts < EXPORT_ATTEMPTS`.
+ * @always
+ */
+export const noPhantomZip = (before: { nextZip: number; attempts: number }) =>
+  nextZip === before.nextZip || before.attempts < EXPORT_ATTEMPTS
 
 /** Invariant: a live ready export's ZIP is never queued for deletion. */
 export const liveReadyZipNotDeleted = () =>
@@ -277,5 +281,15 @@ export const noOrphanedZips = () => {
   return check(1) && check(2) && check(3) && check(4)
 }
 
-/** Invariant: stale workers never clobber an active or terminal run. */
-export const noStaleClobber = () => !clobberedActiveRun
+/** Temporal action property: an unexpired running claim can only be finished by its own lease holder.
+ * @always
+ */
+export const noStaleClobber = (before: {
+  rowStatus: RowStatus
+  leaseId: number
+  leaseExpired: boolean
+}) => {
+  if (before.rowStatus !== 'running' || before.leaseExpired) return true
+  if (rowStatus === 'none' || rowStatus === 'running') return true
+  return lastWriterLease === before.leaseId
+}

@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -129,7 +129,16 @@ const explicit = args.filter(
 )
 
 if (explicit.length) {
-  runBatch('selected files', explicit)
+  const selectedDeadlock = explicit.filter((file) =>
+    DEADLOCK_CHECKED_MODELS.has(basename(file))
+  )
+  const selectedStandard = explicit.filter(
+    (file) => !DEADLOCK_CHECKED_MODELS.has(basename(file))
+  )
+  runBatch('selected deadlock-checked models', selectedDeadlock, [
+    '-checkDeadlock',
+  ])
+  runBatch('selected files', selectedStandard)
   process.exit(0)
 }
 

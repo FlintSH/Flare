@@ -108,16 +108,15 @@ export const checkClaimComparator = (idA: 'f1' | 'f2', idB: 'f1' | 'f2') => {
 let ocrSettingEnabled = true
 let fileExists = true
 let addPhase: 'idle' | 'readDisabled' = 'idle'
-let addCrashedP2025 = false
+let lastAddOutcome: 'none' | 'updated' | 'noop' | 'p2025' = 'none'
 
 let activeProcesses = 0
 let inFlight = false
 let admissionsLock = false
 let reservedRequests = 0
 let waitingRequests = 0
-let req1Phase: 'idle' | 'charging' | 'joined' = 'idle'
+let req1Phase: 'idle' | 'charging' | 'joined' | 'aborted' = 'idle'
 let req2Phase: 'idle' | 'joined' = 'idle'
-let joinAbortedByRefund = false
 
 export const ocrDisableSetting = () => {
   if (mode !== 'ocr' || !ocrSettingEnabled) return
@@ -138,7 +137,7 @@ export const ocrAddReadConfig = () => {
 export const ocrAddMarkSkipped = () => {
   if (mode !== 'ocr' || addPhase !== 'readDisabled') return
   addPhase = 'idle'
-  // No-op when `!fileExists` (`updateMany` never throws P2025).
+  lastAddOutcome = fileExists ? 'updated' : 'noop'
 }
 
 export const ocrReqStartCharge = () => {
@@ -230,10 +229,24 @@ export const activeLeaseProtected = () => {
 }
 
 /** `ocrQueue.add` never crashes with P2025 if the file disappears while checking config. */
-export const ocrAddSurvivesDeletedFile = () => !addCrashedP2025
+export const ocrAddSurvivesDeletedFile = () => lastAddOutcome !== 'p2025'
 
-/** `ocrQueue.request` joining in-flight work never aborts when `charge.refund()` fails. */
-export const ocrRefundFailureDoesNotAbortJoin = () => !joinAbortedByRefund
+/** `ocrQueue.request` joining in-flight work never aborts when `charge.refund()` fails.
+ * @always
+ */
+export const ocrRefundFailureDoesNotAbortJoin = (before: {
+  req1Phase: 'idle' | 'charging' | 'joined' | 'aborted'
+  inFlight: boolean
+}) => {
+  if (
+    before.req1Phase === 'charging' &&
+    before.inFlight &&
+    req1Phase !== 'charging'
+  ) {
+    return req1Phase === 'joined'
+  }
+  return req1Phase !== 'aborted'
+}
 
 /** OCR queue bounds and single-slot concurrency always hold. */
 export const ocrQueueCountsValid = () =>

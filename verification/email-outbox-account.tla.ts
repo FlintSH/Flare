@@ -52,12 +52,10 @@ let mailLeaseExpired = false
 let w1Lease = 0
 let w2Lease = 0
 
-// Safety violation flags
-let revivedInvalidLink = false
-let sentInvalidLink = false
-let nullEmailCrash = false
-let enqueuedWhileDisabled = false
-let clobberedActiveLease = false
+// Outcome & lease tracking
+let lastConfirmOutcome:
+  'none' | 'queried_with_email' | 'queried_with_null' | 'rejected' = 'none'
+let lastDeliverLease = 0
 
 function linkAvailable(purpose: MailPurpose): boolean {
   if (!emailEnabled) return false
@@ -123,9 +121,6 @@ export const commitEnroll = (purpose: MailPurpose) => {
   mailAttempts = 0
   mailLeaseId = 0
   mailLeaseExpired = false
-  if (!emailEnabled) {
-    enqueuedWhileDisabled = true
-  }
 }
 
 /** Token is consumed, expired, deleted (`ON DELETE SET NULL`), or its binding drifts. */
@@ -192,19 +187,18 @@ export const deliverMail = (
     mailTokenIdPresent && tokenState === 'valid' && tokenBindingValid
   if (!linkAvailable(mailPurpose) || !tokenValid) {
     if (mailStatus === 'processing' && mailLeaseId === myLease) {
+      lastDeliverLease = myLease
       mailStatus = 'cancelled'
       mailHasPayload = false
       mailLeaseId = 0
       mailLeaseExpired = false
-    } else {
-      clobberedActiveLease = true
     }
     return
   }
 
   if (outcome === 'ok') {
-    if (!tokenValid || !linkAvailable(mailPurpose)) sentInvalidLink = true
     if (mailStatus === 'processing' && mailLeaseId === myLease) {
+      lastDeliverLease = myLease
       mailStatus = 'sent'
       mailHasPayload = false
       mailLeaseId = 0
@@ -212,12 +206,14 @@ export const deliverMail = (
     }
   } else if (outcome === 'transient_fail' && mailAttempts < MAX_ATTEMPTS) {
     if (mailStatus === 'processing' && mailLeaseId === myLease) {
+      lastDeliverLease = myLease
       mailStatus = 'pending'
       mailLeaseId = 0
       mailLeaseExpired = false
     }
   } else {
     if (mailStatus === 'processing' && mailLeaseId === myLease) {
+      lastDeliverLease = myLease
       mailStatus = 'failed'
       mailLeaseId = 0
       mailLeaseExpired = false
@@ -240,14 +236,6 @@ export const retryFailedMail = () => {
   } else {
     // Link purpose with deleted token (tokenId === null): refuse to revive.
     return
-  }
-  const linkActuallyValid =
-    linkAvailable(mailPurpose) &&
-    mailTokenIdPresent &&
-    tokenState === 'valid' &&
-    tokenBindingValid
-  if (!linkActuallyValid) {
-    revivedInvalidLink = true
   }
   mailStatus = 'pending'
   mailAttempts = 0
@@ -274,7 +262,11 @@ export const cleanupExhausted = () => {
  */
 export const confirmChangeWithNullEmail = () => {
   if (!emailEnabled || !requireOldEmail) return
-  if (!userHasEmail) return
+  if (!userHasEmail) {
+    lastConfirmOutcome = 'rejected'
+    return
+  }
+  lastConfirmOutcome = 'queried_with_email'
 }
 
 /** Invariant: daily sending cap is never exceeded. */
@@ -286,20 +278,86 @@ export const concurrencyRespected = () => {
   return active <= CONCURRENCY
 }
 
-/** Invariant: `retryMail` never revives an orphaned/consumed/expired/mismatched/disabled link. */
-export const retryNeverRevivesInvalidLink = () => !revivedInvalidLink
+/** Temporal property: `retryMail` never revives an orphaned/consumed/expired/mismatched/disabled link.
+ * @always
+ */
+export const retryNeverRevivesInvalidLink = (before: {
+  mailStatus: MailStatus
+  emailEnabled: boolean
+  recoveryEnabled: boolean
+  mailPurpose: MailPurpose
+  mailTokenIdPresent: boolean
+  tokenState: TokenState
+  tokenBindingValid: boolean
+}) => {
+  if (!(before.mailStatus === 'failed' && mailStatus === 'pending')) return true
+  const featureOn =
+    before.emailEnabled &&
+    (before.mailPurpose !== 'reset' || before.recoveryEnabled)
+  return (
+    featureOn &&
+    before.mailTokenIdPresent &&
+    before.tokenState === 'valid' &&
+    before.tokenBindingValid
+  )
+}
 
-/** Invariant: `deliverClaimedMail` never sends an invalid or disabled link. */
-export const neverSendsInvalidLink = () => !sentInvalidLink
+/** Temporal property: `deliverClaimedMail` never sends an invalid or disabled link.
+ * @always
+ */
+export const neverSendsInvalidLink = (before: {
+  mailStatus: MailStatus
+  emailEnabled: boolean
+  recoveryEnabled: boolean
+  mailPurpose: MailPurpose
+  mailTokenIdPresent: boolean
+  tokenState: TokenState
+  tokenBindingValid: boolean
+}) => {
+  if (!(before.mailStatus !== 'sent' && mailStatus === 'sent')) return true
+  const featureOn =
+    before.emailEnabled &&
+    (before.mailPurpose !== 'reset' || before.recoveryEnabled)
+  return (
+    featureOn &&
+    before.mailTokenIdPresent &&
+    before.tokenState === 'valid' &&
+    before.tokenBindingValid
+  )
+}
 
-/** Invariant: `enrollEmail` / `resendVerification` never enqueue mail after email is disabled. */
-export const noEnqueueAfterDisable = () => !enqueuedWhileDisabled
+/** Temporal property: `enrollEmail` / `resendVerification` never enqueue mail after email is disabled.
+ * @always
+ */
+export const noEnqueueAfterDisable = (before: {
+  dailyCount: number
+  emailEnabled: boolean
+}) => dailyCount === before.dailyCount || before.emailEnabled
 
-/** Invariant: `confirmEmailToken` never dereferences a null `user.email`. */
-export const noNullEmailDereference = () => !nullEmailCrash
+/** Invariant: `confirmEmailToken` never queries with a null `user.email`. */
+export const noNullEmailDereference = () =>
+  lastConfirmOutcome !== 'queried_with_null'
 
-/** Invariant: stale workers never clobber another worker's active lease. */
-export const noActiveLeaseClobber = () => !clobberedActiveLease
+/** Temporal property: stale workers never clobber another worker's unexpired active lease.
+ * @always
+ */
+export const noActiveLeaseClobber = (before: {
+  mailStatus: MailStatus
+  mailLeaseId: number
+  mailLeaseExpired: boolean
+  emailEnabled: boolean
+}) => {
+  if (
+    before.mailStatus !== 'processing' ||
+    before.mailLeaseExpired ||
+    mailStatus === 'processing'
+  )
+    return true
+  // Admin disabling email cancels processing mail directly; otherwise only the active lease holder may finish it.
+  if (before.emailEnabled && !emailEnabled && mailStatus === 'cancelled')
+    return true
+  return lastDeliverLease === before.mailLeaseId
+}
 
 /** Invariant: sent or cancelled rows always clear secret-bearing payload. */
 export const terminalPayloadCleared = () =>

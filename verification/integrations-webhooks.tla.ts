@@ -94,7 +94,6 @@ let mcpEnabled = true
 let mcpAdminOn = true
 
 let settingsSharedLocks = 0
-let settingsExclusiveHeld = false
 let roleSharedLocks = 0
 
 let intTxKind: IntegrationTxKind = 'none'
@@ -243,7 +242,6 @@ export function startIntegrationCommand(
 export function enterIntegrationTx() {
   if (slice !== 'integrations') return
   if (intTxPhase !== 'snapshot') return
-  if (settingsExclusiveHeld) return
   settingsSharedLocks += 1
   roleSharedLocks += 1
   intTxPhase = 'in_tx'
@@ -303,8 +301,7 @@ export function commitIntegrationTx() {
 export function demoteUserRole() {
   if (slice !== 'integrations') return
   if (!dbHasDeletePerm && !dbHasAdminPerm && !dbHasTokensManage) return
-  if (settingsExclusiveHeld || settingsSharedLocks > 0 || roleSharedLocks > 0)
-    return
+  if (settingsSharedLocks > 0 || roleSharedLocks > 0) return
   dbHasDeletePerm = false
   dbHasAdminPerm = false
   dbHasTokensManage = false
@@ -314,7 +311,7 @@ export function demoteUserRole() {
 export function disableMcpAdministration() {
   if (slice !== 'integrations') return
   if (!mcpAdminOn) return
-  if (settingsExclusiveHeld || settingsSharedLocks > 0) return
+  if (settingsSharedLocks > 0) return
   mcpAdminOn = false
   persistedAdminToken = false
 }

@@ -52,6 +52,10 @@ let sweepAbortedInFlight = false
 type PartPC = 'idle' | 'streamedToDisk' | 'needLocalCleanup' | 'done'
 let part: PartPC = 'idle'
 
+// Actor 5: `getChunkUploadStatus` racing S3 completion before DB commit
+type StatusPC = 'idle' | 'sawNoSuchUpload' | 'completed' | 'notFound'
+let statusProbe: StatusPC = 'idle'
+
 // --- Clock & expiry ---
 export function clockExpiresSession() {
   if (!metaExists || !metaFresh) return
@@ -278,11 +282,32 @@ export function partCleanupOrphanLocalDir() {
   part = 'done'
 }
 
+// --- Status probe (`getChunkUploadStatus` on `NoSuchUpload`) ---
+export function statusObserveNoSuchUpload() {
+  if (statusProbe !== 'idle' || multipartActive || dbCommitted) return
+  statusProbe = 'sawNoSuchUpload'
+}
+
+/**
+ * Waits for `withUploadLock(id)` before checking `tx.file.findFirst`, so a
+ * status call that sees `NoSuchUpload` between `completeMultipartUpload` and
+ * DB commit never returns a false 404.
+ */
+export function statusRecheckUnderLock() {
+  if (statusProbe !== 'sawNoSuchUpload' || lockHolder !== 'none') return
+  statusProbe = dbCommitted ? 'completed' : 'notFound'
+}
+
 // === SAFETY INVARIANTS ===
 
 /** A committed DB row must always have its finalized storage object intact. */
 export function noDanglingCommittedRow(): boolean {
   return !dbCommitted || finalObjectExists
+}
+
+/** `getChunkUploadStatus` never returns 404 for an upload that commits. */
+export function noFalse404OnCompletedUpload(): boolean {
+  return !(dbCommitted && statusProbe === 'notFound')
 }
 
 /** Expiry sweep must never abort or unlink an in-flight completion. */

@@ -29,8 +29,8 @@ let s2Revoked = false
 let s2Expired = false
 let s2LastSeen = 0
 
-// Foreign user's session (cross-account isolation witness)
-let foreignRevoked = false
+// Foreign user's session (cross-account isolation state)
+let foreignSessionLive = true
 
 // Pending login capturing pre-transaction sessionVersion snapshot
 let loginPending = false
@@ -46,7 +46,6 @@ let activeAgents = 1
 // Concurrency between challenge creation (locks User row) and admin session revoke
 let challengeCreateTx: LockStage = 'idle'
 let adminRevokeTx: AdminRevokeStage = 'idle'
-let danglingChallengeAfterRevoke = false
 
 function isSessionLive(slot: SessionSlot): boolean {
   if (slot === 's1') {
@@ -106,9 +105,17 @@ export function finishValidateActivityWrite() {
 
 // --- Session revocations & sign-out ---
 
-export function revokeSingleSession(caller: SessionSlot, target: SessionSlot) {
+export function revokeSingleSession(
+  caller: SessionSlot,
+  target: SessionSlot | 'foreign'
+) {
   if (challengeCreateTx !== 'idle' || adminRevokeTx !== 'idle') return
   if (!isSessionLive(caller)) return
+  // WHERE id = target AND userId = owner: foreign sessions never match
+  const targetOwner: 'owner' | 'other' =
+    target === 'foreign' ? 'other' : 'owner'
+  if (targetOwner !== 'owner') return
+  if (target === 'foreign') foreignSessionLive = false
   if (target === 's1' && isSessionLive('s1')) s1Revoked = true
   if (target === 's2' && isSessionLive('s2')) s2Revoked = true
 }
@@ -185,16 +192,13 @@ export function finishAdminRevokeSessions() {
   if (adminRevokeTx !== 'holding_user_lock') return
   adminRevokeTx = 'idle'
   userSessionVersion += 1
-  if (pendingChallenges > 0) {
-    danglingChallengeAfterRevoke = true
-  }
 }
 
 // --- Invariants ---
 
 /** Cross-account isolation: owner actions never revoke foreign account sessions. */
 export function foreignSessionIsolated(): boolean {
-  return !foreignRevoked
+  return foreignSessionLive
 }
 
 /** A newly created session never outruns the current user session version. */
@@ -205,9 +209,19 @@ export function sessionVersionsBoundedByUser(): boolean {
   )
 }
 
-/** Admin session revocation must leave zero pending challenges upon commit. */
-export function noDanglingChallengeAfterAdminRevoke(): boolean {
-  return !danglingChallengeAfterRevoke
+/** Admin session revocation must leave zero pending challenges and zero active agents upon commit.
+ * @always
+ */
+export function noDanglingChallengeAfterAdminRevoke(before: {
+  adminRevokeTx: AdminRevokeStage
+}): boolean {
+  if (
+    before.adminRevokeTx === 'holding_user_lock' &&
+    adminRevokeTx === 'idle'
+  ) {
+    return pendingChallenges === 0 && activeAgents === 0
+  }
+  return true
 }
 
 // --- Temporal action properties ---

@@ -412,10 +412,23 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     )
   })
 
-  it('recovers from NoSuchUpload in getChunkUploadStatus when completion commits concurrently (Bug 1E)', async () => {
+  it('waits on withUploadLock after NoSuchUpload in getChunkUploadStatus while completion is committing (Bug 1E)', async () => {
     const { chunks, metadata } = await seedSession('statusrace1')
-    mocks.listUploadedParts.mockImplementationOnce(async () => {
-      // Simulate concurrent completion closing multipart upload right before listUploadedParts
+    const events: string[] = []
+    let releaseCommit!: () => void
+    const commitGate = new Promise<void>((resolve) => {
+      releaseCommit = resolve
+    })
+    let completionStarted!: () => void
+    const completionHoldingLock = new Promise<void>((resolve) => {
+      completionStarted = resolve
+    })
+
+    // Hold withUploadLock simulating completeChunkUpload between S3 completeMultipartUpload and DB commit.
+    const completionPromise = chunks.withUploadLock('statusrace1', async () => {
+      events.push('complete:lock-acquired')
+      completionStarted()
+      await commitGate
       mocks.committedFile = {
         id: 'file-status-1',
         urlPath: metadata.urlPath,
@@ -424,16 +437,33 @@ describe('chunked upload concurrency & cleanup invariants', () => {
         size: 100 / 1024 ** 2,
         path: metadata.fileKey,
       }
+      events.push('complete:committed')
+    })
+
+    await completionHoldingLock
+
+    mocks.listUploadedParts.mockImplementationOnce(async () => {
+      events.push('status:no-such-upload')
       const err = new Error('NoSuchUpload')
       err.name = 'NoSuchUpload'
       throw err
     })
 
-    const status = await chunks.getChunkUploadStatus(user, 'statusrace1')
+    const statusPromise = chunks.getChunkUploadStatus(user, 'statusrace1')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // Release completion commit; getChunkUploadStatus must wait for the lock and observe committedFile.
+    releaseCommit()
+
+    const [, status] = await Promise.all([completionPromise, statusPromise])
     expect(status.completed).toBe(true)
     if (status.completed) {
       expect(status.file.id).toBe('file-status-1')
     }
+    expect(events).toEqual([
+      'complete:lock-acquired',
+      'status:no-such-upload',
+      'complete:committed',
+    ])
   })
 
   it('blocks a fixed-settings token without profileId from accessing a chunk session with incompatible options (Bug 1F)', async () => {

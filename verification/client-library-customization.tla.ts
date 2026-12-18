@@ -157,7 +157,8 @@ export const checkEmbedLimit = (limit: -2 | 0 | 1 | 8) => {
 
 // --- Part 3: Client helpers, archive sleep, library changes & bulk ops ---
 let clientOk = true
-let sleepAlreadyAbortedHung = false
+let sleepInputAborted = false
+let sleepOutcome: 'idle' | 'rejected' | 'waiting' = 'idle'
 let activePasteClaims = 0
 let handoffPending = false
 let librarySubscribers = 0
@@ -198,10 +199,13 @@ export const checkClientSsr = () => {
 // checks `if (signal?.aborted) return Promise.reject(signal.reason)` upfront.
 export const archiveSleep = (alreadyAborted: boolean) => {
   if (mode !== 'client') return
+  sleepInputAborted = alreadyAborted
   if (alreadyAborted) {
-    // Rejects synchronously before scheduling a timer.
+    // Rejects immediately before scheduling a timer.
+    sleepOutcome = 'rejected'
     return
   }
+  sleepOutcome = 'waiting'
 }
 
 export const pasteClaimStep = (add: boolean) => {
@@ -227,7 +231,6 @@ export const librarySubscriptionStep = (op: 'add' | 'remove') => {
 let bulkAborted = false
 let bulkDone0 = false
 let bulkDone1 = false
-let bulkStartedAfterAbort = false
 
 export const bulkAbort = () => {
   if (mode !== 'client' || bulkAborted) return
@@ -288,10 +291,20 @@ export const timelineAlwaysValid = () => timelineOk
 export const embedsRespectLimit = () => embedsOk
 export const clientSsrAndSleepSafe = () =>
   clientOk &&
-  !sleepAlreadyAbortedHung &&
-  !bulkStartedAfterAbort &&
+  !(sleepInputAborted && sleepOutcome === 'waiting') &&
   activePasteClaims >= 0 &&
   librarySubscribers >= 0
+
+/** Aborted bulk runs never start processing remaining files.
+ * @always
+ */
+export const noBulkWorkStartedAfterAbort = (before: {
+  bulkAborted: boolean
+  bulkDone0: boolean
+  bulkDone1: boolean
+}) =>
+  !before.bulkAborted ||
+  (bulkDone0 === before.bulkDone0 && bulkDone1 === before.bulkDone1)
 
 /** Optimistic concurrency revision never decreases, and publish/restore/discard always clear draft. */
 /** @always */
