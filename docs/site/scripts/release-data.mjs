@@ -134,13 +134,27 @@ function inspectSource(repo, commit) {
 export function releaseSource(repo, release, { latest = false } = {}) {
   const tag = release.tag_name
   if (!stableTag.test(tag)) throw new Error(`Invalid stable release tag ${tag}`)
+  const resolve = () =>
+    git(repo, ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`])
   let commit
   try {
-    commit = git(repo, ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`])
+    commit = resolve()
   } catch {
-    throw new Error(
-      `Missing release tag ${tag}; fetch all tags before building`
-    )
+    // A release published after checkout, such as the one a release commit's
+    // own push run races, is listed by GitHub before the checkout has its tag.
+    try {
+      git(repo, [
+        'fetch',
+        '--no-tags',
+        'origin',
+        `refs/tags/${tag}:refs/tags/${tag}`,
+      ])
+      commit = resolve()
+    } catch {
+      throw new Error(
+        `Missing release tag ${tag}; fetch all tags before building`
+      )
+    }
   }
   const { version, paths, kind, pageSources, pages } = inspectSource(
     repo,
