@@ -286,6 +286,29 @@ test('missing rolling commit is fetched exactly without moving the local rolling
   assert.equal(localGit('tag', '--list'), 'rolling')
 })
 
+test('a release tag published after checkout is fetched before snapshotting', async (t) => {
+  const { repo, commit } = await fixture(t)
+  await commit('v1.0.0', '1.0.0', { 'README.md': '# First\n' })
+  const clone = await mkdtemp(resolve(tmpdir(), 'flare-release-clone-'))
+  t.after(() => rm(clone, { recursive: true, force: true }))
+  execFileSync('git', ['clone', '--no-local', repo, clone], { stdio: 'pipe' })
+  const published = await commit('v1.1.0', '1.1.0', {
+    'README.md': '# Released after checkout\n',
+  })
+  const { metadata, snapshot } = releaseSource(clone, release('v1.1.0'), {
+    latest: true,
+  })
+  assert.equal(metadata.commit, published)
+  assert.equal(
+    snapshot.files['README.md'].content,
+    '# Released after checkout\n'
+  )
+  assert.throws(
+    () => releaseSource(clone, release('v7.0.0')),
+    /Missing release tag/
+  )
+})
+
 test('handbook snapshot includes historical components and public contracts', async (t) => {
   const { repo, commit } = await fixture(t)
   await commit('v2.1.0', '2.1.0', {
