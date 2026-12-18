@@ -143,7 +143,6 @@ export const appearancePackSchema = z.strictObject({
   name: z.string().trim().min(1).max(80),
   appearance: appearanceDocumentSchema,
 })
-export type AppearancePack = z.infer<typeof appearancePackSchema>
 
 export const appearanceCommandSchema = z.discriminatedUnion('action', [
   z.strictObject({

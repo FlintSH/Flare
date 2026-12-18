@@ -5,18 +5,12 @@
     "components/**/*.{ts,tsx}",
     "lib/**/*.{ts,tsx}",
     "hooks/**/*.{ts,tsx}",
-    "proxy.ts"
+    "scripts/**/*.{js,mjs,cjs}"
   ],
   "project": ["**/*.{ts,tsx}"],
-  "ignoreDependencies": [
-    "eslint",
-    "postcss",
-    "tailwindcss",
-    "tla",
-    "typescript"
-  ],
+  "ignoreDependencies": ["tla"],
   "ignoreExportsUsedInFile": true,
-  "ignoreBinaries": ["prisma"],
+  "ignoreBinaries": ["playwright"],
   "includeEntryExports": true,
   "rules": {
     "classMembers": "error",
@@ -29,13 +23,8 @@
     "nsExports": "error",
     "nsTypes": "error"
   },
-  "ignore": [
-    "**/*.test.{ts,tsx}",
-    "**/*.spec.{ts,tsx}",
-    "**/*.tla.ts",
-    "**/__tests__/**",
-    "**/node_modules/**",
-    ".next/**",
-    "coverage/**"
-  ]
+  "ignore": ["**/*.tla.ts"],
+  "ignoreIssues": {
+    "components/ui/**": ["exports"]
+  }
 }

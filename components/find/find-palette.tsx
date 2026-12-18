@@ -13,7 +13,8 @@ import { usePermissions } from '@/hooks/use-permissions'
 
 import { optionId, useChoice } from './find-choice'
 import { FindList } from './find-list'
-import { ownKeys, peekLastFind, takeLastFind, useFind } from './use-find'
+import { ownKeys, peekLastFind, takeLastFind } from './find-memory'
+import { useFind } from './use-find'
 
 /**
  * What has focus, or, inside a panel that closes when search opens over it
