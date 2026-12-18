@@ -101,6 +101,24 @@ The official image runs database and configuration migrations on startup. It doe
 
 Test sign-in, upload, download, and any integrations you depend on after the update. Avoid unattended movement to `rolling` on an instance whose downtime or data loss would be costly.
 
+### Upgrading from 3.1 to 3.2
+
+Flare 3.2 adds an MCP server for AI agents, visual search, PP-OCRv6 text reading, resumable folder uploads, and reworked Upload, Paste, Links, and Profile pages. Use the normal backup and upgrade steps above. The official image applies seven database migrations, which only add tables, columns, and indexes, so allow a short pause in writes on a large instance. Nobody is signed out, and no environment variable is required. Existing API tokens, upload tokens, downloaded screenshot tool configs, and scripts keep working.
+
+Work through the items that apply to your installation. The sections after this one have the details.
+
+- **Every installation.** Reading text in images now runs in its own process: about 400 to 600 MB while it reads, stopping after 5 idle minutes. Its 31 MB model downloads from Hugging Face on first use. See [OCR with PP-OCRv6](#ocr-with-pp-ocrv6).
+- **Servers without internet access.** Set [`FLARE_OCR_MODEL_DIR`](./configuration#core-environment-variables) to a directory that already holds the model, and `FLARE_VISUAL_SEARCH_MODEL_DIR` if you plan to turn on visual search.
+- **New features that start off.** The [MCP server](#mcp-server) and [visual search](#visual-search) stay off until an administrator turns them on. Before turning on the MCP server, check that `NEXTAUTH_URL` is the address agents will use and that your proxy passes `/.well-known/` to Flare; see [agent sign-in](./reverse-proxy#agent-sign-in).
+- **A reverse proxy sits in front of Flare.** Browser uploads now send parts of up to 1 GiB on local storage and step down on their own when the proxy answers `413`. Maximum upload size can be set in TB or to **No limit**. If you raise it, raise the proxy's body limit too; see [align all upload limits](./reverse-proxy#align-all-upload-limits). On S3, [bucket CORS](./storage#direct-browser-uploads-to-s3-cors) lets browser parts skip the proxy.
+- **You watch for errors under load.** File delivery now has per-process admission and stream limits. Past them, requests answer `503` with `Retry-After: 1` instead of waiting, and S3 traffic uses three separate connection pools; see [connection pools and stream limits](./storage#connection-pools-and-stream-limits).
+- **You build your own image `FROM flintsh/flare` or run extra tools in the container.** The image is now based on `node:24-bookworm-slim` without compilers, Python, or Git; see [smaller official image](#smaller-official-image).
+- **Source installs.** Install ffmpeg for [video thumbnails](#video-thumbnails), or set `FLARE_FFMPEG_PATH`.
+- **Custom API clients and scripts.** Endpoints, fields, and authentication are unchanged, and responses only gain fields, such as the file's `id` in upload answers. Two things are looser: authenticated uploads are no longer limited to 30 starts a minute per client IP (set [`FLARE_UPLOAD_RATE_LIMIT`](./configuration#core-environment-variables) for a per-account cap), and a file sent as `application/octet-stream` is stored as the type its bytes are instead of being refused. See [upload errors and limits](/api/files#upload-errors-and-limits) and [connections and upload settings](#connections-and-upload-settings).
+- **Screenshot tools.** Configs downloaded earlier keep using the account upload token, now under **Profile → Integrations → Older setups**.
+
+Downgrading in place is not supported. To go back to 3.1, restore the database and uploads backup taken before upgrading, as described in [Rollback](#rollback). Settings saved on 3.2 that 3.1 doesn't know, such as an upload size in TB or **No limit**, are not read correctly by 3.1.
+
 ### Connections and upload settings
 
 This change lets a named token carry [upload settings](/api/authentication#upload-settings-on-a-token), gives each screenshot tool its own connection in **Profile → Integrations**, and lets upload profiles save a folder.
@@ -122,7 +140,7 @@ To roll back, follow [Rollback](#rollback). Older images ignore the table, and p
 
 ### OCR with PP-OCRv6
 
-Builds after 3.1.0 read text in images with PP-OCRv6 instead of Tesseract. On 13 generated test images (light and dark screenshots, code, a receipt photo, a tilted poster, small print) it found 98% of the words, where Tesseract found 79%. **Nothing is read again on its own**, so the upgrade adds no work to a running instance.
+Flare 3.2 reads text in images with PP-OCRv6 instead of Tesseract. On 13 generated test images (light and dark screenshots, code, a receipt photo, a tilted poster, small print) it found 98% of the words, where Tesseract found 79%. **Nothing is read again on its own**, so the upgrade adds no work to a running instance.
 
 - **Text already read.** It stays as it is and stays searchable. Settings → General counts these images under **Text in images** and offers to read them again; [**Index existing files**](/admin/#index-existing-files) does that in the background, newest first, and can be paused. A re-read that fails keeps the earlier text. Automatic tag rules on extracted text run on the new text, so a re-read can add tags that the old text didn't match; it never removes tags.
 - **Database.** The official image applies one migration, `20261205000000_modern_ocr`: it adds three columns to `File`, `ocrModel` (which model read the text; empty for text Tesseract read), `ocrQueued` (false; set when **Index existing files** asks for text to be read, or an upload or **Extract text** waits for the model) and `searchIndexedAt`, an index on `searchIndexedAt`, a small partial index on the files with `ocrQueued` set, and an empty `SearchIndexActivity` table for the live view in Settings. No rows change. Files already waiting for visual search when you upgrade are indexed as before, and their text is left alone. Source deployments run `npx prisma migrate deploy` before starting the updated app.
@@ -137,7 +155,7 @@ Rollback: an older image ignores the new columns and table and keeps using the t
 
 ### Visual search
 
-Builds after 3.1.0 can find images and videos by what they show. **It is off after the upgrade**, and search works exactly as before until someone with `settings.general` turns on [visual search](/admin/#visual-search) in **Settings → General**.
+Flare 3.2 can find images and videos by what they show. **It is off after the upgrade**, and search works exactly as before until someone with `settings.general` turns on [visual search](/admin/#visual-search) in **Settings → General**.
 
 - **Database.** The official image applies one migration, `20261204000000_visual_search`: it adds empty `FileVisualIndex` and `SearchIndexFailure` tables and a nullable `searchIndexPendingAt` column with an index on `File`. No rows change, and nothing is queued. Source deployments run `npx prisma migrate deploy` before starting the updated app.
 - **Saved settings.** `general.visualSearch.enabled` starts as `false` without a configuration migration.
@@ -151,7 +169,7 @@ Rollback: an older image ignores the new table, column and setting. Drop `FileVi
 
 ### MCP server
 
-Builds after 3.1.0 include an [MCP server](/admin/agents) that lets AI agents work with an account's files, archives, upload profiles, and settings. **It is off after the upgrade**, and nothing changes until someone with `settings.security` turns it on in **Settings → Access**: its routes answer `404`, Profile shows nothing about agents, and existing API tokens, upload tokens, and sessions work exactly as before. Turning it on later gives none of them access to it either; an agent connects only after a person signs it in through the browser or creates a token for it.
+Flare 3.2 includes an [MCP server](/admin/agents) that lets AI agents work with an account's files, archives, upload profiles, and settings. **It is off after the upgrade**, and nothing changes until someone with `settings.security` turns it on in **Settings → Access**: its routes answer `404`, Profile shows nothing about agents, and existing API tokens, upload tokens, and sessions work exactly as before. Turning it on later gives none of them access to it either; an agent connects only after a person signs it in through the browser or creates a token for it.
 
 - **Database.** The official image applies two migrations that add empty tables and change no rows: `20261121000000_agent_transfers` adds `AgentTransfer` with three indexes, and `20261122000000_agent_sign_in` adds `OAuthClient`, `OAuthCode`, `AgentConnection`, and `AgentToken` for [agent sign-in](#agent-sign-in). Source deployments run `npx prisma migrate deploy` before starting the updated app.
 - **Saved settings.** `general.mcp.enabled` and `general.mcp.administration` start as `false` on existing instances without a configuration migration. Administration through MCP adds no table or migration; turning it off rewrites the scopes of existing tokens and connections in the same save.
@@ -182,7 +200,7 @@ Rotating `NEXTAUTH_SECRET` does not disconnect agents, since tokens are checked 
 
 ### Video thumbnails
 
-Builds after 3.1.0 show a frame from each video on library cards, shared folder tiles, **View content**, the share page player, and [link previews](/guide/embeds), instead of a video icon and a generic picture. There is no setting to change. The official image applies one migration, `20261114000000_video_frames`, which adds an empty `VideoFrame` table and changes no rows.
+Flare 3.2 shows a frame from each video on library cards, shared folder tiles, **View content**, the share page player, and [link previews](/guide/embeds), instead of a video icon and a generic picture. There is no setting to change. The official image applies one migration, `20261114000000_video_frames`, which adds an empty `VideoFrame` table and changes no rows.
 
 - **Official image.** It now includes ffmpeg. Nothing else is needed, and the image is still [smaller than 3.1.0's](#smaller-official-image).
 - **Source installs.** Install ffmpeg on the server, or set [`FLARE_FFMPEG_PATH`](./configuration#core-environment-variables). Without it Flare works as before, logs `Video thumbnails are off` once, and video cards keep their icon.
@@ -196,7 +214,7 @@ Rollback: an older image leaves the `VideoFrame` table alone, and the database s
 
 ### Smaller official image
 
-Builds after 3.1.0 ship a smaller image that is quicker to pull and to build. The `linux/amd64` image is about 470 MiB to download, where 3.1.0 was 941 MiB, even though it now carries ffmpeg; unpacked, the `linux/arm64` image takes about 1.4 GiB of disk instead of 3.6 GiB for the same contents in the earlier layout. Flare itself runs the same way: the same startup script, migrations, port, health check, user (UID/GID `1001`), and `/app/uploads` volume. There is no database migration and no setting to change.
+Flare 3.2 ships a smaller image that is quicker to pull and to build. The `linux/amd64` image is about 470 MiB to download, where 3.1.0 was 941 MiB, even though it now carries ffmpeg; unpacked, the `linux/arm64` image takes about 1.4 GiB of disk instead of 3.6 GiB for the same contents in the earlier layout. Flare itself runs the same way: the same startup script, migrations, port, health check, user (UID/GID `1001`), and `/app/uploads` volume. There is no database migration and no setting to change.
 
 - **What it contains.** The image is built on `node:24-bookworm-slim` instead of the full `node:24`, and holds Flare's production dependencies and compiled app. `curl`, `openssl`, `ffmpeg`, and the pinned `pnpm` are still there, so `pnpm prisma` commands still work inside the container.
 - **What it no longer contains.** Compilers, `make`, Python, Git, `wget`, and other build tools from the full Node.js image, and Flare's development dependencies such as the test runner, linter, and formatter. Earlier images also carried a second copy of every dependency; that is gone.
