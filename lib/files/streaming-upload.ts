@@ -67,10 +67,6 @@ export async function parseSingleFileUpload({
   }
   req.signal.throwIfAborted()
 
-  const nodeStream = Readable.fromWeb(
-    req.body as unknown as Parameters<typeof Readable.fromWeb>[0]
-  )
-
   return await new Promise<ParseUploadResult>((resolve, reject) => {
     const bb = busboy({
       headers: { 'content-type': contentType },
@@ -82,6 +78,10 @@ export async function parseSingleFileUpload({
       // Latin-1 unless told otherwise. `filename*` still declares its own.
       defParamCharset: 'utf8',
     })
+
+    const nodeStream = Readable.fromWeb(
+      req.body as unknown as Parameters<typeof Readable.fromWeb>[0]
+    )
 
     const fields: Record<string, string> = {}
     const uploadAbort = new AbortController()
@@ -223,7 +223,9 @@ export async function parseSingleFileUpload({
             uploadAbort.signal
           )
 
-          upload = { ...destination, mimeType, size }
+          if (!limitHit && !settled && !uploadAbort.signal.aborted) {
+            upload = { ...destination, mimeType, size }
+          }
         } finally {
           uploadSettled = true
         }
@@ -241,7 +243,9 @@ export async function parseSingleFileUpload({
 
     bb.on('close', () => {
       filePromise
-        .then(() => finish({ upload, fields, limitHit }))
+        .then(() =>
+          finish({ upload: limitHit ? null : upload, fields, limitHit })
+        )
         .catch((error) => fail(error as Error))
     })
 

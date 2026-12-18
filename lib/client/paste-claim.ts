@@ -22,8 +22,14 @@ export function pasteClaimed() {
 
 /** Whether a paste on `target` goes into something being typed in. */
 export function isEditable(target: EventTarget | null) {
-  if (!(target instanceof Element)) return false
-  if (target instanceof HTMLElement && target.isContentEditable) return true
+  if (!target || typeof Element === 'undefined' || !(target instanceof Element))
+    return false
+  if (
+    typeof HTMLElement !== 'undefined' &&
+    target instanceof HTMLElement &&
+    target.isContentEditable
+  )
+    return true
   return Boolean(
     target.closest(
       'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"]'

@@ -177,4 +177,74 @@ describe('interval workers', () => {
     expect(run).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('runs again promptly when woken while a run is already in progress', async () => {
+    let finishFirst!: () => void
+    const run = vi
+      .fn()
+      .mockImplementationOnce(
+        () => new Promise<void>((resolve) => (finishFirst = resolve))
+      )
+      .mockResolvedValue(undefined)
+    const worker = start({ everyMs: 60_000, run })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(run).toHaveBeenCalledTimes(1)
+
+    // Multiple wakes while busy coalesce into a single follow-up run once the current run finishes.
+    worker.wake()
+    worker.wake()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(run).toHaveBeenCalledTimes(1)
+
+    finishFirst()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(run).toHaveBeenCalledTimes(2)
+
+    // No duplicate follow-up runs before the next periodic interval (at t=120_000).
+    await vi.advanceTimersByTimeAsync(59_988)
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not drop a runAgainIn(0) timer that fires while the current run is still awaiting', async () => {
+    let finishFirst!: () => void
+    const run = vi
+      .fn()
+      .mockImplementationOnce(
+        (controls: { runAgainIn(ms: number): void }) =>
+          new Promise<void>((resolve) => {
+            controls.runAgainIn(0)
+            finishFirst = resolve
+          })
+      )
+      .mockResolvedValue(undefined)
+    start({ everyMs: 60_000, run })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(run).toHaveBeenCalledTimes(1)
+
+    // The 0ms timer fires while the first run is still in progress.
+    await vi.advanceTimersByTimeAsync(1)
+    expect(run).toHaveBeenCalledTimes(1)
+
+    // Finishing the first run triggers the follow-up immediately rather than waiting 60s.
+    finishFirst()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not schedule a pending wake after stop()', async () => {
+    let finishFirst!: () => void
+    const run = vi
+      .fn()
+      .mockImplementationOnce(
+        () => new Promise<void>((resolve) => (finishFirst = resolve))
+      )
+    const worker = start({ everyMs: 60_000, run })
+    await vi.advanceTimersByTimeAsync(60_000)
+    worker.wake()
+    worker.stop()
+    finishFirst()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })

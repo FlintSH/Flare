@@ -235,6 +235,15 @@ describe("the owner's links", () => {
     })
     expect(links.delete).toHaveBeenCalledWith({ where: { id: 'cm_link' } })
   })
+
+  it('reports a link deleted mid-delete as missing instead of 500', async () => {
+    links.findUnique.mockResolvedValue({ userId: 'owner' })
+    links.delete.mockRejectedValue(prismaError('P2025'))
+    await expect(deleteOwnShortLink('owner', 'cm_link')).rejects.toMatchObject({
+      status: 404,
+      message: 'URL not found',
+    })
+  })
 })
 
 describe('moderating an account', () => {
@@ -363,5 +372,16 @@ describe('following a short link', () => {
       targetId: 'cm_link',
       targetName: 'aB3_dE',
     })
+  })
+
+  it('returns null when a link is deleted between lookup and click increment', async () => {
+    links.findUnique.mockResolvedValue(stored)
+    links.update.mockRejectedValue(prismaError('P2025'))
+    const request: AuditContext = {}
+    const target = await auditContext.run(request, () =>
+      followShortLink('aB3_dE')
+    )
+    expect(target).toBeNull()
+    expect(request.targetId).toBeUndefined()
   })
 })

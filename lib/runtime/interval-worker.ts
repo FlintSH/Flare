@@ -4,7 +4,7 @@ import type { Logger } from '@/lib/logger'
 export interface IntervalWorker {
   /** Clears the worker's timers. A run already in progress finishes. */
   stop(): void
-  /** Runs it now rather than at the next interval, unless a run is going. */
+  /** Runs it now rather than at the next interval, or right after a run in progress finishes. */
   wake(): void
 }
 
@@ -53,12 +53,43 @@ export function startIntervalWorker({
   const timeouts = new Set<NodeJS.Timeout>()
   let busy = false
   let stopped = false
+  let rerunPending = false
+  let wakeTimer: NodeJS.Timeout | null = null
+
+  const scheduleRun = (ms: number, isWake = false) => {
+    if (stopped) return
+    if (isWake) {
+      if (busy) {
+        rerunPending = true
+        return
+      }
+      if (wakeTimer) return
+    }
+    const timeout = setTimeout(() => {
+      timeouts.delete(timeout)
+      if (wakeTimer === timeout) wakeTimer = null
+      if (stopped) return
+      if (busy) {
+        rerunPending = true
+        return
+      }
+      void tick()
+    }, ms)
+    timeout.unref()
+    timeouts.add(timeout)
+    if (isWake) wakeTimer = timeout
+  }
 
   const tick = () =>
     // Timers inherit the async context of whoever started them, such as a
     // request, so each run starts a fresh one attributed to System.
     auditContext.run({ actorId: null, actorName: 'System' }, async () => {
       if (stopped || busy) return
+      if (wakeTimer) {
+        clearTimeout(wakeTimer)
+        timeouts.delete(wakeTimer)
+        wakeTimer = null
+      }
       busy = true
       try {
         await run(controls)
@@ -66,18 +97,16 @@ export function startIntervalWorker({
         logger.warn(failure)
       } finally {
         busy = false
+        if (rerunPending && !stopped) {
+          rerunPending = false
+          scheduleRun(0, true)
+        }
       }
     })
 
   const controls = {
     runAgainIn(ms: number) {
-      if (stopped) return
-      const timeout = setTimeout(() => {
-        timeouts.delete(timeout)
-        void tick()
-      }, ms)
-      timeout.unref()
-      timeouts.add(timeout)
+      scheduleRun(ms, false)
     },
   }
 
@@ -86,9 +115,11 @@ export function startIntervalWorker({
   if (firstRunAfterMs !== undefined) controls.runAgainIn(firstRunAfterMs)
 
   const worker: IntervalWorker = {
-    wake: () => controls.runAgainIn(0),
+    wake: () => scheduleRun(0, true),
     stop() {
       stopped = true
+      rerunPending = false
+      wakeTimer = null
       clearInterval(interval)
       for (const timeout of timeouts) clearTimeout(timeout)
       timeouts.clear()

@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 
 import { recordAudit } from '@/lib/audit'
-import { getConfig } from '@/lib/config'
+import { getConfig, readConfig } from '@/lib/config'
 import { lockRoleChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
@@ -67,8 +67,16 @@ export const POST = api(async (request) => {
 
   const hashedPassword = await hashAccountPassword(body.password)
 
-  const { user, redeemed } = await prisma.$transaction(async (tx) => {
+  const outcome = await prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)
+    // Recheck under the settings/role lock in case an administrator closed
+    // public registrations while this request was hashing its password.
+    if (
+      body.invite === undefined &&
+      !(await readConfig(tx)).settings.general.registrations.enabled
+    ) {
+      return null
+    }
     // Redeemed in the same transaction: a rejected sign-up never spends a use.
     const redeemed =
       body.invite === undefined ? null : await redeemInvite(tx, body.invite)
@@ -86,6 +94,8 @@ export const POST = api(async (request) => {
     if (!created) throw new HttpError(400, 'User already exists')
     return { user: created, redeemed }
   })
+  if (!outcome) return new NextResponse(null, { status: 404 })
+  const { user, redeemed } = outcome
   if (redeemed)
     await recordAudit({
       action: 'invite.redeem',

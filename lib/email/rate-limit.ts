@@ -6,11 +6,14 @@ import type { EmailConfig } from './schema'
 
 /** A full email limit refused the request; it resets in `retryAfter` seconds. */
 export class EmailRateLimitError extends HttpError {
-  constructor(readonly retryAfter: number) {
+  readonly retryAfter: number
+
+  constructor(retryAfter: number) {
     super(429, 'Too many email requests. Please try again later.', {
       headers: { 'Retry-After': String(retryAfter) },
     })
     this.name = 'EmailRateLimitError'
+    this.retryAfter = retryAfter
   }
 }
 

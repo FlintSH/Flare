@@ -248,6 +248,7 @@ export function archiveErrorMessage(error: unknown) {
 }
 
 function sleep(ms: number, signal?: AbortSignal) {
+  if (signal?.aborted) return Promise.reject(signal.reason)
   return new Promise<void>((resolve, reject) => {
     const abort = () => {
       clearTimeout(timer)

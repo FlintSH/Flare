@@ -21,6 +21,11 @@ import {
   timelineWindow,
   uploadHref,
 } from '@/lib/library/contract'
+import {
+  bucketAt,
+  bucketLabel,
+  timelineLayout,
+} from '@/lib/library/timeline-layout'
 
 vi.mock('@/lib/database/prisma', () => ({ prisma: {} }))
 
@@ -130,6 +135,48 @@ describe('timeline windows', () => {
       dateFrom: '2026-10-05T00:00:00.000Z',
       dateTo: '2026-10-06T00:00:00.000Z',
     })
+  })
+
+  it('clamps timelineWindow length to zero when page exceeds bucket count or pageSize is non-positive', () => {
+    expect(timelineWindow(view(), timeline, bucket, 5, 48).length).toBe(0)
+    expect(timelineWindow(view(), timeline, bucket, 0, 48).length).toBe(48)
+    expect(timelineWindow(view(), timeline, bucket, 1, 0).length).toBe(0)
+    expect(timelineWindow(view(), timeline, bucket, 1, -10).length).toBe(0)
+  })
+
+  it('guards timelineLayout and bucketLabel against non-positive columns, empty buckets, invalid dates, and bad timezones', () => {
+    const empty = {
+      total: 0,
+      snapshot: timeline.snapshot,
+      groupBy: 'month' as const,
+      timezone: 'UTC',
+      buckets: [],
+    }
+    expect(bucketAt([], 0)).toBeUndefined()
+    for (const badColumns of [0, -2, Number.NaN]) {
+      const grouped = timelineLayout(empty, badColumns, true)
+      expect(grouped.rowCount).toBe(0)
+      expect(grouped.rowAt(0)).toBe(0)
+      expect(grouped.row(0)).toEqual({ heading: null, indices: [] })
+
+      const flat = timelineLayout(
+        { ...empty, total: 3, buckets: [bucket] },
+        badColumns,
+        false
+      )
+      expect(flat.rowCount).toBe(3)
+      expect(flat.rowAt(2)).toBe(2)
+    }
+
+    expect(bucketLabel({ ...bucket, from: 'not-a-date' }, 'month', 'UTC')).toBe(
+      'All files'
+    )
+    expect(bucketLabel(bucket, 'month', 'Mars/Olympus_Mons')).toBe(
+      bucketLabel(bucket, 'month', 'UTC')
+    )
+    expect(bucketLabel(bucket, 'week', '')).toBe(
+      bucketLabel(bucket, 'week', 'UTC')
+    )
   })
 })
 

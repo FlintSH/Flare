@@ -8,6 +8,9 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
 
+minimumReleaseAgeExclude:
+  - tla@0.0.22
+
 # addressing security advisories for transitive deps
 overrides:
   'postcss@<8.5.18': ^8.5.25

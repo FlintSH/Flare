@@ -98,7 +98,7 @@ class OCRQueue {
         logger.debug('OCR processing is disabled in settings, skipping queue', {
           fileId: task.fileId,
         })
-        await prisma.file.update({
+        await prisma.file.updateMany({
           where: { id: task.fileId },
           data: {
             isOcrProcessed: true,
@@ -201,7 +201,10 @@ class OCRQueue {
         // Upload processing can queue the same file while this is charged.
         const queued = this.inFlight.get(task.fileId)
         if (queued) {
-          await charge?.refund()
+          if (charge)
+            await Promise.resolve()
+              .then(() => charge.refund())
+              .catch(() => {})
           return { work: queued }
         }
         const work = this.enqueue(task, true)

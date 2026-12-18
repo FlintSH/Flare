@@ -21,6 +21,7 @@ on:
       - '!types/**'
       - '!prisma/**'
       - '!__tests__/**'
+      - '!verification/**'
       - '!scripts/**'
       - '!examples/**'
       - '!lib/**'

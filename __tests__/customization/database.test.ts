@@ -85,6 +85,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
     const { uploadLimiter } = await import('@/lib/security/rate-limit')
     await uploadLimiter.delete('127.0.0.1')
     await prisma.user.deleteMany()
+    await prisma.role.deleteMany({ where: { systemKey: null } })
     await prisma.event.deleteMany()
     await prisma.config.deleteMany()
     const initial = structuredClone(config.DEFAULT_CONFIG)
@@ -847,6 +848,14 @@ suite('customization contracts against disposable PostgreSQL', () => {
 
       // An administration scope is never added, whoever asks.
       authentication.user = { id: 'owner-one', permissions: ['administrator'] }
+      await prisma.role.create({
+        data: {
+          name: 'Customization Test Admin',
+          position: 100,
+          permissions: ['administrator'],
+          users: { connect: { id: 'owner-one' } },
+        },
+      })
       await config.updateConfig({
         settings: { general: { mcp: { enabled: true, administration: true } } },
       })

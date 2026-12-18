@@ -60,14 +60,20 @@ async function localSlot(signal: AbortSignal): Promise<() => void> {
   if (local.running < STORAGE_DELETION_LOCAL_AT_ONCE) local.running++
   else
     await new Promise<void>((resolve, reject) => {
+      let settled = false
       const giveUp = () => {
+        if (settled) return
+        settled = true
         clearTimeout(timer)
         signal.removeEventListener('abort', giveUp)
-        local.waiting.splice(local.waiting.indexOf(next), 1)
+        const index = local.waiting.indexOf(next)
+        if (index !== -1) local.waiting.splice(index, 1)
         reject(new StillDeleting())
       }
       // Called with the slot already this job's.
       const next = () => {
+        if (settled) return
+        settled = true
         clearTimeout(timer)
         signal.removeEventListener('abort', giveUp)
         resolve()

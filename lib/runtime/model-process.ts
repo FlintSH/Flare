@@ -99,7 +99,7 @@ export function modelProcess(options: ModelProcessOptions) {
 
   function start(): Promise<ChildProcess> {
     if (state.ready) return state.ready
-    state.ready = new Promise<ChildProcess>((resolve, reject) => {
+    const ready = new Promise<ChildProcess>((resolve, reject) => {
       const child = fork(
         join(/* turbopackIgnore: true */ process.cwd(), ...options.script),
         options.args(),
@@ -123,6 +123,11 @@ export function modelProcess(options: ModelProcessOptions) {
       child.on('message', (message: Answer) => {
         if (message.ready) {
           clearTimeout(startup)
+          if (state.ready !== ready) {
+            child.kill('SIGTERM')
+            reject(new Error(`${options.name} was replaced before starting`))
+            return
+          }
           state.child = child
           resolve(child)
           return
@@ -148,7 +153,7 @@ export function modelProcess(options: ModelProcessOptions) {
         // One that exits before it is ready is cleared by the catch below.
         if (state.child === child) {
           state.child = null
-          state.ready = null
+          if (state.ready === ready) state.ready = null
         }
         const error = new Error(
           `${options.name} exited (${signal ?? code})${errors ? `: ${errors.trim().split('\n').pop()}` : ''}`
@@ -158,11 +163,12 @@ export function modelProcess(options: ModelProcessOptions) {
         failAll(child, error)
       })
     })
-    // A failed start is tried again by the next request.
-    state.ready.catch(() => {
-      state.ready = null
+    state.ready = ready
+    // A failed start is tried again by the next request without clearing a replacement.
+    ready.catch(() => {
+      if (state.ready === ready) state.ready = null
     })
-    return state.ready
+    return ready
   }
 
   /**

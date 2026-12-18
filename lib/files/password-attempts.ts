@@ -182,7 +182,7 @@ export function filePasswordAttempt(fileId: string, password: string) {
 
 export type FilePasswordAdmission =
   | { admitted: false; retryAfterSeconds: number }
-  | { admitted: true; settle(correct: boolean): void }
+  | { admitted: true; settle(correct: boolean, at?: number): void }
 
 /**
  * Admit one password comparison. A full window pauses every check, even the
@@ -210,26 +210,26 @@ export function admitFilePasswordAttempt(
   }
   if (resetAt) return { admitted: false, ...retryAfter(resetAt, now) }
 
+  const admittedBuckets: { scope: Scope; bucket: Bucket }[] = []
   for (const scope of limits) {
     const bucket = ensureBucket(scope, now)
     if (!bucket)
       return { admitted: false, ...retryAfter(fileTableRoomAt(now), now) }
+    admittedBuckets.push({ scope, bucket })
+  }
+  for (const { bucket } of admittedBuckets) {
     bucket.pending.set(attempt, (bucket.pending.get(attempt) ?? 0) + 1)
   }
   let settled = false
   return {
     admitted: true,
-    settle(correct) {
+    settle(correct, at = Date.now()) {
       if (settled) return
       settled = true
-      const at = Date.now()
-      for (const scope of limits) {
-        const bucket = scope.table.get(scope.key)
-        if (bucket) {
-          const remaining = (bucket.pending.get(attempt) ?? 1) - 1
-          if (remaining > 0) bucket.pending.set(attempt, remaining)
-          else bucket.pending.delete(attempt)
-        }
+      for (const { scope, bucket } of admittedBuckets) {
+        const remaining = (bucket.pending.get(attempt) ?? 1) - 1
+        if (remaining > 0) bucket.pending.set(attempt, remaining)
+        else bucket.pending.delete(attempt)
         if (!correct) {
           const live = ensureBucket(scope, at)
           if (live && live.failures.size < scope.limit)
@@ -246,7 +246,12 @@ export function clearFilePasswordFailures(
   fileId: string,
   requester: string | null
 ) {
-  if (requester) state.requesters.delete(requesterKey(fileId, requester))
+  if (!requester) return
+  const key = requesterKey(fileId, requester)
+  const bucket = state.requesters.get(key)
+  if (!bucket) return
+  bucket.failures.clear()
+  if (bucket.pending.size === 0) state.requesters.delete(key)
 }
 
 // The stored hash is part of the key, so changing or removing the file's

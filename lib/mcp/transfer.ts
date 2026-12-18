@@ -260,15 +260,20 @@ export async function findTransfer(
 /**
  * Take a single-use URL for one request, and keep its row for `holdHours`.
  * One conditional write decides, so only one request gets the URL: a second
- * one, even a simultaneous one, is refused.
+ * one, even a simultaneous one, is refused. When `claimedAt` is supplied it
+ * is stored as the claim fence so `release`, `endExport` and `consumeUpload`
+ * act only on the claim this request took.
  */
-async function claim(id: string, holdHours: number): Promise<boolean> {
-  const now = new Date()
+async function claim(
+  id: string,
+  holdHours: number,
+  claimedAt = new Date()
+): Promise<boolean> {
   const { count } = await prisma.agentTransfer.updateMany({
-    where: { id, claimedAt: null, expiresAt: { gt: now } },
+    where: { id, claimedAt: null, expiresAt: { gt: claimedAt } },
     data: {
-      claimedAt: now,
-      expiresAt: new Date(now.getTime() + holdHours * 3_600_000),
+      claimedAt,
+      expiresAt: new Date(claimedAt.getTime() + holdHours * 3_600_000),
     },
   })
   return count === 1
@@ -276,17 +281,25 @@ async function claim(id: string, holdHours: number): Promise<boolean> {
 
 /**
  * Give a single-use URL back, with the `minutes` it had from when it was
- * made: it can be used again until then.
+ * made: it can be used again until then. Fenced on `claimedAt` so a delayed
+ * or duplicate release never clears a different request's active claim or
+ * rewinds its expiry into the past.
  */
-async function release(id: string, minutes: number): Promise<void> {
+async function release(
+  id: string,
+  minutes: number,
+  claimedAt?: Date
+): Promise<void> {
   try {
     const held = await prisma.agentTransfer.findUnique({
       where: { id },
-      select: { createdAt: true },
+      select: { createdAt: true, claimedAt: true },
     })
-    if (!held) return
+    if (!held?.claimedAt) return
+    const fence = claimedAt ?? held.claimedAt
+    if (held.claimedAt.getTime() !== fence.getTime()) return
     await prisma.agentTransfer.updateMany({
-      where: { id },
+      where: { id, claimedAt: fence },
       data: {
         claimedAt: null,
         expiresAt: new Date(held.createdAt.getTime() + minutes * 60_000),
@@ -303,16 +316,16 @@ async function release(id: string, minutes: number): Promise<void> {
  * upload using it: publication has to find it, so the sweep of expired URLs
  * must not take it from under a file that is still arriving.
  */
-export function claimUpload(id: string): Promise<boolean> {
-  return claim(id, UPLOAD_HOLD_HOURS)
+export function claimUpload(id: string, claimedAt?: Date): Promise<boolean> {
+  return claim(id, UPLOAD_HOLD_HOURS, claimedAt)
 }
 
 /**
  * Give an upload URL back when its upload failed before a file was
  * published, with the time it had: it can be used again until then.
  */
-export function releaseUpload(id: string): Promise<void> {
-  return release(id, UPLOAD_MINUTES)
+export function releaseUpload(id: string, claimedAt?: Date): Promise<void> {
+  return release(id, UPLOAD_MINUTES, claimedAt)
 }
 
 /**
@@ -320,25 +333,27 @@ export function releaseUpload(id: string): Promise<void> {
  * request gets it. The row is kept while the export is sent, so the URL
  * stays taken, and counted, for as long as its download runs.
  */
-export function claimExport(id: string): Promise<boolean> {
-  return claim(id, EXPORT_HOLD_HOURS)
+export function claimExport(id: string, claimedAt?: Date): Promise<boolean> {
+  return claim(id, EXPORT_HOLD_HOURS, claimedAt)
 }
 
 /**
  * Give an export URL back when its export failed before a byte of it was
  * sent, with the time it had: it can be used again until then.
  */
-export function releaseExport(id: string): Promise<void> {
-  return release(id, EXPORT_MINUTES)
+export function releaseExport(id: string, claimedAt?: Date): Promise<void> {
+  return release(id, EXPORT_MINUTES, claimedAt)
 }
 
 /**
  * Remove an export URL once its download has ended, whether it finished or
  * broke off part way: either way the URL is used up.
  */
-export async function endExport(id: string): Promise<void> {
+export async function endExport(id: string, claimedAt?: Date): Promise<void> {
   try {
-    await prisma.agentTransfer.deleteMany({ where: { id } })
+    await prisma.agentTransfer.deleteMany({
+      where: claimedAt ? { id, claimedAt } : { id },
+    })
   } catch {
     // A row that cannot be removed stays taken until it is swept.
   }
@@ -379,8 +394,11 @@ export async function deleteExpiredTransfers(now = new Date()) {
  */
 export async function consumeUpload(
   tx: Prisma.TransactionClient,
-  id: string
+  id: string,
+  claimedAt?: Date
 ): Promise<boolean> {
-  const { count } = await tx.agentTransfer.deleteMany({ where: { id } })
+  const { count } = await tx.agentTransfer.deleteMany({
+    where: claimedAt ? { id, claimedAt } : { id },
+  })
   return count === 1
 }

@@ -55,12 +55,12 @@ export function settingsPatchAllowed(
           Object.entries(value).every(([field, fieldValue]) =>
             field === 'mcp'
               ? mcpPatchAllowed(subject, fieldValue)
-              : generalPermissions[field] &&
+              : Object.hasOwn(generalPermissions, field) &&
                 hasPermission(subject, generalPermissions[field])
           )
         )
-      return Boolean(
-        sectionPermissions[key] &&
+      return (
+        Object.hasOwn(sectionPermissions, key) &&
         hasPermission(subject, sectionPermissions[key])
       )
     })

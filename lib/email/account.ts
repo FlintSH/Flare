@@ -204,16 +204,18 @@ export async function confirmEmailToken(token: string, config: EmailConfig) {
     if (record.email !== user.pendingEmail)
       throw new EmailHttpError('This email link is invalid or expired.')
     if (config.changes.requireOldEmail && !user.pendingEmailOldConfirmed) {
-      const approval = await tx.emailToken.findFirst({
-        where: {
-          userId: user.id,
-          purpose: 'change_approval',
-          email: user.email!,
-          createdAt: { gte: record.createdAt },
-          consumedAt: null,
-          expiresAt: { gt: new Date() },
-        },
-      })
+      const approval = user.email
+        ? await tx.emailToken.findFirst({
+            where: {
+              userId: user.id,
+              purpose: 'change_approval',
+              email: user.email,
+              createdAt: { gte: record.createdAt },
+              consumedAt: null,
+              expiresAt: { gt: new Date() },
+            },
+          })
+        : null
       if (!approval)
         throw new EmailHttpError(
           'This email change requires approval from your current address. Start the email change again to request an approval link.'
@@ -300,11 +302,13 @@ export async function enrollEmail(
   account: EmailAccount,
   password: string | undefined
 ) {
-  const { user, session, config } = account
+  const { user, session } = account
   await assertFreshIdentity(user, { password }, session, {
     secondFactor: false,
   })
   await prisma.$transaction(async (tx) => {
+    const config = await getEmailConfigForUpdate(tx)
+    if (!config.enabled) throw new EmailHttpError('Email is disabled.')
     const fresh = await lockConfirmedUser(tx, account, password)
     if (hasVerifiedEmail(fresh, config)) return
     assertAccountUnchanged(fresh, user)
@@ -317,8 +321,10 @@ export async function enrollEmail(
   return 'A verification link was sent to your email address.'
 }
 
-export async function resendVerification({ user, config }: EmailAccount) {
+export async function resendVerification({ user }: EmailAccount) {
   await prisma.$transaction(async (tx) => {
+    const config = await getEmailConfigForUpdate(tx)
+    if (!config.enabled) throw new EmailHttpError('Email is disabled.')
     const fresh = await lockEmailUser(tx, user.id)
     if (hasVerifiedEmail(fresh, config)) return
     if (!canResendVerification(fresh, config))

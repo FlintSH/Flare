@@ -365,26 +365,28 @@ function dueJobs(now: number): Prisma.EventWhereInput {
 }
 
 // Compare-and-set against the row as read: a process holding an older snapshot
-// claims nothing, so two processes never run the same attempt. The claim time
-// comes from the clock `dueJobs` uses to decide the claim was abandoned.
-async function claim(job: Event): Promise<boolean> {
+// claims nothing, so two processes never run the same attempt. Returns the
+// claim timestamp written on the row so failure handling is fenced to this
+// exact claim even if another worker takes over after lease expiry.
+async function claim(job: Event): Promise<Date | null> {
+  const claimedAt = new Date()
   const { count } = await prisma.event.updateMany({
     where: { id: job.id, status: job.status, updatedAt: job.updatedAt },
-    data: { status: 'PROCESSING', updatedAt: new Date() },
+    data: { status: 'PROCESSING', updatedAt: claimedAt },
   })
-  return count === 1
+  return count === 1 ? claimedAt : null
 }
 
-async function recordFailure(job: Event, error: unknown) {
+async function recordFailure(job: Event, claimedAt: Date, error: unknown) {
   const retry = job.retryCount < job.maxRetries
   const failure = {
     failedAt: new Date(),
     error: error instanceof Error ? error.message : 'Unknown error',
   }
   try {
-    // A job cancelled meanwhile stays cancelled.
+    // A job cancelled or reclaimed by another worker stays untouched.
     await prisma.event.updateMany({
-      where: { id: job.id, status: 'PROCESSING' },
+      where: { id: job.id, status: 'PROCESSING', updatedAt: claimedAt },
       data: retry
         ? { ...failure, status: 'PENDING', retryCount: { increment: 1 } }
         : { ...failure, status: 'FAILED' },
@@ -411,12 +413,13 @@ export async function processDueExpirations(): Promise<void> {
     take: BATCH,
   })
   for (const job of due) {
-    if (!(await claim(job))) continue
+    const claimedAt = await claim(job)
+    if (!claimedAt) continue
     let failure: Record<string, unknown> | null = null
     try {
       await applyFileExpiration(job)
     } catch (error) {
-      failure = await recordFailure(job, error)
+      failure = await recordFailure(job, claimedAt, error)
     }
     await recordAudit({
       action: failure ? 'event.failed' : 'event.completed',

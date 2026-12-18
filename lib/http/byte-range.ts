@@ -21,12 +21,14 @@ export function parseByteRange(
   if (!match[1]) {
     // Suffix range: the final N bytes. Oversized values select the whole file.
     const suffix = Number(match[2])
-    if (suffix === 0 || size === 0) return 'unsatisfiable'
+    if (suffix === 0 || !Number.isFinite(size) || size <= 0)
+      return 'unsatisfiable'
     return { start: Math.max(0, size - suffix), end: size - 1 }
   }
   const start = Number(match[1])
   const last = match[2] ? Number(match[2]) : Infinity
   if (last < start) return null
-  if (start >= size) return 'unsatisfiable'
+  if (!Number.isFinite(size) || size <= 0 || start >= size)
+    return 'unsatisfiable'
   return { start, end: Math.min(last, size - 1) }
 }

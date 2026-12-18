@@ -8,7 +8,13 @@
     "proxy.ts"
   ],
   "project": ["**/*.{ts,tsx}"],
-  "ignoreDependencies": ["eslint", "postcss", "tailwindcss", "typescript"],
+  "ignoreDependencies": [
+    "eslint",
+    "postcss",
+    "tailwindcss",
+    "tla",
+    "typescript"
+  ],
   "ignoreExportsUsedInFile": true,
   "ignoreBinaries": ["prisma"],
   "includeEntryExports": true,
@@ -26,6 +32,7 @@
   "ignore": [
     "**/*.test.{ts,tsx}",
     "**/*.spec.{ts,tsx}",
+    "**/*.tla.ts",
     "**/__tests__/**",
     "**/node_modules/**",
     ".next/**",

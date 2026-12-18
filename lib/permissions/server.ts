@@ -281,15 +281,32 @@ export async function assertAccessibleAdministrator(
     where: everyone?.permissions.includes('administrator')
       ? {}
       : { roles: { some: { permissions: { has: 'administrator' } } } },
+    include: {
+      _count: {
+        select: {
+          passkeys: true,
+          passkeyRecoveryCodes: true,
+        },
+      },
+    },
   })
   if (
-    !administrators.some(
-      (user) =>
-        Boolean(
-          (user.email && user.password) ||
-          (oidcPrefix && user.oidcSubject?.startsWith(oidcPrefix))
-        ) && hasDurableEmailAccess(user, email)
-    )
+    !administrators.some((user) => {
+      // Match lib/auth/index.ts and lib/auth/security/fallback.ts: OIDC
+      // rejects accounts with local TOTP, and required passkeys block both
+      // password and OIDC unless a passkey or passkey recovery code exists.
+      const hasFallback = Boolean(
+        (user.email && user.password) ||
+        (oidcPrefix &&
+          user.oidcSubject?.startsWith(oidcPrefix) &&
+          !user.totpSecret)
+      )
+      const canSignInNow =
+        !user.passkeyRequired ||
+        (user._count?.passkeys ?? 0) > 0 ||
+        (Boolean(user.email) && (user._count?.passkeyRecoveryCodes ?? 0) > 0)
+      return hasFallback && canSignInNow && hasDurableEmailAccess(user, email)
+    })
   )
     throw new PermissionError(
       'Keep at least one administrator who can sign in and meets the email access policy',

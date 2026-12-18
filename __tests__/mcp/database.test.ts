@@ -3683,6 +3683,14 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
 
       it('applies an edit of the connection to the access tokens it already issued, at once', async () => {
+        await prisma.role.create({
+          data: {
+            name: 'Token Managers',
+            position: 10,
+            permissions: ['tokens.manage'],
+            users: { connect: { id: 'mcp-alex' } },
+          },
+        })
         const { pair, connectionId } = await connect()
         expect((await principalFor(pair.access_token))!.scopes).toEqual(READ)
         await integrations.runIntegrationCommand(administrator('mcp-alex'), {
@@ -3804,6 +3812,14 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
 
       it("refuses to disconnect or edit another account's connection", async () => {
+        await prisma.role.create({
+          data: {
+            name: 'Token Managers',
+            position: 10,
+            permissions: ['tokens.manage'],
+            users: { connect: { id: 'mcp-sam' } },
+          },
+        })
         const { connectionId, pair } = await connect()
         for (const command of [
           { action: 'disconnect-agent', id: connectionId },
@@ -3868,6 +3884,14 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
 
       it('stops an upload from publishing once its connection is ended, as the transaction sees it', async () => {
+        await prisma.role.create({
+          data: {
+            name: 'Token Managers',
+            position: 10,
+            permissions: ['tokens.manage'],
+            users: { connect: { id: 'mcp-alex' } },
+          },
+        })
         const { connectionId } = await connect({
           scopes: ['files:read', 'files:upload'],
         })
@@ -4619,12 +4643,12 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
 
       beforeEach(async () => {
-        // Both accounts may upload.
+        // Both accounts may upload and manage their own tokens/agents.
         await prisma.role.create({
           data: {
             name: 'Uploaders',
             position: 10,
-            permissions: ['files.upload', 'pastes.create'],
+            permissions: ['files.upload', 'pastes.create', 'tokens.manage'],
             users: { connect: [{ id: 'mcp-alex' }, { id: 'mcp-sam' }] },
           },
         })
@@ -8066,6 +8090,14 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
 
         it('cannot be edited: Edit permissions answers as for one that is gone and changes nothing', async () => {
+          await prisma.role.create({
+            data: {
+              name: 'Administrators',
+              position: 100,
+              permissions: ['administrator'],
+              users: { connect: { id: 'mcp-alex' } },
+            },
+          })
           const old = await aged(ADMIN_READ, 31)
           const before = await connectionRow(old.connectionId)
           for (const scopes of [['files:read'], ADMIN_READ])
@@ -8137,6 +8169,14 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
 
       it('lets editing take a scope away but never add one', async () => {
+        await prisma.role.create({
+          data: {
+            name: 'Administrators',
+            position: 100,
+            permissions: ['administrator'],
+            users: { connect: { id: 'mcp-alex' } },
+          },
+        })
         await saveRaw(true)
         const { connectionId } = await connect({
           scopes: ['files:read', 'admin:read'],
@@ -8351,7 +8391,17 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             expiresAt: new Date(Date.now() + 7 * DAY).toISOString(),
           })
 
-        beforeEach(() => saveRaw(true))
+        beforeEach(async () => {
+          await saveRaw(true)
+          await prisma.role.create({
+            data: {
+              name: 'Administrators',
+              position: 100,
+              permissions: ['administrator'],
+              users: { connect: { id: 'mcp-alex' } },
+            },
+          })
+        })
 
         it('creating a token: a token that commits first is stripped by the switch', async () => {
           // The token's insert waits for the account's row after it read the

@@ -329,10 +329,65 @@ describe('mail processing and recovery', () => {
       queued({ status: 'failed' })
     )
     doubles.db.emailToken.findUnique.mockResolvedValue({
+      userId: 'user-1',
+      purpose: 'reset',
+      email: 'user@example.com',
       consumedAt: now,
       expiresAt: new Date(now.getTime() + 60_000),
     })
     expect(await retryMail('mail-1')).toBe(false)
     expect(doubles.db.mailOutbox.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('refuses to manually retry orphaned, disabled-feature, or mismatched account links', async () => {
+    // Orphaned link whose EmailToken was deleted (ON DELETE SET NULL -> tokenId: null).
+    doubles.db.mailOutbox.findUnique.mockResolvedValue(
+      queued({ status: 'failed', purpose: 'reset', tokenId: null })
+    )
+    expect(await retryMail('mail-1')).toBe(false)
+
+    // Link whose feature was turned off after initial failure.
+    doubles.getEmailConfig.mockResolvedValue({
+      ...config,
+      recovery: { ...config.recovery, enabled: false },
+    })
+    doubles.db.mailOutbox.findUnique.mockResolvedValue(
+      queued({ status: 'failed', purpose: 'reset' })
+    )
+    expect(await retryMail('mail-1')).toBe(false)
+
+    // Link whose token recipient/user/purpose no longer matches the outbox row.
+    doubles.getEmailConfig.mockResolvedValue(config)
+    doubles.db.emailToken.findUnique.mockResolvedValue({
+      id: 'token-1',
+      userId: 'user-1',
+      purpose: 'reset',
+      email: 'other@example.com',
+      consumedAt: null,
+      expiresAt: new Date(now.getTime() + 60_000),
+    })
+    expect(await retryMail('mail-1')).toBe(false)
+    expect(doubles.db.mailOutbox.updateMany).not.toHaveBeenCalled()
+
+    // Non-link notifications (e.g. password_changed) with tokenId: null remain retryable.
+    doubles.db.mailOutbox.findUnique.mockResolvedValue(
+      queued({ status: 'failed', purpose: 'password_changed', tokenId: null })
+    )
+    expect(await retryMail('mail-1')).toBe(true)
+    expect(doubles.db.mailOutbox.updateMany).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses freshly reloaded publicUrl for Message-ID on non-test delivery', async () => {
+    doubles.getEmailConfig.mockResolvedValue({
+      ...config,
+      publicUrl: 'https://updated.flare.test',
+    })
+    expect(await deliverClaimedMail(queued(), config)).toBe(true)
+    expect(doubles.sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({ publicUrl: 'https://updated.flare.test' }),
+      expect.objectContaining({
+        messageId: '<flare-mail-1@updated.flare.test>',
+      })
+    )
   })
 })

@@ -11,6 +11,7 @@ type FileTagMembership = {
 /** Read a bounded selection at one database snapshot, including untagged files. */
 export async function fileTagMembership(userId: string, fileIds: string[]) {
   const ids = [...new Set(fileIds)]
+  if (!ids.length) return []
   const files = await prisma.$queryRaw<FileTagMembership[]>(Prisma.sql`
     SELECT f.id,
       COALESCE(

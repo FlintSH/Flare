@@ -313,12 +313,12 @@ export function sameSettings(
   >
   return [...keys].every((key) => {
     if (key !== 'tagIds') return left[key] === right[key]
-    const tags = new Set(right.tagIds)
+    if (!left.tagIds || !right.tagIds) return false
+    const leftSet = new Set(left.tagIds)
+    const rightSet = new Set(right.tagIds)
     return (
-      !!left.tagIds &&
-      !!right.tagIds &&
-      left.tagIds.length === right.tagIds.length &&
-      left.tagIds.every((id) => tags.has(id))
+      leftSet.size === rightSet.size &&
+      [...leftSet].every((id) => rightSet.has(id))
     )
   })
 }

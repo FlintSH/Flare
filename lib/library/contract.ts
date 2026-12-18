@@ -263,32 +263,38 @@ export function timelineWindow(
   page: number,
   pageSize: number
 ) {
+  const safePage = Number.isSafeInteger(page) && page >= 1 ? page : 1
+  const safePageSize =
+    Number.isFinite(pageSize) && pageSize > 0 ? Math.floor(pageSize) : 0
   const query = listQuery(filters)
-  query.set('page', String(page))
-  query.set('limit', String(pageSize))
+  query.set('page', String(safePage))
+  query.set('limit', String(Math.max(1, safePageSize)))
   query.set('snapshot', timeline.snapshot)
   if (bucket.from && bucket.to) {
-    query.set(
-      'dateFrom',
-      new Date(
-        Math.max(
-          Date.parse(bucket.from),
-          filters.dateFrom ? Date.parse(filters.dateFrom) : -Infinity
-        )
-      ).toISOString()
-    )
-    query.set(
-      'dateTo',
-      new Date(
-        Math.min(
-          Date.parse(bucket.to) - 1,
-          filters.dateTo ? Date.parse(filters.dateTo) : Infinity
-        )
-      ).toISOString()
-    )
+    const fromMs = Date.parse(bucket.from)
+    const toMs = Date.parse(bucket.to)
+    if (Number.isFinite(fromMs) && Number.isFinite(toMs)) {
+      const filterFrom = filters.dateFrom ? Date.parse(filters.dateFrom) : NaN
+      const filterTo = filters.dateTo ? Date.parse(filters.dateTo) : NaN
+      query.set(
+        'dateFrom',
+        new Date(
+          Math.max(fromMs, Number.isFinite(filterFrom) ? filterFrom : -Infinity)
+        ).toISOString()
+      )
+      query.set(
+        'dateTo',
+        new Date(
+          Math.min(toMs - 1, Number.isFinite(filterTo) ? filterTo : Infinity)
+        ).toISOString()
+      )
+    }
   }
   return {
     query,
-    length: Math.min(pageSize, bucket.count - (page - 1) * pageSize),
+    length: Math.max(
+      0,
+      Math.min(safePageSize, bucket.count - (safePage - 1) * safePageSize)
+    ),
   }
 }

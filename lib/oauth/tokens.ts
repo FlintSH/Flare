@@ -373,18 +373,23 @@ export async function refreshTokens(
           connectionId: connection.id,
           createdAt: { gt: new Date(now.getTime() - HOUR) },
         },
-        orderBy: { createdAt: 'asc' },
+        orderBy: { createdAt: 'desc' },
         take: PAIRS_PER_HOUR,
         select: { createdAt: true },
       })
       if (recent.length >= PAIRS_PER_HOUR)
-        // There is room again when the oldest of them is an hour old.
+        // Room opens once the PAIRS_PER_HOUR-th newest pair is an hour old,
+        // leaving strictly fewer than PAIRS_PER_HOUR pairs in the window even
+        // when leeway retries pushed the hour's total above the limit.
         return {
           refused: 'limit' as const,
           retryAfter: Math.max(
             1,
             Math.ceil(
-              (recent[0].createdAt.getTime() + HOUR - now.getTime()) / 1000
+              (recent[PAIRS_PER_HOUR - 1].createdAt.getTime() +
+                HOUR -
+                now.getTime()) /
+                1000
             )
           ),
         }

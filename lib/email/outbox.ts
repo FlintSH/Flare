@@ -244,7 +244,7 @@ export async function deliverClaimedMail(
       text: payload.text,
       html: payload.html,
       // A retry uses the same link and message ID. SMTP remains at-least-once.
-      messageId: `<flare-${mail.id}@${new URL(config.publicUrl).hostname}>`,
+      messageId: `<flare-${mail.id}@${new URL(current.publicUrl).hostname}>`,
     })
     await finishMail(mail, {
       status: 'sent',
@@ -313,20 +313,36 @@ export async function cleanupMail(config: EmailConfig): Promise<void> {
 export async function retryMail(id: string): Promise<boolean> {
   const config = await getEmailConfig()
   if (!config.enabled) throw new EmailHttpError('Email delivery is disabled.')
+  const now = new Date()
   const mail = await prisma.mailOutbox.findUnique({ where: { id } })
   if (
     !mail ||
     mail.status !== 'failed' ||
     !mail.payload ||
-    (mail.expiresAt && mail.expiresAt <= new Date())
+    (mail.expiresAt && mail.expiresAt <= now)
+  )
+    return false
+  if (
+    isEmailLinkPurpose(mail.purpose) &&
+    !emailLinkAvailable(config, mail.purpose)
   )
     return false
   if (mail.tokenId) {
     const token = await prisma.emailToken.findUnique({
       where: { id: mail.tokenId },
     })
-    if (!token || token.consumedAt || token.expiresAt <= new Date())
+    if (
+      !token ||
+      token.consumedAt ||
+      token.expiresAt <= now ||
+      token.email !== mail.recipient ||
+      token.userId !== mail.userId ||
+      token.purpose !== mail.purpose
+    )
       return false
+  } else if (isEmailLinkPurpose(mail.purpose)) {
+    // A deleted token sets tokenId to null. Never revive its orphaned account link.
+    return false
   }
   const result = await prisma.mailOutbox.updateMany({
     where: { id, status: 'failed' },
@@ -334,7 +350,7 @@ export async function retryMail(id: string): Promise<boolean> {
       status: 'pending',
       attempts: 0,
       maxAttempts: config.delivery.maxAttempts,
-      availableAt: new Date(),
+      availableAt: now,
       lastError: null,
       leaseUntil: null,
       leaseId: null,

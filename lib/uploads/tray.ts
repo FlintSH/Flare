@@ -215,6 +215,7 @@ export function createUploadTray(
 
   let keys = 0
   let owner: string | null = null
+  let ownerEpoch = 0
   let shownActivityId = 0
   let runUploaded: UploadResponse[] = []
   let runFailure: TraySettled['failure'] = undefined
@@ -470,6 +471,7 @@ export function createUploadTray(
 
   const launchFile = (item: TrayFile, entry: Entry) => {
     if (!entry.file || !entry.options) return
+    const epoch = ownerEpoch
     const file = entry.file
     const options = entry.options
     const key = item.key
@@ -511,12 +513,14 @@ export function createUploadTray(
       maxRetries,
       retryBaseMs,
       onBackoff: (waiting) => {
+        if (epoch !== ownerEpoch) return
         // Several part workers can be waiting at once.
         backoffs += waiting ? 1 : -1
         if (!controller.signal.aborted)
           mutateFile(key, { retrying: backoffs > 0 })
       },
       onSession: (session, resumed) => {
+        if (epoch !== ownerEpoch) return
         const currentEntry = entries.get(key)
         if (currentEntry) currentEntry.resume = session
         if (resumed) mutateFile(key, { resumed: true }, false)
@@ -524,7 +528,7 @@ export function createUploadTray(
     }
 
     const onProgress = (bytes: number) => {
-      if (controller.signal.aborted) return
+      if (epoch !== ownerEpoch || controller.signal.aborted) return
       const speed = measure(bytes)
       mutateFile(
         key,
@@ -547,6 +551,7 @@ export function createUploadTray(
 
     void promise
       .then((response) => {
+        if (epoch !== ownerEpoch) return
         active.delete(key)
         runUploaded.push(response)
         // Release the File and any password as soon as upload finishes.
@@ -573,6 +578,7 @@ export function createUploadTray(
         pump()
       })
       .catch((error: unknown) => {
+        if (epoch !== ownerEpoch) return
         active.delete(key)
         const wasPaused = pauseIntents.delete(key) || isUploadPaused(error)
         const wasCancelled =
@@ -769,10 +775,18 @@ export function createUploadTray(
       if (owner === account) return
       if (owner !== null) {
         const previousOwner = owner
+        ownerEpoch += 1
         for (const [activeKey, item] of active.entries()) {
           cancelIntents.add(activeKey)
           item.controller.abort(uploadCancelled())
         }
+        active.clear()
+        pauseIntents.clear()
+        autoPausedKeys.clear()
+        cancelIntents.clear()
+        runActive = false
+        runUploaded = []
+        runFailure = undefined
         dropKeys(new Set(files.map(({ key }) => key)), true)
         clearAccountResumeSessions(previousOwner)
         offlinePausedKeys.clear()

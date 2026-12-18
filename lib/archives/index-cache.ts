@@ -43,6 +43,8 @@ const REMEMBERED_FAILURES = 1000
 
 class IndexJob {
   readonly controller = new AbortController()
+  readonly ref: ArchiveSourceRef
+  readonly requester: string
   index: ArchiveIndex | null = null
   promise!: Promise<ArchiveIndex>
   settled = false
@@ -52,10 +54,10 @@ class IndexJob {
   /** Abandoned or cleared: its failure says nothing about the archive. */
   dropped = false
 
-  constructor(
-    readonly ref: ArchiveSourceRef,
-    readonly requester: string
-  ) {}
+  constructor(ref: ArchiveSourceRef, requester: string) {
+    this.ref = ref
+    this.requester = requester
+  }
 }
 
 interface CacheState {
@@ -83,7 +85,9 @@ const state = (processState[stateKey] ??= {
 state.failed ??= new Map()
 
 export function clearArchiveIndexCache() {
-  for (const job of state.jobs.values()) {
+  const jobs = [...state.jobs.values()]
+  state.jobs.clear()
+  for (const job of jobs) {
     job.dropped = true
     job.controller.abort(new ArchiveError('Archive cache cleared.', 503))
   }
@@ -115,6 +119,11 @@ function remember(key: string, index: ArchiveIndex) {
   const bytes = index.memoryBytes
   // Listings are bounded while they're built; never let one exceed the cache.
   if (bytes > ARCHIVE_INDEX_CACHE_BYTES) return
+  const existing = state.ready.get(key)
+  if (existing) {
+    state.ready.delete(key)
+    state.bytes -= existing.bytes
+  }
   for (const [oldKey, old] of state.ready) {
     if (state.bytes + bytes <= ARCHIVE_INDEX_CACHE_BYTES) break
     state.ready.delete(oldKey)
@@ -281,6 +290,7 @@ function startJob(ref: ArchiveSourceRef, requester: string) {
   const watchdog = setInterval(() => {
     if (!job.waiters && Date.now() - job.lastSeen > ABANDONED_MS) {
       job.dropped = true
+      if (state.jobs.get(ref.key) === job) state.jobs.delete(ref.key)
       job.controller.abort(
         new ArchiveError('Nobody is waiting for this archive anymore.', 408)
       )
@@ -290,7 +300,9 @@ function startJob(ref: ArchiveSourceRef, requester: string) {
   job.promise = runJob(job)
     .then(
       (index) => {
-        remember(ref.key, index)
+        if (!job.dropped && !job.controller.signal.aborted) {
+          remember(ref.key, index)
+        }
         return index
       },
       (error) => {

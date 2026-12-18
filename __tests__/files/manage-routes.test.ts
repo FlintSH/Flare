@@ -14,7 +14,11 @@ import { type AuditInput, configureAuditWriter } from '@/lib/audit'
 import { loggers } from '@/lib/logger'
 
 const mocks = vi.hoisted(() => {
-  const tx = { file: { delete: vi.fn() }, user: { update: vi.fn() } }
+  const tx = {
+    $queryRaw: vi.fn(),
+    file: { delete: vi.fn() },
+    user: { update: vi.fn() },
+  }
   return {
     tx,
     session: vi.fn(),

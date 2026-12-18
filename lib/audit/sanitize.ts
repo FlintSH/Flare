@@ -81,8 +81,9 @@ export function sanitizeAuditDetails(
     if (field === null || typeof field === 'boolean') output[key] = field
     else if (typeof field === 'number' && Number.isFinite(field))
       output[key] = field
-    else if (field instanceof Date) output[key] = field.toISOString()
-    else if (typeof field === 'string') output[key] = auditText(field)
+    else if (field instanceof Date) {
+      if (Number.isFinite(field.getTime())) output[key] = field.toISOString()
+    } else if (typeof field === 'string') output[key] = auditText(field)
     else if (Array.isArray(field)) {
       output[key] = field
         .slice(0, 100)
@@ -95,7 +96,10 @@ export function sanitizeAuditDetails(
               return []
             return [auditText(item)!]
           }
-          if (typeof item === 'number' || typeof item === 'boolean')
+          if (
+            (typeof item === 'number' && Number.isFinite(item)) ||
+            typeof item === 'boolean'
+          )
             return [item]
           return []
         })

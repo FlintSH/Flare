@@ -284,13 +284,14 @@ async function sendExport(request: Request, transfer: Transfer) {
     return new Response(null, { headers })
   }
   // One request gets the URL, even of two that arrive together.
-  if (!(await claimExport(transfer.id))) throw inUse()
+  const claimedAt = new Date()
+  if (!(await claimExport(transfer.id, claimedAt))) throw inUse()
   try {
     const { filename, body } = await exportAccountData(principal.user.id, {
       signal: request.signal,
     })
     // From its first byte the URL is used up; it goes when the download ends.
-    const sent = await begun(body, () => endExport(transfer.id))
+    const sent = await begun(body, () => endExport(transfer.id, claimedAt))
     return new Response(sent, {
       headers: {
         ...headers,
@@ -300,7 +301,7 @@ async function sendExport(request: Request, transfer: Transfer) {
   } catch (error) {
     // Not a byte was sent: give the URL back, so the same command can be run
     // again until it expires.
-    await releaseExport(transfer.id)
+    await releaseExport(transfer.id, claimedAt)
     // An account deleted this instant answers like a URL that went with it.
     if (error instanceof HttpError && error.status === 404) return notFound()
     throw error
@@ -377,12 +378,16 @@ export const GET = whileOn(async (request, { params }) => {
  * no more. One that is already gone, taken with its connection or used by
  * another publication, publishes nothing.
  */
-function publishCheck(transfer: Transfer, principal: AgentPrincipal) {
+function publishCheck(
+  transfer: Transfer,
+  principal: AgentPrincipal,
+  claimedAt?: Date
+) {
   const { scopes } = TOOL_CATALOG.create_upload_url
   return async (tx: Prisma.TransactionClient) => {
     if (
       !(await credentialHolds(tx, principal, scopes)) ||
-      !(await consumeUpload(tx, transfer.id))
+      !(await consumeUpload(tx, transfer.id, claimedAt))
     )
       throw new HttpError(
         403,
@@ -399,7 +404,8 @@ export const POST = whileOn(
       const principal = await holder(transfer, 'create_upload_url')
       if (!principal) return refused()
       // One request gets the URL, even of two that arrive together.
-      if (!(await claimUpload(transfer.id)))
+      const claimedAt = new Date()
+      if (!(await claimUpload(transfer.id, claimedAt)))
         throw new HttpError(
           409,
           'This upload URL is in use by another upload, or was already used. If that upload fails the URL can be used again; otherwise call create_upload_url for a new one.'
@@ -420,13 +426,13 @@ export const POST = whileOn(
             options,
             filename,
             passwordHash,
-            authorize: publishCheck(transfer, principal),
+            authorize: publishCheck(transfer, principal, claimedAt),
           })
         )
       } catch (error) {
         // Nothing was published, or the URL would be gone: give it back, so
         // the same command can be run again until it expires.
-        await releaseUpload(transfer.id)
+        await releaseUpload(transfer.id, claimedAt)
         throw error
       }
     },

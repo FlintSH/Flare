@@ -396,4 +396,15 @@ describe('audit filters and authorization contract', () => {
       targetName: { contains: 'invoice', mode: 'insensitive' },
     })
   })
+
+  it('omits invalid dates and non-finite array numbers during audit detail sanitization', () => {
+    expect(
+      sanitizeAuditDetails({
+        expiresAt: new Date(NaN),
+        roleIds: ['admin', 1, Number.NaN, Number.POSITIVE_INFINITY, true],
+      })
+    ).toEqual({
+      roleIds: ['admin', 1, true],
+    })
+  })
 })

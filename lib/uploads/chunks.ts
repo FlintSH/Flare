@@ -30,7 +30,6 @@ import type { StorageTarget } from '@/lib/storage/targets'
 import { assertFits, uploadCapacity } from './capacity'
 import { uploadDisplayName } from './display-name'
 import {
-  cleanupUncommittedUpload,
   enqueueUploadProcessing,
   finalizeUpload,
   prepareUploadDestination,
@@ -41,9 +40,12 @@ import {
   applyUploadOverrides,
   requestUploadOptions,
   resolveUploadOptions,
+  tokenFixesUploads,
+  tokenUploadOptions,
 } from './options'
 import {
   type ResolvedUploadOptions,
+  UPLOAD_SETTING_KEYS,
   requestFields,
   uploadRequestOptionFields,
 } from './schema'
@@ -66,11 +68,12 @@ const cleanupTimer = setInterval(async () => {
       if (!/^meta-[a-z0-9]+$/.test(name)) continue
       try {
         const path = safeJoin(TEMP_DIR, name)
-        const metadata = JSON.parse(
-          await readFile(path, 'utf8')
-        ) as UploadMetadata
-        if (Date.now() - metadata.lastActivity > CHUNK_SESSION_TTL_MS)
-          await forgetSession(path, metadata)
+        const metadata = await readUploadMetadataFile(path)
+        if (
+          metadata &&
+          Date.now() - metadata.lastActivity > CHUNK_SESSION_TTL_MS
+        )
+          await forgetExpiredSession(name.slice('meta-'.length))
       } catch {
         /* Another process may have removed the expired session. */
       }
@@ -81,30 +84,57 @@ const cleanupTimer = setInterval(async () => {
 }, 3_600_000)
 cleanupTimer.unref()
 
-/**
- * Ends a session that won't be completed: its storage parts first, so an
- * abandoned upload doesn't keep costing space, then its metadata.
- */
-async function forgetSession(path: string, metadata: UploadMetadata) {
+function metadataPath(id: string): string {
+  if (!/^[a-z0-9]{1,100}$/.test(id)) throw new UploadError('Invalid upload ID.')
+  return safeJoin(TEMP_DIR, `meta-${validatePathSegment(id)}`)
+}
+
+async function readUploadMetadataFile(
+  path: string
+): Promise<UploadMetadata | null> {
   try {
-    // A completed upload keeps its session a while for retries; its parts
-    // became the file, so there is nothing to abort. This check runs outside
-    // the completion lock on purpose: if that file was deleted since, the
-    // abort below finds nothing (S3 answers NoSuchUpload, which is caught;
-    // local storage removes only this upload's parts folder).
-    const finished = await prisma.file.findFirst({
-      where: { userId: metadata.userId, path: metadata.fileKey },
-      select: { id: true },
-    })
-    const storage = finished ? null : await getUploadStorage(metadata)
-    await storage?.abortMultipartUpload(metadata.fileKey, metadata.s3UploadId)
+    return JSON.parse(await readFile(path, 'utf8')) as UploadMetadata
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+async function abortUploadSessionStorage(metadata: UploadMetadata) {
+  try {
+    const storage = await getUploadStorage(metadata)
+    await storage.abortMultipartUpload(metadata.fileKey, metadata.s3UploadId)
   } catch (error) {
     // Storage that changed or already forgot the upload has nothing to free.
     loggers.files.warn('Could not abort an abandoned chunked upload', {
       error: error instanceof Error ? error.message : String(error),
     })
   }
-  await unlink(path).catch(() => {})
+}
+
+const lockPostAborts = new WeakMap<Prisma.TransactionClient, UploadMetadata[]>()
+
+/**
+ * Re-reads and removes an expired session under `withUploadLock(id)` so an
+ * expiry sweep can never race an in-flight completion or destroy a freshly
+ * touched session. Storage parts are aborted only after the lock releases.
+ */
+async function forgetExpiredSession(
+  id: string
+): Promise<UploadMetadata | null> {
+  const path = metadataPath(id)
+  return withUploadLock(id, async (tx) => {
+    const fresh = await readUploadMetadataFile(path)
+    if (!fresh) return null
+    if (Date.now() - fresh.lastActivity <= CHUNK_SESSION_TTL_MS) return fresh
+    const finished = await tx.file.findFirst({
+      where: { userId: fresh.userId, path: fresh.fileKey },
+      select: { id: true },
+    })
+    await unlink(path).catch(() => {})
+    if (!finished) lockPostAborts.get(tx)?.push(fresh)
+    return null
+  })
 }
 export interface RecordedPart {
   etag: string
@@ -152,21 +182,27 @@ async function fingerprint(tx?: Prisma.TransactionClient) {
 }
 
 export async function getUploadMetadata(
-  id: string
+  id: string,
+  transaction?: Prisma.TransactionClient
 ): Promise<UploadMetadata | null> {
-  if (!/^[a-z0-9]{1,100}$/.test(id)) throw new UploadError('Invalid upload ID.')
-  const path = safeJoin(TEMP_DIR, `meta-${validatePathSegment(id)}`)
-  try {
-    const value = JSON.parse(await readFile(path, 'utf8')) as UploadMetadata
-    if (Date.now() - value.lastActivity > CHUNK_SESSION_TTL_MS) {
-      await forgetSession(path, value)
-      return null
+  const path = metadataPath(id)
+  const value = await readUploadMetadataFile(path)
+  if (!value) return null
+  if (Date.now() - value.lastActivity > CHUNK_SESSION_TTL_MS) {
+    if (!transaction) return forgetExpiredSession(id)
+    const finished = await transaction.file.findFirst({
+      where: { userId: value.userId, path: value.fileKey },
+      select: { id: true },
+    })
+    await unlink(path).catch(() => {})
+    if (!finished) {
+      const deferred = lockPostAborts.get(transaction)
+      if (deferred) deferred.push(value)
+      else await abortUploadSessionStorage(value)
     }
-    return value
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
+    return null
   }
+  return value
 }
 
 export async function saveUploadMetadata(id: string, metadata: UploadMetadata) {
@@ -179,12 +215,23 @@ export async function saveUploadMetadata(id: string, metadata: UploadMetadata) {
   await rename(temporary, path)
 }
 
+function matchesSettingValue(left: unknown, right: unknown) {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    const selected = new Set(left)
+    return (
+      selected.size === new Set(right).size &&
+      right.every((entry) => selected.has(entry))
+    )
+  }
+  return left === right
+}
+
 export async function requireUploadMetadata(
   user: AuthenticatedUser,
   id: string,
   transaction?: Prisma.TransactionClient
 ) {
-  const metadata = await getUploadMetadata(id)
+  const metadata = await getUploadMetadata(id, transaction)
   if (!metadata || metadata.userId !== user.id)
     throw new UploadError('Upload not found.', 404)
   if (
@@ -192,6 +239,25 @@ export async function requireUploadMetadata(
     metadata.options?.profileId !== user.apiToken.profileId
   )
     throw new UploadError('This token cannot access this upload profile.', 403)
+  if (
+    user.apiToken &&
+    !user.apiToken.profileId &&
+    tokenFixesUploads(user.apiToken)
+  ) {
+    const tokenOptions = tokenUploadOptions(user.apiToken)
+    if (tokenOptions) {
+      for (const key of UPLOAD_SETTING_KEYS) {
+        if (
+          tokenOptions[key] !== undefined &&
+          !matchesSettingValue(tokenOptions[key], metadata.options?.[key])
+        )
+          throw new UploadError(
+            'This token cannot access this upload session.',
+            403
+          )
+      }
+    }
+  }
   if (
     metadata.storageFingerprint &&
     metadata.storageFingerprint !== (await fingerprint(transaction))
@@ -263,31 +329,42 @@ export async function initializeChunkUpload(
       'Part size is too small for this file size (maximum 10,000 parts).'
     )
   }
+  const [passwordHash, storageFingerprint] = await Promise.all([
+    hashFilePassword(options.password),
+    fingerprint(),
+  ])
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- must not open an S3 multipart upload before password hashing and storage fingerprinting succeed
   const s3UploadId = await storage.initializeMultipartUpload(
     destination.filePath,
     mimeType
   )
   const uploadId = randomUUID().replace(/-/g, '')
-  const passwordHash = await hashFilePassword(options.password)
   const now = Date.now()
-  await saveUploadMetadata(uploadId, {
-    fileKey: destination.filePath,
-    filename: destination.displayName,
-    mimeType,
-    totalSize: size,
-    ...(partSize !== undefined && { partSize }),
-    parts: {},
-    userId: user.id,
-    visibility: options.visibility,
-    password: null,
-    passwordHash,
-    lastActivity: now,
-    urlPath: destination.urlPath,
-    s3UploadId,
-    options: { ...options, password: null },
-    storageFingerprint: await fingerprint(),
-    storageTarget: captureStorageTarget(storage),
-  })
+  try {
+    await saveUploadMetadata(uploadId, {
+      fileKey: destination.filePath,
+      filename: destination.displayName,
+      mimeType,
+      totalSize: size,
+      ...(partSize !== undefined && { partSize }),
+      parts: {},
+      userId: user.id,
+      visibility: options.visibility,
+      password: null,
+      passwordHash,
+      lastActivity: now,
+      urlPath: destination.urlPath,
+      s3UploadId,
+      options: { ...options, password: null },
+      storageFingerprint,
+      storageTarget: captureStorageTarget(storage),
+    })
+  } catch (error) {
+    await storage
+      .abortMultipartUpload(destination.filePath, s3UploadId)
+      .catch(() => {})
+    throw error
+  }
   return {
     uploadId,
     fileKey: destination.filePath,
@@ -328,16 +405,19 @@ export async function recordUploadedPart(
   initialMetadata: UploadMetadata,
   sha256?: string
 ): Promise<void> {
+  let alreadyComplete = false
   try {
     await withUploadLock(id, async (transaction) => {
       const fresh = await requireUploadMetadata(user, id, transaction)
       if (
         await transaction.file.findFirst({
-          where: { path: fresh.fileKey },
+          where: { userId: user.id, path: fresh.fileKey },
           select: { id: true },
         })
-      )
+      ) {
+        alreadyComplete = true
         throw new UploadError('This upload is already complete.', 409)
+      }
       fresh.parts = {
         ...fresh.parts,
         [String(partNumber)]: { etag, size, ...(sha256 && { sha256 }) },
@@ -346,9 +426,12 @@ export async function recordUploadedPart(
       await saveUploadMetadata(id, fresh)
     })
   } catch (error) {
-    // If the upload was cancelled while this part was streaming to local disk,
-    // clean up the recreated part directory rather than leaving an orphan.
-    if (error instanceof UploadError && error.status === 404) {
+    // If the upload was cancelled or completed while this part was streaming to
+    // local disk, clean up the recreated part directory rather than leaving an orphan.
+    if (
+      alreadyComplete ||
+      (error instanceof UploadError && error.status === 404)
+    ) {
       const storage = await getUploadStorage(initialMetadata).catch(() => null)
       if (storage?.kind === 'local')
         await storage
@@ -425,24 +508,24 @@ export async function getChunkUploadStatus(
       }))
       .sort((a, b) => a.PartNumber - b.PartNumber)
 
-  if (committed) {
-    return {
-      uploadId: id,
-      filename: metadata.filename,
-      size: metadata.totalSize,
-      ...(metadata.partSize !== undefined && { partSize: metadata.partSize }),
-      storageProvider: storage.kind,
-      maxPartSize,
-      ...directMax,
-      expiresAt: new Date(
-        metadata.lastActivity + CHUNK_SESSION_TTL_MS
-      ).toISOString(),
-      completed: true,
-      parts: recordedParts(),
-      file: uploadLinks(committed, user),
-      effectiveOptions,
-    }
-  }
+  const completedStatus = (file: NonNullable<typeof committed>) => ({
+    uploadId: id,
+    filename: metadata.filename,
+    size: metadata.totalSize,
+    ...(metadata.partSize !== undefined && { partSize: metadata.partSize }),
+    storageProvider: storage.kind,
+    maxPartSize,
+    ...directMax,
+    expiresAt: new Date(
+      metadata.lastActivity + CHUNK_SESSION_TTL_MS
+    ).toISOString(),
+    completed: true as const,
+    parts: recordedParts(),
+    file: uploadLinks(file, user),
+    effectiveOptions,
+  })
+
+  if (committed) return completedStatus(committed)
 
   let storageParts: {
     PartNumber: number
@@ -470,8 +553,15 @@ export async function getChunkUploadStatus(
         typeof error === 'object' && error !== null && 'name' in error
           ? String((error as { name: unknown }).name)
           : ''
-      if (code === 'NoSuchUpload')
+      if (code === 'NoSuchUpload') {
+        const finishedNow = await withUploadLock(id, (tx) =>
+          tx.file.findFirst({
+            where: { userId: user.id, path: metadata.fileKey },
+          })
+        )
+        if (finishedNow) return completedStatus(finishedNow)
         throw new UploadError('Upload not found.', 404)
+      }
       loggers.files.warn(
         'Could not list multipart parts from storage; falling back to session metadata',
         { error: error instanceof Error ? error.message : String(error) }
@@ -494,7 +584,7 @@ export async function getChunkUploadStatus(
     expiresAt: new Date(
       touched.lastActivity + CHUNK_SESSION_TTL_MS
     ).toISOString(),
-    completed: false,
+    completed: false as const,
     parts: storageParts,
     effectiveOptions,
   }
@@ -521,11 +611,12 @@ const completeSchema = requestFields({
  */
 export async function abandonChunkUpload(user: AuthenticatedUser, id: string) {
   const metadata = await requireUploadMetadata(user, id)
-  const path = safeJoin(TEMP_DIR, `meta-${validatePathSegment(id)}`)
+  const path = metadataPath(id)
   // Under the completion lock, so a completion can't run alongside.
   await withUploadLock(id, async (transaction) => {
+    const fresh = await requireUploadMetadata(user, id, transaction)
     const committed = await transaction.file.findFirst({
-      where: { userId: user.id, path: metadata.fileKey },
+      where: { userId: user.id, path: fresh.fileKey },
       select: { id: true },
     })
     if (committed)
@@ -549,13 +640,21 @@ export async function withUploadLock<T>(
   id: string,
   action: (transaction: Prisma.TransactionClient) => Promise<T>
 ): Promise<T> {
-  return prisma.$transaction(
-    async (tx) => {
-      await lockUploadSession(tx, id)
-      return action(tx)
-    },
-    { timeout: 120000, maxWait: 10000 }
-  )
+  const postAborts: UploadMetadata[] = []
+  try {
+    return await prisma.$transaction(
+      async (tx) => {
+        lockPostAborts.set(tx, postAborts)
+        await lockUploadSession(tx, id)
+        return action(tx)
+      },
+      { timeout: 120000, maxWait: 10000 }
+    )
+  } finally {
+    await Promise.all(
+      postAborts.map((metadata) => abortUploadSessionStorage(metadata))
+    )
+  }
 }
 
 export async function completeChunkUpload(
@@ -581,6 +680,8 @@ export async function completeChunkUpload(
   // Resolve the provider before entering the lock: its lazy initialization reads
   // configuration through the global client, which may have only one connection.
   const storage = await getUploadStorage(metadata)
+  let assembled = false
+  let cleaned = false
   try {
     const result = await withUploadLock(id, async (transaction) => {
       await requireUploadMetadata(user, id, transaction)
@@ -588,32 +689,45 @@ export async function completeChunkUpload(
         where: { userId: user.id, path: metadata.fileKey },
       })
       if (existing) return { file: existing, created: false }
-      await storage.completeMultipartUpload(
-        metadata.fileKey,
-        metadata.s3UploadId,
-        parts.sort((a, b) => a.PartNumber - b.PartNumber)
-      )
-      const deadline = AbortSignal.timeout(60_000)
-      const size = await storage.getFileSize(metadata.fileKey, deadline)
-      if (size !== metadata.totalSize)
-        throw new UploadError(
-          'Uploaded size does not match the declared file size.'
+      try {
+        assembled = true
+        await storage.completeMultipartUpload(
+          metadata.fileKey,
+          metadata.s3UploadId,
+          [...parts].sort((a, b) => a.PartNumber - b.PartNumber)
         )
-      const file = await finalizeUpload({
-        user,
-        storage,
-        transaction,
-        filePath: metadata.fileKey,
-        urlPath: metadata.urlPath,
-        displayName: metadata.filename,
-        mimeType: metadata.mimeType,
-        size,
-        options,
-        signal: deadline,
-        passwordHash:
-          overrides.password !== undefined ? undefined : metadata.passwordHash,
-      })
-      return { file, created: true }
+        const deadline = AbortSignal.timeout(60_000)
+        const size = await storage.getFileSize(metadata.fileKey, deadline)
+        if (size !== metadata.totalSize)
+          throw new UploadError(
+            'Uploaded size does not match the declared file size.'
+          )
+        const file = await finalizeUpload({
+          user,
+          storage,
+          transaction,
+          filePath: metadata.fileKey,
+          urlPath: metadata.urlPath,
+          displayName: metadata.filename,
+          mimeType: metadata.mimeType,
+          size,
+          options,
+          signal: deadline,
+          passwordHash:
+            overrides.password !== undefined
+              ? undefined
+              : metadata.passwordHash,
+        })
+        return { file, created: true }
+      } catch (innerError) {
+        // Still inside `withUploadLock(id)`, and the transaction will roll back:
+        // remove the assembled object before releasing the lock.
+        if (assembled) {
+          await storage.deleteFile(metadata.fileKey).catch(() => {})
+          cleaned = true
+        }
+        throw innerError
+      }
     })
     if (result.created) enqueueUploadProcessing(result.file)
     // Retain the bounded session briefly so a lost completion response can retry.
@@ -623,7 +737,20 @@ export async function completeChunkUpload(
       where: { userId: user.id, path: metadata.fileKey },
     })
     if (committed) return uploadLinks(committed, user)
-    await cleanupUncommittedUpload(storage, metadata.fileKey)
+    // Only clean up if this request assembled the object and failed after the
+    // inner callback (e.g. transaction commit failed), under the upload lock so
+    // a concurrent completer's in-flight object is never deleted.
+    if (assembled && !cleaned) {
+      const committedUnderLock = await withUploadLock(id, async (tx) => {
+        const row = await tx.file.findFirst({
+          where: { userId: user.id, path: metadata.fileKey },
+        })
+        if (row) return row
+        await storage.deleteFile(metadata.fileKey).catch(() => {})
+        return null
+      }).catch(() => null)
+      if (committedUnderLock) return uploadLinks(committedUnderLock, user)
+    }
     throw error
   }
 }

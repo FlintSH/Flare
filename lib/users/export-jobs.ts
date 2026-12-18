@@ -262,14 +262,18 @@ export async function claimExport(
         FOR UPDATE SKIP LOCKED
       )
       UPDATE "DataExport" AS job SET
-        status = 'running', stage = NULL, attempts = attempts + 1,
+        status = 'running', stage = NULL,
+        attempts = LEAST(job.attempts + 1, ${EXPORT_ATTEMPTS}),
         "filesDone" = 0, "bytesDone" = 0, current = NULL, skipped = 0,
         -- Beside uploads, under a name no account URL can take. Each run
         -- writes its own, so a run that lost its claim can never write into
-        -- the ZIP of the run that took over.
-        path = CASE WHEN ${storage !== null}
+        -- the ZIP of the run that took over. A recovery claim after the final
+        -- attempt ran out leaves path null so runExport marks it failed without
+        -- allocating a phantom ZIP or queueing deletions for a file never written.
+        path = CASE WHEN ${storage !== null} AND job.attempts < ${EXPORT_ATTEMPTS}
           THEN 'uploads/.exports/' || job.id || '-' || ${leaseId} || '.zip' END,
-        "storageTarget" = ${storage ? JSON.stringify(storage.target) : null}::jsonb,
+        "storageTarget" = CASE WHEN ${storage !== null} AND job.attempts < ${EXPORT_ATTEMPTS}
+          THEN ${storage ? JSON.stringify(storage.target) : null}::jsonb END,
         "leaseId" = ${leaseId},
         "leaseUntil" = ${new Date(now.getTime() + EXPORT_LEASE_MS)},
         "startedAt" = COALESCE(job."startedAt", ${now}), "updatedAt" = ${now}
@@ -296,7 +300,11 @@ export async function claimExport(
   })
 }
 
-const held = (row: DataExport) => ({ id: row.id, leaseId: row.leaseId })
+const held = (row: DataExport) => ({
+  id: row.id,
+  status: 'running',
+  leaseId: row.leaseId,
+})
 
 function progressData(progress: ArchiveProgress) {
   return {
@@ -371,6 +379,7 @@ const delay = (ms: number) =>
 
 /** `work`, or a failure once it has taken `ms`, so a hung query frees the worker. */
 export function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  work.catch(() => {})
   let timer: ReturnType<typeof setTimeout> | undefined
   return Promise.race([
     work,
@@ -379,6 +388,7 @@ export function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
         () => reject(new Error('The database did not answer in time')),
         ms
       )
+      timer.unref?.()
     }),
   ]).finally(() => clearTimeout(timer))
 }
@@ -505,18 +515,21 @@ export async function runExport(
     await Promise.race([saving, delay(5_000)])
   }
   /** Waits for `work`, or fails as soon as the run is stopped. */
-  const untilStopped = <T>(work: Promise<T>) =>
-    Promise.race([
+  const untilStopped = <T>(work: Promise<T>) => {
+    if (stop.signal.aborted) {
+      work.catch(() => {})
+      return Promise.reject(stop.signal.reason)
+    }
+    work.catch(() => {})
+    let onAbort = () => {}
+    return Promise.race([
       work,
       new Promise<never>((_, reject) => {
-        stop.signal.throwIfAborted()
-        stop.signal.addEventListener(
-          'abort',
-          () => reject(stop.signal.reason),
-          { once: true }
-        )
+        onAbort = () => reject(stop.signal.reason)
+        stop.signal.addEventListener('abort', onAbort, { once: true })
       }),
-    ])
+    ]).finally(() => stop.signal.removeEventListener('abort', onAbort))
+  }
 
   let account: Awaited<ReturnType<typeof findExportedAccount>>
   let totals: Awaited<ReturnType<typeof archiveTotals>>
@@ -584,6 +597,12 @@ export async function runExport(
   // A finished ZIP is worth a few tries, inside the claim: renewed once
   // more first, so the tries have what is left of a fresh one.
   await withDeadline(save(), WRITE_DEADLINE_MS).catch(() => {})
+  if (stop.signal.aborted) {
+    logger.info('A data export finished after it was cancelled or taken over', {
+      exportId: row.id,
+    })
+    return
+  }
   let saveFailed: unknown = null
   const done = await withRetries(
     async () => {
@@ -665,8 +684,7 @@ export async function expireExports(limit = 50): Promise<number> {
 
 /** For the download route: how long a signed URL may last. */
 export function signedLifetimeSeconds(expiresAt: Date, now = Date.now()) {
-  return Math.max(
-    1,
-    Math.min(21_600, Math.floor((expiresAt.getTime() - now) / 1000))
-  )
+  const remaining = Math.floor((expiresAt.getTime() - now) / 1000)
+  if (Number.isNaN(remaining)) return 1
+  return Math.max(1, Math.min(21_600, remaining))
 }

@@ -5,6 +5,7 @@ import { type FileAccessInfo, checkFileAccess } from '@/lib/files/access'
 import {
   FILE_PASSWORD_ATTEMPTS,
   admitFilePasswordAttempt,
+  clearFilePasswordFailures,
   filePasswordBlock,
 } from '@/lib/files/password-attempts'
 
@@ -290,6 +291,74 @@ describe('file password attempt limits', () => {
         visitor()
       )
     ).toMatchObject({ allowed: true, canModerate: true })
+  })
+  it('preserves in-flight pending attempts when another check succeeds and clears failures', () => {
+    const fileId = `password-limit-${++sequence}`
+    const requester = '203.0.113.88'
+    const now = Date.now()
+    // Fill perRequester - 1 wrong attempts.
+    for (let i = 1; i < FILE_PASSWORD_ATTEMPTS.perRequester; i++) {
+      const a = admitFilePasswordAttempt(fileId, requester, `w-${i}`, now)
+      expect(a.admitted).toBe(true)
+      if (a.admitted) a.settle(false, now)
+    }
+    // Start an in-flight attempt, then clear failures (e.g. concurrent correct password).
+    const inflight = admitFilePasswordAttempt(
+      fileId,
+      requester,
+      'inflight-guess',
+      now
+    )
+    expect(inflight.admitted).toBe(true)
+    clearFilePasswordFailures(fileId, requester)
+    // Now start perRequester - 1 MORE distinct guesses while `inflight` is still pending:
+    // together with `inflight` they reach perRequester, so one more distinct guess MUST be blocked.
+    const extra: Array<{ settle(correct: boolean, at?: number): void }> = []
+    for (let i = 1; i < FILE_PASSWORD_ATTEMPTS.perRequester; i++) {
+      const a = admitFilePasswordAttempt(fileId, requester, `c-${i}`, now)
+      expect(a.admitted).toBe(true)
+      if (a.admitted) extra.push(a)
+    }
+    const overflow = admitFilePasswordAttempt(
+      fileId,
+      requester,
+      'overflow-guess',
+      now
+    )
+    expect(overflow.admitted).toBe(false)
+    if (inflight.admitted) inflight.settle(false, now)
+    for (const a of extra) a.settle(false, now)
+  })
+
+  it('does not let a stale attempt from an expired window decrement a fresh window pending count', () => {
+    const fileId = `password-limit-${++sequence}`
+    const requester = '203.0.113.89'
+    const t0 = Date.now()
+    const stale = admitFilePasswordAttempt(fileId, requester, 'same-guess', t0)
+    expect(stale.admitted).toBe(true)
+
+    const t1 = t0 + FILE_PASSWORD_ATTEMPTS.windowMs + 1
+    // In the new window, fill perRequester distinct in-flight attempts including 'same-guess'.
+    const fresh: Array<{ settle(correct: boolean, at?: number): void }> = []
+    const sameInFresh = admitFilePasswordAttempt(
+      fileId,
+      requester,
+      'same-guess',
+      t1
+    )
+    expect(sameInFresh.admitted).toBe(true)
+    if (sameInFresh.admitted) fresh.push(sameInFresh)
+    for (let i = 1; i < FILE_PASSWORD_ATTEMPTS.perRequester; i++) {
+      const a = admitFilePasswordAttempt(fileId, requester, `fresh-${i}`, t1)
+      expect(a.admitted).toBe(true)
+      if (a.admitted) fresh.push(a)
+    }
+    // Stale attempt settles as correct/wrong without decrementing fresh bucket's pending for 'same-guess'.
+    if (stale.admitted) stale.settle(false, t1)
+    // Fresh bucket still has all perRequester pending slots full.
+    const overflow = admitFilePasswordAttempt(fileId, requester, 'extra', t1)
+    expect(overflow.admitted).toBe(false)
+    for (const a of fresh) a.settle(false, t1)
   })
 })
 

@@ -27,7 +27,7 @@ export function validateStoragePath(path: string): string {
 
 export function sanitizeFilename(filename: string): string {
   const safe = basename(filename)
-  if (!safe || safe !== filename) {
+  if (!safe || safe !== filename || safe === '.' || safe === '..') {
     throw new Error('Invalid filename: contains path components')
   }
   if (!/^[\w\-.]+$/.test(safe)) {

@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { folderNameSchema } from '@/lib/folders/schema'
 import {
   createFolder,
   deleteFolder,
   insertFolder,
   listFolders,
   moveFilesToFolder,
+  sanitizeFolderSegment,
   updateFolder,
   validateOwnedFolderId,
 } from '@/lib/folders/service'
@@ -400,5 +402,36 @@ describe('deleting a folder that saved settings name', () => {
     })
     expect(mocks.uploadProfile.findMany).not.toHaveBeenCalled()
     expect(mocks.apiToken.findMany).not.toHaveBeenCalled()
+  })
+})
+
+describe('sanitizing dropped folder segments', () => {
+  it('normalizes NFKC and strips Unicode control and format characters so output always satisfies folderNameSchema', () => {
+    // macOS NFD decomposes Café as Cafe\u0301; NFKC unifies it with UI-created Café.
+    expect(sanitizeFolderSegment('Cafe\u0301')).toBe('Caf\u00e9')
+    // Zero-width spaces and bidi format chars are stripped instead of bypassing isPlainName.
+    expect(sanitizeFolderSegment('\u200b\u202e')).toBe('Folder')
+    expect(sanitizeFolderSegment('Notes\u200b2026')).toBe('Notes2026')
+    // Fullwidth slashes and reserved dots normalize before checking slashes and ./..
+    expect(sanitizeFolderSegment('a\uff0fb')).toBe('a b')
+    expect(sanitizeFolderSegment('\uff0e\uff0e')).toBe('Folder')
+    expect(sanitizeFolderSegment('.\u200b.')).toBe('Folder')
+
+    for (const raw of [
+      'Cafe\u0301',
+      '\u200b',
+      'a\uff0fb',
+      '\uff0e\uff0e',
+      '..',
+      '.',
+      '',
+      'a/b\\c\x00d',
+      'x'.repeat(120),
+    ]) {
+      expect(
+        folderNameSchema.safeParse(sanitizeFolderSegment(raw)).success,
+        raw
+      ).toBe(true)
+    }
   })
 })

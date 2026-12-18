@@ -88,6 +88,8 @@ describe('client address precedence', () => {
   it('returns no address when no header carries one', () => {
     expect(clientIp(new Headers())).toBeNull()
     expect(loginMetadata(new Headers()).ipAddress).toBeNull()
+    // Custom HeaderSource returning undefined must not throw.
+    expect(clientIp({ get: () => undefined as unknown as null })).toBeNull()
   })
 
   it('accepts IPv6, bracketed addresses, ports, and IPv4-mapped forms', () => {
