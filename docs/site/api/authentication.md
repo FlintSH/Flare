@@ -162,7 +162,7 @@ Flare applies these rules when a token for agents is created, each with a `400` 
 
 - **The MCP server must be on.** Otherwise: `The MCP server is turned off on this instance, so tokens cannot have Agent access.`
 - **A scope that works only with MCP needs Agent access on the same token**, since it would do nothing without it.
-- **Every scope must be one your role can use now.** A token cannot be given `files:delete` while your role lacks `files.delete`, for example.
+- **Every scope must be one your role can use now.** A token cannot be given `files:delete` while your role lacks `files.delete`, for example. Flare re-checks your current role permissions inside the transaction under the shared role lock rather than relying on a pre-request session snapshot, so a concurrent role change takes effect immediately.
 - **An administration scope needs administration through MCP to be on.** Otherwise the message begins `Administration through MCP is turned off on this instance, so agents cannot have` and names the scopes.
 - **A token with an administration scope must expire within 90 days.** **Never**, or a later date, is refused with `A token with administration permissions must expire within 90 days. Choose an earlier expiration date.` The form keeps to this by itself: while an administration permission is ticked, **Token expires** says **Tokens with administration permissions must expire within 90 days.**, **In 1 year** and **Never** are unavailable, and a longer choice moves to **In 90 days**. Untick them all and the earlier choice comes back.
 

@@ -106,7 +106,8 @@ async function claim(limit: number, lease: Date): Promise<Claimed[]> {
   // RETURNING keeps no order of its own.
   return claimed.sort(
     (a, b) =>
-      b.uploadedAt.getTime() - a.uploadedAt.getTime() || (a.id < b.id ? 1 : -1)
+      b.uploadedAt.getTime() - a.uploadedAt.getTime() ||
+      (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
   )
 }
 
@@ -719,40 +720,48 @@ const WITHOUT_VECTORS = Prisma.sql`NOT EXISTS (
  * yet. Files already waiting keep their place. Returns how many were added.
  */
 export async function queueExistingFiles(): Promise<number> {
-  const config = await getConfig()
-  const parts: Prisma.Sql[] = []
-  if (config.settings.general.visualSearch.enabled)
-    parts.push(Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`)
-  const text = config.settings.general.ocr.enabled
-  if (text) parts.push(TEXT_NOT_CURRENT)
-  if (!parts.length) return 0
-  // Files the worker gave up on get a full round of tries again; their
-  // reason stays until one works. One transaction, so no run claims a file
-  // before its tries are reset.
-  const queue = prisma.$executeRaw(Prisma.sql`
-    UPDATE "File" f SET "searchIndexPendingAt" = ${utc(new Date())}
-    WHERE f."searchIndexPendingAt" IS NULL
-      AND (${Prisma.join(parts, ' OR ')})
-  `)
-  // Asks for text to be read again, also for files already waiting. A file
-  // a run held during the step above is queued here, so the request and
-  // the queueing land together.
-  const reread = prisma.$executeRaw(Prisma.sql`
-    UPDATE "File" f SET "ocrQueued" = true,
-      "searchIndexPendingAt" = COALESCE(f."searchIndexPendingAt", ${utc(new Date())})
-    WHERE ${TEXT_NOT_CURRENT} AND NOT f."ocrQueued"
-  `)
-  const retry = prisma.$executeRaw(Prisma.sql`
-    UPDATE "SearchIndexFailure" s SET attempts = 0, "gaveUpAt" = NULL
-    FROM "File" f
-    WHERE f.id = s."fileId" AND s."gaveUpAt" IS NOT NULL
-      AND f."searchIndexPendingAt" IS NOT NULL
-  `)
-  const steps: Prisma.PrismaPromise<number>[] = text
-    ? [queue, reread, retry]
-    : [queue, retry]
-  const [queued] = await prisma.$transaction(steps)
-  return queued
+  return prisma.$transaction(
+    async (tx) => {
+      // Take the settings lock before touching File rows, matching
+      // `dropSwitchedOff` and `release`, so disabling a feature never races
+      // with queueing work for it.
+      await lockSettings(tx)
+      const config = await readConfig(tx)
+      const parts: Prisma.Sql[] = []
+      if (config.settings.general.visualSearch.enabled)
+        parts.push(Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`)
+      const text = config.settings.general.ocr.enabled
+      if (text) parts.push(TEXT_NOT_CURRENT)
+      if (!parts.length) return 0
+      const now = utc(new Date())
+      // Files the worker gave up on get a full round of tries again; their
+      // reason stays until one works. One transaction, so no run claims a file
+      // before its tries are reset.
+      const queued = await tx.$executeRaw(Prisma.sql`
+        UPDATE "File" f SET "searchIndexPendingAt" = ${now}
+        WHERE f."searchIndexPendingAt" IS NULL
+          AND (${Prisma.join(parts, ' OR ')})
+      `)
+      if (text) {
+        // Asks for text to be read again, also for files already waiting. A file
+        // a run held during the step above is queued here, so the request and
+        // the queueing land together.
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE "File" f SET "ocrQueued" = true,
+            "searchIndexPendingAt" = COALESCE(f."searchIndexPendingAt", ${now})
+          WHERE ${TEXT_NOT_CURRENT} AND NOT f."ocrQueued"
+        `)
+      }
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE "SearchIndexFailure" s SET attempts = 0, "gaveUpAt" = NULL
+        FROM "File" f
+        WHERE f.id = s."fileId" AND s."gaveUpAt" IS NOT NULL
+          AND f."searchIndexPendingAt" IS NOT NULL
+      `)
+      return queued
+    },
+    { maxWait: 10_000, timeout: 60_000 }
+  )
 }
 
 /**

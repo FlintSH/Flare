@@ -173,6 +173,16 @@ export function expirationDate(
   return date.toISOString()
 }
 
+function definedEntries<T extends Record<string, unknown>>(
+  value: T
+): Partial<T> {
+  const result: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== undefined) result[key] = entry
+  }
+  return result as Partial<T>
+}
+
 export function mergeUploadOptions(
   account: UploadProfileOptions,
   profile: UploadProfileOptions,
@@ -183,9 +193,9 @@ export function mergeUploadOptions(
   const { copyFormat: _copyFormat, ...merged } = {
     copyFormat: undefined,
     ...UPLOAD_DEFAULTS,
-    ...account,
-    ...profile,
-    ...request,
+    ...definedEntries(account),
+    ...definedEntries(profile),
+    ...definedEntries(request),
   }
   const expiresAt =
     request.expiresAt !== undefined

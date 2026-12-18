@@ -450,13 +450,18 @@ describe('a log that cannot be written', () => {
 
   it('reports details it cannot record instead of failing the operation', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    // An invalid date has no JSON form, so building its row throws.
-    const unrecordable = { expiresAt: new Date(Number.NaN) }
+    // A nested detail accessor that throws while building the row must be reported without failing the caller.
+    const unreadable = Object.defineProperty({}, 'count', {
+      enumerable: true,
+      get() {
+        throw new RangeError('unrecordable detail')
+      },
+    })
     await expect(
       recordAudit({
         action: 'file.update',
         category: 'files',
-        details: unrecordable,
+        details: { expiresAt: unreadable },
       })
     ).resolves.toBeUndefined()
     expect(error).toHaveBeenCalledExactlyOnceWith(

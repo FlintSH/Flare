@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import type { Session } from 'next-auth'
 
+import { lockSettingsShared } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { findAccountByEmail } from '@/lib/users/email-claim'
 
@@ -31,6 +32,9 @@ async function replacePasskeyRecoveryCodes(
 
 export async function setPasskeyRequired(session: Session, required: boolean) {
   return prisma.$transaction(async (tx) => {
+    // Turning off required passkeys checks OIDC settings via hasFallbackSignIn;
+    // take the shared settings lock before the user row lock (lib/database/locks.ts).
+    if (!required) await lockSettingsShared(tx)
     const user = await lockSecurityUser(tx, session.user.id)
     assertRecentPasskeyProof(user, session, !required)
     if (user.passkeyRequired === required)

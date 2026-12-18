@@ -46,7 +46,13 @@ export function useRunningNumber(target: number) {
 
 /** "about 12 minutes", "about 3 hours", or "under a minute". */
 export function timeLeft(files: number, perMinute: number) {
-  if (perMinute <= 0) return null
+  if (
+    !Number.isFinite(perMinute) ||
+    perMinute <= 0 ||
+    !Number.isFinite(files) ||
+    files < 0
+  )
+    return null
   const minutes = files / perMinute
   if (minutes < 1) return 'under a minute'
   if (minutes < 90) {

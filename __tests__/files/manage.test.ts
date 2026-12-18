@@ -12,7 +12,11 @@ import {
 import { loggers } from '@/lib/logger'
 
 const mocks = vi.hoisted(() => {
-  const tx = { file: { delete: vi.fn() }, user: { update: vi.fn() } }
+  const tx = {
+    $queryRaw: vi.fn(),
+    file: { delete: vi.fn() },
+    user: { update: vi.fn() },
+  }
   return {
     tx,
     file: {
@@ -152,7 +156,11 @@ describe('deleting a file', () => {
     async (_actor, authority, where) => {
       const request = await remove(authority)
       expect(mocks.removeBytes).toHaveBeenCalledWith('owner/meeting-notes.txt')
+      expect(mocks.tx.$queryRaw).toHaveBeenCalledOnce()
       expect(mocks.tx.file.delete).toHaveBeenCalledWith({ where })
+      expect(mocks.tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.tx.file.delete.mock.invocationCallOrder[0]
+      )
       expect(mocks.tx.user.update).toHaveBeenCalledWith({
         where: { id: 'owner' },
         data: { storageUsed: { decrement: 12 } },

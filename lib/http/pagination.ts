@@ -19,10 +19,15 @@ export function pageWindow(
   requested: { page: number; limit: number },
   { defaultLimit, maxLimit }: PageSizes
 ) {
+  const safeMax = positiveInteger(maxLimit) ? maxLimit : 1
+  const safeDefault = positiveInteger(defaultLimit)
+    ? Math.min(defaultLimit, safeMax)
+    : safeMax
   const limit = positiveInteger(requested.limit)
-    ? Math.min(requested.limit, maxLimit)
-    : defaultLimit
-  const pages = Math.ceil(total / limit)
+    ? Math.min(requested.limit, safeMax)
+    : safeDefault
+  const safeTotal = Number.isFinite(total) && total > 0 ? Math.floor(total) : 0
+  const pages = Math.ceil(safeTotal / limit)
   const page = Math.min(
     positiveInteger(requested.page) ? requested.page : 1,
     Math.max(1, pages)

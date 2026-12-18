@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/database/prisma', () => {
   const tx = {
+    $queryRaw: vi.fn().mockResolvedValue([]),
     file: { findUnique: state.findFile, delete: state.deleteFile },
     user: { update: state.updateUser },
   }

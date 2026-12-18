@@ -74,13 +74,18 @@ vi.mock('@/lib/database/prisma', () => {
   type Where = {
     id?: string
     secretHash?: string
-    claimedAt?: null
+    claimedAt?: Date | null
     expiresAt?: { gt: Date }
   }
   const matches = (row: TransferRow, where: Where) =>
     (where.id === undefined || row.id === where.id) &&
     (where.secretHash === undefined || row.secretHash === where.secretHash) &&
-    (!('claimedAt' in where) || row.claimedAt === null) &&
+    (!('claimedAt' in where) ||
+      (where.claimedAt === null
+        ? row.claimedAt === null
+        : where.claimedAt instanceof Date &&
+          row.claimedAt !== null &&
+          row.claimedAt.getTime() === where.claimedAt.getTime())) &&
     (where.expiresAt === undefined || row.expiresAt > where.expiresAt.gt)
   return {
     prisma: {

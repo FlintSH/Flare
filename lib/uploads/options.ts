@@ -224,10 +224,18 @@ export async function resolveUploadOptions(
   const profileOptions = profile
     ? uploadProfileOptionsSchema.parse(profile.options)
     : {}
+  const definedProfile = Object.fromEntries(
+    Object.entries(profileOptions).filter(([, value]) => value !== undefined)
+  ) as UploadProfileOptions
+  const definedToken = Object.fromEntries(
+    Object.entries(tokenUploadOptions(token) ?? {}).filter(
+      ([, value]) => value !== undefined
+    )
+  ) as UploadProfileOptions
   // The token's own settings go over the profile's.
   const { folderId: namedFolder, ...saved } = {
-    ...profileOptions,
-    ...tokenUploadOptions(token),
+    ...definedProfile,
+    ...definedToken,
   }
   const [folder, config] = await Promise.all([
     savedFolder(user, namedFolder),
@@ -311,7 +319,10 @@ export function applyUploadOverrides(
     )
   if (fixed) {
     for (const key of UPLOAD_SETTING_KEYS) {
-      if (key in request && !sameOption(request[key], resolved[key]))
+      if (
+        request[key] !== undefined &&
+        !sameOption(request[key], resolved[key])
+      )
         throw new UploadError(fixed.setting, 403)
     }
     if (request.expiresAt !== undefined)

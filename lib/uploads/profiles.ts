@@ -220,8 +220,10 @@ async function updateIn(
   revision: string,
   { name, options }: UploadProfileInput
 ) {
+  const revisionDate = new Date(revision)
+  if (Number.isNaN(revisionDate.getTime())) return null
   const result = await tx.uploadProfile.updateMany({
-    where: { id, userId, updatedAt: new Date(revision) },
+    where: { id, userId, updatedAt: revisionDate },
     data: { name, options: await withOwnedReferences(tx, userId, options) },
   })
   if (!result.count) return null

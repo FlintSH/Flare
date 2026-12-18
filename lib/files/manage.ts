@@ -2,6 +2,7 @@ import type { FileVisibility, Prisma } from '@prisma/client'
 import { z } from 'zod'
 
 import { recordAudit, setAuditTarget } from '@/lib/audit'
+import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 import { pageWindow } from '@/lib/http/pagination'
@@ -144,6 +145,9 @@ export async function deleteFile(authority: FileAuthority, id: string) {
     })
   }
   await prisma.$transaction(async (tx) => {
+    // Lock the owner's row before the file row to match the global User -> File
+    // lock order used by uploads, folders, expiration and account updates.
+    await lockUserRow(tx, file.userId)
     await tx.file.delete({ where })
     await tx.user.update({
       where: { id: file.userId },

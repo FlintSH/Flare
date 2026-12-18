@@ -124,11 +124,11 @@ curl --fail-with-body --request DELETE \
 
 Success is **204 No Content**. Do not try to parse an empty successful response as JSON. A missing link returns `404` with `{ "success": false, "error": "URL not found" }`. A link owned by another account returns `403` with `{ "success": false, "error": "Unauthorized" }`.
 
-Deletion stops future redirects through that code. It does not delete the target resource. Deleting an already deleted link returns `404`, so a client may treat “already absent” as its desired final state.
+Deletion stops future redirects through that code. It does not delete the target resource. Deleting an already deleted link, including when two delete requests arrive at the same moment, returns `404`, so a client may treat “already absent” as its desired final state. Earlier builds answered that concurrent delete race with `500`.
 
 ## What visitors see
 
-`GET /u/{shortCode}` is a public redirect route. It increments the link's click count and sends the visitor to the target URL. It does not require a Flare account. A missing/deleted code returns `404`. The [audit log](/admin/audit) records each redirect as an `http.get` request event that names the link by its short code; the click increment itself is not a separate change event.
+`GET /u/{shortCode}` is a public redirect route. It increments the link's click count and sends the visitor to the target URL. It does not require a Flare account. A missing/deleted code, including one deleted while a redirect is in flight, returns `404`. The [audit log](/admin/audit) records each redirect as an `http.get` request event that names the link by its short code; the click increment itself is not a separate change event.
 
 The count reflects redirect requests, including requests from bots and link previews. It is not a unique-person analytics metric. A short link does not change the destination's permissions: a target private file remains private.
 

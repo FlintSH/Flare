@@ -41,20 +41,37 @@ const userSelect = {
   sessionVersion: true,
 } as const
 
+const existingSubjectSelect = {
+  ...userSelect,
+  totpSecret: true,
+  passkeyRequired: true,
+  emailVerified: true,
+  emailVerifiedFor: true,
+  emailVerificationSource: true,
+} as const
+
 export async function resolveOidcUser(
   profile: OidcProfile,
   config: OidcConfig
 ): Promise<OidcResolveResult> {
   const existingBySubject = await prisma.user.findUnique({
     where: { oidcSubject: profile.sub },
-    select: userSelect,
+    select: existingSubjectSelect,
   })
 
   if (existingBySubject) {
+    const alreadyVerifiedLocally = Boolean(
+      existingBySubject.emailVerified &&
+      existingBySubject.emailVerifiedFor === existingBySubject.email &&
+      existingBySubject.emailVerificationSource === 'email'
+    )
     if (
       config.trustEmail &&
       profile.email_verified === true &&
-      profile.email === existingBySubject.email
+      profile.email === existingBySubject.email &&
+      !existingBySubject.totpSecret &&
+      !existingBySubject.passkeyRequired &&
+      !alreadyVerifiedLocally
     ) {
       await prisma.user.update({
         where: { id: existingBySubject.id },

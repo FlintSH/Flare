@@ -19,6 +19,7 @@ import {
   entryResponse,
   parseByteRange,
 } from '@/lib/archives/entry-response'
+import { ArchiveError } from '@/lib/archives/errors'
 import {
   GzipSeekIndex,
   gzipDiscard,
@@ -1354,6 +1355,173 @@ describe('index cache limits', () => {
     await expect(
       getArchiveIndex(hangingRef('busy-extra'), options('ip:two'))
     ).resolves.toMatchObject({ complete: false })
+  })
+
+  it('starts a fresh job immediately after clearArchiveIndexCache instead of joining the dropped job', async () => {
+    const bytes = await zipBytes([{ name: 'fresh.txt', data: 'ok' }])
+    let releaseFirst!: () => void
+    let calls = 0
+    const base = remoteStorage(bytes)
+    const storage: StorageProvider = {
+      ...base,
+      async getFileSize(path) {
+        calls += 1
+        if (calls === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve
+          })
+        }
+        return base.getFileSize(path)
+      },
+    }
+    const ref = {
+      key: 'clear-race-key',
+      storage,
+      path: 'x',
+      name: 'x.zip',
+      format: 'zip' as const,
+    }
+    const signal = new AbortController().signal
+    const first = getArchiveIndex(ref, {
+      signal,
+      wait: 'complete',
+      requester: 'r1',
+    })
+    // Wait a tick so the first job is registered and running.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    clearArchiveIndexCache()
+
+    // Immediately requesting the same key before the aborted job's finally runs must succeed with a fresh job.
+    const second = await getArchiveIndex(ref, {
+      signal,
+      wait: 'complete',
+      requester: 'r1',
+    })
+    expect(second.complete).toBe(true)
+    expect(second.index?.entries.map((entry) => entry.path)).toEqual([
+      'fresh.txt',
+    ])
+
+    releaseFirst()
+    await expect(first).rejects.toMatchObject({ status: 503 })
+  })
+
+  it('does not repopulate a cleared cache from an already-resolved job and keeps byte accounting exact', async () => {
+    const bytes = await zipBytes([{ name: 'a.txt', data: 'a' }])
+    const base = remoteStorage(bytes)
+    const ref = {
+      key: 'clear-settle-key',
+      storage: base,
+      path: 'x',
+      name: 'x.zip',
+      format: 'zip' as const,
+    }
+    const signal = new AbortController().signal
+    const initial = await getArchiveIndex(ref, {
+      signal,
+      wait: 'complete',
+      requester: 'r1',
+    })
+    expect(initial.cached).toBe(false)
+
+    // Verify internal cache state byte accounting matches sum of ready entries.
+    const cacheState = (
+      globalThis as Record<
+        symbol,
+        {
+          ready: Map<string, { index: ArchiveIndex; bytes: number }>
+          bytes: number
+          jobs: Map<string, { dropped: boolean }>
+        }
+      >
+    )[Symbol.for('flare.archive.index-cache')]
+    const sumReady = () => {
+      let total = 0
+      for (const entry of cacheState.ready.values()) total += entry.bytes
+      return total
+    }
+    expect(cacheState.bytes).toBe(sumReady())
+
+    // Simulate a job whose key already exists in `ready` completing after re-entry:
+    // clearing first zeroes bytes and removes entries; re-indexing keeps sum exact.
+    clearArchiveIndexCache()
+    expect(cacheState.bytes).toBe(0)
+    expect(cacheState.ready.size).toBe(0)
+    expect(cacheState.jobs.size).toBe(0)
+
+    // If a job is marked dropped right before its `.then` runs, it must not repopulate `ready`.
+    let releaseRead!: () => void
+    const slowStorage: StorageProvider = {
+      ...base,
+      async getFileSize(path) {
+        await new Promise<void>((resolve) => {
+          releaseRead = resolve
+        })
+        return base.getFileSize(path)
+      },
+    }
+    const slowRef = { ...ref, key: 'drop-before-then', storage: slowStorage }
+    const pending = getArchiveIndex(slowRef, {
+      signal,
+      wait: 'complete',
+      requester: 'r1',
+    })
+    await expect.poll(() => Boolean(releaseRead)).toBe(true)
+    const job = cacheState.jobs.get(slowRef.key)
+    expect(job).toBeDefined()
+    // Mark dropped (as clearArchiveIndexCache does right as read finishes) without aborting the stream.
+    job!.dropped = true
+    releaseRead()
+    await pending
+    expect(cacheState.ready.has(slowRef.key)).toBe(false)
+    expect(cacheState.bytes).toBe(sumReady())
+
+    const again = await getArchiveIndex(ref, {
+      signal,
+      wait: 'complete',
+      requester: 'r1',
+    })
+    expect(again.cached).toBe(false)
+    expect(cacheState.bytes).toBe(sumReady())
+
+    // Overwriting an existing ready key while a job finishes must subtract old bytes instead of drifting.
+    let releaseOverwrite!: () => void
+    const overwriteStorage: StorageProvider = {
+      ...base,
+      async getFileSize(path) {
+        await new Promise<void>((resolve) => {
+          releaseOverwrite = resolve
+        })
+        return base.getFileSize(path)
+      },
+    }
+    const overwriteRef = {
+      ...ref,
+      key: 'overwrite-bytes-key',
+      storage: overwriteStorage,
+    }
+    const pendingOverwrite = getArchiveIndex(overwriteRef, {
+      signal,
+      wait: 'complete',
+      requester: 'r1',
+    })
+    await expect.poll(() => Boolean(releaseOverwrite)).toBe(true)
+    cacheState.ready.set(overwriteRef.key, {
+      index: initial.index!,
+      bytes: 12_345,
+    })
+    cacheState.bytes += 12_345
+    releaseOverwrite()
+    await pendingOverwrite
+    expect(cacheState.bytes).toBe(sumReady())
+  })
+
+  it('preserves ArchiveError accessDenied field', () => {
+    const denied = new ArchiveError('Forbidden', 403, true)
+    expect(denied.accessDenied).toBe(true)
+    expect(denied.status).toBe(403)
+    const regular = new ArchiveError('Bad request', 400)
+    expect(regular.accessDenied).toBe(false)
   })
 })
 

@@ -10,6 +10,7 @@ import {
 import type { Session } from 'next-auth'
 import { randomBytes } from 'node:crypto'
 
+import { lockSettingsShared } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 
 import { securityHash, webauthnUserId } from './crypto'
@@ -113,39 +114,53 @@ export async function registerPasskey(
   response: RegistrationResponseJSON
 ) {
   const rp = relyingParty()
-  return prisma.$transaction(async (tx) => {
+  // Claim and burn the challenge in its own transaction once ownership and
+  // session version match, so a failed WebAuthn check cannot resurrect it,
+  // while another user's probe rolls back without burning the owner's challenge.
+  const challenge = await prisma.$transaction(async (tx) => {
     const user = await lockSecurityUser(tx, session.user.id)
     assertSessionVersion(user, session)
-    const challenge = await consumeChallenge(
+    const claimed = await consumeChallenge(
       tx,
       challengeId,
       'passkey_registration'
     )
     if (
-      challenge.userId !== user.id ||
-      challenge.sessionVersion !== user.sessionVersion
+      claimed.userId !== user.id ||
+      claimed.sessionVersion !== user.sessionVersion
     )
       throw new SecurityError('Account security changed. Start again.')
     if (
       (await tx.passkey.count({ where: { userId: user.id } })) >= MAX_PASSKEYS
     )
       throw new SecurityError(`You can save up to ${MAX_PASSKEYS} passkeys.`)
-    // The library throws for a response that fails its checks, such as one
-    // from another origin or without user verification.
-    const verification = await verifyRegistrationResponse({
-      response,
-      expectedChallenge: challenge.challenge,
-      expectedOrigin: rp.origin,
-      expectedRPID: rp.rpID,
-      requireUserVerification: true,
-    }).catch(() => {
-      throw new SecurityError(
-        'Unable to complete this security request. Please try again.'
-      )
-    })
-    if (!verification.verified)
-      throw new SecurityError('Unable to verify this passkey.')
-    const credential = verification.registrationInfo.credential
+    return claimed
+  })
+  // The library throws for a response that fails its checks, such as one
+  // from another origin or without user verification.
+  const verification = await verifyRegistrationResponse({
+    response,
+    expectedChallenge: challenge.challenge,
+    expectedOrigin: rp.origin,
+    expectedRPID: rp.rpID,
+    requireUserVerification: true,
+  }).catch(() => {
+    throw new SecurityError(
+      'Unable to complete this security request. Please try again.'
+    )
+  })
+  if (!verification.verified)
+    throw new SecurityError('Unable to verify this passkey.')
+  const credential = verification.registrationInfo.credential
+  return prisma.$transaction(async (tx) => {
+    const user = await lockSecurityUser(tx, session.user.id)
+    assertSessionVersion(user, session)
+    if (challenge.sessionVersion !== user.sessionVersion)
+      throw new SecurityError('Account security changed. Start again.')
+    if (
+      (await tx.passkey.count({ where: { userId: user.id } })) >= MAX_PASSKEYS
+    )
+      throw new SecurityError(`You can save up to ${MAX_PASSKEYS} passkeys.`)
     await tx.passkey.create({
       data: {
         id: credential.id,
@@ -185,16 +200,21 @@ export async function authenticatePasskey(
   expectedUserId?: string
 ) {
   const rp = relyingParty()
-  return prisma.$transaction(async (tx) => {
-    const challenge = await consumeChallenge(tx, challengeId, 'passkey_login')
+  // Verify the initiating browser's cookie and commit challenge consumption
+  // first: a wrong browser rolls back (preventing cross-browser DoS), while
+  // any subsequent verification failure leaves the single-use challenge burned.
+  const challenge = await prisma.$transaction(async (tx) => {
+    const claimed = await consumeChallenge(tx, challengeId, 'passkey_login')
     if (
       !binding ||
-      (challenge.payload as { binding: string }).binding !==
-        securityHash(binding)
+      (claimed.payload as { binding: string }).binding !== securityHash(binding)
     )
       throw new SecurityError(
         'This passkey request belongs to another browser.'
       )
+    return claimed
+  })
+  return prisma.$transaction(async (tx) => {
     const key = await tx.passkey.findUnique({ where: { id: response.id } })
     if (!key) throw new SecurityError('Unable to sign in with this passkey.')
     const user = await lockSecurityUser(tx, key.userId)
@@ -206,7 +226,7 @@ export async function authenticatePasskey(
     const fresh = await tx.passkey.findUnique({ where: { id: key.id } })
     if (!fresh) throw new SecurityError('Unable to sign in with this passkey.')
     if (
-      response.response.userHandle !==
+      response.response?.userHandle !==
       Buffer.from(webauthnUserId(user.id)).toString('base64url')
     )
       throw new SecurityError('Unable to sign in with this passkey.')
@@ -245,6 +265,9 @@ export async function changePasskey(
   name?: string
 ) {
   return prisma.$transaction(async (tx) => {
+    // Removing a passkey checks OIDC settings via hasFallbackSignIn; take the
+    // shared settings lock before the user row lock (lib/database/locks.ts).
+    if (name === undefined) await lockSettingsShared(tx)
     const user = await lockSecurityUser(tx, session.user.id)
     await assertFreshIdentity(user, proof, session, {
       secondFactor: true,

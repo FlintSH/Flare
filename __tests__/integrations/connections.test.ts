@@ -31,6 +31,7 @@ const db = vi.hoisted(() => ({
       updateMany: vi.fn(),
     },
     config: { findUnique: vi.fn() },
+    role: { findUnique: vi.fn() },
     uploadProfile: { findFirst: vi.fn() },
     user: { findUnique: vi.fn() },
     vaultFolder: { findFirst: vi.fn() },
@@ -93,8 +94,26 @@ function saved(overrides: Partial<Row> = {}) {
   return current
 }
 
-const run = (command: Record<string, unknown>, account = owner) =>
-  runIntegrationCommand(account, command) as Promise<Record<string, unknown>>
+const run = (command: Record<string, unknown>, account = owner) => {
+  db.tx.user.findUnique.mockResolvedValue({
+    name: 'Alice Example',
+    roles: [
+      {
+        id: 'role-test',
+        name: 'Test Role',
+        description: null,
+        color: '#64748b',
+        position: 10,
+        systemKey: null,
+        permissions: account.permissions,
+      },
+    ],
+  })
+  db.tx.role.findUnique.mockResolvedValue(null)
+  return runIntegrationCommand(account, command) as Promise<
+    Record<string, unknown>
+  >
+}
 const refusal = (promise: Promise<unknown>) =>
   promise.then(
     () => {
@@ -112,9 +131,11 @@ function locks() {
       if (!sql.includes('pg_advisory_xact_lock')) return []
       const name = sql.includes('721150092')
         ? 'settings'
-        : sql.includes('712347213')
-          ? 'webhooks'
-          : 'integrations'
+        : sql.includes('712347202')
+          ? 'roles'
+          : sql.includes('712347213')
+            ? 'webhooks'
+            : 'integrations'
       return [
         [db.tx.$executeRaw.mock.invocationCallOrder[index], name] as const,
       ]
@@ -221,7 +242,7 @@ describe('upload settings on a new token', () => {
     })
   })
 
-  it('takes the account’s row before the integration lock, as deleting a tag or a folder does', async () => {
+  it('takes the account’s row before the integration lock for every token creation, matching canonical User -> IntegrationChanges order', async () => {
     await create({ uploadOptions: { visibility: 'PRIVATE' } })
     expect(locks()).toEqual(['account', 'integrations'])
     db.tx.$executeRaw.mockClear()
@@ -231,7 +252,7 @@ describe('upload settings on a new token', () => {
     db.tx.$executeRaw.mockClear()
     db.tx.$queryRaw.mockClear()
     await create({})
-    expect(locks()).toEqual(['integrations'])
+    expect(locks()).toEqual(['account', 'integrations'])
   })
 
   it('reads settings with nothing chosen as no settings', async () => {
@@ -424,7 +445,7 @@ describe('update-token', () => {
       expect(db.tx.apiToken.update).not.toHaveBeenCalled()
     })
 
-    it('keeps the ones it holds under the settings lock, and can take them away', async () => {
+    it('keeps the ones it holds under the shared settings and role lock, and can take them away', async () => {
       const administrator = { id: 'owner', permissions: ['administrator'] }
       settings({ administration: true })
       saved({
@@ -433,13 +454,19 @@ describe('update-token', () => {
       })
       await update({ scopes: ['mcp', 'admin:read'] }, administrator)
       expect(written().data).toEqual({ scopes: ['mcp', 'admin:read'] })
-      // The switch is read under the lock that turning it off takes.
-      expect(locks()).toEqual(['settings', 'integrations'])
+      // The switch and roles are read under the shared lock that turning them off takes exclusively.
+      expect(locks()).toEqual(['settings', 'roles', 'integrations'])
 
       db.tx.$executeRaw.mockClear()
       db.tx.apiToken.update.mockClear()
       await update({ scopes: ['mcp', 'files:read'] }, administrator)
       expect(written().data).toEqual({ scopes: ['mcp', 'files:read'] })
+      expect(locks()).toEqual(['settings', 'roles', 'integrations'])
+
+      db.tx.$executeRaw.mockClear()
+      db.tx.apiToken.update.mockClear()
+      await update({ scopes: ['files:read'] }, administrator)
+      expect(written().data).toEqual({ scopes: ['files:read'] })
       expect(locks()).toEqual(['integrations'])
     })
 

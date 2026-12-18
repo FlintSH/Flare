@@ -3,10 +3,21 @@ import { describe, expect, it } from 'vitest'
 import {
   fileSheetHref,
   linkSheetHref,
+  onOpenSheet,
+  onViewImage,
+  openFileSheet,
+  openLinkSheet,
+  rememberOpener,
+  returnToOpener,
   setSheetFiles,
   sheetNeighbor,
   sheetSeed,
+  viewImage,
 } from '@/lib/client/file-sheet'
+import { findShortcut, onOpenFind, openFind } from '@/lib/client/find'
+import { handOff, onHandoff, takeHandoff } from '@/lib/client/handoff'
+import { isEditable } from '@/lib/client/paste-claim'
+import { readPreviewBytes } from '@/lib/client/preview-bytes'
 
 const at = (pathname: string, search = '') => ({ pathname, search })
 
@@ -61,5 +72,33 @@ describe('sheetSeed', () => {
     expect(sheetSeed('z')).toBeNull()
     setSheetFiles([])
     expect(sheetSeed('b')).toBeNull()
+  })
+})
+
+describe('SSR safety outside the browser DOM', () => {
+  it('handles client event and DOM helpers without throwing when window/document/Element are undefined', async () => {
+    expect(isEditable(null)).toBe(false)
+    expect(() => openFind()).not.toThrow()
+    expect(() => onOpenFind(() => {})()).not.toThrow()
+    expect(['⌘K', 'Ctrl K']).toContain(findShortcut())
+
+    const unsubHandoff = onHandoff(() => {})
+    expect(() => handOff({ kind: 'text', text: 'hello' })).not.toThrow()
+    expect(takeHandoff('text')).toEqual({ kind: 'text', text: 'hello' })
+    expect(takeHandoff('text')).toBeNull()
+    unsubHandoff()
+
+    expect(() => openFileSheet('f1')).not.toThrow()
+    expect(() => openLinkSheet('l1')).not.toThrow()
+    expect(() => onOpenSheet(() => {})()).not.toThrow()
+    expect(viewImage({ id: 'f1' })).toBe(false)
+    expect(() => onViewImage(() => true)()).not.toThrow()
+    expect(() => rememberOpener('f1')).not.toThrow()
+    expect(() => returnToOpener()).not.toThrow()
+
+    const response = new Response('abc')
+    const result = await readPreviewBytes(response, -5)
+    expect(result.bytes.byteLength).toBe(0)
+    expect(result.truncated).toBe(true)
   })
 })

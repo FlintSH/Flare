@@ -6,13 +6,13 @@ import type { ToolName } from './catalog'
 
 /** A failure worded for the agent: what went wrong and what to try next. */
 export class ToolError extends Error {
-  constructor(
-    message: string,
-    /** `denied` for a refusal the audit log should show as one. */
-    readonly outcome: 'failure' | 'denied' = 'failure'
-  ) {
+  /** `denied` for a refusal the audit log should show as one. */
+  readonly outcome: 'failure' | 'denied'
+
+  constructor(message: string, outcome: 'failure' | 'denied' = 'failure') {
     super(message)
     this.name = 'ToolError'
+    this.outcome = outcome
   }
 }
 

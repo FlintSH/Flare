@@ -69,6 +69,10 @@ const uniqueConflict = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError &&
   error.code === 'P2002'
 
+const recordNotFound = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError &&
+  error.code === 'P2025'
+
 /**
  * Codes are case-sensitive, so `Docs` and `docs` could both exist and pass
  * for each other. A chosen ending is refused when any letter case of it is
@@ -122,11 +126,7 @@ export async function updateOwnShortLink(
     )
   } catch (error) {
     // Deleted between the check and the write.
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === 'P2025'
-    )
-      throw new ShortLinkError('URL not found', 404)
+    if (recordNotFound(error)) throw new ShortLinkError('URL not found', 404)
     throw error
   }
 }
@@ -173,7 +173,13 @@ export async function listOwnShortLinks(
 /** Another account's link is refused rather than reported missing. */
 export async function deleteOwnShortLink(userId: string, id: string) {
   await assertOwnLink(userId, id)
-  await prisma.shortenedUrl.delete({ where: { id } })
+  try {
+    await prisma.shortenedUrl.delete({ where: { id } })
+  } catch (error) {
+    // Deleted between the check and the delete.
+    if (recordNotFound(error)) throw new ShortLinkError('URL not found', 404)
+    throw error
+  }
 }
 
 /** One page of an account's links for moderators, newest first: 10 unless asked, at most 100. */
@@ -245,12 +251,18 @@ export async function followShortLink(
     select: { id: true, shortCode: true, targetUrl: true },
   })
   if (!link) return null
+  try {
+    await prisma.shortenedUrl.update({
+      where: { id: link.id },
+      data: { clicks: { increment: 1 } },
+    })
+  } catch (error) {
+    // Deleted between the read and the click update.
+    if (recordNotFound(error)) return null
+    throw error
+  }
   // The click counter is not a separate change event; the request's audit
   // event names the link instead.
   setAuditTarget({ type: 'link', id: link.id, name: link.shortCode })
-  await prisma.shortenedUrl.update({
-    where: { id: link.id },
-    data: { clicks: { increment: 1 } },
-  })
   return link.targetUrl
 }

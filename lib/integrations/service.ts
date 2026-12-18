@@ -4,8 +4,8 @@ import { z } from 'zod'
 import { readConfig } from '@/lib/config'
 import {
   lockIntegrationChanges,
-  lockSettings,
-  lockUploadProfiles,
+  lockRoleChangesShared,
+  lockUserRow,
   lockWebhookQueue,
 } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
@@ -28,6 +28,7 @@ import {
   type PermissionSubject,
   hasPermission,
 } from '@/lib/permissions/catalog'
+import { getUserAccess } from '@/lib/permissions/server'
 import { publicOrigin } from '@/lib/security/public-origin'
 import { encryptSecret } from '@/lib/security/secret-box'
 import { findOwnedProfile, withOwnedReferences } from '@/lib/uploads/profiles'
@@ -303,17 +304,47 @@ const invalidCommand = () =>
 type Command = z.infer<typeof integrationCommand>
 
 /**
- * Whether a command writes upload settings on a token: a profile or settings
- * of its own, or, for a token that exists, taking either away.
+ * Whether a command must lock the account's `"User"` row before taking
+ * `lockIntegrationChanges`:
+ * - `create-token`, `connect-tool`, and `create-webhook` insert a row with
+ *   `userId REFERENCES "User"("id")`, which acquires `FOR KEY SHARE` on the
+ *   `"User"` row in PostgreSQL. Taking `lockUserRow` (`FOR UPDATE`) before
+ *   `lockIntegrationChanges` preserves the canonical `lib/database/locks.ts`
+ *   order (`User -> IntegrationChanges`) and prevents an AB-BA deadlock with
+ *   concurrent commands (such as `update-token` with upload settings or
+ *   tag/folder/profile deletions) that take `"User" FOR UPDATE` first.
+ * - `update-token` with `profileId` or `uploadOptions` writes or clears upload
+ *   settings, which must serialize with profile/tag/folder deletions on the
+ *   account's row lock (`lockUploadProfiles` = `lockUserRow`).
  */
-function writesUploadSettings(command: Command) {
-  if (command.action === 'update-token')
-    return (
-      command.profileId !== undefined || command.uploadOptions !== undefined
-    )
+function locksUserRow(command: Command): boolean {
+  if (
+    command.action === 'create-token' ||
+    command.action === 'connect-tool' ||
+    command.action === 'create-webhook'
+  )
+    return true
   return (
-    (command.action === 'create-token' || command.action === 'connect-tool') &&
-    Boolean(command.profileId || command.uploadOptions)
+    command.action === 'update-token' &&
+    (command.profileId !== undefined || command.uploadOptions !== undefined)
+  )
+}
+
+/** Whether a scope set requires MCP switch and role-permission validation. */
+function scopesNeedAgentCheck(scopes: readonly ApiScope[]): boolean {
+  return (
+    scopes.includes(MCP_SCOPE) ||
+    scopes.some((scope) => scope !== MCP_SCOPE && !scopeWorksOverApi(scope))
+  )
+}
+
+/** Whether a command checks MCP switches or current role permissions inside the transaction. */
+function checksRoleAuthority(command: Command): boolean {
+  return (
+    command.action === 'update-agent' ||
+    ((command.action === 'create-token' || command.action === 'update-token') &&
+      command.scopes !== undefined &&
+      scopesNeedAgentCheck(command.scopes))
   )
 }
 
@@ -341,33 +372,30 @@ export async function runIntegrationCommand(account: Account, body: unknown) {
     await resolveWebhookTarget(command.url)
   const userId = account.id
   return prisma.$transaction(async (tx) => {
-    // A grant of an administration scope takes turns with the switch: the
-    // settings lock first, as `lib/database/locks.ts` orders it, so the
-    // setting read below is the saved one and turning administration off
-    // either commits before this, and is seen, or waits and strips what
-    // this grants. Editing a token never grants one, but it writes the
-    // scopes it keeps, which must not put back what the switch just took.
-    if (
-      (command.action === 'create-token' ||
-        command.action === 'update-token' ||
-        command.action === 'update-agent') &&
-      command.scopes &&
-      holdsAdminScope(command.scopes)
-    )
-      await lockSettings(tx)
-    // A token that saves a profile, tags or a folder takes the account's
-    // row, as deleting any of those does before it takes them out of every
-    // token: a token is never saved with one that is going away. Taking a
-    // token's profile or settings away takes the row too, so what such a
-    // deletion read of the token is never written back over it.
-    if (writesUploadSettings(command)) await lockUploadProfiles(tx, userId)
+    // Commands that validate MCP switches or role permissions take the shared
+    // settings+role lock first (in `lib/database/locks.ts` order, before
+    // `lockUserRow` and `lockIntegrationChanges`): turning MCP or
+    // administration off (`lockSettings`) and changing or demoting roles
+    // (`lockRoleChanges`) both take exclusive locks on those keys, so they
+    // either commit before this read, and are seen by it, or wait until this
+    // transaction commits.
+    if (checksRoleAuthority(command)) await lockRoleChangesShared(tx)
+    // Take the account's `"User"` row lock before `lockIntegrationChanges`
+    // whenever the command inserts a row referencing `"User"` (`create-token`,
+    // `connect-tool`, `create-webhook`) or modifies token upload settings
+    // (`update-token` with `profileId`/`uploadOptions`). This matches
+    // `lib/database/locks.ts` order (`User -> IntegrationChanges`) so an
+    // implicit PostgreSQL FK `FOR KEY SHARE` on `"User"` never deadlocks
+    // against a concurrent transaction holding `"User" FOR UPDATE` while
+    // waiting on `lockIntegrationChanges`.
+    if (locksUserRow(command)) await lockUserRow(tx, userId)
     // Bound management changes across replicas, including test/retry admission.
     await lockIntegrationChanges(tx, userId)
     switch (command.action) {
       case 'create-token':
-        return createToken(tx, account, command)
+        return createToken(tx, userId, command)
       case 'update-token':
-        return updateToken(tx, account, command)
+        return updateToken(tx, userId, command)
       case 'revoke-token':
         return revokeToken(tx, userId, command.id)
       case 'delete-token':
@@ -393,7 +421,7 @@ export async function runIntegrationCommand(account: Account, body: unknown) {
       case 'disconnect-agent':
         return disconnectAgent(tx, userId, command.id)
       case 'update-agent':
-        return updateAgent(tx, account, command)
+        return updateAgent(tx, userId, command)
     }
   })
 }
@@ -407,6 +435,24 @@ const scopeLabels = (scopes: readonly ApiScope[]) =>
     .join(', ')
 
 /**
+ * Reads the account's current role permissions inside the transaction under
+ * `lockRoleChangesShared`, never trusting a pre-transaction session snapshot.
+ */
+async function currentRoleSubject(
+  tx: Transaction,
+  userId: string,
+  action: Command['action']
+): Promise<PermissionSubject> {
+  const access = await getUserAccess(userId, tx)
+  if (!hasPermission(access, commandPermission[action]))
+    throw new HttpError(
+      403,
+      'You do not have permission to perform this action.'
+    )
+  return access
+}
+
+/**
  * The rules for a token agents can use: one that carries Agent access or a
  * scope only the MCP server honors. Such a token exists only while the server
  * is on, always carries Agent access, and holds nothing the account's role
@@ -415,7 +461,8 @@ const scopeLabels = (scopes: readonly ApiScope[]) =>
  */
 async function assertAgentScopes(
   tx: Transaction,
-  account: Account,
+  userId: string,
+  action: 'create-token' | 'update-token',
   scopes: readonly ApiScope[]
 ) {
   const agentOnly = scopes.filter(
@@ -432,7 +479,8 @@ async function assertAgentScopes(
       `Agent access is needed for ${scopeLabels(agentOnly)}. Enable Agent access on the token, or remove ${agentOnly.length === 1 ? 'it' : 'them'}.`
     )
   assertAdminScopesAllowed(scopes, mcp.administration)
-  assertRoleAllows(account, scopes, mcp.administration)
+  const currentAccount = await currentRoleSubject(tx, userId, action)
+  assertRoleAllows(currentAccount, scopes, mcp.administration)
 }
 
 /** Refuses an `admin:*` scope while administration through MCP is off. */
@@ -449,7 +497,7 @@ function assertAdminScopesAllowed(
 
 /** Refuses a scope the account's role cannot use right now, as the form offers them. */
 function assertRoleAllows(
-  account: Account,
+  account: PermissionSubject,
   scopes: readonly ApiScope[],
   administration: boolean
 ) {
@@ -535,11 +583,10 @@ async function ownedUploadSettings(
 
 async function createToken(
   tx: Transaction,
-  account: Account,
+  userId: string,
   input: z.infer<typeof createTokenCommand>
 ) {
-  const userId = account.id
-  await assertAgentScopes(tx, account, input.scopes)
+  await assertAgentScopes(tx, userId, 'create-token', input.scopes)
   await assertTokenRoom(tx, userId)
   const options = await ownedUploadSettings(
     tx,
@@ -596,10 +643,9 @@ const TOKEN_GONE = 'Token not found or already revoked.'
  */
 async function updateToken(
   tx: Transaction,
-  account: Account,
+  userId: string,
   input: z.infer<typeof updateTokenCommand>
 ) {
-  const userId = account.id
   const { id: _id, action: _action, ...changes } = input
   if (Object.values(changes).every((value) => value === undefined))
     throw invalidCommand()
@@ -627,7 +673,7 @@ async function updateToken(
         `${scopeLabels(added)} can only be granted when a token is created. Remove ${added.length === 1 ? 'it' : 'them'}, or create a new token.`
       )
     // What it keeps and what it gains follow the rules of a new token.
-    await assertAgentScopes(tx, account, nextScopes)
+    await assertAgentScopes(tx, userId, 'update-token', nextScopes)
   }
 
   const uploads = (nextScopes ?? current.scopes).includes('files:upload')
@@ -1012,7 +1058,7 @@ async function disconnectAgent(tx: Transaction, userId: string, id: string) {
  */
 async function updateAgent(
   tx: Transaction,
-  account: Account,
+  userId: string,
   input: z.infer<typeof updateAgentCommand>
 ) {
   const { mcp } = (await readConfig(tx)).settings.general
@@ -1028,7 +1074,8 @@ async function updateAgent(
       `An agent that signed in cannot hold ${scopeLabels(ungrantable)}. Remove ${ungrantable.length === 1 ? 'it' : 'them'} and try again.`
     )
   assertAdminScopesAllowed(input.scopes, mcp.administration)
-  assertRoleAllows(account, input.scopes, mcp.administration)
+  const currentAccount = await currentRoleSubject(tx, userId, 'update-agent')
+  assertRoleAllows(currentAccount, input.scopes, mcp.administration)
   // In catalog order, each once.
   const scopes = signInScopes(input.scopes)
   // The row first, as everything that ends or edits a connection takes it:
@@ -1038,7 +1085,7 @@ async function updateAgent(
   // starts its 30 days. Editing can take one away but never add one.
   if (holdsAdminScope(scopes)) {
     const current = await tx.agentConnection.findFirst({
-      where: editable(input.id, account.id),
+      where: editable(input.id, userId),
       select: { scopes: true },
     })
     if (!current) throw new IntegrationError(AGENT_GONE)
@@ -1052,7 +1099,7 @@ async function updateAgent(
       )
   }
   const { count } = await tx.agentConnection.updateMany({
-    where: editable(input.id, account.id),
+    where: editable(input.id, userId),
     data: { scopes },
   })
   if (!count) throw new IntegrationError(AGENT_GONE)

@@ -43,7 +43,7 @@ const MD5_K = Array.from(
 /** Standard RFC 1321 MD5 hex digest for verifying S3 single-part ETags on resume. */
 export function md5Hex(input: Uint8Array): string {
   const bitLen = input.length * 8
-  const paddedLen = (((input.length + 8) >> 6) + 1) << 6
+  const paddedLen = (Math.floor((input.length + 8) / 64) + 1) * 64
   const buf = new Uint8Array(paddedLen)
   buf.set(input)
   buf[input.length] = 0x80
@@ -199,6 +199,8 @@ export async function fingerprintFile(file: File): Promise<string> {
 export function resumeOptionsDigest(options: UploadOptions): string | null {
   if (options.password) return null
   if (options.visibility === undefined) return null
+  if (options.expiresAt && Number.isNaN(options.expiresAt.getTime()))
+    return null
   return JSON.stringify({
     profileId: options.profileId ?? null,
     folderId: options.folderId ?? null,
@@ -208,7 +210,7 @@ export function resumeOptionsDigest(options: UploadOptions): string | null {
       ? options.expiresAt.toISOString()
       : (options.expiresAt ?? null),
     expiryAction: options.expiryAction ?? null,
-    tagIds: options.tagIds ? [...options.tagIds].sort() : null,
+    tagIds: options.tagIds ? [...new Set(options.tagIds)].sort() : null,
   })
 }
 
@@ -220,7 +222,7 @@ export function effectiveOptionsMatch(
   options: UploadOptions,
   server: ServerEffectiveOptions | undefined
 ): boolean {
-  if (!server || server.hasPassword) return false
+  if (!server || server.hasPassword || options.password) return false
   if (
     options.visibility === undefined ||
     server.visibility !== options.visibility
@@ -247,12 +249,14 @@ export function effectiveOptionsMatch(
   )
     return false
   if (options.expiresAt !== undefined) {
+    if (options.expiresAt && Number.isNaN(options.expiresAt.getTime()))
+      return false
     const wanted = options.expiresAt ? options.expiresAt.toISOString() : null
     if ((server.expiresAt ?? null) !== wanted) return false
   }
   if (options.tagIds !== undefined) {
-    const wanted = [...options.tagIds].sort()
-    const actual = [...(server.tagIds ?? [])].sort()
+    const wanted = [...new Set(options.tagIds)].sort()
+    const actual = [...new Set(server.tagIds ?? [])].sort()
     if (
       wanted.length !== actual.length ||
       wanted.some((id, idx) => id !== actual[idx])
@@ -278,7 +282,10 @@ function readAll(accountId: string): SavedResumeSession[] {
         typeof entry.optionsDigest === 'string' &&
         typeof entry.uploadId === 'string' &&
         typeof entry.partSize === 'number' &&
+        Number.isFinite(entry.partSize) &&
+        entry.partSize > 0 &&
         typeof entry.expiresAt === 'number' &&
+        Number.isFinite(entry.expiresAt) &&
         entry.expiresAt > now
     )
   } catch {
@@ -307,7 +314,7 @@ export function rememberResumeSession(
   accountId: string | null | undefined,
   session: SavedResumeSession
 ) {
-  if (!accountId) return
+  if (!accountId || typeof window === 'undefined') return
   const filtered = readAll(accountId).filter(
     (entry) =>
       entry.uploadId !== session.uploadId &&
@@ -316,7 +323,14 @@ export function rememberResumeSession(
         entry.optionsDigest === session.optionsDigest
       )
   )
-  filtered.push(session)
+  if (
+    Number.isFinite(session.partSize) &&
+    session.partSize > 0 &&
+    Number.isFinite(session.expiresAt) &&
+    session.expiresAt > Date.now()
+  ) {
+    filtered.push(session)
+  }
   writeAll(accountId, filtered)
 }
 

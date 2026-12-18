@@ -338,7 +338,13 @@ export async function revokeInvite(actorId: string, id: string) {
     const invite = locked.length
       ? await tx.invite.findUnique({
           where: { id },
-          select: { creatorId: true, revokedAt: true },
+          select: {
+            creatorId: true,
+            revokedAt: true,
+            expiresAt: true,
+            maxUses: true,
+            uses: true,
+          },
         })
       : null
     const access = await getUserAccess(actorId, tx)
@@ -356,7 +362,9 @@ export async function revokeInvite(actorId: string, id: string) {
         ? 'invites.create'
         : 'invites.manage'
     )
-    return invite.revokedAt
+    // Already ended links ('revoked', 'used', 'expired') keep their terminal status;
+    // paused links still report inviteStatus === 'active' and can be revoked.
+    return inviteStatus(invite) !== 'active'
       ? tx.invite.findUniqueOrThrow({ where: { id }, select: inviteSelect })
       : tx.invite.update({
           where: { id },

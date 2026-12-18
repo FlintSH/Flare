@@ -30,6 +30,7 @@ type Opening = { kind: 'file' | 'link'; id: string }
 
 /** Opens a file's sheet from anywhere, including outside React. */
 export function openFileSheet(id: string) {
+  if (typeof window === 'undefined') return
   window.dispatchEvent(
     new CustomEvent(OPEN_EVENT, { detail: { kind: 'file', id } })
   )
@@ -37,6 +38,7 @@ export function openFileSheet(id: string) {
 
 /** Opens a short link's sheet from anywhere. */
 export function openLinkSheet(id: string) {
+  if (typeof window === 'undefined') return
   window.dispatchEvent(
     new CustomEvent(OPEN_EVENT, { detail: { kind: 'link', id } })
   )
@@ -44,6 +46,7 @@ export function openLinkSheet(id: string) {
 
 /** For the sheets' host: hears `openFileSheet` and `openLinkSheet`. */
 export function onOpenSheet(open: (opening: Opening) => void) {
+  if (typeof window === 'undefined') return () => {}
   const listener = (event: Event) => {
     const detail = (event as CustomEvent<Partial<Opening>>).detail
     if ((detail?.kind === 'file' || detail?.kind === 'link') && detail.id)
@@ -61,6 +64,7 @@ const VIEW_IMAGE_EVENT = 'flare:view-image'
  * took it.
  */
 export function viewImage(file: { id: string }) {
+  if (typeof window === 'undefined') return false
   const event = new CustomEvent(VIEW_IMAGE_EVENT, {
     detail: file,
     cancelable: true,
@@ -73,6 +77,7 @@ export function viewImage(file: { id: string }) {
 export function onViewImage<File extends { id: string }>(
   view: (file: File) => boolean
 ) {
+  if (typeof window === 'undefined') return () => {}
   // Taken only when the library can show it; otherwise the picture opens
   // on its own.
   const listener = (event: Event) => {
@@ -112,10 +117,18 @@ let opener: { element: HTMLElement | null; id: string } | null = null
 export const SHEET_OPENER = 'data-sheet-opener'
 
 export function rememberOpener(id: string) {
+  if (typeof document === 'undefined') {
+    opener = { element: null, id }
+    return
+  }
   const active = document.activeElement
   opener = {
     element:
-      active instanceof HTMLElement && active !== document.body ? active : null,
+      typeof HTMLElement !== 'undefined' &&
+      active instanceof HTMLElement &&
+      active !== document.body
+        ? active
+        : null,
     id,
   }
 }
@@ -128,7 +141,7 @@ export function rememberOpener(id: string) {
 export function returnToOpener() {
   const remembered = opener
   opener = null
-  if (!remembered) return
+  if (!remembered || typeof document === 'undefined') return
   const started = performance.now()
   const attempt = () => {
     const element = remembered.element?.isConnected

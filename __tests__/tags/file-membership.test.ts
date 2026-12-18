@@ -2,6 +2,7 @@ import { GET } from '@/app/api/files/tags/route'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AccessError } from '@/lib/http/errors'
+import { fileTagMembership } from '@/lib/tags/membership'
 
 const mocks = vi.hoisted(() => ({
   requireAccount: vi.fn(),
@@ -102,5 +103,10 @@ describe('current file tag memberships', () => {
       success: false,
       error: 'One or more files are no longer available.',
     })
+  })
+
+  it('returns an empty list without querying when fileTagMembership receives no IDs', async () => {
+    await expect(fileTagMembership('owner', [])).resolves.toEqual([])
+    expect(mocks.query).not.toHaveBeenCalled()
   })
 })

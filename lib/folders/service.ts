@@ -112,12 +112,14 @@ export async function createFolder(userId: string, input: FolderInput) {
  */
 export function sanitizeFolderSegment(raw: string): string {
   const cleaned = raw
-    .replace(/[\x00-\x1f\x7f]/g, '')
+    .normalize('NFKC')
+    .replace(/[\p{Cc}\p{Cf}]/gu, '')
     .replace(/[\\/]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-  if (!cleaned || cleaned === '.' || cleaned === '..') return 'Folder'
-  return cleaned.slice(0, FOLDER_NAME_MAX_LENGTH).trim() || 'Folder'
+  const bounded = cleaned.slice(0, FOLDER_NAME_MAX_LENGTH).trim()
+  if (!bounded || bounded === '.' || bounded === '..') return 'Folder'
+  return bounded
 }
 
 /**

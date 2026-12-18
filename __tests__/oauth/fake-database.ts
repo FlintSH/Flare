@@ -162,15 +162,24 @@ export function fakeDatabase() {
         note('agentToken.count')
         return tables.tokens.filter((row) => matches(row, where)).length
       },
-      // Oldest first, which is the one order the code asks for.
-      findMany: async ({ where, take }: { where: Where; take: number }) => {
+      findMany: async ({
+        where,
+        orderBy,
+        take,
+      }: {
+        where: Where
+        orderBy?: { createdAt?: 'asc' | 'desc' }
+        take: number
+      }) => {
         note('agentToken.findMany')
+        const desc = orderBy?.createdAt === 'desc'
         return tables.tokens
           .filter((row) => matches(row, where))
-          .sort(
-            (a, b) =>
+          .sort((a, b) => {
+            const diff =
               (a.createdAt as Date).getTime() - (b.createdAt as Date).getTime()
-          )
+            return desc ? -diff : diff
+          })
           .slice(0, take)
       },
       deleteMany: async ({ where }: { where: Where }) => {

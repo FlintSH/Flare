@@ -13,8 +13,14 @@ export function createSpeedMeter(now: () => number = () => performance.now()) {
   let samples: { at: number; bytes: number }[] = []
   return (bytes: number): number | null => {
     const at = now()
-    // Bytes can go down when a part is retried; measure from there.
-    if (samples.length && bytes < samples[samples.length - 1].bytes)
+    if (!Number.isFinite(bytes) || bytes < 0 || !Number.isFinite(at))
+      return null
+    // Bytes can go down when a part is retried, or clocks can step back; measure from there.
+    if (
+      samples.length &&
+      (bytes < samples[samples.length - 1].bytes ||
+        at < samples[samples.length - 1].at)
+    )
       samples = []
     samples.push({ at, bytes })
     while (samples.length > 2 && at - samples[1].at >= WINDOW_MS)

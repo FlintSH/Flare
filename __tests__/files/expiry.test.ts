@@ -299,8 +299,10 @@ describe('the expiry poller', () => {
       mocks.updateEvents.mockResolvedValue({ count: 1 })
       mocks.transaction.mockRejectedValue(new Error('Database unavailable'))
       await processDueExpirations()
+      const claimedAt = mocks.updateEvents.mock.calls[0][0].data.updatedAt
+      expect(claimedAt).toBeInstanceOf(Date)
       expect(mocks.updateEvents).toHaveBeenLastCalledWith({
-        where: { id: 'event-1', status: 'PROCESSING' },
+        where: { id: 'event-1', status: 'PROCESSING', updatedAt: claimedAt },
         data: {
           ...change,
           failedAt: expect.any(Date),

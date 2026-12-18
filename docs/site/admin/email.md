@@ -89,7 +89,7 @@ Two separate controls affect SSO:
 - **Settings → Access → Require verified email** controls whether a new OIDC identity needs the provider's `email_verified=true` claim before Flare creates its account.
 - **Settings → Email → Trust verified SSO email** controls whether that provider proof also satisfies Flare's account-email policy.
 
-The second control is off by default. When enabled, proof is tied to the account's current email and configured identity. Disabling trust stops accepting proof based solely on an OIDC claim. Neither option links accounts with matching email addresses. [Full SSO guide](/admin/sso).
+The second control is off by default. When enabled, proof is tied to the account's current email and configured identity, and OIDC sign-in never downgrades an account's locally verified email status or updates email verification on accounts blocked from SSO by local two-factor authentication or a passkey requirement. Disabling trust stops accepting proof based solely on an OIDC claim. Neither option links accounts with matching email addresses. [Full SSO guide](/admin/sso).
 
 ## Brand account messages
 
@@ -103,9 +103,9 @@ Defaults are a 60-second resend interval, 5 messages per address per hour, 20 pe
 
 Queued messages survive restarts. Every running Flare process checks the queue every 5 seconds, starting when the process starts, and uses the settings in effect at each check: sending resumes on the first check after a restart, and saving these settings or choosing **Retry delivery** takes effect on the next check without a restart. A message that was being sent when its process stopped is tried again once its lease expires, 2 minutes after that attempt began or five SMTP timeouts if that is longer, or is marked failed if it has no attempts left. Workers use leases to coordinate attempts and default to 2 concurrent sends, 3 attempts, and 60-second initial retry delay with exponential backoff. An expired or revoked account link cannot be made useful by retrying its old message.
 
-Settings → Email shows pending, processing, accepted/sent, and failed deliveries with masked recipients and sanitized error messages. Retry an eligible failed message after fixing its cause. Retrying uses the same token rather than creating a new account action. Successful/expired message bodies are cleared, and diagnostic history follows the default 14-day retention setting.
+Settings → Email shows pending, processing, accepted/sent, and failed deliveries with masked recipients and sanitized error messages. Retry an eligible failed message after fixing its cause. Retrying uses the same token rather than creating a new account action, and refuses orphaned, expired, disabled-feature, or token-mismatched account links just like automatic delivery. Successful/expired message bodies are cleared, and diagnostic history follows the default 14-day retention setting.
 
-SMTP delivery is at-least-once: a crash after acceptance can cause the same message to be sent again. Account tokens are still single-use. Disabling email through the settings save cancels pending/processing mail. SMTP failure does not automatically relax verification policy or make container liveness fail.
+SMTP delivery is at-least-once: a crash after acceptance can cause the same message to be sent again. Account tokens are still single-use. Disabling email through the settings save cancels pending/processing mail and serializes against concurrent account verification or enrollment writes so no new mail is queued once email is disabled. SMTP failure does not automatically relax verification policy or make container liveness fail.
 
 ## Environment-managed configuration
 

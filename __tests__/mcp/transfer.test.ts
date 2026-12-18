@@ -49,7 +49,7 @@ type Where = {
   credential?: string
   /** One kind, or any of several that are counted together. */
   kind?: string | { in: string[] }
-  claimedAt?: null
+  claimedAt?: Date | null
   expiresAt?: { lte?: Date; gt?: Date }
 }
 
@@ -71,7 +71,12 @@ const agentTransfer = vi.hoisted(() => {
       (typeof where.kind === 'string'
         ? row.kind === where.kind
         : where.kind.in.includes(row.kind))) &&
-    (!('claimedAt' in where) || row.claimedAt === null) &&
+    (!('claimedAt' in where) ||
+      (where.claimedAt === null
+        ? row.claimedAt === null
+        : where.claimedAt instanceof Date &&
+          row.claimedAt !== null &&
+          row.claimedAt.getTime() === where.claimedAt.getTime())) &&
     (where.expiresAt?.lte === undefined ||
       row.expiresAt <= where.expiresAt.lte) &&
     (where.expiresAt?.gt === undefined || row.expiresAt > where.expiresAt.gt)

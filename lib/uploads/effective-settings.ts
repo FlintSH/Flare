@@ -27,6 +27,14 @@ export function accountUploadOptions(
  * The folder is part of them only while one is saved, so a profile without a
  * folder keeps the revision it had before profiles could save one.
  */
+function definedOptions(options: UploadProfileOptions): UploadProfileOptions {
+  const result: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(options)) {
+    if (value !== undefined) result[key] = value
+  }
+  return result as UploadProfileOptions
+}
+
 export function effectiveUploadRevision(
   userId: string,
   profileId: string,
@@ -34,7 +42,11 @@ export function effectiveUploadRevision(
   profile: UploadProfileOptions,
   canShare: boolean
 ) {
-  const effective = { ...UPLOAD_DEFAULTS, ...account, ...profile }
+  const effective = {
+    ...UPLOAD_DEFAULTS,
+    ...definedOptions(account),
+    ...definedOptions(profile),
+  }
   return createHash('sha256')
     .update(
       JSON.stringify({

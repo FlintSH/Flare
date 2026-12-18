@@ -86,8 +86,8 @@ function canonicalIPv6(address: string): string {
     : `${text.slice(0, start).join(':')}::${text.slice(start + length).join(':')}`
 }
 
-function firstEntry(value: string | null) {
-  if (value === null) return null
+function firstEntry(value: string | null | undefined) {
+  if (!value) return null
   const comma = value.indexOf(',')
   return comma === -1 ? value : value.slice(0, comma)
 }

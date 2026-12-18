@@ -56,9 +56,11 @@ export function createUploadQueue(send = uploadFile) {
   } = { files: [], uploading: false }
   const watchers = new Set<() => void>()
   let keys = 0
+  let disposed = false
 
   const update = (next: Partial<typeof state>) => {
     state = { ...state, ...next }
+    if (disposed) return
     for (const watch of watchers) watch()
   }
   const revoke = (files: readonly QueuedFile[]) => {
@@ -84,13 +86,20 @@ export function createUploadQueue(send = uploadFile) {
     options: UploadOptions,
     queued?: readonly number[]
   ): Promise<UploadBatch | null> {
-    if (state.uploading || !files.length) return null
+    if (disposed || state.uploading || !files.length) return null
     update({ uploading: true })
     const uploaded: UploadResponse[] = []
+    const sent = new Set<number>()
     let failure: UploadBatch['failure']
     let id = 0
+    let currentIndex = 0
     try {
       for (const [index, file] of files.entries()) {
+        if (disposed) break
+        const key = queued?.[index]
+        if (key !== undefined && !state.files.some((item) => item.key === key))
+          continue
+        currentIndex = index
         const current = ++filesStarted
         id = current
         const measure = createSpeedMeter()
@@ -107,29 +116,37 @@ export function createUploadQueue(send = uploadFile) {
             uploading: true,
           })
         show(0, null)
-        track(queued?.[index], 0, measure(0))
+        track(key, 0, measure(0))
         uploaded.push(
           // react-doctor-disable-next-line react-doctor/async-await-in-loop -- files upload one at a time, in the order chosen
           await send(file, options, (bytes) => {
+            if (disposed) return
             const speed = measure(bytes)
-            track(queued?.[index], bytes, speed)
+            track(key, bytes, speed)
             // Another uploader on the page may have started a newer file.
             if (uploadActivity.get().file?.id === current) show(bytes, speed)
           })
         )
+        if (key !== undefined) sent.add(key)
       }
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'Upload failed'
+      const remaining = queued
+        ? files.filter(
+            (_, index) =>
+              index >= currentIndex &&
+              state.files.some((item) => item.key === queued[index])
+          )
+        : files.slice(currentIndex)
       failure = {
         message: batchFailure(uploaded.length, reason),
         reason,
-        remaining: files.slice(uploaded.length),
+        remaining,
       }
     }
     const latest = uploadActivity.get()
     if (latest.file?.id === id)
       setUploadActivity({ ...latest, uploading: false })
-    const sent = new Set(queued?.slice(0, uploaded.length))
     revoke(state.files.filter((item) => sent.has(item.key)))
     update({
       uploading: false,
@@ -148,6 +165,7 @@ export function createUploadQueue(send = uploadFile) {
     },
     /** Queues the files within the server's maximum size; returns the rest. */
     add(files: readonly File[], maxSize: number | null) {
+      if (disposed) return []
       const { fitting, tooLarge } = partitionBySize(files, maxSize)
       if (fitting.length)
         update({
@@ -190,7 +208,13 @@ export function createUploadQueue(send = uploadFile) {
       run(files, options),
     /** Releases the previews when the queue's owner goes away. */
     dispose() {
-      revoke(state.files)
+      disposed = true
+      const pending = state.files
+      if (pending.length) {
+        revoke(pending)
+        state = { ...state, files: [] }
+      }
+      watchers.clear()
     },
   }
 }

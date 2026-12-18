@@ -24,7 +24,9 @@ const db = vi.hoisted(() => ({
     agentConnection: { updateMany: vi.fn(), findFirst: vi.fn() },
     agentToken: { deleteMany: vi.fn() },
     config: { findUnique: vi.fn() },
+    role: { findUnique: vi.fn() },
     uploadProfile: { findFirst: vi.fn() },
+    user: { findUnique: vi.fn() },
     webhook: {
       count: vi.fn(),
       create: vi.fn(),
@@ -60,6 +62,22 @@ vi.mock('@/lib/integrations/security', () => ({
 }))
 
 const owner = { id: 'owner', permissions: ['tokens.manage', 'webhooks.manage'] }
+function mockRoles(account: { permissions: string[] }) {
+  db.tx.user.findUnique.mockResolvedValue({
+    roles: [
+      {
+        id: 'role-test',
+        name: 'Test Role',
+        description: null,
+        color: '#64748b',
+        position: 10,
+        systemKey: null,
+        permissions: account.permissions,
+      },
+    ],
+  })
+  db.tx.role.findUnique.mockResolvedValue(null)
+}
 const commands = {
   'create-token': {
     action: 'create-token',
@@ -109,6 +127,7 @@ beforeEach(() => {
     (run: (tx: typeof db.tx) => Promise<unknown>) => run(db.tx)
   )
   db.tx.webhookDelivery.count.mockResolvedValue(0)
+  mockRoles(owner)
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -281,8 +300,13 @@ describe('tokens for agents', () => {
     id: 'owner',
     permissions: ['tokens.manage', 'files.read', 'files.upload', 'links.read'],
   }
-  const create = (scopes: string[], account = member) =>
-    runIntegrationCommand(account, { ...commands['create-token'], scopes })
+  const create = (scopes: string[], account = member) => {
+    mockRoles(account)
+    return runIntegrationCommand(account, {
+      ...commands['create-token'],
+      scopes,
+    })
+  }
   const mcp = (enabled: boolean) => {
     const config = structuredClone(DEFAULT_CONFIG)
     config.settings.general.mcp.enabled = enabled
@@ -415,12 +439,14 @@ describe('administration scopes on a token', () => {
     scopes: string[],
     expiresAt: string | null | undefined,
     account: typeof owner = administrator
-  ) =>
-    runIntegrationCommand(account, {
+  ) => {
+    mockRoles(account)
+    return runIntegrationCommand(account, {
       ...commands['create-token'],
       scopes,
       ...(expiresAt !== undefined && { expiresAt }),
     })
+  }
   const inDays = (days: number) =>
     new Date(Date.now() + days * DAY).toISOString()
 
@@ -463,21 +489,30 @@ describe('administration scopes on a token', () => {
     db.tx.$executeRaw.mock.calls
       .map(([statement]) => (statement as string[]).join('?'))
       .filter((sql) => sql.includes('pg_advisory_xact_lock'))
-      .map((sql) => (sql.includes('721150092') ? 'settings' : 'integrations'))
+      .map((sql) =>
+        sql.includes('721150092')
+          ? 'settings'
+          : sql.includes('712347202')
+            ? 'roles'
+            : 'integrations'
+      )
 
-  it('takes the settings lock before anything else, and reads the switch under it', async () => {
+  it('takes the shared settings and role lock before anything else, and reads the switch under it', async () => {
     settings(true)
     await create(['mcp', 'admin:read'], inDays(7))
-    expect(locks()).toEqual(['settings', 'integrations'])
+    expect(locks()).toEqual(['settings', 'roles', 'integrations'])
     expect(db.tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
       db.tx.config.findUnique.mock.invocationCallOrder[0]
     )
   })
 
-  it('takes no settings lock for a token without one', async () => {
+  it('takes no settings or role lock for a REST-only token, and takes it for agent tokens', async () => {
     settings(true)
-    await create(['mcp', 'files:read'], null)
+    await create(['files:upload'], null)
     expect(locks()).toEqual(['integrations'])
+    db.tx.$executeRaw.mockClear()
+    await create(['mcp', 'files:read'], null)
+    expect(locks()).toEqual(['settings', 'roles', 'integrations'])
   })
 
   it('allows a browser clock a few minutes ahead at the 90-day edge', async () => {
@@ -551,12 +586,14 @@ describe('agents that signed in', () => {
     id: 'owner',
     permissions: ['tokens.manage', 'files.read', 'files.upload', 'links.read'],
   }
-  const update = (scopes: string[], account: typeof owner = reader) =>
-    runIntegrationCommand(account, {
+  const update = (scopes: string[], account: typeof owner = reader) => {
+    mockRoles(account)
+    return runIntegrationCommand(account, {
       action: 'update-agent',
       id: 'connection',
       scopes,
     })
+  }
   const saved = () => db.tx.agentConnection.updateMany.mock.calls[0][0]
 
   beforeEach(() => {
@@ -795,21 +832,22 @@ describe('agents that signed in', () => {
       const holding = (scopes: string[]) =>
         db.tx.agentConnection.findFirst.mockResolvedValue({ scopes })
 
-      it('takes the settings lock first when the new set holds one, and none when it holds none', async () => {
+      it('takes the shared settings and role lock first before reading the switch or roles', async () => {
         administration(true)
         holding(['files:read', 'admin:read'])
         await update(['files:read', 'admin:read'], administrator)
         const sql = db.tx.$executeRaw.mock.calls.map(([statement]) =>
           (statement as string[]).join('?')
         )
-        expect(sql[0]).toContain('pg_advisory_xact_lock(721150092)')
+        expect(sql[0]).toContain('pg_advisory_xact_lock_shared(721150092)')
+        expect(sql[1]).toContain('pg_advisory_xact_lock_shared(712347202)')
         db.tx.$executeRaw.mockClear()
         await update(['files:read'], administrator)
-        expect(
-          db.tx.$executeRaw.mock.calls.some(([statement]) =>
-            (statement as string[]).join('?').includes('721150092')
-          )
-        ).toBe(false)
+        const plainSql = db.tx.$executeRaw.mock.calls.map(([statement]) =>
+          (statement as string[]).join('?')
+        )
+        expect(plainSql[0]).toContain('pg_advisory_xact_lock_shared(721150092)')
+        expect(plainSql[1]).toContain('pg_advisory_xact_lock_shared(712347202)')
       })
 
       it('keeps one the connection was granted at sign-in, and can take one away', async () => {

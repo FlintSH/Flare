@@ -240,4 +240,84 @@ describe('resolveOidcUser', () => {
     expect(result).toEqual({ ok: false, reason: 'not_provisioned' })
     expect(mocks.createAccount).not.toHaveBeenCalled()
   })
+
+  it('does not downgrade a locally verified email to oidc when trustEmail is enabled', async () => {
+    mocks.userFindUnique.mockResolvedValueOnce({
+      ...dbUser,
+      emailVerified: new Date('2026-01-01T00:00:00Z'),
+      emailVerifiedFor: dbUser.email,
+      emailVerificationSource: 'email',
+      totpSecret: null,
+      passkeyRequired: false,
+    })
+
+    const result = await resolveOidcUser(
+      makeProfile({ email_verified: true }),
+      makeConfig({ trustEmail: true })
+    )
+
+    expect(result).toEqual({
+      ok: true,
+      user: expect.objectContaining({ id: dbUser.id }),
+    })
+    expect(mocks.userUpdate).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    {
+      label: 'local TOTP',
+      overrides: { totpSecret: 'v1.encrypted', passkeyRequired: false },
+    },
+    {
+      label: 'required passkeys',
+      overrides: { totpSecret: null, passkeyRequired: true },
+    },
+  ])(
+    'does not mutate email verification for an account blocked by $label',
+    async ({ overrides }) => {
+      mocks.userFindUnique.mockResolvedValueOnce({
+        ...dbUser,
+        emailVerified: null,
+        emailVerifiedFor: null,
+        emailVerificationSource: null,
+        ...overrides,
+      })
+
+      const result = await resolveOidcUser(
+        makeProfile({ email_verified: true }),
+        makeConfig({ trustEmail: true })
+      )
+
+      expect(result).toEqual({
+        ok: true,
+        user: expect.objectContaining({ id: dbUser.id }),
+      })
+      expect(mocks.userUpdate).not.toHaveBeenCalled()
+    }
+  )
+
+  it('stamps oidc email verification when trustEmail is enabled and account is neither blocked nor locally verified', async () => {
+    mocks.userFindUnique.mockResolvedValueOnce({
+      ...dbUser,
+      emailVerified: null,
+      emailVerifiedFor: null,
+      emailVerificationSource: null,
+      totpSecret: null,
+      passkeyRequired: false,
+    })
+
+    await resolveOidcUser(
+      makeProfile({ email_verified: true }),
+      makeConfig({ trustEmail: true })
+    )
+
+    expect(mocks.userUpdate).toHaveBeenCalledWith({
+      where: { id: dbUser.id },
+      data: {
+        emailVerified: expect.any(Date),
+        emailVerifiedFor: dbUser.email,
+        emailVerificationSource: 'oidc',
+      },
+    })
+  })
 })

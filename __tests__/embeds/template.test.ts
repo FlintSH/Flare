@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   type EmbedValues,
+  cutToLimit,
   isEmbedTemplate,
   renderTemplate,
 } from '@/lib/embeds/template'
@@ -124,5 +125,10 @@ describe('embed templates', () => {
     )
     expect(long).toHaveLength(20)
     expect(long.endsWith('…')).toBe(true)
+    expect(cutToLimit('photo.png', 0)).toBe('')
+    expect(cutToLimit('photo.png', -5)).toBe('')
+    expect(cutToLimit('photo.png', Number.NaN)).toBe('')
+    expect(renderTemplate('{{filename}}', values, 0)).toBe('')
+    expect(renderTemplate('{{filename}}', values, -10)).toBe('')
   })
 })
