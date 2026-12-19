@@ -62,6 +62,25 @@ export function storageChange(saved: Storage, patch: StoragePatch) {
   }
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** Whether the destination fields a request sent have the types the schema saves. */
+function wellTypedStorage(storage: unknown): storage is StoragePatch {
+  if (!isObject(storage)) return false
+  if (storage.provider !== undefined && typeof storage.provider !== 'string')
+    return false
+  if (storage.s3 === undefined) return true
+  const s3 = storage.s3
+  if (!isObject(s3)) return false
+  return (
+    ['bucket', 'region', 'endpoint', 'accessKeyId', 'secretAccessKey'].every(
+      (field) => s3[field] === undefined || typeof s3[field] === 'string'
+    ) &&
+    (s3.forcePathStyle === undefined || typeof s3.forcePathStyle === 'boolean')
+  )
+}
+
 /** Whether a patch keeps saved S3 keys for a destination they were not saved for. */
 export function storageKeysMove(saved: Storage, patch: StoragePatch) {
   const change = storageChange(saved, patch)
@@ -92,13 +111,24 @@ export function refuseMovedCredentials(
   patch: SettingsPatch
 ) {
   const storage = patch.general?.storage
-  if (storage && storageKeysMove(saved.general.storage, storage).moves)
+  // A value of the wrong type is left for the settings schema to refuse with
+  // its own 400, rather than compared here.
+  if (
+    storage &&
+    wellTypedStorage(storage) &&
+    storageKeysMove(saved.general.storage, storage).moves
+  )
     throw new HttpError(
       400,
       'Enter the access key ID and secret access key again when changing the S3 bucket, region, endpoint or path style, or when switching to S3. Saved keys are only sent to the destination they were saved for.'
     )
   const oidc = patch.general?.oidc
-  if (oidc && oidcSecretMoves(saved.general.oidc, oidc))
+  if (
+    oidc &&
+    isObject(oidc) &&
+    (oidc.issuer === undefined || typeof oidc.issuer === 'string') &&
+    oidcSecretMoves(saved.general.oidc, oidc)
+  )
     throw new HttpError(
       400,
       'Enter the client secret again when changing the OIDC issuer. A saved secret is only sent to the issuer it was saved for.'

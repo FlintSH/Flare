@@ -133,6 +133,18 @@ describe('saved secrets stay with the destination they were saved for', () => {
     expect(mocks.apply).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['a number for the bucket', { storage: { s3: { bucket: 42 } } }],
+    ['a list for S3', { storage: { s3: ['x'] } }],
+    ['a number for the issuer', { oidc: { issuer: 7 } }],
+  ])('leaves %s to the settings check', async (_case, general) => {
+    // The schema check in applyConfigUpdate (mocked here) answers 400 for
+    // these; comparing destinations must not throw first.
+    const response = await patch({ settings: { general } })
+    expect(response.status).toBe(200)
+    expect(mocks.apply).toHaveBeenCalledOnce()
+  })
+
   it('refuses switching to S3 with keys saved earlier', async () => {
     const saved = savedWithSecrets()
     saved.settings.general.storage.provider = 'local'
