@@ -13,7 +13,8 @@ import {
 } from '@/lib/permissions/server'
 import { settingsPatchAllowed } from '@/lib/permissions/settings'
 
-import { type FlareConfig, applyConfigUpdate } from './index'
+import { refuseMovedCredentials } from './credential-moves'
+import { type FlareConfig, applyConfigUpdate, readConfig } from './index'
 import { keepSavedCredentials } from './views'
 
 type ConfigUpdate = Parameters<typeof applyConfigUpdate>[1]
@@ -32,7 +33,9 @@ export interface SettingsPatchOptions {
   /**
    * Decides which submitted credentials keep their saved values, changing the
    * patch in place. It runs under the role lock, so a rule can compare with
-   * the settings as saved. Blank credentials keep the saved ones by default.
+   * the settings as saved. By default blank credentials keep the saved ones,
+   * unless the change would send them to another S3 destination or OIDC
+   * issuer, which is refused.
    */
   credentials?: (
     settings: SettingsPatch,
@@ -63,7 +66,7 @@ export async function patchSettings(
       403,
       'You do not have permission to change these settings.'
     )
-  const credentials = options.credentials ?? keepSavedCredentials
+  const credentials = options.credentials ?? keepSavedCredentialsInPlace
   return prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)
     const access = await getUserAccess(actor.id, tx)
@@ -85,4 +88,14 @@ export async function patchSettings(
     await assertAccessibleAdministrator(tx)
     return saved
   })
+}
+
+/** Keeps blank credentials at their saved values, but only where they were saved for. */
+export async function keepSavedCredentialsInPlace(
+  settings: SettingsPatch,
+  tx: Prisma.TransactionClient
+) {
+  keepSavedCredentials(settings)
+  if (!settings.general?.storage && !settings.general?.oidc) return
+  refuseMovedCredentials((await readConfig(tx)).settings, settings)
 }

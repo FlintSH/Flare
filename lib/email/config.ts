@@ -199,18 +199,33 @@ export async function prepareEmailConfig(
 ) {
   const previous = await getSavedEmailConfig(client)
   const candidate = emailConfigSchema.parse(input)
-  const managed = resolveEmailConfig(previous, process.env, {
-    decryptPassword: false,
-  }).managedFields
+  const { config: previousEffective, managedFields: managed } =
+    resolveEmailConfig(previous, process.env, { decryptPassword: false })
   const managedPaths = new Set(managed)
   // Ignore stale UI values for operator-managed fields; retain their saved fallback.
   for (const { path, value } of emailOverrides(previous))
     if (managedPaths.has(path)) assignPath(candidate, path, value)
-  if (!managedPaths.has('smtp.password')) {
+  const smtpTargetChanged =
+    candidate.smtp.host.toLowerCase() !== previous.smtp.host.toLowerCase() ||
+    candidate.smtp.port !== previous.smtp.port ||
+    candidate.smtp.security !== previous.smtp.security ||
+    candidate.smtp.username !== previous.smtp.username
+  if (managedPaths.has('smtp.password')) {
+    // An environment-managed SMTP password must not be redirected to a different
+    // host, port, transport security mode, or username than the saved one.
+    if (previousEffective.smtp.password && smtpTargetChanged)
+      throw new EmailHttpError(
+        'SMTP host, port, security, and username cannot be changed while the SMTP password is managed by the environment'
+      )
+  } else {
     if (clearPassword) candidate.smtp.password = ''
-    else if (!candidate.smtp.password)
+    else if (!candidate.smtp.password) {
+      if (previous.smtp.password && smtpTargetChanged)
+        throw new EmailHttpError(
+          'Re-enter or clear the SMTP password when changing the SMTP host, port, security, or username'
+        )
       candidate.smtp.password = previous.smtp.password
-    else {
+    } else {
       if (isEncryptedSecret(candidate.smtp.password))
         throw new EmailHttpError(
           'Enter a new SMTP password, not an encrypted value'

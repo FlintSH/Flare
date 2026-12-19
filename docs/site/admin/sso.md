@@ -43,6 +43,8 @@ Flare uses provider discovery, ID tokens, PKCE, and state checks. The callback o
 
 These settings are stored in the database. There are no `FLARE_OIDC_*` server environment overrides in the current implementation.
 
+The client secret never shows again once saved. Leaving the field empty keeps it, as long as the issuer URL stays the same. When you change the issuer, enter the client secret again in the same save; otherwise Flare answers **Enter the client secret again when changing the OIDC issuer** and saves nothing, so a saved secret is never sent to a provider it was not saved for. A trailing slash on the issuer doesn't count as a change. Earlier versions kept the saved secret for a new issuer.
+
 With auto-login on, every sign-out opens `/auth/login?local=1`, so Flare doesn't send the person straight back to the provider. That includes **Sign out** in the account menu, the phone navigation sheet, Profile, and the email verification page, and the sign-out after someone deletes their own account. Signing out of Flare doesn't end the provider's own session; choosing the sign-in button can still continue without a password prompt. Earlier builds sent the Profile button, the verification page's **Sign out**, and account deletion to the auto-login page. An active provider session could then sign the person straight back in or, after deletion, create a new, empty account when **Auto-provision users** is on.
 
 A session that ends without a sign-out, for example one an administrator revokes, sends that browser to the usual login page on its next visit, where auto-login can sign it in again while the provider session lasts.

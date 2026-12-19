@@ -307,7 +307,8 @@ describe('a thumbnail of the width the browser asks for', () => {
     for (const query of ['', '?w=384']) {
       const response = await thumbnail(query)
       expect(response.status).toBe(404)
-      expect(await response.text()).toBe('File not found')
+      expect(response.headers.get('cache-control')).toBe('private, no-store')
+      expect(await response.text()).toBe('')
     }
     expect(state.getFileStream).not.toHaveBeenCalled()
   })

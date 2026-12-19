@@ -3,7 +3,7 @@ import {
   emailSettingsRoutes,
   readEmailDraft,
 } from '@/lib/email/admin'
-import { getEmailConfig, prepareEmailConfig } from '@/lib/email/config'
+import { getEmailConfig, resolveEmailConfig } from '@/lib/email/config'
 import { requireSession } from '@/lib/http/access'
 import { routes } from '@/lib/http/route'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
@@ -17,10 +17,17 @@ export const GET = api(async (request) => {
 
 export const POST = api(async (request) => {
   await requireSession(request, ADMIN_PERMISSIONS.manageEmailSettings)
-  const { config, clearPassword } = await readEmailDraft(request)
+  const { config } = await readEmailDraft(request)
+  // Policy impact reads only enablement and verification rules, never SMTP credentials.
+  const { config: effective } = resolveEmailConfig(
+    {
+      ...config,
+      smtp: { ...config.smtp, password: '' },
+    },
+    process.env,
+    { decryptPassword: false }
+  )
   return {
-    data: await emailPolicyImpact(
-      (await prepareEmailConfig(config, clearPassword)).effective
-    ),
+    data: await emailPolicyImpact(effective),
   }
 })

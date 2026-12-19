@@ -313,10 +313,10 @@ describe('cached OCR requests', () => {
     mocks.checkFileAccess.mockResolvedValue({
       allowed: false,
       reason: 'private',
-      status: 401,
+      status: 404,
     })
     const response = await getOcr()
-    expect(response.status).toBe(401)
+    expect(response.status).toBe(404)
     expect(mocks.recognize).not.toHaveBeenCalled()
     expect(mocks.applyAutomaticTags).not.toHaveBeenCalled()
     expect(file.ocrTagsPendingAt).toEqual(now)

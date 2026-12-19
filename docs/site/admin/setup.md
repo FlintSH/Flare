@@ -30,7 +30,7 @@ Choose **Local storage** if you mounted persistent storage at `/app/uploads`. Ch
 
 Setup validates required fields and URL syntax. It does **not** connect to the bucket or verify object permissions. Upload, preview, download, avatar, and delete tests after setup confirm the actual integration. See [storage behavior](/hosting/storage) before choosing a backend, especially if the bucket disables ACLs.
 
-**Settings → Storage** applies the same checks when you change storage later and saves nothing that fails them. There, a key field left blank keeps the key you saved here.
+**Settings → Storage** applies the same checks when you change storage later and saves nothing that fails them. There, a key field left blank keeps the key you saved here, until you change the bucket, region, endpoint or path style: then enter both keys again in the same save. See [S3 storage](../hosting/storage).
 
 ## 3. Choose who can join
 

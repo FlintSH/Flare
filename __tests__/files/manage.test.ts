@@ -75,11 +75,11 @@ beforeEach(() => {
 })
 
 describe('changing file settings', () => {
-  it("refuses the owner's session another account's file without changing it", async () => {
+  it("answers the owner's session another account's file as missing, without changing it", async () => {
     files.findUnique.mockResolvedValue({ ...found, userId: 'someone-else' })
     await expect(
       updateFileSettings(owner, 'file-one', { visibility: 'PUBLIC' })
-    ).rejects.toMatchObject({ status: 401, message: 'Unauthorized' })
+    ).rejects.toMatchObject({ status: 404, message: 'File not found' })
     expect(files.update).not.toHaveBeenCalled()
   })
 
@@ -215,7 +215,7 @@ describe('deleting a file', () => {
       moderator,
       404,
     ],
-    ["another account's file", { ...found, userId: 'other' }, owner, 401],
+    ["another account's file", { ...found, userId: 'other' }, owner, 404],
   ])(
     'touches neither storage nor the record for %s',
     async (_case, file, authority, status) => {
