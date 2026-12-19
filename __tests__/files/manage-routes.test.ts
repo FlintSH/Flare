@@ -132,8 +132,8 @@ describe("the owner's file routes", () => {
     [
       "another account's file",
       { ...found, userId: 'other' },
-      401,
-      'Unauthorized',
+      404,
+      'File not found',
     ],
   ])('refuses %s', async (_case, file, status, error) => {
     files.findUnique.mockResolvedValue(file)

@@ -20,7 +20,7 @@ const logger = loggers.files
  * `content.update` or `content.delete` for a moderator.
  */
 export type FileAuthority =
-  /** The signed-in account; another account's file is refused with 401. */
+  /** The signed-in account; another account's file is missing, as one that never existed. */
   | { as: 'owner'; userId: string }
   /** A moderator acting on one account's files; any other file is missing. */
   | { as: 'moderator'; accountId: string }
@@ -82,9 +82,10 @@ async function findManagedFile(
     where,
     select: managedFileSelect,
   })
-  if (!file) throw new HttpError(404, 'File not found')
-  if (authority.as === 'owner' && file.userId !== authority.userId)
-    throw new HttpError(401, 'Unauthorized')
+  // Another account's file answers as a missing one, so an ID never tells
+  // whether a file exists.
+  if (!file || (authority.as === 'owner' && file.userId !== authority.userId))
+    throw new HttpError(404, 'File not found')
   return file
 }
 

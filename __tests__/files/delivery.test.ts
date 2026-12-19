@@ -189,7 +189,8 @@ describe('refusals', () => {
 
 describe('image routes check access before the file type', () => {
   it.each([
-    ['private', { visibility: 'PRIVATE' as const }, 404, 'Unauthorized'],
+    // As a missing file answers, so an ID never shows a private file exists.
+    ['private', { visibility: 'PRIVATE' as const }, 404, 'File not found'],
     [
       'password-protected',
       { password: passwordHash },
@@ -230,14 +231,15 @@ describe('image routes check access before the file type', () => {
     })
   })
 
-  it('keeps their answers for an unknown file', async () => {
+  it('answers an unknown file as a private one', async () => {
     state.files = []
     const thumbnail = await thumbnailGET(
       get('/api/files/missing/thumbnail'),
       byId('missing')
     )
     expect(thumbnail.status).toBe(404)
-    expect(await thumbnail.text()).toBe('File not found')
+    expect(thumbnail.headers.get('cache-control')).toBe('private, no-store')
+    expect(await thumbnail.text()).toBe('')
 
     const ocr = await ocrGET(get('/api/files/missing/ocr'), byId('missing'))
     expect(ocr.status).toBe(404)

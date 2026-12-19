@@ -143,9 +143,16 @@ type Refusal = {
 
 const missing = () => new Response(null, { status: 404 })
 
-/** Routes that send stored bytes. No cache may keep a refusal in their place. */
+const apiMissing = () =>
+  Response.json({ success: false, error: 'File not found' }, { status: 404 })
+
+/** Routes that send stored bytes. No cache may keep a refusal or 404 in their place. */
 const content: Refusal = {
-  missing,
+  missing: () =>
+    new Response(null, {
+      status: 404,
+      headers: { 'Cache-Control': 'private, no-store' },
+    }),
   denied: (access) =>
     new Response(null, {
       status: access.status,
@@ -155,10 +162,7 @@ const content: Refusal = {
 
 const refusals = {
   content,
-  thumbnail: {
-    missing: () => new Response('File not found', { status: 404 }),
-    denied: content.denied,
-  },
+  thumbnail: content,
   /** The `/direct` video lookup, whose refusals carry no cache directive. */
   lookup: {
     missing,
@@ -169,24 +173,21 @@ const refusals = {
       }),
   },
   api: {
-    missing: () =>
-      Response.json(
-        { success: false, error: 'File not found' },
-        { status: 404 }
-      ),
+    missing: apiMissing,
     denied: (access) =>
-      Response.json(
-        {
-          success: false,
-          error:
-            access.reason === 'private'
-              ? 'Unauthorized'
-              : access.reason === 'password_rate_limited'
-                ? `Too many incorrect passwords for this file. Try again in ${retryAfterMinutes(access)} min.`
-                : 'Password required',
-        },
-        { status: access.status, headers: retryAfter(access) }
-      ),
+      // A file the requester may not read answers as a missing one.
+      access.reason === 'private'
+        ? apiMissing()
+        : Response.json(
+            {
+              success: false,
+              error:
+                access.reason === 'password_rate_limited'
+                  ? `Too many incorrect passwords for this file. Try again in ${retryAfterMinutes(access)} min.`
+                  : 'Password required',
+            },
+            { status: access.status, headers: retryAfter(access) }
+          ),
   },
 } satisfies Record<string, Refusal>
 
@@ -517,6 +518,7 @@ export async function serveFile(
             'Content-Range': `bytes */${size}`,
             'Accept-Ranges': 'bytes',
             ...guard,
+            ...cacheControl,
           },
         })
       if (!range)
@@ -581,6 +583,7 @@ export async function serveFile(
             'Content-Range': `bytes */${size}`,
             'Accept-Ranges': 'bytes',
             ...guard,
+            ...cacheControl,
           },
         })
       }

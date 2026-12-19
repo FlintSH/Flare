@@ -184,7 +184,7 @@ Dashboard copy buttons and generated screenshot tools copy the normal share-page
 
 ### Browser and CDN caching
 
-Content from a private or password-protected file, including what a visitor unlocks with the password, is sent with `Cache-Control: private, no-store`, so browsers and shared caches such as a CDN do not keep a copy. Public files without a password can be cached: their video at the `/api/files/...` content URL that upload tools return, and their image thumbnails, for up to a year. The library and shared folder pages show those thumbnails.
+Content from a private or password-protected file, including what a visitor unlocks with the password, is sent with `Cache-Control: private, no-store`, so browsers and shared caches such as a CDN do not keep a copy. A private file's thumbnail, raw content or OCR text answers exactly as a file that doesn't exist, so a link or file ID never tells anyone else that a private file is there. Public files without a password can be cached: their video at the `/api/files/...` content URL that upload tools return, and their image thumbnails, for up to a year. The library and shared folder pages show those thumbnails.
 
 That cache is not recalled when access changes. If you make a cached public file private or add a password, a visitor's browser or a CDN in front of Flare can keep serving the copy it already has. Ask the operator to purge the file's paths from the CDN. A browser keeps its copy until it expires or its cache is cleared. Earlier releases also marked private and password-protected video at `/api/files/...` as cacheable for a year; [operators with a CDN](../hosting/reverse-proxy#keep-access-decisions-in-flare) should purge those paths once after upgrading.
 
