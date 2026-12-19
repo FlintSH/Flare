@@ -536,7 +536,7 @@ describeMatrix(
 
     it('rejects admin-scoped named tokens, OAuth tokens, and legacy upload tokens on session-only and admin routes', async () => {
       const adminNamedTok = 'flr_matrix_admin_named_token_0123456789'
-      const adminOAuthTok = 'fla_matrix_admin_oauth_token_0123456789'
+      const adminAgentBearer = 'fla_matrix_admin_oauth_token_0123456789'
       await createNamedToken(
         prisma,
         world.users.admin.id,
@@ -555,13 +555,13 @@ describeMatrix(
       await createAgentAccessToken(
         prisma,
         world.users.admin.id,
-        adminOAuthTok,
+        adminAgentBearer,
         ['admin:read', 'admin:users', 'admin:content', 'admin:settings']
       )
 
       const creds = [
         ['named admin token', adminNamedTok],
-        ['oauth admin token', adminOAuthTok],
+        ['oauth admin token', adminAgentBearer],
         ['legacy admin upload token', world.users.admin.uploadToken],
       ] as const
 

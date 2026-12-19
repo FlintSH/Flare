@@ -55,7 +55,7 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
   const MOD_TOKEN = 'flr_matrix_mod_mcp_token_0123456789abcdefghij'
   const OWNER_TOKEN = 'flr_matrix_own_mcp_token_0123456789abcdefghij'
   const SCRIPT_TOKEN = 'flr_matrix_script_no_mcp_0123456789abcdefghij'
-  const ADMIN_OAUTH = 'fla_matrix_admin_oauth_0123456789abcdefghijkl'
+  const ADMIN_AGENT_BEARER = 'fla_matrix_admin_oauth_0123456789abcdefghijkl'
 
   beforeAll(async () => {
     vi.stubEnv('DATABASE_URL', databaseUrl!)
@@ -140,7 +140,7 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
     await createAgentAccessToken(
       prisma,
       world.users.admin.id,
-      ADMIN_OAUTH,
+      ADMIN_AGENT_BEARER,
       allAdminScopes.filter((s) => s !== 'mcp')
     )
   })
@@ -550,7 +550,7 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
     const oauthSettings = await callTool(
       'get_instance_settings',
       {},
-      ADMIN_OAUTH
+      ADMIN_AGENT_BEARER
     )
     expect(oauthSettings.isError).toBe(false)
     expect(oauthSettings.text).not.toContain('accessKeyId')
