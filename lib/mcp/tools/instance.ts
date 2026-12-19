@@ -1,12 +1,11 @@
 import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
+import { type FlareConfig, getConfig, readConfig } from '@/lib/config'
 import {
-  type FlareConfig,
-  configSchema,
-  getConfig,
-  readConfig,
-} from '@/lib/config'
+  type StorageDestinationField,
+  storageChange,
+} from '@/lib/config/credential-moves'
 import { type SettingsPatch, patchSettings } from '@/lib/config/patch'
 import { keepSavedCredentials } from '@/lib/config/views'
 import {
@@ -17,7 +16,6 @@ import { getEmailSettingsView } from '@/lib/email/config'
 import { HttpError } from '@/lib/http/errors'
 import { setEveryoneCanInvite } from '@/lib/invites/service'
 import { checkForUpdates, getBuildInfo } from '@/lib/releases'
-import { s3StorageTarget, sameStorageTarget } from '@/lib/storage/targets'
 import { EXPORT_LIFETIME_MAX_HOURS } from '@/lib/users/export-shared'
 
 import { everyoneHoldsKey } from '../key-permissions'
@@ -378,61 +376,12 @@ export function settingsPatchFor(args: SettingsInput): SettingsPatch {
   return patch
 }
 
-type Storage = FlareConfig['settings']['general']['storage']
-
-/** The endpoint as the settings will save it, so a comparison sees what is saved. */
-const savedEndpoint = (value: string | undefined) =>
-  configSchema.shape.settings.shape.general.shape.storage.shape.s3.shape.endpoint.parse(
-    value
-  )
-
-const DESTINATION_FIELDS = {
+/** The MCP names of the S3 fields that decide where files go. */
+const DESTINATION_FIELDS: Record<StorageDestinationField, string> = {
   bucket: 'bucket',
   region: 'region',
   endpoint: 'endpoint',
   forcePathStyle: 'force_path_style',
-} as const
-
-/** What a storage patch does to where files go. */
-export function storageChange(
-  saved: Storage,
-  patch: NonNullable<NonNullable<SettingsPatch['general']>['storage']>
-) {
-  const provider = patch.provider ?? saved.provider
-  const s3 = {
-    ...saved.s3,
-    ...patch.s3,
-    endpoint:
-      patch.s3?.endpoint === undefined
-        ? saved.s3.endpoint
-        : savedEndpoint(patch.s3.endpoint),
-  }
-  const before = s3StorageTarget(saved.s3)
-  const after = s3StorageTarget(s3)
-  const fields = sameStorageTarget(before, after)
-    ? []
-    : (Object.keys(DESTINATION_FIELDS) as (keyof typeof DESTINATION_FIELDS)[])
-        .filter((field) => {
-          const a = before[field]
-          const b = after[field]
-          return typeof a === 'string' && typeof b === 'string'
-            ? a.trim() !== b.trim()
-            : a !== b
-        })
-        .map((field) => DESTINATION_FIELDS[field])
-  return {
-    providerFrom: saved.provider,
-    providerTo: provider,
-    s3Fields: fields,
-    /**
-     * Whether saved keys would reach a destination they were not saved
-     * for: another bucket, region, endpoint or addressing, or S3 taking
-     * over uploads. A switch to local storage sends them nowhere new; they
-     * stay with the unchanged S3 destination for the files stored there.
-     */
-    keysMove:
-      fields.length > 0 || (provider === 's3' && saved.provider !== 's3'),
-  }
 }
 
 export const STORAGE_NOTICE =
@@ -517,7 +466,9 @@ const updateInstanceSettingsTool = defineTool({
             throw new ToolError(
               `Nothing was saved: this change sends uploads to ${
                 change.s3Fields.length
-                  ? `a different S3 ${change.s3Fields.join(', ')}`
+                  ? `a different S3 ${change.s3Fields
+                      .map((field) => DESTINATION_FIELDS[field])
+                      .join(', ')}`
                   : 'S3'
               }, and saved keys are never sent to a destination they were not saved for. Give both \`storage.s3.access_key_id\` and \`storage.s3.secret_access_key\` for it in the same call.`,
               'denied'
@@ -554,7 +505,9 @@ const updateInstanceSettingsTool = defineTool({
                 change.providerFrom !== change.providerTo
                   ? { from: change.providerFrom, to: change.providerTo }
                   : undefined,
-              s3_changed: change.s3Fields.length ? change.s3Fields : undefined,
+              s3_changed: change.s3Fields.length
+                ? change.s3Fields.map((field) => DESTINATION_FIELDS[field])
+                : undefined,
               keys_replaced:
                 Boolean(keys?.access_key_id || keys?.secret_access_key) ||
                 undefined,

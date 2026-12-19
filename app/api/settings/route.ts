@@ -7,7 +7,9 @@ import {
   SETTINGS_NOT_SAVED,
   applyConfigUpdate,
   getConfig,
+  readConfig,
 } from '@/lib/config'
+import { refuseMovedCredentials } from '@/lib/config/credential-moves'
 import { type SettingsPatch, patchSettings } from '@/lib/config/patch'
 import {
   keepSavedCredentials,
@@ -97,6 +99,10 @@ export const POST = api(async (request) => {
   await prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)
     await requireActorPermission(tx, user.id, 'administrator')
+    refuseMovedCredentials(
+      (await readConfig(tx)).settings,
+      config.settings as SettingsPatch
+    )
     await applyConfigUpdate(tx, config as Partial<FlareConfig>)
     await assertAccessibleAdministrator(tx)
   })

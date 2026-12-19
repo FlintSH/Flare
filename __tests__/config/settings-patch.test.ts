@@ -1,7 +1,7 @@
-import { PATCH } from '@/app/api/settings/route'
+import { PATCH, POST } from '@/app/api/settings/route'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { SETTINGS_NOT_SAVED } from '@/lib/config'
+import { DEFAULT_CONFIG, SETTINGS_NOT_SAVED } from '@/lib/config'
 import { patchSettings } from '@/lib/config/patch'
 import { loggers } from '@/lib/logger'
 import { PermissionError } from '@/lib/permissions/server'
@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   actor: vi.fn(),
   apply: vi.fn(),
   administrator: vi.fn(),
+  read: vi.fn(),
   // Every step the transaction takes, in order.
   steps: [] as string[],
   tx: { fixture: 'transaction' },
@@ -20,6 +21,7 @@ vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))
 vi.mock('@/lib/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/config')>()),
   applyConfigUpdate: mocks.apply,
+  readConfig: mocks.read,
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -52,6 +54,7 @@ function patch(body: unknown) {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.steps.length = 0
+  mocks.read.mockResolvedValue(DEFAULT_CONFIG)
   mocks.session.mockResolvedValue({
     user: { id: 'member', permissions: ['settings.storage'] },
   })
@@ -68,6 +71,149 @@ beforeEach(() => {
   })
   mocks.administrator.mockImplementation(async () => {
     mocks.steps.push('administrator')
+  })
+})
+
+/** Saved settings with S3 keys and an OIDC client secret. */
+function savedWithSecrets() {
+  const config = structuredClone(DEFAULT_CONFIG)
+  config.settings.general.storage = {
+    ...config.settings.general.storage,
+    provider: 's3',
+    s3: {
+      ...config.settings.general.storage.s3,
+      bucket: 'files',
+      region: 'us-east-1',
+      endpoint: 'https://s3.example.test',
+      accessKeyId: 'saved-key-id',
+      secretAccessKey: 'saved-secret',
+    },
+  }
+  config.settings.general.oidc = {
+    ...config.settings.general.oidc,
+    enabled: true,
+    issuer: 'https://id.example.test',
+    clientId: 'flare',
+    clientSecret: 'saved-client-secret',
+  }
+  return config
+}
+
+describe('saved secrets stay with the destination they were saved for', () => {
+  beforeEach(() => {
+    mocks.read.mockResolvedValue(savedWithSecrets())
+    mocks.session.mockResolvedValue({
+      user: { id: 'owner', permissions: ['administrator'] },
+    })
+    mocks.access.mockResolvedValue({
+      roles: [],
+      permissions: ['administrator'],
+    })
+  })
+
+  it.each([
+    ['endpoint', { endpoint: 'https://attacker.example.test' }],
+    ['bucket', { bucket: 'other' }],
+    ['region', { region: 'eu-west-1' }],
+    ['path style', { forcePathStyle: true }],
+    [
+      'one new key',
+      { endpoint: 'https://attacker.example.test', accessKeyId: 'new' },
+    ],
+  ])('refuses a new S3 %s with the saved keys', async (_case, s3) => {
+    const response = await patch({
+      settings: {
+        general: {
+          storage: { s3: { accessKeyId: '', secretAccessKey: '', ...s3 } },
+        },
+      },
+    })
+    expect(response.status).toBe(400)
+    expect((await response.json()).error).toMatch(/S3 bucket, region, endpoint/)
+    expect(mocks.apply).not.toHaveBeenCalled()
+  })
+
+  it('refuses switching to S3 with keys saved earlier', async () => {
+    const saved = savedWithSecrets()
+    saved.settings.general.storage.provider = 'local'
+    mocks.read.mockResolvedValue(saved)
+    const response = await patch({
+      settings: { general: { storage: { provider: 's3' } } },
+    })
+    expect(response.status).toBe(400)
+    expect(mocks.apply).not.toHaveBeenCalled()
+  })
+
+  it('saves a new S3 destination with both keys given', async () => {
+    const s3 = {
+      endpoint: 'https://other.example.test',
+      accessKeyId: 'new-id',
+      secretAccessKey: 'new-secret',
+    }
+    const response = await patch({
+      settings: { general: { storage: { s3 } } },
+    })
+    expect(response.status).toBe(200)
+    expect(mocks.apply).toHaveBeenCalledWith(mocks.tx, {
+      settings: { general: { storage: { s3 } } },
+    })
+  })
+
+  it('keeps saved keys for a change that leaves the destination as it is', async () => {
+    const response = await patch({
+      settings: {
+        general: {
+          storage: {
+            s3: { bucket: ' files ', accessKeyId: '', secretAccessKey: '' },
+          },
+        },
+      },
+    })
+    expect(response.status).toBe(200)
+    expect(mocks.apply).toHaveBeenCalledWith(mocks.tx, {
+      settings: { general: { storage: { s3: { bucket: ' files ' } } } },
+    })
+  })
+
+  it('refuses a new OIDC issuer with the saved client secret', async () => {
+    const response = await patch({
+      settings: {
+        general: {
+          oidc: { issuer: 'https://attacker.example.test', clientSecret: '' },
+        },
+      },
+    })
+    expect(response.status).toBe(400)
+    expect((await response.json()).error).toMatch(/client secret again/)
+    expect(mocks.apply).not.toHaveBeenCalled()
+  })
+
+  it('saves a new OIDC issuer with a new client secret, or the same issuer without one', async () => {
+    for (const oidc of [
+      { issuer: 'https://other.example.test', clientSecret: 'new-secret' },
+      { issuer: 'https://id.example.test/', clientSecret: '' },
+    ]) {
+      const response = await patch({ settings: { general: { oidc } } })
+      expect(response.status, JSON.stringify(oidc)).toBe(200)
+    }
+  })
+
+  it('refuses the whole-settings form moving saved keys too', async () => {
+    const config = savedWithSecrets()
+    config.settings.general.storage.s3.endpoint =
+      'https://attacker.example.test'
+    config.settings.general.storage.s3.accessKeyId = ''
+    config.settings.general.storage.s3.secretAccessKey = ''
+    const response = await POST(
+      new Request('https://flare.test/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(config),
+      })
+    )
+    expect(response.status).toBe(400)
+    expect((await response.json()).error).toMatch(/S3 bucket, region, endpoint/)
+    expect(mocks.apply).not.toHaveBeenCalled()
   })
 })
 

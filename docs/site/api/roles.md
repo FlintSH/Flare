@@ -189,6 +189,8 @@ The response does not promise that object bytes have already been erased. An app
 
 `GET /api/settings` returns private settings only for an interactive session with `settings.read`; named tokens receive the public projection. Storage and OIDC secrets are masked in that response as empty strings. When you write settings back, an empty `general.oidc.clientSecret`, `general.storage.s3.accessKeyId`, or `general.storage.s3.secretAccessKey` keeps the saved value, in `PATCH` and in the legacy `POST` alike, so a client can return what it read without erasing credentials.
 
+A saved secret is kept only for the destination it was saved for. A write that changes the S3 bucket, region, endpoint or path style, or switches storage to S3, while S3 keys are saved, must send both `accessKeyId` and `secretAccessKey`. One that changes `general.oidc.issuer` while a client secret is saved must send `clientSecret`. Otherwise it answers `400`, names the fields to enter again, and saves nothing. Earlier builds kept the saved keys or secret for the new destination, so someone allowed to change storage or single sign-on could send them to a server of their choosing. `PUT /api/settings/email` and `POST /api/settings/email/test` follow the same rule for the SMTP password; see [email settings](/admin/email). Clients that change these destinations need to send the secrets with them; other writes are unchanged.
+
 For `PATCH /api/settings`, send a partial `{ "settings": { ... } }` body. Every supplied section is checked before any changes are accepted:
 
 | Field                                                                                | Permission          |
