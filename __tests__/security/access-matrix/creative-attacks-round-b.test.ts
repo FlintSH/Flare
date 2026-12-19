@@ -22,6 +22,7 @@ import {
   MATRIX_ORIGIN,
   type MatrixWorld,
   createNamedToken,
+  matrixOwnerUrlId,
   requireMatrixDatabaseUrl,
   resetMatrixDatabase,
   sessionFor,
@@ -89,7 +90,7 @@ describeMatrix(
       for (const p of tempPaths) {
         await rm(p, { recursive: true, force: true }).catch(() => {})
       }
-      await rm(join(process.cwd(), 'uploads', 'own01'), {
+      await rm(join(process.cwd(), 'uploads', matrixOwnerUrlId()), {
         recursive: true,
         force: true,
       }).catch(() => {})

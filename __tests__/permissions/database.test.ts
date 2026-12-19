@@ -749,6 +749,7 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     ).value
     // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- compares against the config as the Json column stores it
     expect(unchanged).toEqual(JSON.parse(JSON.stringify(initial)))
+    // Saved keys are never sent to a new bucket: that needs both keys again.
     expect(
       (
         await patch({
@@ -763,12 +764,28 @@ suite.sequential('roles against disposable PostgreSQL', () => {
           },
         })
       ).status
+    ).toBe(400)
+    // Blank keys keep the saved ones for the same destination.
+    expect(
+      (
+        await patch({
+          general: {
+            storage: {
+              s3: {
+                bucket: initial.settings.general.storage.s3.bucket,
+                accessKeyId: '',
+                secretAccessKey: '',
+              },
+            },
+          },
+        })
+      ).status
     ).toBe(200)
     const stored = (
       await prisma.config.findUniqueOrThrow({ where: { key: 'flare_config' } })
     ).value as unknown as typeof initial
     expect(stored.settings.general.storage.s3).toMatchObject({
-      bucket: 'new-bucket',
+      bucket: initial.settings.general.storage.s3.bucket,
       accessKeyId: 'fixture-key',
       secretAccessKey: 'fixture-secret',
     })
@@ -789,7 +806,7 @@ suite.sequential('roles against disposable PostgreSQL', () => {
           })
         ).value as unknown as typeof initial
       ).settings.general.storage.s3.bucket
-    ).toBe('new-bucket')
+    ).toBe(initial.settings.general.storage.s3.bucket)
   })
 
   it('keeps delegated classic appearance values out of page markup', async () => {
@@ -953,7 +970,8 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     const settings = await import('@/app/api/settings/route')
     for (const oidc of [
       { enabled: false },
-      { issuer: 'https://other-issuer.example' },
+      // A new issuer needs its secret too; with it, the sign-in check refuses.
+      { issuer: 'https://other-issuer.example', clientSecret: 'other-secret' },
     ]) {
       const response = await settings.PATCH(
         new Request('http://localhost/api/settings', {

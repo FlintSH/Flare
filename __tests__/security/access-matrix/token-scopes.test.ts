@@ -22,6 +22,7 @@ import {
   type MatrixWorld,
   createAgentAccessToken,
   createNamedToken,
+  matrixOwnerUrlId,
   requireMatrixDatabaseUrl,
   resetMatrixDatabase,
   sessionFor,
@@ -103,11 +104,7 @@ describeMatrix(
     })
 
     afterAll(async () => {
-      await rm(join(process.cwd(), 'uploads', 'own01'), {
-        recursive: true,
-        force: true,
-      }).catch(() => {})
-      await rm(join(process.cwd(), 'tmp', 'uploads'), {
+      await rm(join(process.cwd(), 'uploads', matrixOwnerUrlId()), {
         recursive: true,
         force: true,
       }).catch(() => {})

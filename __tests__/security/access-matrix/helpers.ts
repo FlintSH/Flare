@@ -14,12 +14,27 @@ export const MATRIX_ORIGIN = 'http://localhost:3190'
 export const ALLOWED_CORS_ORIGIN = 'http://allowed.example.test'
 export const EVIL_CORS_ORIGIN = 'http://evil.example.test'
 
+/** The test file running in this process, as requireMatrixDatabaseUrl named it. */
+let matrixFile = ''
+
+/**
+ * A URL ID unique to this test file, so files running in parallel never share
+ * an upload directory: `own01` becomes `own01shares` in shares-links-pastes.
+ */
+export function matrixUrlId(base: string): string {
+  return base + matrixFile.replace(/_/g, '')
+}
+
+/** The owner's URL ID, which names their upload directory. */
+export const matrixOwnerUrlId = () => matrixUrlId('own01')
+
 /**
  * The disposable database for one test file: `flare_access_matrix_test_<file>`
  * on the server `FLARE_ACCESS_MATRIX_DATABASE_URL` names. Each file resets its
  * own database, so the files can run in parallel.
  */
 export function requireMatrixDatabaseUrl(file: string): string | null {
+  matrixFile = file
   const raw = process.env.FLARE_ACCESS_MATRIX_DATABASE_URL
   if (!raw) return null
   const url = new URL(raw)
@@ -175,34 +190,34 @@ export async function resetMatrixDatabase(
     'matrix-admin',
     'Alice Admin',
     'admin@matrix.test',
-    'adm01',
+    matrixUrlId('adm01'),
     [adminRole.id]
   )
   const manager = await makeUser(
     'matrix-manager',
     'Morgan Manager',
     'manager@matrix.test',
-    'mgr01',
+    matrixUrlId('mgr01'),
     [managerRole.id]
   )
   const moderator = await makeUser(
     'matrix-moderator',
     'Mina Moderator',
     'moderator@matrix.test',
-    'mod01',
+    matrixUrlId('mod01'),
     [moderatorRole.id]
   )
   const owner = await makeUser(
     'matrix-owner',
     'Owen Owner',
     'owner@matrix.test',
-    'own01'
+    matrixOwnerUrlId()
   )
   const other = await makeUser(
     'matrix-other',
     'Olivia Other',
     'other@matrix.test',
-    'oth01'
+    matrixUrlId('oth01')
   )
 
   const mcpEnabled = options.mcpEnabled ?? false
