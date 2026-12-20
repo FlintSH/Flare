@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
 
 import type { Readable } from 'node:stream'
 
@@ -54,11 +54,6 @@ export async function GET(
       const storageProvider = avatar.target
         ? await getStorageProviderForTarget(avatar.target)
         : await getStorageProvider()
-
-      const publicUrl = await storageProvider.getPublicUrl(avatar.path)
-      if (publicUrl) {
-        return NextResponse.redirect(publicUrl)
-      }
 
       if (request.method === 'HEAD') {
         const size = await storageProvider.getFileSize(
