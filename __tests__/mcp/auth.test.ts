@@ -103,7 +103,7 @@ const signedIn = {
   clientName: 'Claude Code (flare)',
   redirectUri: 'http://localhost:53124/callback',
   scopes: ['files:read', 'files:content', 'urls:read'],
-  createdAt: new Date(Date.now() - 86_400_000),
+  createdAt: new Date(),
   lastUsedAt: null,
   revokedAt: null as Date | null,
   revokedReason: null as string | null,

@@ -141,10 +141,7 @@ export async function uploadAvatar(
   try {
     // Network/filesystem I/O intentionally happens outside database locks.
     await storage.uploadFile(image, path, 'image/jpeg')
-    const publicUrl = await storage.getPublicUrl(path)
-    if (publicUrl && !['http:', 'https:'].includes(new URL(publicUrl).protocol))
-      throw new Error('Avatar storage returned an invalid public URL')
-    const url = publicUrl || avatarAddress(filename)
+    const url = avatarAddress(filename)
     await prisma.$transaction(async (tx) => {
       const user = await authorizeAvatarWrite(tx, userId, image.length)
       await check?.(tx)

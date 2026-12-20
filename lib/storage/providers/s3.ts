@@ -250,14 +250,12 @@ export class S3StorageProvider implements StorageProvider {
   private agents: (HttpAgent | HttpsAgent)[]
   private limits: S3ClientLimits
   private bucket: string
-  private endpoint?: string
   private pendingSizes = new Map<string, PendingSize>()
 
   /** Build it through `createStorageProvider`, which checks the settings first. */
   constructor(config: S3Config, limits?: Partial<S3ClientLimits>) {
     this.target = Object.freeze(s3StorageTarget(config))
     this.bucket = config.bucket
-    this.endpoint = config.endpoint
     this.limits = { ...S3_CLIENT_LIMITS, ...limits }
     const shared = {
       region: config.region,
@@ -379,7 +377,6 @@ export class S3StorageProvider implements StorageProvider {
         Key: key,
         Body: file,
         ContentType: mimeType,
-        ACL: key.startsWith('avatars/') ? 'public-read' : undefined,
       })
     )
   }
@@ -423,7 +420,6 @@ export class S3StorageProvider implements StorageProvider {
         Key: key,
         Body: stream.pipe(counter),
         ContentType: mimeType,
-        ACL: key.startsWith('avatars/') ? 'public-read' : undefined,
       },
       queueSize: uploadQueueSize(uploadPartSize(sizeHint)),
       partSize: uploadPartSize(sizeHint),
@@ -620,13 +616,6 @@ export class S3StorageProvider implements StorageProvider {
     contentType?: string
   ): Promise<string | null> {
     const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
-
-    if (key.startsWith('avatars/')) {
-      if (this.endpoint) {
-        return `${this.endpoint}/${this.bucket}/${key}`
-      }
-      return `https://${this.bucket}.s3.amazonaws.com/${key}`
-    }
 
     const command = new GetObjectCommand({
       Bucket: this.bucket,

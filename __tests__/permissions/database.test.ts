@@ -1623,10 +1623,21 @@ suite.sequential('roles against disposable PostgreSQL', () => {
         job.lastError?.includes('Storage provenance is unknown')
       )
     ).toBe(true)
+    // Even after the retry window, unknown jobs must not consume slots.
+    await prisma.storageDeletion.updateMany({
+      data: { availableAt: new Date(0) },
+    })
+    expect(await cleanup.claimStorageDeletions()).toEqual([])
+    expect(
+      await prisma.storageDeletion.count({
+        where: { status: 'blocked', leaseId: null, leaseUntil: null },
+      })
+    ).toBe(2)
     // An operator verifies the original object and records only that known job.
     await prisma.storageDeletion.updateMany({
       where: { path: file.path },
       data: {
+        status: 'pending',
         provider: 'local',
         target: { provider: 'local' },
         availableAt: new Date(0),

@@ -1,11 +1,14 @@
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3'
 import { mockClient } from 'aws-sdk-client-mock'
 import { randomUUID } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
+import { Readable } from 'node:stream'
 import {
   afterAll,
   afterEach,
@@ -366,8 +369,53 @@ suite.sequential(
       })
     })
 
-    it('S3 avatars capture the real unique key, serve their original public URL, and refuse redirects to a different configured bucket', async () => {
+    it('upgrades only direct URLs for the recorded S3 avatar', async () => {
+      const migration = await readFile(
+        'prisma/migrations/20261220000000_serve_s3_avatars/migration.sql',
+        'utf8'
+      )
+      const path = 'uploads/avatars/member.jpg'
+      const url = 'https://storage.example.test/bucket/avatars/member.jpg'
+      const target = {
+        provider: 's3',
+        bucket: 'bucket',
+        region: 'us-east-1',
+        endpoint: '',
+        forcePathStyle: false,
+      }
+      for (const [image, avatarStoragePath, expected] of [
+        [url, path, '/api/avatars/member.jpg'],
+        [url + '?expired=1', path, '/api/avatars/member.jpg'],
+        [url, null, url],
+        [url, 'uploads/avatars/different.jpg', url],
+      ] as const) {
+        await prisma.user.update({
+          where: { id: memberId },
+          data: { image, avatarStoragePath, avatarStorageTarget: target },
+        })
+        await prisma.$executeRawUnsafe(migration)
+        const user = await prisma.user.findUniqueOrThrow({
+          where: { id: memberId },
+        })
+        expect(user.image).toBe(expected)
+      }
+    })
+
+    it('uploads to a bucket that rejects ACLs', async () => {
+      await setS3('private-bucket')
+      s3.on(PutObjectCommand).callsFake(({ ACL }) => {
+        if (ACL) throw new Error('AccessControlListNotSupported')
+        return {}
+      })
+      expect((await upload()).status).toBe(200)
+    })
+
+    it('streams S3 avatars through Flare only from the recorded bucket', async () => {
       s3.on(PutObjectCommand).resolves({})
+      s3.on(GetObjectCommand).callsFake(async () => ({
+        Body: Readable.from([image]),
+      }))
+      s3.on(HeadObjectCommand).resolves({ ContentLength: image.length })
       s3.on(DeleteObjectCommand).resolves({})
       await setS3('avatar-original')
       const result = await upload()
@@ -381,20 +429,26 @@ suite.sequential(
         provider: 's3',
         bucket: 'avatar-original',
       })
-      expect(url).toBe(
-        `https://storage.example.test/avatar-original/avatars/${filename}`
+      expect(url).toBe(`/api/avatars/${filename}`)
+      expect(user.image).toBe(url)
+      const object = { Bucket: 'avatar-original', Key: `avatars/${filename}` }
+      expect(s3.commandCalls(PutObjectCommand)[0].args[0].input).toMatchObject(
+        object
       )
-      expect(s3.commandCalls(PutObjectCommand)[0].args[0].input).toMatchObject({
-        Bucket: 'avatar-original',
-        Key: `avatars/${filename}`,
-        ACL: 'public-read',
-      })
-      const get = () =>
-        serve.GET(
-          new Request(`http://localhost/api/avatars/${filename}`) as never,
-          { params: Promise.resolve({ filename }) }
-        )
-      expect((await get()).headers.get('Location')).toBe(url)
+      const get = (method = 'GET') =>
+        serve.GET(new Request(`http://localhost${url}`, { method }) as never, {
+          params: Promise.resolve({ filename }),
+        })
+      const head = await get('HEAD')
+      expect(head.headers.get('content-length')).toBe(String(image.length))
+      expect(s3.commandCalls(GetObjectCommand)).toHaveLength(0)
+      const response = await get()
+      expect(response.status).toBe(200)
+      expect(response.headers.has('location')).toBe(false)
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(image)
+      expect(s3.commandCalls(GetObjectCommand)[0].args[0].input).toMatchObject(
+        object
+      )
       await setS3('different-active-bucket')
       expect((await get()).status).toBe(503)
       await accounts.deleteAccount(adminId, memberId, 'users.delete')
