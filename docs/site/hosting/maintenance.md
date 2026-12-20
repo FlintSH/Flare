@@ -82,6 +82,8 @@ For an S3 restore, use a separate restored bucket. The restored database contain
 
 Verify sign-in, Settings, several file types, a private file, a password-protected file, folders, short links, avatars, and a new upload/delete cycle. Confirm the app can decrypt its secrets without printing them. A health-check response alone is not a restore test.
 
+After a restore or storage migration, open **Settings → Maintenance** ([Maintenance and instance health](/admin/maintenance)) to verify PostgreSQL, run a live storage write/read/delete probe, inspect blocked storage cleanup jobs pinned to an older target, and run a dry-run **Scan storage** check. If PostgreSQL was restored from an older backup than your files, Maintenance's restore guard flags the mismatch and requires typing the exact count before deleting any orphaned objects; if a volume is unmounted or pointed at the wrong bucket, the unmount guard blocks both orphan deletion and missing-record removal.
+
 ## Upgrade Flare
 
 1. Read the chosen release's notes and identify any migration instructions.

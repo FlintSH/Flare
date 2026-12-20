@@ -2,11 +2,14 @@ import { createReadStream, createWriteStream } from 'fs'
 import {
   chmod,
   copyFile,
+  lstat,
   mkdir,
   open,
+  opendir,
   readdir,
   rename,
   rm,
+  rmdir,
   stat,
   unlink,
   writeFile,
@@ -15,12 +18,20 @@ import { randomUUID } from 'node:crypto'
 import { Transform } from 'node:stream'
 import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { join } from 'path'
+import { dirname, join, resolve } from 'path'
 
 import { loggers } from '@/lib/logger'
 import { validateStoragePath } from '@/lib/security/paths'
 
-import type { RandomAccessFile, RangeOptions, StorageProvider } from '../types'
+import type {
+  ListStorageObjectsOptions,
+  ListStorageObjectsResult,
+  ListedStorageObject,
+  RandomAccessFile,
+  RangeOptions,
+  StorageObjectInfo,
+  StorageProvider,
+} from '../types'
 import { ensureLocalCallsAnswered, untilAborted } from '../unanswered'
 
 // Stored files are found from the working directory at request time. The
@@ -381,5 +392,188 @@ export class LocalStorageProvider implements StorageProvider {
     const fullPath = workingPath(validPath)
     const stats = await untilAborted(stat(fullPath), signal)
     return stats.size
+  }
+
+  async getObjectInfo(
+    path: string,
+    signal?: AbortSignal
+  ): Promise<StorageObjectInfo | null> {
+    signal?.throwIfAborted()
+    const validPath = validateStoragePath(path)
+    const fullPath = workingPath(validPath)
+    try {
+      const info = await untilAborted(lstat(fullPath), signal)
+      if (info.isSymbolicLink()) {
+        return { size: info.size, modifiedAt: info.mtime, isSymlink: true }
+      }
+      if (!info.isFile()) return null
+      return { size: info.size, modifiedAt: info.mtime, isSymlink: false }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+  }
+
+  async listObjects(
+    options: ListStorageObjectsOptions = {}
+  ): Promise<ListStorageObjectsResult> {
+    const maxObjects = options.maxObjects ?? 50_000
+    const deadlineMs = Math.max(1, options.deadlineMs ?? 25_000)
+    const deadline = Date.now() + deadlineMs
+    const signal = options.signal
+    const timeoutSignal = AbortSignal.timeout(deadlineMs)
+    const effectiveSignal = signal
+      ? AbortSignal.any([signal, timeoutSignal])
+      : timeoutSignal
+    const uploadsRoot = workingPath('uploads')
+    const objects: ListedStorageObject[] = []
+    let truncated = false
+    let skippedSymlinks = 0
+    let inspected = 0
+
+    const stack: { dir: string; prefix: string }[] = [
+      { dir: uploadsRoot, prefix: 'uploads' },
+    ]
+
+    try {
+      while (stack.length > 0) {
+        signal?.throwIfAborted()
+        if (
+          timeoutSignal.aborted ||
+          Date.now() >= deadline ||
+          objects.length >= maxObjects
+        ) {
+          truncated = true
+          break
+        }
+        const current = stack.pop()!
+        if (inspected % 250 === 0) {
+          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- periodic hung-volume guard during depth-first walk
+          await ensureLocalCallsAnswered(effectiveSignal)
+        }
+        let handle: Awaited<ReturnType<typeof opendir>>
+        try {
+          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded depth-first walk of uploads/
+          handle = await untilAborted(opendir(current.dir), effectiveSignal)
+        } catch (error) {
+          if (timeoutSignal.aborted && !signal?.aborted) {
+            truncated = true
+            break
+          }
+          const code = (error as NodeJS.ErrnoException).code
+          if (code === 'ENOENT' || code === 'ENOTDIR') continue
+          throw error
+        }
+        try {
+          for (;;) {
+            signal?.throwIfAborted()
+            if (
+              timeoutSignal.aborted ||
+              Date.now() >= deadline ||
+              objects.length >= maxObjects
+            ) {
+              truncated = true
+              break
+            }
+            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- sequential directory stream read bounded by effectiveSignal
+            const entry = await untilAborted(handle.read(), effectiveSignal)
+            if (!entry) break
+            inspected++
+            if (inspected % 250 === 0) {
+              await ensureLocalCallsAnswered(effectiveSignal)
+            }
+            const relPath = `${current.prefix}/${entry.name}`
+            if (
+              relPath === 'uploads/.models' ||
+              relPath.startsWith('uploads/.models/') ||
+              relPath === 'uploads/.flare-health' ||
+              relPath.startsWith('uploads/.flare-health/')
+            ) {
+              continue
+            }
+            const fullPath = join(current.dir, entry.name)
+            let info: Awaited<ReturnType<typeof lstat>>
+            try {
+              info = await untilAborted(lstat(fullPath), effectiveSignal)
+            } catch (error) {
+              if (timeoutSignal.aborted && !signal?.aborted) {
+                truncated = true
+                break
+              }
+              if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+              throw error
+            }
+            if (info.isSymbolicLink()) {
+              skippedSymlinks++
+              continue
+            }
+            if (info.isDirectory()) {
+              stack.push({ dir: fullPath, prefix: relPath })
+              continue
+            }
+            if (!info.isFile()) continue
+            let validPath: string
+            try {
+              validPath = validateStoragePath(relPath)
+            } catch {
+              continue
+            }
+            objects.push({
+              path: validPath,
+              size: info.size,
+              modifiedAt: info.mtime,
+            })
+          }
+        } finally {
+          if (effectiveSignal.aborted) {
+            void handle.close().catch(() => {})
+          } else {
+            await untilAborted(handle.close(), effectiveSignal).catch(() => {})
+          }
+        }
+      }
+    } catch (error) {
+      if (timeoutSignal.aborted && !signal?.aborted) {
+        truncated = true
+      } else {
+        throw error
+      }
+    }
+
+    return {
+      objects,
+      truncated,
+      skippedSymlinks,
+      unrecognizedPrefixes: [],
+    }
+  }
+
+  async pruneEmptyDirectories(path: string): Promise<void> {
+    const validPath = validateStoragePath(path)
+    const uploadsRoot = resolve(workingPath('uploads'))
+    const protectedDirs = new Set([
+      uploadsRoot,
+      resolve(uploadsRoot, 'avatars'),
+      resolve(uploadsRoot, 'favicons'),
+      resolve(uploadsRoot, '.exports'),
+      resolve(uploadsRoot, '.models'),
+      resolve(uploadsRoot, '.flare-health'),
+    ])
+    let current = dirname(resolve(workingPath(validPath)))
+    while (current.startsWith(uploadsRoot) && !protectedDirs.has(current)) {
+      try {
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- walks up parent directories one level at a time
+        await rmdir(current)
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'ENOTEMPTY' || code === 'EEXIST' || code === 'ENOENT') {
+          break
+        }
+        break
+      }
+      const parent = dirname(current)
+      if (parent === current) break
+      current = parent
+    }
   }
 }

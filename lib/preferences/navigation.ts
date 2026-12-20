@@ -4,6 +4,7 @@ export const SETTINGS_SECTIONS = [
   'storage',
   'appearance',
   'email',
+  'maintenance',
 ] as const
 
 export const PROFILE_SECTIONS = [

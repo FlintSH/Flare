@@ -6,6 +6,7 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   ListMultipartUploadsCommand,
+  ListObjectsV2Command,
   ListPartsCommand,
   PutObjectCommand,
   S3Client,
@@ -19,10 +20,22 @@ import type { Readable } from 'node:stream'
 
 import { contentDisposition } from '@/lib/files/content-disposition'
 import { loggers } from '@/lib/logger'
+import { validateStoragePath } from '@/lib/security/paths'
 
+import { isMissingObject } from '../missing'
 import { s3StorageTarget } from '../targets'
 import type { StorageTarget } from '../targets'
-import type { RangeOptions, S3Config, StorageProvider } from '../types'
+import type {
+  IncompleteMultipartUpload,
+  ListIncompleteMultipartResult,
+  ListStorageObjectsOptions,
+  ListStorageObjectsResult,
+  ListedStorageObject,
+  RangeOptions,
+  S3Config,
+  StorageObjectInfo,
+  StorageProvider,
+} from '../types'
 
 const logger = loggers.storage.getChildLogger('s3')
 
@@ -862,5 +875,246 @@ export class S3StorageProvider implements StorageProvider {
     }
 
     return parts.sort((a, b) => a.PartNumber - b.PartNumber)
+  }
+
+  async getObjectInfo(
+    path: string,
+    signal?: AbortSignal
+  ): Promise<StorageObjectInfo | null> {
+    signal?.throwIfAborted()
+    const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
+    try {
+      const response = await sendWithDeadline(
+        (abortSignal) =>
+          this.metaClient.send(
+            new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
+            { abortSignal, requestTimeout: this.limits.metaHeadersTimeoutMs }
+          ),
+        this.limits.metaTotalTimeoutMs,
+        'S3 HeadObject timed out',
+        signal
+      )
+      return {
+        size: response.ContentLength ?? 0,
+        modifiedAt: response.LastModified ?? new Date(0),
+      }
+    } catch (error) {
+      if (isMissingObject(error)) return null
+      throw error
+    }
+  }
+
+  private isFlareKey(key: string, knownUrlIds?: ReadonlySet<string>): boolean {
+    if (
+      key === 'favicon.png' ||
+      key.startsWith('avatars/') ||
+      key.startsWith('favicons/') ||
+      key.startsWith('.exports/')
+    ) {
+      return true
+    }
+    if (!knownUrlIds || knownUrlIds.size === 0) return false
+    const segments = key.split('/')
+    if (segments.length >= 2 && knownUrlIds.has(segments[0] ?? '')) {
+      return true
+    }
+    return false
+  }
+
+  async listObjects(
+    options: ListStorageObjectsOptions = {}
+  ): Promise<ListStorageObjectsResult> {
+    const maxObjects = options.maxObjects ?? 50_000
+    const deadline = Date.now() + (options.deadlineMs ?? 25_000)
+    const signal = options.signal
+    const knownUrlIds = options.knownUrlIds
+    const objects: ListedStorageObject[] = []
+    const unrecognized = new Map<string, { count: number; bytes: number }>()
+    let truncated = false
+    let continuationToken: string | undefined
+
+    for (;;) {
+      signal?.throwIfAborted()
+      const remainingMs = deadline - Date.now()
+      if (remainingMs <= 0) {
+        truncated = true
+        break
+      }
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- S3 ListObjectsV2 paginates sequentially via ContinuationToken
+      const response = await sendWithDeadline(
+        (abortSignal) =>
+          this.client.send(
+            new ListObjectsV2Command({
+              Bucket: this.bucket,
+              ContinuationToken: continuationToken,
+              MaxKeys: 1000,
+            }),
+            { abortSignal }
+          ),
+        Math.min(remainingMs, 15_000),
+        'S3 ListObjectsV2 timed out',
+        signal
+      )
+      for (const item of response.Contents ?? []) {
+        const key = item.Key
+        if (!key || key.endsWith('/')) continue
+        if (key.startsWith('.models/') || key.startsWith('.flare-health/')) {
+          continue
+        }
+        const size = item.Size ?? 0
+        if (!this.isFlareKey(key, knownUrlIds)) {
+          const slash = key.indexOf('/')
+          const prefix =
+            slash === -1 ? '(bucket root)' : `${key.slice(0, slash)}/`
+          const prev = unrecognized.get(prefix) ?? { count: 0, bytes: 0 }
+          prev.count += 1
+          prev.bytes += size
+          unrecognized.set(prefix, prev)
+          continue
+        }
+        let canonical: string
+        try {
+          canonical = validateStoragePath(`uploads/${key.replace(/^\/+/, '')}`)
+        } catch {
+          continue
+        }
+        if (objects.length >= maxObjects) {
+          truncated = true
+          break
+        }
+        objects.push({
+          path: canonical,
+          size,
+          modifiedAt: item.LastModified ?? new Date(0),
+        })
+      }
+      if (truncated) break
+      if (!response.IsTruncated || !response.NextContinuationToken) break
+      continuationToken = response.NextContinuationToken
+    }
+
+    return {
+      objects,
+      truncated,
+      skippedSymlinks: 0,
+      unrecognizedPrefixes: [...unrecognized.entries()]
+        .map(([prefix, stats]) => ({ prefix, ...stats }))
+        .sort((a, b) => b.bytes - a.bytes),
+    }
+  }
+
+  async listIncompleteMultipartUploads(
+    options: {
+      maxUploads?: number
+      deadlineMs?: number
+      knownUrlIds?: ReadonlySet<string>
+      olderThan?: Date
+      excludeUploadIds?: ReadonlySet<string>
+      signal?: AbortSignal
+    } = {}
+  ): Promise<ListIncompleteMultipartResult> {
+    const maxUploads = options.maxUploads ?? 1000
+    const deadline = Date.now() + (options.deadlineMs ?? 15_000)
+    const signal = options.signal
+    const knownUrlIds = options.knownUrlIds
+    const olderThanMs = options.olderThan?.getTime() ?? null
+    const excludeUploadIds = options.excludeUploadIds
+    const uploads: IncompleteMultipartUpload[] = []
+    let truncated = false
+    let keyMarker: string | undefined
+    let uploadIdMarker: string | undefined
+
+    try {
+      for (;;) {
+        signal?.throwIfAborted()
+        const remainingMs = deadline - Date.now()
+        if (remainingMs <= 0) {
+          truncated = true
+          break
+        }
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- S3 paginates ListMultipartUploads sequentially
+        const response = await sendWithDeadline(
+          (abortSignal) =>
+            this.client.send(
+              new ListMultipartUploadsCommand({
+                Bucket: this.bucket,
+                KeyMarker: keyMarker,
+                UploadIdMarker: uploadIdMarker,
+                MaxUploads: 1000,
+              }),
+              { abortSignal }
+            ),
+          Math.min(remainingMs, 10_000),
+          'S3 ListMultipartUploads timed out',
+          signal
+        )
+        for (const item of response.Uploads ?? []) {
+          if (!item.Key || !item.UploadId) continue
+          if (
+            item.Key.startsWith('.models/') ||
+            item.Key.startsWith('.flare-health/') ||
+            !this.isFlareKey(item.Key, knownUrlIds)
+          ) {
+            continue
+          }
+          const initiatedAt = item.Initiated ?? new Date(0)
+          if (
+            excludeUploadIds?.has(item.UploadId) ||
+            (olderThanMs !== null && initiatedAt.getTime() > olderThanMs)
+          ) {
+            continue
+          }
+          let canonical: string
+          try {
+            canonical = validateStoragePath(
+              `uploads/${item.Key.replace(/^\/+/, '')}`
+            )
+          } catch {
+            continue
+          }
+          if (uploads.length >= maxUploads) {
+            truncated = true
+            break
+          }
+          uploads.push({
+            path: canonical,
+            uploadId: item.UploadId,
+            initiatedAt,
+          })
+        }
+        if (truncated) break
+        if (!response.IsTruncated || !response.NextKeyMarker) break
+        keyMarker = response.NextKeyMarker
+        uploadIdMarker = response.NextUploadIdMarker
+      }
+      return { supported: true, uploads, truncated }
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null
+          ? String(
+              (error as { name?: unknown; Code?: unknown }).name ??
+                (error as { Code?: unknown }).Code ??
+                ''
+            )
+          : ''
+      const httpStatus =
+        typeof error === 'object' &&
+        error !== null &&
+        '$metadata' in error &&
+        typeof (error as { $metadata?: { httpStatusCode?: number } }).$metadata
+          ?.httpStatusCode === 'number'
+          ? (error as { $metadata: { httpStatusCode: number } }).$metadata
+              .httpStatusCode
+          : undefined
+      if (
+        code === 'NotImplemented' ||
+        code === 'MethodNotAllowed' ||
+        httpStatus === 405 ||
+        httpStatus === 501
+      ) {
+        return { supported: false, uploads: [], truncated: false }
+      }
+      throw error
+    }
   }
 }
