@@ -79,10 +79,11 @@ export async function removeTagFromSavedSettings(
 export async function removeFolderFromSavedSettings(
   tx: Tx,
   userId: string,
-  folderId: string
+  folderIds: ReadonlySet<string>
 ) {
   await forgetEverywhere(tx, userId, (saved) => {
-    if (saved.folderId !== folderId) return null
+    if (typeof saved.folderId !== 'string' || !folderIds.has(saved.folderId))
+      return null
     const { folderId: _removed, ...rest } = saved
     return rest
   })

@@ -23,6 +23,7 @@ import { copyText, copyWhenReady } from '@/lib/client/clipboard'
 import { apiRequest } from '@/lib/client/request'
 import { sharedFolderUrl } from '@/lib/files/urls'
 import { FOLDER_NAME_MAX_LENGTH, type FolderView } from '@/lib/folders/schema'
+import { folderTreeIds } from '@/lib/folders/tree'
 
 import { FOLDER_REQUEST_FAILED, useFolders } from '@/hooks/use-folders'
 import { useUsedBy } from '@/hooks/use-saved-uses'
@@ -49,7 +50,7 @@ function describe(kind: FolderAction['kind'], existing: FolderView | null) {
     case 'move':
       return `Files and subfolders move with “${existing?.name}”.${existing?.shareToken ? ' Its link keeps working.' : ''}`
     case 'delete':
-      return `“${existing?.name}” will be removed. ${existing?.parentId ? 'Subfolders and any files you keep move to the parent folder.' : 'Subfolders move to the top level. Files you keep become unfiled.'}${existing?.shareToken ? ' The folder link stops working.' : ''}`
+      return `“${existing?.name}” will be removed.${existing?.shareToken ? ' The folder link stops working.' : ''}`
     default:
       return `The link shows public files directly inside “${existing?.name}”.`
   }
@@ -175,9 +176,6 @@ export function FolderDialog({
           <DialogDescription className="break-words">
             {describe(action.kind, current ?? snapshot)}
           </DialogDescription>
-          {action.kind === 'delete' && (
-            <FolderUses folderId={action.folder.id} />
-          )}
         </DialogHeader>
         {unavailable && (
           <UnavailableNotice creating={action.kind === 'create'} />
@@ -196,16 +194,6 @@ export function FolderDialog({
       </DialogContent>
     </Dialog>
   )
-}
-
-/**
- * What uploads into the folder by its saved settings, once that is known.
- * Its subfolders move up when it is removed, so what uses those is unchanged.
- */
-function FolderUses({ folderId }: { folderId: string }) {
-  const usedBy = useUsedBy({ folderId })
-  if (!usedBy) return null
-  return <p className="break-words text-sm">{usedBy}</p>
 }
 
 /** The fields and buttons for what the dialog was opened to do. */
@@ -621,10 +609,19 @@ function FolderDeletePanel({
   const { folders, changed } = useFolders()
   const { toast } = useToast()
   const { busy } = request
+  const ids = folderTreeIds(folder.id, folders)
+  const count = folders.reduce(
+    (total, item) => total + (ids.has(item.id) ? item.fileCount : 0),
+    0
+  )
   const { option, deleting, query } = useDeleteFilesOption(
     'folder',
-    folder.fileCount,
-    busy
+    count,
+    busy,
+    ids.size - 1
+  )
+  const usedBy = useUsedBy(
+    deleting ? { folderIds: ids } : { folderId: folder.id }
   )
   const parentShared = !!folders.find(({ id }) => id === folder.parentId)
     ?.shareToken
@@ -636,12 +633,22 @@ function FolderDeletePanel({
       })
       void changed()
       onDeleted(folder)
-      toast({ title: deleting ? 'Folder and files deleted' : 'Folder removed' })
+      toast({
+        title: deleting ? 'Folder and contents deleted' : 'Folder removed',
+      })
       onClose()
     })
   return (
     <>
+      {usedBy && <p className="break-words text-sm">{usedBy}</p>}
       {option}
+      {!deleting && (
+        <p className="text-sm text-muted-foreground">
+          {folder.parentId
+            ? 'Files and subfolders move to the parent folder.'
+            : 'Files become unfiled. Subfolders move to the top level.'}
+        </p>
+      )}
       {parentShared && !deleting && (
         <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground dark:bg-accent dark:text-accent-foreground">
           The parent folder is shared. Its link will show the public files moved
@@ -659,7 +666,9 @@ function FolderDeletePanel({
           onClick={() => void remove()}
         >
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          {deleting ? 'Delete folder and files' : 'Remove folder, keep files'}
+          {deleting
+            ? 'Delete folder and contents'
+            : 'Remove folder, keep files'}
         </Button>
       </DialogFooter>
     </>

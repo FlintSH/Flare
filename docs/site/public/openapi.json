@@ -2712,7 +2712,7 @@
       {
         "method": "DELETE",
         "path": "/api/folders/{id}",
-        "access": "Browser-only option deleteFiles=<positive count> with folders.manage and files.delete deletes direct files. Omit to keep files. See api/files#delete-files-with-a-folder-or-tag."
+        "access": "Browser-only deleteFiles and deleteSubfolders confirm the total file and descendant counts. Requires folders.manage and files.delete to remove the entire tree. Omit both to keep files and promote subfolders. See api/files#delete-files-with-a-folder-or-tag."
       },
       {
         "method": "DELETE",

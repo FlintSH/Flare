@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { confirmedFileCount } from '@/lib/library/delete-files'
+import {
+  confirmedFileCount,
+  confirmedFolderContents,
+} from '@/lib/library/delete-files'
 
 const user = { credential: 'session' as const, permissions: ['files.delete'] }
 const request = (query: string) =>
@@ -18,6 +21,16 @@ describe('file deletion confirmation', () => {
       ).toThrow(expect.objectContaining({ status: 400 }))
     }
   )
+  it.each([
+    'deleteFiles=2',
+    'deleteSubfolders=2',
+    'deleteFiles=2&deleteSubfolders=-1',
+    'deleteFiles=2&deleteSubfolders=1&deleteSubfolders=2',
+  ])('requires both tree counts exactly once (%s)', (query) => {
+    expect(() => confirmedFolderContents(request('?' + query), user)).toThrow(
+      expect.objectContaining({ status: 400 })
+    )
+  })
   it('requires both a session and file deletion permission', () => {
     const req = request('?deleteFiles=2')
     expect(() =>

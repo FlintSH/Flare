@@ -127,20 +127,16 @@ A notice says where it went, such as **Moved to Clients / Acme** or **Moved to t
 
 Open the folder's menu (**⋯**, beside its path or on its card) and choose **Rename folder**. Renaming does not rename its files or alter their URLs.
 
-To remove it, choose **Remove folder** in the same menu and confirm **Remove this folder?** with **Remove folder, keep files**. If your Default, another upload profile, or an active connection saves uploads into the folder (and your role can read them), the confirmation adds a **Used by …** line naming them, such as **Used by the Default and ShareX.**
+Choose **Remove folder** in the same menu. The folder’s share link stops working with either choice.
 
-To delete the files too, check **Also permanently delete** and choose **Delete folder and files**. This option starts unchecked and requires `files.delete` and at least one direct file. The count includes private files and files hidden by filters. Their links stop working. You can’t undo this. If the count changes, refresh and check the folder again.
+- **Remove folder, keep files** is the default. Files and subfolders move up one level. At the top level, files become unfiled and subfolders become top-level folders. If a promoted subfolder would conflict with a sibling name, rename it first.
+- To remove everything inside, check **Also permanently delete** and choose **Delete folder and contents**. This deletes every subfolder at every depth, including empty ones, and all their files. Private files and files hidden by filters count too. All affected links stop working. You can’t undo this.
 
-<Screenshot src="/evidence/delete-files/folderdesk.webp" alt="Remove Travel journal with deletion selected for its 1,714 direct files. Subfolders move up." />
+The checkbox appears if the folder contains files or subfolders and you have `files.delete`. Review the totals before confirming. If either count changes, refresh and check again.
 
-With **Remove folder, keep files**:
+<Screenshot src="/evidence/delete-files/folderdesk.webp" alt="Remove Travel journal with deletion selected for three subfolders and 24 files, including nested files." />
 
-- Its files and subfolders move up one level.
-- Removing a top-level folder leaves its direct files unfiled and promotes its subfolders to the top level.
-
-With either choice, subfolders move up with their contents intact. The folder share link stops working.
-
-If a promoted subfolder would conflict with a sibling name, rename the conflicting folder first.
+When your role can read them, **Used by** names upload profiles and active connections that save to folders you’re deleting. Those settings lose the deleted destinations. Choose a new folder for future uploads if needed.
 
 ::: warning Check a shared parent before removing a folder
 If the parent folder is shared, public files promoted into it become part of that parent's public collection. Review their visibility before removing the child folder.

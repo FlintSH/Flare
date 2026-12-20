@@ -116,42 +116,112 @@ suite('vault folders against disposable PostgreSQL', () => {
     })
   }
 
-  it('only deletes direct owned files after confirming the current count', async () => {
+  it('deletes the confirmed tree and its files, leaving siblings and other owners alone', async () => {
     const parent = await newFolder('Photos')
     const child = await newFolder('Travel', parent.id)
     const direct = await file({ folderId: parent.id, visibility: 'PRIVATE' })
-    const nested = await file({ folderId: child.id })
+    const deep = await newFolder('Hiking', child.id)
+    const sibling = await newFolder('Travel')
+    const nested = await file({ folderId: deep.id })
+    const userId = 'folder-owner'
+    const profile = await prisma.uploadProfile.create({
+      data: {
+        userId,
+        name: 'Hikes',
+        options: { folderId: deep.id, visibility: 'PRIVATE' },
+      },
+    })
+    const token = await prisma.apiToken.create({
+      data: {
+        userId,
+        name: 'Travel',
+        hash: 'travel-token',
+        scopes: ['files:upload'],
+        uploadOptions: { folderId: child.id },
+      },
+    })
     const other = await file({ userId: 'folder-other' })
     await prisma.user.update({
       where: { id: 'folder-owner' },
       data: { storageUsed: 200 },
     })
     const jobs = await prisma.storageDeletion.count()
-    const remove = (count: number) =>
+    const remove = (count: number, subfolders = 2) =>
       folder.DELETE(
-        request(`/api/folders/${parent.id}?deleteFiles=${count}`, 'DELETE'),
+        request(
+          `/api/folders/${parent.id}?deleteFiles=${count}&deleteSubfolders=${subfolders}`,
+          'DELETE'
+        ),
         { params: Promise.resolve({ id: parent.id }) }
       )
-    expect((await remove(2)).status).toBe(409)
+    expect((await remove(2, 1)).status).toBe(409)
+    expect((await remove(1)).status).toBe(409)
     expect(await prisma.file.count()).toBe(3)
     expect(await prisma.storageDeletion.count()).toBe(jobs)
-    expect((await remove(1)).status).toBe(200)
+    const history = () =>
+      prisma.auditEvent.findMany({
+        where: {
+          action: { in: ['file.delete', 'folder.delete'] },
+          targetId: { in: [direct.id, nested.id, deep.id] },
+        },
+      })
+    expect(await history()).toHaveLength(0)
+    expect((await remove(2)).status).toBe(200)
+    expect(await history()).toEqual(
+      expect.arrayContaining(
+        [direct, nested, deep].map((row) =>
+          expect.objectContaining({
+            actorId: userId,
+            targetId: row.id,
+            targetName: row.name,
+          })
+        )
+      )
+    )
     expect(
       await prisma.file.findUnique({ where: { id: direct.id } })
     ).toBeNull()
     expect(
       await prisma.file.findUnique({ where: { id: nested.id } })
-    ).toMatchObject({ folderId: child.id })
+    ).toBeNull()
     expect(
       await prisma.file.findUnique({ where: { id: other.id } })
     ).not.toBeNull()
     expect(
       await prisma.vaultFolder.findUnique({ where: { id: child.id } })
-    ).toMatchObject({ parentId: null })
-    expect(await prisma.storageDeletion.count()).toBe(jobs + 1)
+    ).toBeNull()
+    expect(await prisma.vaultFolder.findMany({ select: { id: true } })).toEqual(
+      [{ id: sibling.id }]
+    )
+    expect(
+      (
+        await prisma.uploadProfile.findUniqueOrThrow({
+          where: { id: profile.id },
+        })
+      ).options
+    ).toEqual({ visibility: 'PRIVATE' })
+    expect(
+      (await prisma.apiToken.findUniqueOrThrow({ where: { id: token.id } }))
+        .uploadOptions
+    ).toEqual({})
+    expect(await prisma.storageDeletion.count()).toBe(jobs + 2)
     expect(
       await prisma.user.findUnique({ where: { id: 'folder-owner' } })
-    ).toMatchObject({ storageUsed: 100 })
+    ).toMatchObject({ storageUsed: 0 })
+  })
+
+  it('can remove an entire tree of empty folders', async () => {
+    const parent = await newFolder('Empty')
+    await newFolder('Child', parent.id)
+    const response = await folder.DELETE(
+      request(
+        `/api/folders/${parent.id}?deleteFiles=0&deleteSubfolders=1`,
+        'DELETE'
+      ),
+      { params: Promise.resolve({ id: parent.id }) }
+    )
+    expect(response.status).toBe(200)
+    expect(await prisma.vaultFolder.count()).toBe(0)
   })
 
   it('enforces normalized sibling names including root folders, while allowing separate parents and owners', async () => {

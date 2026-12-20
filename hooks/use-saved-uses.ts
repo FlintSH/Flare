@@ -9,7 +9,8 @@ import { useAccountQuery } from '@/hooks/use-account-query'
 import { usePermissions } from '@/hooks/use-permissions'
 
 /** The tag or the folder that saved upload settings may name. */
-export type SavedReference = { tagId: string } | { folderId: string }
+export type SavedReference =
+  { tagId: string } | { folderId: string } | { folderIds: ReadonlySet<string> }
 
 /** Saved upload settings, as far as the tags and the folder they name. */
 type Saved = { tagIds?: readonly string[]; folderId?: string | null }
@@ -42,7 +43,9 @@ export function savedUses(lists: SavedSettingsLists, what: SavedReference) {
     !!saved &&
     ('tagId' in what
       ? !!saved.tagIds?.includes(what.tagId)
-      : saved.folderId === what.folderId)
+      : 'folderIds' in what
+        ? !!saved.folderId && what.folderIds.has(saved.folderId)
+        : saved.folderId === what.folderId)
   const profiles =
     lists.profiles?.profiles.filter(({ options }) => names(options)) ?? []
   const defaultId = lists.profiles?.defaultProfileId

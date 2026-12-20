@@ -75,7 +75,7 @@ const features = [
   [
     'Organize',
     'Folders & subfolders',
-    'Give files a home, create a folder right where you pick one, move files or whole folders, and share direct public contents in a folder gallery. Remove a folder with or without its direct files.',
+    'Give files a home, create a folder right where you pick one, move files or whole folders, and share direct public contents in a folder gallery. Keep the contents or delete the entire folder tree.',
     '/guide/folders',
   ],
   [

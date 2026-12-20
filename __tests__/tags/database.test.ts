@@ -127,6 +127,11 @@ suite('vault tags against disposable PostgreSQL', () => {
     )
     expect(response.status).toBe(200)
     expect(
+      await prisma.auditEvent.findFirst({
+        where: { action: 'file.delete', targetId: active.id },
+      })
+    ).toMatchObject({ actorId: 'tag-owner', targetName: active.name })
+    expect(
       await prisma.file.findUnique({ where: { id: active.id } })
     ).toBeNull()
     expect(

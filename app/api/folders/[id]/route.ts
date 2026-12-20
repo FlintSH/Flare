@@ -6,7 +6,7 @@ import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
 import { apiResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
-import { confirmedFileCount } from '@/lib/library/delete-files'
+import { confirmedFolderContents } from '@/lib/library/delete-files'
 import { hasPermission } from '@/lib/permissions/catalog'
 
 type Context = { params: Promise<{ id: string }> }
@@ -27,6 +27,6 @@ export const PATCH = api(async (request, { params }: Context) => {
 export const DELETE = api(async (request, { params }: Context) => {
   const user = await requireAccount(request)
   const { id } = await params
-  await deleteFolder(user.id, id, confirmedFileCount(request, user))
+  await deleteFolder(user.id, id, confirmedFolderContents(request, user))
   return apiResponse({ deleted: true })
 })
