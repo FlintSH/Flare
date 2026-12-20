@@ -129,12 +129,18 @@ Open the folder's menu (**⋯**, beside its path or on its card) and choose **Re
 
 To remove it, choose **Remove folder** in the same menu and confirm **Remove this folder?** with **Remove folder, keep files**. If your Default, another upload profile, or an active connection saves uploads into the folder (and your role can read them), the confirmation adds a **Used by …** line naming them, such as **Used by the Default and ShareX.**
 
-Removing a folder **keeps its contents**:
+To delete the files too, check **Also permanently delete** and choose **Delete folder and files**. This option starts unchecked and requires `files.delete` and at least one direct file. The count includes private files and files hidden by filters. Their links stop working. You can’t undo this. If the count changes, refresh and check the folder again.
+
+<Screenshot src="/evidence/delete-files/folderdesk.webp" alt="Remove Travel journal with deletion selected for its 1,714 direct files. Subfolders move up." />
+
+With **Remove folder, keep files**:
 
 - Its files and subfolders move up one level.
 - Removing a top-level folder leaves its direct files unfiled and promotes its subfolders to the top level.
-- Its folder share link stops working.
-- If a promoted subfolder would conflict with a sibling name, rename the conflicting folder first.
+
+With either choice, subfolders move up with their contents intact. The folder share link stops working.
+
+If a promoted subfolder would conflict with a sibling name, rename the conflicting folder first.
 
 ::: warning Check a shared parent before removing a folder
 If the parent folder is shared, public files promoted into it become part of that parent's public collection. Review their visibility before removing the child folder.

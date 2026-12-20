@@ -14,6 +14,7 @@ const authentication = vi.hoisted(() => ({ userId: 'tag-owner' }))
 vi.mock('@/lib/http/access', () => ({
   requireAccount: async () => ({
     id: authentication.userId,
+    credential: 'session',
     permissions: ['administrator'],
   }),
 }))
@@ -105,6 +106,39 @@ suite('vault tags against disposable PostgreSQL', () => {
       },
     })
   }
+
+  it('deletes actively tagged files even with another tag, preserving exclusions', async () => {
+    const label = await newTag({ name: 'Temporary' })
+    const second = await newTag({ name: 'Photos' })
+    const active = await file()
+    const excluded = await file()
+    const foreign = await file('tag-other')
+    await prisma.vaultFileTag.createMany({
+      data: [
+        { fileId: active.id, tagId: label.id },
+        { fileId: active.id, tagId: second.id },
+        { fileId: excluded.id, tagId: label.id, excluded: true },
+        { fileId: foreign.id, tagId: label.id },
+      ],
+    })
+    const response = await tag.DELETE(
+      request(`/api/tags/${label.id}?deleteFiles=1`, 'DELETE'),
+      { params: Promise.resolve({ id: label.id }) }
+    )
+    expect(response.status).toBe(200)
+    expect(
+      await prisma.file.findUnique({ where: { id: active.id } })
+    ).toBeNull()
+    expect(
+      await prisma.file.findUnique({ where: { id: excluded.id } })
+    ).not.toBeNull()
+    expect(
+      await prisma.file.findUnique({ where: { id: foreign.id } })
+    ).not.toBeNull()
+    expect(
+      await prisma.vaultTag.findUnique({ where: { id: second.id } })
+    ).not.toBeNull()
+  })
 
   it('normalizes duplicate names per owner and scopes private tag lists', async () => {
     const saved = await newTag({ name: '  Ｗork   docs ' })

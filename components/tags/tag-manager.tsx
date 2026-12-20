@@ -4,6 +4,7 @@ import { useState } from 'react'
 
 import { ArrowRight, Loader2, Plus, Sparkles, Tag } from 'lucide-react'
 
+import { useDeleteFilesOption } from '@/components/delete-files-option'
 import {
   type RuleSource,
   deleteTagQuestion,
@@ -435,9 +436,9 @@ function TagEditor({
       else onLeave()
       toast({ title: existing ? 'Tag saved' : 'Tag created' })
     })
-  const remove = (tag: TagView) =>
+  const remove = (tag: TagView, query: string) =>
     run('Couldn’t delete this tag. Try again.', async (signal) => {
-      await apiRequest(`/api/tags/${tag.id}`, {
+      await apiRequest(`/api/tags/${tag.id}${query}`, {
         method: 'DELETE',
         signal,
         fallback: TAG_REQUEST_FAILED,
@@ -446,7 +447,7 @@ function TagEditor({
       void changed()
       onDeleted(tag.id)
       onLeave()
-      toast({ title: 'Tag deleted' })
+      toast({ title: query ? 'Tag and files deleted' : 'Tag deleted' })
     })
   const apply = (tag: TagView) =>
     run('Couldn’t apply this rule. Try again.', async (signal) => {
@@ -528,7 +529,7 @@ function TagEditor({
           tag={existing}
           usedBy={usedBy}
           busy={busy}
-          onDelete={() => void remove(existing)}
+          onDelete={(query) => void remove(existing, query)}
           onCancel={() => {
             setError('')
             setConfirmDelete(false)
@@ -727,22 +728,28 @@ function DeleteTagConfirm({
   /** What saves the tag in its upload settings, once that is known. */
   usedBy: string | null
   busy: boolean
-  onDelete: () => void
+  onDelete: (query: string) => void
   onCancel: () => void
 }) {
+  const { option, deleting, query } = useDeleteFilesOption(
+    'tag',
+    tag.fileCount,
+    busy
+  )
   return (
     <div className="rounded-lg border border-destructive/30 p-3 text-sm">
-      <p>{deleteTagQuestion(tag)}</p>
+      <p>{deleteTagQuestion(tag, deleting)}</p>
       {usedBy && <p className="mt-1">{usedBy}</p>}
-      <div className="mt-3 flex gap-2">
+      {option && <div className="mt-3">{option}</div>}
+      <div className="mt-3 flex flex-wrap gap-2">
         <Button
           type="button"
           size="sm"
           variant="destructive"
           disabled={busy}
-          onClick={onDelete}
+          onClick={() => onDelete(query)}
         >
-          Delete tag
+          {deleting ? 'Delete tag and files' : 'Delete tag'}
         </Button>
         <Button
           type="button"

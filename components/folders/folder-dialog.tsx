@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { Check, Copy, ExternalLink, Link2, Loader2, Lock } from 'lucide-react'
 
+import { useDeleteFilesOption } from '@/components/delete-files-option'
 import { FolderPicker } from '@/components/folders/folder-picker'
 import { movedFolderToast } from '@/components/folders/folder-words'
 import { Button } from '@/components/ui/button'
@@ -48,7 +49,7 @@ function describe(kind: FolderAction['kind'], existing: FolderView | null) {
     case 'move':
       return `Files and subfolders move with “${existing?.name}”.${existing?.shareToken ? ' Its link keeps working.' : ''}`
     case 'delete':
-      return `Removing “${existing?.name}” keeps all files. ${existing?.parentId ? 'Files and subfolders move to the parent folder.' : 'Files become unfiled. Subfolders move to the top level.'}${existing?.shareToken ? ' The folder link stops working.' : ''}`
+      return `“${existing?.name}” will be removed. ${existing?.parentId ? 'Subfolders and any files you keep move to the parent folder.' : 'Subfolders move to the top level. Files you keep become unfiled.'}${existing?.shareToken ? ' The folder link stops working.' : ''}`
     default:
       return `The link shows public files directly inside “${existing?.name}”.`
   }
@@ -607,7 +608,6 @@ function UnavailableNotice({ creating }: { creating: boolean }) {
   )
 }
 
-/** Removing the folder, which keeps its files. */
 function FolderDeletePanel({
   folder,
   request,
@@ -621,22 +621,28 @@ function FolderDeletePanel({
   const { folders, changed } = useFolders()
   const { toast } = useToast()
   const { busy } = request
+  const { option, deleting, query } = useDeleteFilesOption(
+    'folder',
+    folder.fileCount,
+    busy
+  )
   const parentShared = !!folders.find(({ id }) => id === folder.parentId)
     ?.shareToken
   const remove = () =>
     request.run(async () => {
-      await apiRequest(`/api/folders/${folder.id}`, {
+      await apiRequest(`/api/folders/${folder.id}${query}`, {
         method: 'DELETE',
         fallback: FOLDER_REQUEST_FAILED,
       })
       void changed()
       onDeleted(folder)
-      toast({ title: 'Folder removed' })
+      toast({ title: deleting ? 'Folder and files deleted' : 'Folder removed' })
       onClose()
     })
   return (
     <>
-      {parentShared && (
+      {option}
+      {parentShared && !deleting && (
         <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground dark:bg-accent dark:text-accent-foreground">
           The parent folder is shared. Its link will show the public files moved
           there.
@@ -653,7 +659,7 @@ function FolderDeletePanel({
           onClick={() => void remove()}
         >
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          Remove folder, keep files
+          {deleting ? 'Delete folder and files' : 'Remove folder, keep files'}
         </Button>
       </DialogFooter>
     </>

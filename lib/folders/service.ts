@@ -11,6 +11,7 @@ import type {
 } from '@/lib/folders/schema'
 import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/schema'
 import { HttpError } from '@/lib/http/errors'
+import { deleteAssociatedFiles } from '@/lib/library/delete-files'
 import { nameKey } from '@/lib/library/names'
 import { removeFolderFromSavedSettings } from '@/lib/uploads/saved-references'
 
@@ -282,10 +283,13 @@ export async function updateFolder(
 }
 
 /**
- * Dissolve a folder, moving its direct contents up one level without deleting
- * files, and take it out of the upload profiles and tokens that saved it.
+ * Promote subfolders and any retained files, then clear saved references.
  */
-export async function deleteFolder(userId: string, id: string) {
+export async function deleteFolder(
+  userId: string,
+  id: string,
+  fileCount?: number
+) {
   return prisma.$transaction(async (tx) => {
     await lockUserRow(tx, userId)
     const folder = await tx.vaultFolder.findFirst({
@@ -323,10 +327,13 @@ export async function deleteFolder(userId: string, id: string) {
         data: { parentId: folder.parentId },
       })
     }
-    await tx.file.updateMany({
-      where: { userId, folderId: id },
-      data: { folderId: folder.parentId },
-    })
+    if (fileCount !== undefined)
+      await deleteAssociatedFiles(tx, userId, { folderId: id }, fileCount)
+    else
+      await tx.file.updateMany({
+        where: { userId, folderId: id },
+        data: { folderId: folder.parentId },
+      })
     await tx.vaultFolder.delete({ where: { id, userId } })
     // Upload profiles and tokens that filed uploads here stop naming it.
     await removeFolderFromSavedSettings(tx, userId, id)

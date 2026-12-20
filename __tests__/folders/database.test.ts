@@ -14,6 +14,7 @@ const authentication = vi.hoisted(() => ({ userId: 'folder-owner' }))
 vi.mock('@/lib/http/access', () => ({
   requireAccount: async () => ({
     id: authentication.userId,
+    credential: 'session',
     permissions: ['administrator'],
   }),
 }))
@@ -114,6 +115,44 @@ suite('vault folders against disposable PostgreSQL', () => {
       },
     })
   }
+
+  it('only deletes direct owned files after confirming the current count', async () => {
+    const parent = await newFolder('Photos')
+    const child = await newFolder('Travel', parent.id)
+    const direct = await file({ folderId: parent.id, visibility: 'PRIVATE' })
+    const nested = await file({ folderId: child.id })
+    const other = await file({ userId: 'folder-other' })
+    await prisma.user.update({
+      where: { id: 'folder-owner' },
+      data: { storageUsed: 200 },
+    })
+    const jobs = await prisma.storageDeletion.count()
+    const remove = (count: number) =>
+      folder.DELETE(
+        request(`/api/folders/${parent.id}?deleteFiles=${count}`, 'DELETE'),
+        { params: Promise.resolve({ id: parent.id }) }
+      )
+    expect((await remove(2)).status).toBe(409)
+    expect(await prisma.file.count()).toBe(3)
+    expect(await prisma.storageDeletion.count()).toBe(jobs)
+    expect((await remove(1)).status).toBe(200)
+    expect(
+      await prisma.file.findUnique({ where: { id: direct.id } })
+    ).toBeNull()
+    expect(
+      await prisma.file.findUnique({ where: { id: nested.id } })
+    ).toMatchObject({ folderId: child.id })
+    expect(
+      await prisma.file.findUnique({ where: { id: other.id } })
+    ).not.toBeNull()
+    expect(
+      await prisma.vaultFolder.findUnique({ where: { id: child.id } })
+    ).toMatchObject({ parentId: null })
+    expect(await prisma.storageDeletion.count()).toBe(jobs + 1)
+    expect(
+      await prisma.user.findUnique({ where: { id: 'folder-owner' } })
+    ).toMatchObject({ storageUsed: 100 })
+  })
 
   it('enforces normalized sibling names including root folders, while allowing separate parents and owners', async () => {
     const photos = await newFolder('  Ｐhotos  ')

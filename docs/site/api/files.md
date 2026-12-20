@@ -511,6 +511,22 @@ Returns the distinct MIME types currently present in your account, sorted alphab
 }
 ```
 
+## Delete files with a folder or tag
+
+From the same-origin dashboard, a signed-in owner can send either of these requests after confirming the current `fileCount` from the folder or tag list. For example, for a disposable folder or tag with three files:
+
+```http
+DELETE /api/folders/{id}?deleteFiles=3
+```
+
+```http
+DELETE /api/tags/{id}?deleteFiles=3
+```
+
+Omit `deleteFiles` to keep files as before. The option requires a browser session, `files.delete` and the usual `folders.manage` or `tags.manage`. Named tokens cannot use these routes. The legacy upload credential cannot opt into file deletion.
+
+Only direct folder files or active tag assignments count. Subfolders move up intact. The server checks the count, not the identities of individual files. A membership swap with the same count deletes the current matches. Success returns `{"success":true,"data":{"deleted":true}}`. A repeated, malformed or nonpositive count gives `400`, missing permission gives `403`, and a changed count gives `409` with no changes. Refresh and confirm again. No new webhook is sent.
+
 ## Read current tags for a selection
 
 **`GET /api/files/tags?fileIds=FILE_ID,OTHER_FILE_ID`** · Account browser session or legacy account upload credential · Permission: **`files.read`**
