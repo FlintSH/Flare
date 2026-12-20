@@ -385,8 +385,11 @@ async function processWithinLease(
     await prisma.storageDeletion.updateMany({
       where: leaseWhere(job),
       data: {
-        status: 'pending',
-        availableAt: new Date(Date.now() + delay),
+        // A retry can pick up restored credentials, but only an operator
+        // can establish where an object with no reliable target was written.
+        ...(error instanceof StorageTargetUnknown
+          ? { status: 'blocked' }
+          : { status: 'pending', availableAt: new Date(Date.now() + delay) }),
         leaseId: null,
         leaseUntil: null,
         lastError:
