@@ -161,6 +161,55 @@ describe('password hashing (Argon2id + legacy bcrypt compatibility)', () => {
     expect(script.isPasswordHashed(legacyBcrypt)).toBe(true)
     expect(script.isPasswordHashed('plain-text-password')).toBe(false)
   })
+
+  it('uses Bun.password when available while guarding against malformed and DoS hashes', async () => {
+    const bunHash = vi.fn(
+      async () =>
+        '$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    )
+    const bunVerify = vi.fn(async () => true)
+    const globalObj = globalThis as { Bun?: unknown }
+    const previousBun = globalObj.Bun
+    globalObj.Bun = { password: { hash: bunHash, verify: bunVerify } }
+
+    try {
+      const hashed = await hashPassword('bun-secret')
+      expect(bunHash).toHaveBeenCalledWith('bun-secret', {
+        algorithm: 'argon2id',
+        memoryCost: 19456,
+        timeCost: 2,
+      })
+      expect(isPasswordHash(hashed)).toBe(true)
+      expect(needsPasswordRehash(hashed)).toBe(false)
+      expect(await verifyPassword('bun-secret', hashed)).toBe(true)
+      expect(bunVerify).toHaveBeenCalledWith('bun-secret', hashed)
+
+      const legacy = await bcryptHash('legacy-bun', 4)
+      expect(await verifyPassword('legacy-bun', legacy)).toBe(true)
+      expect(bunVerify).toHaveBeenCalledWith('legacy-bun', legacy)
+
+      // Malformed / DoS PHC hashes must be rejected before calling Bun.password.verify.
+      bunVerify.mockClear()
+      expect(
+        await verifyPassword(
+          'anything',
+          '$argon2id$v=19$m=999999999,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+        )
+      ).toBe(false)
+      expect(await verifyPassword('anything', 'plaintext')).toBe(false)
+      expect(bunVerify).not.toHaveBeenCalled()
+
+      // Errors thrown by Bun.password.verify must be converted to false.
+      bunVerify.mockRejectedValueOnce(new Error('UnsupportedAlgorithm'))
+      expect(await verifyPassword('bun-secret', hashed)).toBe(false)
+    } finally {
+      if (previousBun === undefined) {
+        delete globalObj.Bun
+      } else {
+        globalObj.Bun = previousBun
+      }
+    }
+  })
 })
 
 describe('credentials sign-in transparent rehash', () => {

@@ -14,7 +14,7 @@ Markdown and theme sources live in `docs/site/`. Its dependencies and lockfile a
 
 ## Run locally
 
-Use Node.js 24 (the CI version), then run from the repository root:
+The handbook itself builds independently with Node.js 24 (the CI version for `docs/site/`). Run from the repository root:
 
 ```sh
 npm ci --prefix docs/site
@@ -137,45 +137,39 @@ DOCS_BASE=/flare/ npm test
 
 ## Dependency maintenance
 
-Keep Flare's `pnpm-lock.yaml` and the handbook's `package-lock.json` separate. Use Node.js 24 and the pnpm version in the root `package.json`; install with `pnpm install --frozen-lockfile` and `npm ci --prefix docs/site`. Check both dependency trees with `pnpm audit` and `npm audit --prefix docs/site` before a release. A clean audit describes the advisories known at that time, not a guarantee against future findings.
+Keep Flare's `bun.lock` and the handbook's `docs/site/package-lock.json` separate. Flare uses Bun 1.4.2 (install with `bun install --frozen-lockfile`), while the handbook keeps its own Node.js 24 dependency tree (install with `npm ci --prefix docs/site`). Automated unit tests (Vitest with jsdom) and TLA-ts formal verification also use Node.js 24 alongside Bun. Check both dependency trees with `bun audit` and `npm audit --prefix docs/site` before a release. A clean audit describes the advisories known at that time, not a guarantee against future findings.
 
-The application checks that CI runs are `pnpm exec next typegen` followed by `pnpm exec tsc --noEmit`, then `pnpm test`, `pnpm lint`, and `pnpm format:check`. `next typegen` writes the types Next.js derives for every page and route handler into `.next/types`, so the type check also catches a handler or page whose signature Next.js would reject. `pnpm lint` runs ESLint 9 directly with `eslint.config.mjs` over `app`, `components`, `lib`, `hooks`, `proxy.ts`, and `instrumentation.ts`. It replaced `next lint`, which Next.js 16 removed. `scripts`, `types`, the test files, and the handbook are not linted by it. The pre-commit hook runs the same command after formatting the staged files with Prettier. It commits only what you staged: unstaged and untracked files stay out of the commit, so run `pnpm format:check` before pushing if you edited files you didn't stage.
+The application checks that CI runs are `bun --bun x tsc --noEmit`, `bun run test`, `bun run lint`, and `bun run format:check`, alongside `bun run build` in Build Checks (and `bun run dev` for local development). `bun run lint` runs ESLint 9 directly with `eslint.config.mjs` over `app`, `client`, `components`, `hooks`, `lib`, and `server`. `scripts`, `types`, the test files, and the handbook are not linted by it. The pre-commit hook runs the same command after formatting the staged files with Prettier. It commits only what you staged: unstaged and untracked files stay out of the commit, so run `bun run format:check` before pushing if you edited files you didn't stage.
 
-CI doesn't run `pnpm knip`, so run it yourself after removing a feature or a dependency. It reports files, exports and packages nothing uses. The application folders and every script under `scripts/` count as entry points, so a package only a script loads, like `onnxruntime-node` for OCR and visual search, counts as used. Exports from the shadcn/ui primitives in `components/ui` aren't reported, because those files keep each primitive's full set of parts. Tests call some functions through a module object from a dynamic `import()`, which knip can't follow, so `updateConfig` and `forgetVectors` show up as unused exports even though the database suites call them.
+CI doesn't run `bun run knip`, so run it yourself after removing a feature or a dependency. It reports files, exports and packages nothing uses. The application folders and every script under `scripts/` count as entry points, so a package only a script loads, like `onnxruntime-node` for OCR and visual search, counts as used. Exports from the shadcn/ui primitives in `components/ui` aren't reported, because those files keep each primitive's full set of parts. Tests call some functions through a module object from a dynamic `import()`, which knip can't follow, so `updateConfig` and `forgetVectors` show up as unused exports even though the database suites call them.
 
-The **Docker Test** workflow builds the image for `linux/amd64` and `linux/arm64`, starts it next to an empty PostgreSQL 16 database, and passes only when the image's own health check reports `healthy`. The container applies the migrations itself during that start, as it does for operators. It then runs ffmpeg inside the container and checks that the app's user can write to `/app`, `/app/uploads`, and `/app/.next`, because the image sets file owners as it copies them. The job reports the image's size in its summary. If the container stops, its health check reports `unhealthy`, or it is still starting after 3 minutes, the job prints the health-check results and the container log and fails.
+The **Docker Test** workflow builds the image for `linux/amd64` and `linux/arm64`, starts it next to an empty PostgreSQL 16 database, and passes only when the image's own health check reports `healthy`. The container applies the migrations itself during that start, as it does for operators. It then runs ffmpeg inside the container and checks that the app's user can write to `/app`, `/app/uploads`, and `/app/tmp`, because the image sets file owners as it copies them. The job reports the image's size in its summary. If the container stops, its health check reports `unhealthy`, or it is still starting after 3 minutes, the job prints the health-check results and the container log and fails.
 
-The library's search field and Filter panel have component regression tests using React Testing Library and jsdom. Run `pnpm exec vitest run __tests__/components/library-search.test.ts __tests__/library/narrowing.test.ts` to check that typed words become the search after a pause and at once on Enter, that Esc puts the earlier search back, that secrets and links are never searched, that a filter's name is searched like any other words until its row is chosen, that the field reports while its list is showing and keeps focus when a row that opened nothing closes it, that filters show as tokens that come out one at a time, and that the panel's kinds of file, visibility, tag and date choices toggle. The second file covers the token labels, date presets, the filters typed words can name, the file types a filter can name, and what an empty result offers for each count of matches elsewhere. These tests render the actual field and popover; jsdom does not validate layout, so UI PRs still need reviewed captures from the real application.
+The library's search field and Filter panel have component regression tests using React Testing Library and jsdom. Run `bun x vitest run __tests__/components/library-search.test.ts __tests__/library/narrowing.test.ts` to check that typed words become the search after a pause and at once on Enter, that Esc puts the earlier search back, that secrets and links are never searched, that a filter's name is searched like any other words until its row is chosen, that the field reports while its list is showing and keeps focus when a row that opened nothing closes it, that filters show as tokens that come out one at a time, and that the panel's kinds of file, visibility, tag and date choices toggle. The second file covers the token labels, date presets, the filters typed words can name, the file types a filter can name, and what an empty result offers for each count of matches elsewhere. These tests render the actual field and popover; jsdom does not validate layout, so UI PRs still need reviewed captures from the real application.
 
 The 2.1 dependency refresh keeps the existing application framework versions compatible. The root overrides update Prisma's configuration merger to address vulnerable transitive packages. The handbook separately overrides Vite to its patched 6.4 line while retaining stable VitePress.
 
-The root override keeps Vitest's Vite on a patched release, because dependency updates can leave it at a locked vulnerable version. Tailwind CSS 3 requires `postcss-selector-parser` 6.x. Keep it on 6.1.5 or later, the maintainers' backport of the 7.1.6 parser fix, rather than forcing 7.x onto Tailwind 3. Until advisory GHSA-rj75-hqrm-r3gf lists 6.1.5 as patched, `pnpm audit` and Dependabot still report it.
+The root override keeps Vitest's Vite on a patched release, because dependency updates can leave it at a locked vulnerable version. Tailwind CSS 3 requires `postcss-selector-parser` 6.x. Keep it on 6.1.5 or later, the maintainers' backport of the 7.1.6 parser fix, rather than forcing 7.x onto Tailwind 3. Until advisory GHSA-rj75-hqrm-r3gf lists 6.1.5 as patched, `bun audit` and Dependabot still report it.
 
-`archiver` 7 depends on `archiver-utils` 5, which asks for `glob` 10. No 10.x release fixes GHSA-3g3m-2fjr-6pw4 or GHSA-c6wh-w8c3-cv3g, so a root override resolves it to `glob` 14.0.7 or later, which `archiver-utils` still loads with `require()`. Nothing in `archiver` calls the one `archiver-utils` function that uses `glob`. `archiver` 8 drops the dependency, but it is ESM-only and replaces the `archiver()` factory with classes; remove the override in the change that moves to it. Prisma 6 pins `effect` 3.21.0, and a second Prisma override raises it to 3.22.6 for GHSA-7589-6fvf-x4pw. After changing a Prisma override, run `pnpm exec prisma migrate deploy` against a disposable database.
+`archiver` 7 depends on `archiver-utils` 5, which asks for `glob` 10. No 10.x release fixes GHSA-3g3m-2fjr-6pw4 or GHSA-c6wh-w8c3-cv3g, so a root override resolves it to `glob` 14.0.7 or later, which `archiver-utils` still loads with `require()`. Nothing in `archiver` calls the one `archiver-utils` function that uses `glob`. `archiver` 8 drops the dependency, but it is ESM-only and replaces the `archiver()` factory with classes; remove the override in the change that moves to it. Prisma 6 pins `effect` 3.21.0, and a second Prisma override raises it to 3.22.6 for GHSA-7589-6fvf-x4pw. After changing a Prisma override, run `bun x prisma migrate deploy` against a disposable database.
 
 Recheck these overrides against upstream releases before removing them, and run application tests, database migrations, production builds, and local browser checks after changes.
 
 Flare validates with Zod 4, which differs from Zod 3 in ways the type checker does not always catch. `.default()` returns its value without parsing it, so use `.prefault()` when an object default should fill its nested defaults. Defaults also apply inside optional fields, so build update schemas from fields without create defaults; otherwise `.partial()` resets every omitted field. API timestamps that accept offsets use `isoDateTimeWithOffset` from `lib/utils/iso-datetime.ts`, which keeps Zod 3's forms (`+0200` offsets and optional seconds) for existing clients. Messages without custom text use Zod 4's default wording. Form resolvers need `@hookform/resolvers` 5.1 or later.
 
-Flare runs on Next.js 16 and React 19. Both `next dev` and `next build` use Turbopack, and Flare has no webpack configuration. Code that runs before routes lives in `proxy.ts`, Next.js 16's name for `middleware.ts`. It runs in the Node.js runtime, and its matcher skips `/api/` so request bodies reach their routes whole. The React Compiler is turned on with the top-level `reactCompiler` option. `eslint-config-next` 16 adds the compiler's lint rules from `eslint-plugin-react-hooks` 7. `pnpm lint` enforces all of them, including `immutability`, `purity`, `static-components`, `refs`, `set-state-in-effect`, and `incompatible-library`: a component must not change its props or state in place, read the clock, a random value or a ref while rendering, declare another component inside itself, or set state straight from an effect. Where a rule is wrong for one line, disable it on that line with `// eslint-disable-next-line react-hooks/<rule> -- <reason>`.
+Flare runs on Bun 1.4 (`Bun.serve` + Hono in `server/index.ts`) with a Vite 8 and React 19 frontend (`client/`). `bun run build` runs `vite build` into `dist/client/` and `scripts/build-server.ts` (`Bun.build`) into a single server bundle at `dist/server/index.mjs`, with brotli and gzip precompressed static assets. `bun run dev` runs `NODE_ENV=development bun --watch server/index.ts`, starting an internal Vite dev server and proxying Vite assets and HMR WebSockets on the same port. `Bun.serve` preserves `Content-Length` natively on streamed file, download, range, and `HEAD` responses. The React Compiler (`babel-plugin-react-compiler`) is enabled in Vite, and `bun run lint` enforces the `eslint-plugin-react-hooks` 7 compiler rules, including `immutability`, `purity`, `static-components`, `refs`, `set-state-in-effect`, and `incompatible-library`: a component must not change its props or state in place, read the clock, a random value or a ref while rendering, declare another component inside itself, or set state straight from an effect. Where a rule is wrong for one line, disable it on that line with `// eslint-disable-next-line react-hooks/<rule> -- <reason>`.
 
 The compiler skips a whole component it can't compile, without an error. It can't yet compile a `try` with a `finally`, or a `throw` inside a `try`, in a component or hook. Reset a busy flag after a `try`/`catch` instead, chain `.catch()` and `.finally()` on the promise, or move the request into a function outside the component.
 
 ### React Doctor
 
-[React Doctor](https://react.doctor) checks the React code for state and effect mistakes, compiler bailouts, server-rendering mismatches, accessibility, and oversized components. Run `pnpm doctor` for the full scan and its score; `main` scores 100 with no findings. The **React Doctor** workflow scans every pull request and comments with the findings it adds. It is advisory and does not fail the check, but keep the scan clean. When a finding is wrong for one line, for example awaits inside a transaction that must stay in order, put `// react-doctor-disable-next-line react-doctor/<rule> -- <reason>` on the line before it. Put it before the statement, never inside a template literal such as a raw SQL query, where it becomes part of the query. For a `react-hooks-js/<rule>` finding, use the matching ESLint comment above, which both tools read.
+[React Doctor](https://react.doctor) checks the React code for state and effect mistakes, compiler bailouts, server-rendering mismatches, accessibility, and oversized components. Run `bun run doctor` for the full scan and its score; `main` scores 100 with no findings. The **React Doctor** workflow scans every pull request and comments with the findings it adds. It is advisory and does not fail the check, but keep the scan clean. When a finding is wrong for one line, for example awaits inside a transaction that must stay in order, put `// react-doctor-disable-next-line react-doctor/<rule> -- <reason>` on the line before it. Put it before the statement, never inside a template literal such as a raw SQL query, where it becomes part of the query. For a `react-hooks-js/<rule>` finding, use the matching ESLint comment above, which both tools read.
 
 ### Formal verification (TLA-ts)
 
-[TLA-ts](https://tla-ts.com/) model-checks Flare's stateful concurrency protocols, lock ordering, access-control invariants, and pure TypeScript helpers using TLC. Run `pnpm verify:tla` (which runs `node scripts/verify-tla.mjs`) to verify all `verification/*.tla.ts` formal models, including `-checkDeadlock` checks on `database-lock-ordering.tla.ts`, `files-manage-storage.tla.ts`, and `runtime-interval-worker.tla.ts`, along with direct checks on pure TypeScript modules in `lib/` and `components/`. Pass `--models-only`, `--direct-only`, `--workers <n>`, or specific file paths for targeted local runs; selected deadlock-checked models automatically keep `-checkDeadlock`.
+[TLA-ts](https://tla-ts.com/) model-checks Flare's stateful concurrency protocols, lock ordering, access-control invariants, and pure TypeScript helpers using TLC. Run `bun run verify:tla` (which runs `node scripts/verify-tla.mjs` under Node.js 24) to verify all `verification/*.tla.ts` formal models, including `-checkDeadlock` checks on `database-lock-ordering.tla.ts`, `files-manage-storage.tla.ts`, and `runtime-interval-worker.tla.ts`, along with direct checks on pure TypeScript modules in `lib/` and `components/`. Pass `--models-only`, `--direct-only`, `--workers <n>`, or specific file paths for targeted local runs; selected deadlock-checked models automatically keep `-checkDeadlock`.
 
-`tla` is pinned to `0.0.22` in `devDependencies` (listed under `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`) and excluded from runtime images. `scripts/verify-tla.mjs` always passes `-noGenerateSpecTE` so TLC does not write stray `Program_TTrace_*` files into the checkout. The **Code Quality** workflow runs `pnpm verify:tla` in its own parallel `Formal Verification (TLA-ts)` job alongside `Code Quality Checks`.
-
-Next.js 16.4.5 and later drop `Content-Length` from every route handler response. The change comes with the fix for GHSA-pc58-hwjq-p385, in which a response forwarded from `fetch()` kept the length of a body that had since been decoded, and it also removes a length the handler set itself ([vercel/next.js#101854](https://github.com/vercel/next.js/issues/101854)). Flare forwards no fetched responses; its file routes declare the size of the bytes they read from storage. `lib/http/content-length.ts` keeps those lengths: `routes()` copies a handler's `Content-Length` into `X-Flare-Content-Length`, which Next.js passes on, and a patched `ServerResponse.setHeader` sends it as `Content-Length`. `instrumentation.ts` loads the module at startup, because Next.js binds a response's `setHeader` as its request begins and the first response would otherwise miss the patch. Raw files, downloads, resized thumbnails, archive entries, `HEAD` answers, and ranges keep the lengths they had before. A route built without `routes()` gets no length. Remove the module once Next.js sends a handler's own length again. The lockfile holds Next.js at 16.4.5, which adds only the security fixes. 16.4.6 and later also compress route handler responses, which earlier releases never did; compare file responses and streamed answers before moving to one.
-
-Build tracing copies every file a server route might read into `.next/standalone`. A path built from `process.cwd()` makes it copy the folder that path names, or the whole checkout when the rest of the path is only known at runtime. The local storage provider builds its paths with `workingPath`, whose `/* turbopackIgnore: true */` comment prevents the whole-checkout copy, and `outputFileTracingExcludes` in `next.config.ts` keeps `uploads/` and `tmp/` out of route traces. Neither applies to the trace for `instrumentation.ts`, so parts of an unfinished local chunked upload in `tmp/local-multipart` can still be copied there, as in earlier builds. After changing storage paths, check that `pnpm build` prints no "Dynamic filesystem access" warnings.
-
-`next dev` keeps its output in `.next/dev` and runs one development server per checkout. A second `next dev` in the same checkout prints the address of the one already running instead of starting. Use a separate worktree for each server you need at once. When `next dev` detects a coding agent, it also keeps a Next.js block at the end of `AGENTS.md` that points to the documentation bundled in `node_modules/next/dist/docs/`. Commit changes to that block with the dependency update that caused them. Setting `agentRules: false` in `next.config.ts` turns it off.
+`tla` is pinned to `0.0.22` in `devDependencies` and excluded from runtime images. `scripts/verify-tla.mjs` always passes `-noGenerateSpecTE` so TLC does not write stray `Program_TTrace_*` files into the checkout. The **Code Quality** workflow runs `bun run verify:tla` in its own parallel `Formal Verification (TLA-ts)` job alongside `Code Quality Checks`.
 
 ### Workflow actions
 
@@ -195,9 +189,9 @@ A push to a pull request starts every workflow at once, so the slowest job decid
 
 | Workflow                   | Job                                 | What keeps it short                                                                                                                                                                              |
 | -------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Build Checks**           | Build Check                         | Restores Turbopack's cache in `.next/cache`, so `pnpm build` compiles only what changed, and skips the type check that Code Quality runs                                                         |
+| **Build Checks**           | Build Check                         | Restores Vite's cache in `node_modules/.vite` and Bun's install cache (keyed on `bun.lock`), so `bun run build` compiles quickly, and skips the type check that Code Quality runs                |
 | **Code Quality**           | Code Quality Checks                 | Starts PostgreSQL while dependencies install, applies the migrations to one database and copies it for each of the 15 suites, and keeps type check, lint, and format results for unchanged files |
-| **Code Quality**           | Formal Verification (TLA-ts)        | Runs `pnpm verify:tla` in parallel with `Code Quality Checks`, batching deadlock-checked models, standard models, and direct pure-module checks so `JS.tla` compiles only once per batch         |
+| **Code Quality**           | Formal Verification (TLA-ts)        | Runs `bun run verify:tla` in parallel with `Code Quality Checks`, batching deadlock-checked models, standard models, and direct pure-module checks so `JS.tla` compiles only once per batch      |
 | **Docker Test**            | Docker Build Test, one per platform | Builds from scratch with Docker's own builder and keeps no layer cache; the test database starts while the image builds                                                                          |
 | **Documentation**          | check, browser (two groups)         | Runs the browser tests in two jobs beside the source checks, with one worker per core, and installs the browser while the site builds                                                            |
 | **Documentation Releases** | releases                            | Builds one release per core, and is skipped when a pull request cannot change the release site                                                                                                   |
@@ -205,10 +199,10 @@ A push to a pull request starts every workflow at once, so the slowest job decid
 
 Keep these properties when you change a workflow:
 
-- **Caches.** `actions/cache` holds two things. Build Check saves `.next/cache` after every push to `main`; a pull request reads that and saves its own copy only once, when nothing was saved for its lockfile. Code Quality saves `tsconfig.tsbuildinfo` and the lint and format caches under `node_modules/.cache` after every passing run; they total about a megabyte, and their key includes the lockfile and each tool's configuration, so a dependency or rule change starts them afresh. The repository's caches share 10 GB, and GitHub evicts the least recently used ones beyond that. To force a cold run, delete a cache with `gh cache delete`.
+- **Caches.** `actions/cache` holds Bun's install cache (`~/.bun/install/cache`, keyed on `bun.lock`), Vite's build cache (`node_modules/.vite`), and Code Quality's incremental check results. Build Check saves `node_modules/.vite` after every push to `main`; a pull request reads that and saves its own copy only once, when nothing was saved for its lockfile. Code Quality saves `tsconfig.tsbuildinfo` and the lint and format caches under `node_modules/.cache` after every passing run; they total about a megabyte, and their key includes `bun.lock` and each tool's configuration, so a dependency or rule change starts them afresh. The repository's caches share 10 GB, and GitHub evicts the least recently used ones beyond that. To force a cold run, delete a cache with `gh cache delete`.
 - **No image layer cache.** A whole image build takes about a minute on a runner. Saving its layers to the Actions cache took over 100 seconds, restoring them was no quicker than rebuilding, and those layers filled most of the 10 GB. The release workflows build without a layer cache for the same reason. Layer order in the Dockerfile still matters for local rebuilds.
-- **One type check.** `FLARE_SKIP_BUILD_TYPECHECK=1` makes `pnpm build` skip its TypeScript pass. Only CI jobs that run beside Code Quality set it, and Code Quality runs `next typegen` first so that its type check covers the generated route types the build's pass would have. The release workflows don't set it, so a release build still stops on a type error.
-- **Lint and format caches.** `pnpm lint` and `pnpm format:check` keep their results in `node_modules/.cache/eslint` and `node_modules/.cache/prettier`, by file content, on your machine as well as in CI. A second run checks only changed files, which keeps the pre-commit hook quick. Delete those two folders to recheck everything, for example after upgrading a lint plugin without changing `eslint.config.mjs`.
+- **One type check.** `FLARE_SKIP_BUILD_TYPECHECK=1` makes `bun run build` skip its TypeScript pass. Only CI jobs that run beside Code Quality set it, because Code Quality already runs `tsc --noEmit`. The release workflows don't set it, so a release build still stops on a type error.
+- **Lint and format caches.** `bun run lint` and `bun run format:check` keep their results in `node_modules/.cache/eslint` and `node_modules/.cache/prettier`, by file content, on your machine as well as in CI. A second run checks only changed files, which keeps the pre-commit hook quick. Delete those two folders to recheck everything, for example after upgrading a lint plugin without changing `eslint.config.mjs`.
 - **The docs browser groups.** The two `browser` jobs run `playwright test --grep "WCAG accessibility"` and `--grep-invert "WCAG accessibility"`, a filter and its opposite, so a new test always runs in one of them. Pushes to `main` and releases still run the whole suite in the `check` job, which also builds and publishes the site.
 - **The release site filter.** `docs-releases.yml` lists the paths that cannot change the versioned site: application code, handbook pages, and screenshots, which each release takes from its own commit. A pull request that touches only those skips the workflow. If you make `build-releases.mjs` read something new from the checkout, remove it from that list in the same change. Pushes to `main` always build the release site.
 - **Dependency caches for the docs jobs stay off.** They publish the site, and the note in `docs.yml` about not sharing caches across publishing contexts still applies.
@@ -233,9 +227,9 @@ From the repository root, set connection URLs appropriate to that disposable ser
 ```sh
 export FLARE_ROLES_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_roles_test_local?schema=public'
 export FLARE_AVATAR_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_avatar_test_local?schema=public'
-DATABASE_URL="$FLARE_ROLES_DATABASE_URL" pnpm exec prisma migrate deploy
-DATABASE_URL="$FLARE_AVATAR_DATABASE_URL" pnpm exec prisma migrate deploy
-pnpm exec vitest run \
+DATABASE_URL="$FLARE_ROLES_DATABASE_URL" bun x prisma migrate deploy
+DATABASE_URL="$FLARE_AVATAR_DATABASE_URL" bun x prisma migrate deploy
+bun x vitest run \
   __tests__/permissions/database.test.ts \
   __tests__/storage/avatar-database.test.ts
 ```
@@ -256,10 +250,10 @@ From the repository root, use your disposable database role and authentication:
 export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_timeline_test_local'
 export NEXTAUTH_URL='http://localhost:3064'
 export NEXTAUTH_SECRET='public-disposable-timeline-demo-secret-2026-only'
-pnpm exec prisma migrate deploy
-node scripts/migrate-config.js
+bun x prisma migrate deploy
+bun scripts/migrate-config.js
 node scripts/timeline/seed.cjs
-pnpm exec next dev --hostname 127.0.0.1 --port 3064
+HOSTNAME=127.0.0.1 PORT=3064 bun run dev
 ```
 
 In another terminal, run the real browser checks:
@@ -332,8 +326,8 @@ The timeline API regression suite needs a **separate disposable database**, beca
 
 ```sh
 export FLARE_TIMELINE_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_timeline_test_api'
-DATABASE_URL="$FLARE_TIMELINE_DATABASE_URL" pnpm exec prisma migrate deploy
-pnpm exec vitest run __tests__/files/timeline-database.test.ts
+DATABASE_URL="$FLARE_TIMELINE_DATABASE_URL" bun x prisma migrate deploy
+bun x vitest run __tests__/files/timeline-database.test.ts
 ```
 
 Create that database first and keep it separate from `flare_timeline_test_local`. The API suite accepts only PostgreSQL on `localhost` or `127.0.0.1`, with the exact database name `flare_timeline_test_api` or `flare_timeline_test_ci`. Omit the query string or use a single `schema=public`; other query parameters and URL fragments are rejected. Omitting `FLARE_TIMELINE_DATABASE_URL` skips the database suite; a skipped run is not database coverage. The code-quality CI workflow supplies and migrates its separate `flare_timeline_test_ci` database before running the suite.
@@ -348,8 +342,8 @@ Use a **dedicated disposable local database** ending in `_test`. The suite clear
 
 ```sh
 export FLARE_VISUAL_SEARCH_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_visual_search_test'
-DATABASE_URL="$FLARE_VISUAL_SEARCH_DATABASE_URL" pnpm exec prisma migrate deploy
-pnpm test __tests__/search/visual-index-database.test.ts
+DATABASE_URL="$FLARE_VISUAL_SEARCH_DATABASE_URL" bun x prisma migrate deploy
+bun run test __tests__/search/visual-index-database.test.ts
 ```
 
 The indexer runs with one connection. A separate client holds the settings lock in a transaction and checks that the file row remains available. Committing or rolling back releases the lock before the test waits for indexing to finish.
@@ -364,8 +358,8 @@ Use a **disposable local PostgreSQL database named exactly `archive_demo`**. `sc
 export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/archive_demo'
 export NEXTAUTH_URL='http://localhost:3062'
 export NEXTAUTH_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")"
-pnpm exec prisma migrate deploy
-pnpm exec next dev --hostname 127.0.0.1 --port 3062
+bun x prisma migrate deploy
+HOSTNAME=127.0.0.1 PORT=3062 bun run dev
 ```
 
 Match the role, port, and database authentication to your disposable PostgreSQL server. In another terminal with the same `DATABASE_URL`, open `http://localhost:3062/auth/login` once to initialize configuration, then run:
@@ -391,15 +385,15 @@ Set `FLARE_ARCHIVE_LARGE=true` to add the large-archive checks. `scripts/archive
 The archive reader has its own suite, which needs no database or browser. It builds ZIP (including ZIP64, prepended data, CP437 and Unicode names, and problem entries), TAR, TAR.GZ, and GZIP fixtures and checks listings, ranged reads, CRC verification, checkpoint seeking, resume points in multi-member GZIP files, the 1 GiB decompression limit, truncation, the extraction assessment, unlock cookies, and the listing cache. Regression tests also cover hostile PAX headers against tar-stream's parsing, cancelling a stream during a long seek, yielding to timers during large listings, the encoded-listing cache, remembered failures, and the per-requester listing limit:
 
 ```sh
-pnpm exec vitest run __tests__/archives/reader.test.ts
+bun x vitest run __tests__/archives/reader.test.ts
 ```
 
 The separate archive database suite requires its own disposable database; do not reuse the browser fixture database:
 
 ```sh
 export FLARE_ARCHIVE_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_archive_test_local'
-DATABASE_URL="$FLARE_ARCHIVE_DATABASE_URL" pnpm exec prisma migrate deploy
-pnpm exec vitest run __tests__/archives/database.test.ts
+DATABASE_URL="$FLARE_ARCHIVE_DATABASE_URL" bun x prisma migrate deploy
+bun x vitest run __tests__/archives/database.test.ts
 ```
 
 The suite accepts only local PostgreSQL databases named exactly `flare_archive_test_local` or `flare_archive_test_ci`, with the public schema. Without `FLARE_ARCHIVE_DATABASE_URL` it is skipped. It tests atomic publication and rollback, source ownership, quota, upload profiles and stale revisions, storage provenance, and safe filenames against real PostgreSQL, an in-memory storage provider, and real temporary-file codec operations. Shared archive tests also check current visibility/password access, revalidation after reading an archive, separate listing and entry rate budgets, and shared reads joining one listing. The streamed-preview tests cover byte ranges, inline media detection, damaged members, the extraction explanation, `202` progress polling with a cursor, owner role, session, and source changes during progress polls, a progress poll answered while a role change holds its lock, and unlock cookies. The browser demos separately exercise the actual local storage provider. These checks complement the codec and provider tests; they do not establish real S3 compatibility.
@@ -407,7 +401,7 @@ The suite accepts only local PostgreSQL databases named exactly `flare_archive_t
 Shared-request admission has separate handler and body-guard regression suites:
 
 ```sh
-pnpm exec vitest run \
+bun x vitest run \
   __tests__/archives/handler-availability.test.ts \
   __tests__/archives/shared-body.test.ts
 ```
@@ -424,8 +418,8 @@ Use a **disposable local PostgreSQL database named exactly `flare_auth_demo`**. 
 export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_auth_demo'
 export NEXTAUTH_URL='http://localhost:3061'
 export NEXTAUTH_SECRET='public-disposable-security-demo-secret-2026-only'
-pnpm exec prisma migrate deploy
-pnpm exec next dev --hostname 127.0.0.1 --port 3061
+bun x prisma migrate deploy
+HOSTNAME=127.0.0.1 PORT=3061 bun run dev
 ```
 
 The database role, port, and authentication must match your disposable server. In another terminal with the same `DATABASE_URL`, initialize the app configuration by opening `http://localhost:3061/auth/login`, then run:
@@ -458,8 +452,8 @@ For the separate authentication database regression suite, create and migrate a 
 
 ```sh
 export FLARE_SECURITY_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_security_test_local'
-DATABASE_URL="$FLARE_SECURITY_DATABASE_URL" pnpm exec prisma migrate deploy
-pnpm exec vitest run __tests__/auth/security-database.test.ts
+DATABASE_URL="$FLARE_SECURITY_DATABASE_URL" bun x prisma migrate deploy
+bun x vitest run __tests__/auth/security-database.test.ts
 ```
 
 Without that variable the database suite is skipped. The guard accepts only PostgreSQL URLs on `localhost` or `127.0.0.1`, using one of the two exact database names above and either no `schema` parameter or a single `schema=public`. Other URL query parameters are rejected. CI supplies its dedicated database. These tests cover atomic redemption for both code sets, stale-session fences, enrollment, encrypted secret handling, required-passkey transitions and fallback guards, and recovery for local and SSO-only accounts. They complement the browser ceremonies; neither substitutes for testing actual platform authenticators or a live identity provider.
@@ -476,8 +470,8 @@ With application dependencies installed, run from the repository root:
 export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_audit_demo'
 export NEXTAUTH_URL='http://localhost:3071'
 export NEXTAUTH_SECRET='public-disposable-audit-demo-secret-2026-only'
-pnpm exec prisma migrate deploy
-pnpm dev --port 3071
+bun x prisma migrate deploy
+PORT=3071 bun run dev
 ```
 
 Adjust the database role, port, and authentication to match your disposable PostgreSQL server. Open `http://localhost:3071/auth/login` once so the app initializes its configuration. In a second terminal with the same `DATABASE_URL`, run:
@@ -512,7 +506,7 @@ Use the same disposable `flare_audit_demo` database and fixture setup above. To 
 
 ```sh
 export NEXTAUTH_URL='http://localhost:3072'
-pnpm dev --port 3072
+PORT=3072 bun run dev
 ```
 
 Open `http://localhost:3072/auth/login` once to initialize configuration if needed. In a second terminal with the same `DATABASE_URL`, reseed and run:
@@ -542,8 +536,8 @@ Create and migrate a separate local PostgreSQL database named exactly **`flare_a
 
 ```sh
 export FLARE_AUDIT_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_audit_test'
-DATABASE_URL="$FLARE_AUDIT_DATABASE_URL" pnpm exec prisma migrate deploy
-pnpm exec vitest run __tests__/audit
+DATABASE_URL="$FLARE_AUDIT_DATABASE_URL" bun x prisma migrate deploy
+bun x vitest run __tests__/audit
 ```
 
 Without `FLARE_AUDIT_DATABASE_URL`, database cases are skipped while core/API tests still run. The PostgreSQL cases verify commit/rollback handling, transaction connection use, safe settings and role snapshots, bulk filename retention beyond 1,000 files, tag metadata, email-failure outcomes, and avoiding recursive logging. Retention cases cover the cutoff, oldest-first batches, the per-run batch limit, the `audit.retention.applied` summary, and two clients pruning at once under the advisory lock. Leave at least two connections available so one transaction can hold the lock while the other attempts to prune. These checks complement the rendered browser flows and the session-security tests.
@@ -560,12 +554,12 @@ With application dependencies installed, run from the repository root:
 export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_invites_demo'
 export NEXTAUTH_URL='http://localhost:3073'
 export NEXTAUTH_SECRET='public-disposable-invite-demo-secret-2026-only'
-pnpm exec prisma migrate deploy
-pnpm build
-pnpm start --port 3073
+bun x prisma migrate deploy
+bun run build
+PORT=3073 bun run start
 ```
 
-`pnpm dev --port 3073` also works for quick checks; the published captures use the production build. Open `http://localhost:3073/auth/login` once so the app initializes its configuration. In a second terminal with the same `DATABASE_URL`, run:
+`PORT=3073 bun run dev` also works for quick checks; the published captures use the production build. Open `http://localhost:3073/auth/login` once so the app initializes its configuration. In a second terminal with the same `DATABASE_URL`, run:
 
 ```sh
 npm ci --prefix docs/site
@@ -588,8 +582,8 @@ Create and migrate a separate local PostgreSQL database whose name starts with *
 
 ```sh
 export FLARE_INVITES_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_invites_test_local'
-DATABASE_URL="$FLARE_INVITES_DATABASE_URL" pnpm exec prisma migrate deploy
-pnpm exec vitest run __tests__/invites
+DATABASE_URL="$FLARE_INVITES_DATABASE_URL" bun x prisma migrate deploy
+bun x vitest run __tests__/invites
 ```
 
 Without `FLARE_INVITES_DATABASE_URL`, database cases are skipped while the policy and token unit tests still run. The PostgreSQL cases use the real route handlers to cover closed-registration sign-up, role grants and their recheck when a link is used, member limits, the Everyone switch and its permissions, revocation, paused links, concurrent use of a single-use link, rollback of a failed registration, deletion of a creator's account, audit records without tokens, batched permission reads that match single-account reads, and the joined-account index.
@@ -599,7 +593,7 @@ Without `FLARE_INVITES_DATABASE_URL`, database cases are skipped while the polic
 The [MCP server reference](/api/mcp), the [agents guide](/guide/agents), the [administrator's page](/admin/agents), and the [scope reference](/api/authentication#scope-reference) state what tables in the code decide, and a test in the application suite keeps the two together:
 
 ```sh
-pnpm exec vitest run __tests__/mcp/handbook.test.ts
+bun x vitest run __tests__/mcp/handbook.test.ts
 ```
 
 It reads those pages and compares them to:
@@ -617,8 +611,8 @@ The MCP database suite needs its own disposable PostgreSQL database, named exact
 
 ```sh
 export FLARE_MCP_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_mcp_test'
-DATABASE_URL="$FLARE_MCP_DATABASE_URL" pnpm exec prisma migrate deploy
-pnpm exec vitest run __tests__/mcp/database.test.ts
+DATABASE_URL="$FLARE_MCP_DATABASE_URL" bun x prisma migrate deploy
+bun x vitest run __tests__/mcp/database.test.ts
 ```
 
 Without `FLARE_MCP_DATABASE_URL` the suite is skipped; CI supplies it. Besides tokens, transfer URLs, and search, it runs agent sign-in against real PostgreSQL: registration, consent to a working connection, codes, refresh tokens, revocation, everything that ends an account's agents, pairs of operations that race, and cleanup. The other suites in `__tests__/mcp` and those in `__tests__/oauth` run without a database.
@@ -681,19 +675,17 @@ Seed one disposable database for each build. The seed accepts only a local datab
 
 ```sh
 export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_perf_before'
-pnpm exec prisma migrate deploy
-node scripts/migrate-config.js
+bun x prisma migrate deploy
+bun scripts/migrate-config.js
 node scripts/perf/seed.cjs
 ```
 
-Seed the "before" database with the schema of the commit you compare against, and the "after" database the way an upgrade gets it: a copy of "before" (`CREATE DATABASE flare_perf_after TEMPLATE flare_perf_before`) migrated with the newer build. Start each production build against its own database, with `FLARE_CLIENT_IP_HEADER=x-bench-ip` so the upload limit counts the benchmark's simulated clients apart, and share one `uploads/` directory between them. A standalone copy as the Docker image runs it is closest to a real instance:
+Seed the "before" database with the schema of the commit you compare against, and the "after" database the way an upgrade gets it: a copy of "before" (`CREATE DATABASE flare_perf_after TEMPLATE flare_perf_before`) migrated with the newer build. Start each production build against its own database, with `FLARE_CLIENT_IP_HEADER=x-bench-ip` so the upload limit counts the benchmark's simulated clients apart, and share one `uploads/` directory between them. Running the compiled server bundle as the Docker image runs it is closest to a real instance:
 
 ```sh
-pnpm build
-cp -r .next/static .next/standalone/.next/static && cp -r public .next/standalone/public
-ln -s "$PWD/uploads" .next/standalone/uploads
-cd .next/standalone && PORT=3311 HOSTNAME=127.0.0.1 NEXTAUTH_URL=http://localhost:3311 \
-  NEXTAUTH_SECRET="$NEXTAUTH_SECRET" FLARE_CLIENT_IP_HEADER=x-bench-ip node server.js
+bun run build
+PORT=3311 HOSTNAME=127.0.0.1 NEXTAUTH_URL=http://localhost:3311 \
+  NEXTAUTH_SECRET="$NEXTAUTH_SECRET" FLARE_CLIENT_IP_HEADER=x-bench-ip bun run start
 ```
 
 Then, from the repository root:
@@ -723,7 +715,7 @@ node scripts/perf/loading-states.cjs --base http://localhost:3312 \
   --before http://localhost:3311 --out results/loading-states.json
 ```
 
-`--before` runs the same walk against an older build and prints its states beside each step. Run it against production builds: `next dev` compiles pages on first visit, which shows up as loading.
+`--before` runs the same walk against an older build and prints its states beside each step. Run it against production builds: `bun run dev` compiles modules on demand, which shows up as loading.
 
 ## Bundled fonts
 
@@ -738,7 +730,7 @@ The split keeps every character, both variable axes, hinting and all layout feat
 
 ## Automatic coverage checks
 
-`npm run check:coverage` checks every API route file against the inventory, verifies all named-token operations, scopes, and current role requirements against `openapi.json`, checks that every permission key is covered in the roles guide, compares the downloadable webhook schema to its canonical version, and checks that supported environment variables appear in the configuration guide. It collects those variables from `process.env.NAME` and `FLARE_*` names in the `.ts`, `.tsx`, `.js`, `.mjs`, and `.sh` files under `lib/`, `app/`, and `scripts/`, in `instrumentation.ts`, and in `next.config.ts`. It lists the email overrides with `lib/email/environment.ts`, the module the app uses to read them, so a new email setting needs its `FLARE_EMAIL_*` row in the configuration guide. The check loads that module, `lib/integrations/bearer-routes.ts`, and `lib/permissions/catalog.ts` without a bundler, so those three must import nothing but types.
+`npm run check:coverage` checks every API route file against the inventory, verifies all named-token operations, scopes, and current role requirements against `openapi.json`, checks that every permission key is covered in the roles guide, compares the downloadable webhook schema to its canonical version, and checks that supported environment variables appear in the configuration guide. It collects those variables from `process.env.NAME` and `FLARE_*` names in the `.ts`, `.tsx`, `.js`, `.mjs`, and `.sh` files under `lib/`, `app/`, `server/`, `client/`, and `scripts/`. It lists the email overrides with `lib/email/environment.ts`, the module the app uses to read them, so a new email setting needs its `FLARE_EMAIL_*` row in the configuration guide. The check loads that module, `lib/integrations/bearer-routes.ts`, and `lib/permissions/catalog.ts` without a bundler, so those three must import nothing but types.
 
 Changes to role and user-management components or `lib/permissions/` require administration guidance; changes to the bearer route table in `lib/integrations/bearer-routes.ts`, which maps API routes to permissions and token scopes, also require the API reference. The gate tests these paths with an isolated Git fixture.
 

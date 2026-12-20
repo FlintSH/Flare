@@ -4,19 +4,16 @@ set -eu
 # Preview startup defaults. PR code can alter these; they are not a security
 # boundary for the external gateway or deployment controller.
 cd /app
-node /preview/seed.cjs --check-environment
+bun /preview/seed.cjs --check-environment
 
 # Dependencies and Prisma engines are baked into the image. Never install or
 # generate here; startup must also work with runtime egress denied.
-export COREPACK_ENABLE_NETWORK=0
-export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-export pnpm_config_verify_deps_before_run=false
+PRISMA_CLI="/app/node_modules/prisma/build/index.js"
 export PRISMA_HIDE_UPDATE_MESSAGE=1
 export CHECKPOINT_DISABLE=1
-export NEXT_TELEMETRY_DISABLED=1
 
 attempt=0
-until pnpm prisma migrate deploy; do
+until bun "$PRISMA_CLI" migrate deploy --schema /app/prisma/schema.prisma; do
   attempt=$((attempt + 1))
   if [ "$attempt" -ge 30 ]; then
     echo 'Preview database initialization failed; refusing to start.' >&2
@@ -25,9 +22,9 @@ until pnpm prisma migrate deploy; do
   sleep 2
 done
 
-node /app/scripts/migrate-config.js
-node /app/scripts/hash-file-passwords.js
+bun /app/scripts/migrate-config.js
+bun /app/scripts/hash-file-passwords.js
 
 # Ordinary Flare migrations leave a fresh database ready for first-run setup.
 # The deployment controller owns lifetime and deletes app and PostgreSQL state.
-exec node /app/server.js
+exec bun /app/server.js

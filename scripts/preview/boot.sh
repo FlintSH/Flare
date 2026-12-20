@@ -48,13 +48,13 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
-node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))' > "$password_file"
+bun -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))' > "$password_file"
 database_password=$(cat "$password_file")
 export DATABASE_URL="postgresql://flare_preview:${database_password}@127.0.0.1:5432/flare_preview?schema=public"
 export NEXTAUTH_SECRET
-NEXTAUTH_SECRET=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(48).toString("hex"))')
+NEXTAUTH_SECRET=$(bun -e 'process.stdout.write(require("node:crypto").randomBytes(48).toString("hex"))')
 
-node /preview/seed.cjs --check-environment
+bun /preview/seed.cjs --check-environment
 initdb -D "$PGDATA" -U flare_preview --pwfile="$password_file" \
   --auth-local=trust --auth-host=scram-sha-256 --encoding=UTF8 --locale=C
 rm -f -- "$password_file"

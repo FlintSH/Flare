@@ -148,10 +148,10 @@ function chunkServer(
 }
 
 const fields = (request: FakeRequest) =>
-  [...(request.body as FormData).entries()].map(([name, value]) => [
-    name,
-    value instanceof File ? `file:${value.name}` : value,
-  ])
+  [...(request.body as FormData).entries()].map(([name, value]) => {
+    const entry: unknown = value
+    return [name, entry instanceof File ? `file:${entry.name}` : String(entry)]
+  })
 const sized = (bytes: number) =>
   new File([new Uint8Array(bytes)], 'big.bin', { type: 'application/zip' })
 const small = () => new File(['hello'], 'note.txt', { type: 'text/plain' })

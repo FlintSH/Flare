@@ -1,20 +1,47 @@
-import {
-  Pool,
-  type PoolConfig,
-  type QueryResult,
-  type QueryResultRow,
-} from 'pg'
-
-import { loggers } from '@/lib/logger'
-
 const poolKey = Symbol.for('flare.database.pg')
 
+type BunSqlClient = InstanceType<typeof Bun.SQL>
+type BunSqlConstructor = typeof Bun.SQL
+
 const processState = globalThis as typeof globalThis & {
-  [poolKey]?: Pool
+  [poolKey]?: BunSqlClient
 }
 
 const DEFAULT_POOL_MAX = 10
 const MAX_POOL_LIMIT = 100
+const DEFAULT_IDLE_TIMEOUT_SECONDS = 30
+const DEFAULT_CONNECTION_TIMEOUT_SECONDS = 10
+
+// Prisma-specific connection URI query parameters that PostgreSQL rejects as
+// unrecognized GUC startup parameters when passed through to Bun.SQL.
+const PRISMA_ONLY_QUERY_PARAMS = [
+  'schema',
+  'connection_limit',
+  'pool_timeout',
+  'pgbouncer',
+  'statement_cache_size',
+  'connect_timeout',
+  'socket_timeout',
+  'sslaccept',
+] as const
+
+export interface BunSqlConfig {
+  url: string
+  max: number
+  idleTimeout: number
+  connectionTimeout: number
+  prepare?: boolean
+  connection?: Record<string, string>
+}
+
+export interface PgQueryResult<T> {
+  rows: T[]
+}
+
+function getBunSqlConstructor(): BunSqlConstructor | null {
+  const bunGlobal = (globalThis as { Bun?: { SQL?: BunSqlConstructor } }).Bun
+  return typeof bunGlobal?.SQL === 'function' ? bunGlobal.SQL : null
+}
 
 function parsePoolMax(raw: string | undefined): number {
   if (!raw) return DEFAULT_POOL_MAX
@@ -23,49 +50,71 @@ function parsePoolMax(raw: string | undefined): number {
   return Math.min(parsed, MAX_POOL_LIMIT)
 }
 
-/**
- * Formats a PostgreSQL startup `options` value for `search_path` matching
- * Prisma's `?schema=<name>` connection parameter. Quotes the identifier safely
- * and escapes whitespace/backslashes for libpq option parsing.
- */
-function formatSearchPathOption(schema: string): string | null {
-  const trimmed = schema.trim()
-  if (!trimmed || trimmed.includes('\0')) return null
-  const quotedIdent = `"${trimmed.replace(/"/g, '""')}"`
-  const escaped = quotedIdent.replace(/([\\\s])/g, '\\$1')
-  return `-c search_path=${escaped}`
+function parsePositiveInt(raw: string | null): number | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const parsed = Number.parseInt(trimmed, 10)
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null
 }
 
 /**
- * Extracts `?schema=<name>` from a PostgreSQL connection URI and builds a
- * `PoolConfig` whose connections use that schema as their `search_path`,
- * keeping direct `pg` reads aligned with Prisma on custom schemas.
+ * Safely double-quotes a PostgreSQL identifier for use in `search_path`,
+ * escaping embedded double quotes as `""` and rejecting empty/NUL inputs.
  */
-export function buildPgPoolConfig(
+function formatQuotedSchema(schema: string): string | null {
+  const trimmed = schema.trim()
+  if (!trimmed || trimmed.includes('\0')) return null
+  return `"${trimmed.replace(/"/g, '""')}"`
+}
+
+/**
+ * Translates a Prisma-compatible PostgreSQL `DATABASE_URL` into a `Bun.SQL`
+ * configuration object: strips Prisma-only query parameters, maps `?schema=`
+ * to `connection.search_path`, maps `?pgbouncer=true` to `prepare: false`, and
+ * maps `?connect_timeout=<sec>` to `connectionTimeout`.
+ */
+export function buildBunSqlConfig(
   connectionString: string,
   max: number
-): PoolConfig {
-  const config: PoolConfig = {
-    connectionString,
+): BunSqlConfig {
+  const config: BunSqlConfig = {
+    url: connectionString,
     max,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
+    idleTimeout: DEFAULT_IDLE_TIMEOUT_SECONDS,
+    connectionTimeout: DEFAULT_CONNECTION_TIMEOUT_SECONDS,
   }
 
   try {
     const url = new URL(connectionString)
+
     const schema = url.searchParams.get('schema')
     if (schema) {
-      const searchPathOption = formatSearchPathOption(schema)
-      if (searchPathOption) {
-        const existingOptions = url.searchParams.get('options')?.trim()
-        config.options = existingOptions
-          ? `${existingOptions} ${searchPathOption}`
-          : searchPathOption
+      const quotedSchema = formatQuotedSchema(schema)
+      if (quotedSchema) {
+        config.connection = { search_path: quotedSchema }
       }
     }
+
+    const pgbouncer = url.searchParams.get('pgbouncer')?.trim().toLowerCase()
+    if (pgbouncer === 'true' || pgbouncer === '1') {
+      config.prepare = false
+    }
+
+    const connectTimeout = parsePositiveInt(
+      url.searchParams.get('connect_timeout')
+    )
+    if (connectTimeout !== null) {
+      config.connectionTimeout = connectTimeout
+    }
+
+    for (const param of PRISMA_ONLY_QUERY_PARAMS) {
+      url.searchParams.delete(param)
+    }
+
+    config.url = url.toString()
   } catch {
-    // Non-URL libpq connection strings pass through unchanged.
+    // Non-URL connection strings pass through unchanged.
   }
 
   return config
@@ -73,61 +122,63 @@ export function buildPgPoolConfig(
 
 /**
  * Whether hot read paths may bypass Prisma's query engine and query PostgreSQL
- * directly through the shared `pg` pool. Disabled automatically in test runs so
- * mocked Prisma unit tests remain authoritative.
+ * directly through the shared `Bun.SQL` pool. Disabled automatically in test
+ * runs (and when running outside Bun) so mocked Prisma unit tests remain
+ * authoritative.
  */
 export function shouldUsePgFastPath(): boolean {
   if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') {
     return false
   }
-  return Boolean(process.env.DATABASE_URL?.trim())
+  return (
+    getBunSqlConstructor() !== null && Boolean(process.env.DATABASE_URL?.trim())
+  )
 }
 
-/**
- * Returns the process-wide `pg` connection pool, lazily created from
- * `DATABASE_URL` and bounded by `FLARE_PG_POOL_MAX` (default 10).
- */
-export function getPgPool(): Pool | null {
+function getSqlClient(): BunSqlClient | null {
   const connectionString = process.env.DATABASE_URL?.trim()
   if (!connectionString) return null
 
-  let pool = processState[poolKey]
-  if (!pool) {
-    pool = new Pool(
-      buildPgPoolConfig(
+  const SqlCtor = getBunSqlConstructor()
+  if (!SqlCtor) return null
+
+  let client = processState[poolKey]
+  if (!client) {
+    client = new SqlCtor(
+      buildBunSqlConfig(
         connectionString,
         parsePoolMax(process.env.FLARE_PG_POOL_MAX)
       )
     )
-    pool.on('error', (error) => {
-      loggers.db.error('Idle pg pool client error', error)
-    })
-    processState[poolKey] = pool
+    processState[poolKey] = client
   }
 
-  return pool
+  return client
 }
 
 /**
- * Executes a parameterized SQL query against the shared `pg` pool.
+ * Executes a parameterized SQL query against the shared `Bun.SQL` pool.
  */
-export async function pgQuery<T extends QueryResultRow = QueryResultRow>(
+export async function pgQuery<T = Record<string, unknown>>(
   text: string,
   values?: unknown[]
-): Promise<QueryResult<T>> {
-  const pool = getPgPool()
-  if (!pool) {
-    throw new Error('DATABASE_URL is not configured for direct pg queries')
+): Promise<PgQueryResult<T>> {
+  const sql = getSqlClient()
+  if (!sql) {
+    throw new Error(
+      'DATABASE_URL or Bun.SQL is not configured for direct SQL queries'
+    )
   }
-  return pool.query<T>(text, values)
+  const rows = await sql.unsafe(text, values ?? [])
+  return { rows: Array.from(rows) as T[] }
 }
 
 /**
- * Cleanly closes the shared `pg` connection pool during process shutdown.
+ * Cleanly closes the shared `Bun.SQL` connection pool during process shutdown.
  */
 export async function closePgPool(): Promise<void> {
-  const pool = processState[poolKey]
-  if (!pool) return
+  const sql = processState[poolKey]
+  if (!sql) return
   delete processState[poolKey]
-  await pool.end()
+  await sql.close({ timeout: 5 })
 }

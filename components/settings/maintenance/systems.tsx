@@ -60,7 +60,10 @@ function Runtime({ runtime }: { runtime: RuntimeInfo }) {
       'Flare',
       [runtime.flareVersion, runtime.commit].filter(Boolean).join(' · '),
     ],
-    ['Node.js', runtime.nodeVersion],
+    [
+      runtime.nodeVersion.startsWith('Bun ') ? 'Runtime' : 'Node.js',
+      runtime.nodeVersion,
+    ],
     ['Uptime', duration(runtime.uptimeSeconds)],
     ['Resident memory (RSS)', formatBytes(runtime.rssBytes)],
     [

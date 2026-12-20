@@ -1,4 +1,3 @@
-import { build } from 'esbuild'
 import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -17,7 +16,7 @@ const COMPRESSIBLE_EXTENSIONS = new Set([
 ])
 const MIN_COMPRESS_BYTES = 1024
 
-async function precompressClientAssets(assetsDir) {
+async function precompressClientAssets(assetsDir: string): Promise<number> {
   let entries
   try {
     entries = await readdir(assetsDir, { withFileTypes: true })
@@ -47,7 +46,7 @@ async function precompressClientAssets(assetsDir) {
         gzipAsync(raw, { level: 9 }),
       ])
 
-      const writes = []
+      const writes: Array<Promise<void>> = []
       if (br.length < raw.length) {
         writes.push(writeFile(`${filePath}.br`, br))
       }
@@ -65,25 +64,34 @@ async function precompressClientAssets(assetsDir) {
 }
 
 const started = performance.now()
+process.env.NODE_ENV = 'production'
 
 const serverOutDir = path.resolve(process.cwd(), 'dist', 'server')
 await rm(serverOutDir, { recursive: true, force: true })
 
-await build({
-  entryPoints: { index: 'server/index.ts' },
+const result = await Bun.build({
+  entrypoints: ['server/index.ts'],
   outdir: 'dist/server',
-  outExtension: { '.js': '.mjs' },
-  chunkNames: 'chunks/[name]-[hash]',
-  splitting: true,
-  bundle: true,
-  platform: 'node',
+  target: 'bun',
   format: 'esm',
-  target: 'node24',
   packages: 'external',
-  sourcemap: true,
-  tsconfig: 'tsconfig.json',
-  logLevel: 'info',
+  splitting: true,
+  naming: {
+    entry: '[name].mjs',
+    chunk: 'chunks/[name]-[hash].mjs',
+  },
+  sourcemap: 'linked',
+  define: {
+    'process.env.NODE_ENV': JSON.stringify('production'),
+  },
 })
+
+if (!result.success) {
+  for (const log of result.logs) {
+    console.error(log)
+  }
+  process.exit(1)
+}
 
 const compressedCount = await precompressClientAssets(
   path.resolve(process.cwd(), 'dist', 'client', 'assets')

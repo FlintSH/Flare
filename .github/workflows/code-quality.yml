@@ -33,22 +33,31 @@ jobs:
             --publish 5432:5432 \
             postgres:16 > "$RUNNER_TEMP/postgres-start.log" 2>&1 &
 
-      # Must run before setup-node so the pnpm store can be located for caching.
-      - name: Install pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
 
+      # Keep Node 24 alongside Bun so Vitest runs jsdom@31 under Node.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: 'pnpm'
+
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
 
       - name: Install dependencies
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         with:
           timeout_minutes: 10
           max_attempts: 3
-          command: pnpm install --frozen-lockfile
+          command: bun install --frozen-lockfile
 
       # The type check, lint and format check keep their results and redo only
       # the files that changed. A change to the lockfile or to a tool's
@@ -56,7 +65,7 @@ jobs:
       # would otherwise replace node_modules.
       - name: Name the check results
         id: check-key
-        run: echo "key=checks-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'package.json', 'tsconfig.json', 'eslint.config.mjs', '.prettierrc.json', '.prettierignore') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=checks-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json', 'tsconfig.json', 'eslint.config.mjs', '.prettierrc.json', '.prettierignore') }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore check results
         id: check-cache
@@ -70,7 +79,7 @@ jobs:
           restore-keys: ${{ steps.check-key.outputs.key }}-
 
       - name: Type Check
-        run: pnpm tsc --noEmit
+        run: bun --bun x tsc --noEmit
 
       - name: Test
         env:
@@ -112,17 +121,20 @@ jobs:
           # A copy takes a fraction of a second; migrating each one took over
           # two seconds.
           createdb -h 127.0.0.1 -U flare_test flare_migrated
-          DATABASE_URL="postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_migrated" pnpm prisma migrate deploy
+          DATABASE_URL="postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_migrated" bun --bun x prisma migrate deploy
           for database in flare_email_test flare_email_delivery flare_email_config_test flare_customization_test flare_setup_test flare_tags_test_ci flare_folders_test_ci flare_roles_test_ci flare_avatar_test_ci flare_security_test_ci flare_timeline_test_ci flare_audit_test flare_archive_test_ci flare_invites_test_ci flare_expiry_test flare_mcp_test flare_visual_search_test flare_data_export_test flare_access_matrix_test_mcp flare_access_matrix_test_delivery flare_access_matrix_test_shares flare_access_matrix_test_export flare_access_matrix_test_tokens flare_access_matrix_test_account flare_access_matrix_test_round_a flare_access_matrix_test_round_b; do
             createdb -h 127.0.0.1 -U flare_test -T flare_migrated "$database"
           done
-          pnpm test
+          bun x vitest run
+
+      - name: Bun Runtime Tests
+        run: bun --bun x vitest run __tests__/http/content-length.test.ts
 
       - name: Lint
-        run: pnpm lint
+        run: bun run lint
 
       - name: Check formatting
-        run: pnpm format:check
+        run: bun run format:check
 
       # About a megabyte, so every passing run saves it and the next push to
       # the same pull request rechecks only what changed since this one.
@@ -144,21 +156,30 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: 'pnpm'
+
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
 
       - name: Install dependencies
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         with:
           timeout_minutes: 10
           max_attempts: 3
-          command: pnpm install --frozen-lockfile
+          command: bun install --frozen-lockfile
 
       - name: Run TLA-ts formal verification
-        run: pnpm verify:tla
+        run: bun run verify:tla

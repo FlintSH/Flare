@@ -6,7 +6,7 @@ description: Answers to common questions about hosting Flare, privacy, sharing, 
 
 ## Can I host Flare on a static website platform?
 
-Flare needs a persistent Node.js server, PostgreSQL, and file storage. A host must support that application model, including background workers. The docs site is static and can be hosted independently. [Choose your deployment](./hosting/).
+Flare needs a persistent Bun server, PostgreSQL, and file storage. A host must support that application model, including background workers. The docs site is static and can be hosted independently. [Choose your deployment](./hosting/).
 
 ## Do I need an S3 bucket?
 

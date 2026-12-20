@@ -213,7 +213,7 @@ export async function entryResponse(options: {
         'The archive stream closed before the response started.',
         500
       )
-    const body = Readable.toWeb(stream) as ReadableStream<Uint8Array>
+    const body = Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>
     const onAbort = () => stream.destroy()
     signal.addEventListener('abort', onAbort, { once: true })
     // Listen only after the web stream owns the reader, so this listener
