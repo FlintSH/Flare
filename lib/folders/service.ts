@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { randomBytes } from 'node:crypto'
 
+import { recordAuditMany } from '@/lib/audit'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import type {
@@ -10,7 +11,9 @@ import type {
   FolderView,
 } from '@/lib/folders/schema'
 import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/schema'
+import { folderTreeIds } from '@/lib/folders/tree'
 import { HttpError } from '@/lib/http/errors'
+import { deleteAssociatedFiles } from '@/lib/library/delete-files'
 import { nameKey } from '@/lib/library/names'
 import { removeFolderFromSavedSettings } from '@/lib/uploads/saved-references'
 
@@ -282,10 +285,13 @@ export async function updateFolder(
 }
 
 /**
- * Dissolve a folder, moving its direct contents up one level without deleting
- * files, and take it out of the upload profiles and tokens that saved it.
+ * Promote contents by default. A confirmed deletion removes the entire tree.
  */
-export async function deleteFolder(userId: string, id: string) {
+export async function deleteFolder(
+  userId: string,
+  id: string,
+  contents?: { files: number; subfolders: number }
+) {
   return prisma.$transaction(async (tx) => {
     await lockUserRow(tx, userId)
     const folder = await tx.vaultFolder.findFirst({
@@ -293,6 +299,37 @@ export async function deleteFolder(userId: string, id: string) {
       select: { id: true, parentId: true },
     })
     if (!folder) throw new FolderError('Folder not found.', 404)
+    if (contents) {
+      const folders = await tx.vaultFolder.findMany({
+        where: { userId },
+        select: { id: true, parentId: true },
+      })
+      const ids = folderTreeIds(id, folders)
+      if (ids.size !== contents.subfolders + 1)
+        throw new FolderError(
+          'The subfolder count changed. Refresh and review the folder before deleting.',
+          409
+        )
+      const folderIds = [...ids]
+      await deleteAssociatedFiles(tx, userId, { folderIds }, contents.files)
+      // One statement satisfies the self-referencing parent constraint even
+      // when a child has the same name as a folder outside the tree.
+      const deleted = await tx.$queryRaw<
+        { id: string; name: string }[]
+      >`DELETE FROM "VaultFolder" WHERE "userId" = ${userId} AND id = ANY(${folderIds}::text[]) RETURNING id,name`
+      await recordAuditMany(
+        deleted.map(({ id, name }) => ({
+          action: 'folder.delete',
+          category: 'folders',
+          actorId: userId,
+          targetType: 'folder',
+          targetId: id,
+          targetName: name,
+        }))
+      )
+      await removeFolderFromSavedSettings(tx, userId, ids)
+      return
+    }
     const children = await tx.vaultFolder.findMany({
       where: { userId, parentId: id },
       select: { normalizedName: true },
@@ -329,7 +366,7 @@ export async function deleteFolder(userId: string, id: string) {
     })
     await tx.vaultFolder.delete({ where: { id, userId } })
     // Upload profiles and tokens that filed uploads here stop naming it.
-    await removeFolderFromSavedSettings(tx, userId, id)
+    await removeFolderFromSavedSettings(tx, userId, new Set([id]))
   })
 }
 

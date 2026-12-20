@@ -2710,6 +2710,16 @@
     "authentication": "Interactive browser session only; no named API token or legacy upload credential.",
     "operations": [
       {
+        "method": "DELETE",
+        "path": "/api/folders/{id}",
+        "access": "Browser-only deleteFiles and deleteSubfolders confirm the total file and descendant counts. Requires folders.manage and files.delete to remove the entire tree. Omit both to keep files and promote subfolders. See api/files#delete-files-with-a-folder-or-tag."
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/tags/{id}",
+        "access": "Browser-only option deleteFiles=<positive count> with tags.manage and files.delete deletes actively tagged files. Omit to keep files. See api/files#delete-files-with-a-folder-or-tag."
+      },
+      {
         "method": "PATCH",
         "path": "/api/files/{id}/name",
         "access": "Own file with files.update. Send JSON with name including the unchanged extension. Returns id and name. See api/files#rename-a-file."

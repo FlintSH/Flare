@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { Check, Copy, ExternalLink, Link2, Loader2, Lock } from 'lucide-react'
 
+import { useDeleteFilesOption } from '@/components/delete-files-option'
 import { FolderPicker } from '@/components/folders/folder-picker'
 import { movedFolderToast } from '@/components/folders/folder-words'
 import { Button } from '@/components/ui/button'
@@ -22,6 +23,7 @@ import { copyText, copyWhenReady } from '@/lib/client/clipboard'
 import { apiRequest } from '@/lib/client/request'
 import { sharedFolderUrl } from '@/lib/files/urls'
 import { FOLDER_NAME_MAX_LENGTH, type FolderView } from '@/lib/folders/schema'
+import { folderTreeIds } from '@/lib/folders/tree'
 
 import { FOLDER_REQUEST_FAILED, useFolders } from '@/hooks/use-folders'
 import { useUsedBy } from '@/hooks/use-saved-uses'
@@ -48,7 +50,7 @@ function describe(kind: FolderAction['kind'], existing: FolderView | null) {
     case 'move':
       return `Files and subfolders move with “${existing?.name}”.${existing?.shareToken ? ' Its link keeps working.' : ''}`
     case 'delete':
-      return `Removing “${existing?.name}” keeps all files. ${existing?.parentId ? 'Files and subfolders move to the parent folder.' : 'Files become unfiled. Subfolders move to the top level.'}${existing?.shareToken ? ' The folder link stops working.' : ''}`
+      return `“${existing?.name}” will be removed.${existing?.shareToken ? ' The folder link stops working.' : ''}`
     default:
       return `The link shows public files directly inside “${existing?.name}”.`
   }
@@ -174,9 +176,6 @@ export function FolderDialog({
           <DialogDescription className="break-words">
             {describe(action.kind, current ?? snapshot)}
           </DialogDescription>
-          {action.kind === 'delete' && (
-            <FolderUses folderId={action.folder.id} />
-          )}
         </DialogHeader>
         {unavailable && (
           <UnavailableNotice creating={action.kind === 'create'} />
@@ -195,16 +194,6 @@ export function FolderDialog({
       </DialogContent>
     </Dialog>
   )
-}
-
-/**
- * What uploads into the folder by its saved settings, once that is known.
- * Its subfolders move up when it is removed, so what uses those is unchanged.
- */
-function FolderUses({ folderId }: { folderId: string }) {
-  const usedBy = useUsedBy({ folderId })
-  if (!usedBy) return null
-  return <p className="break-words text-sm">{usedBy}</p>
 }
 
 /** The fields and buttons for what the dialog was opened to do. */
@@ -607,7 +596,6 @@ function UnavailableNotice({ creating }: { creating: boolean }) {
   )
 }
 
-/** Removing the folder, which keeps its files. */
 function FolderDeletePanel({
   folder,
   request,
@@ -621,22 +609,47 @@ function FolderDeletePanel({
   const { folders, changed } = useFolders()
   const { toast } = useToast()
   const { busy } = request
+  const ids = folderTreeIds(folder.id, folders)
+  const count = folders.reduce(
+    (total, item) => total + (ids.has(item.id) ? item.fileCount : 0),
+    0
+  )
+  const { option, deleting, query } = useDeleteFilesOption(
+    'folder',
+    count,
+    busy,
+    ids.size - 1
+  )
+  const usedBy = useUsedBy(
+    deleting ? { folderIds: ids } : { folderId: folder.id }
+  )
   const parentShared = !!folders.find(({ id }) => id === folder.parentId)
     ?.shareToken
   const remove = () =>
     request.run(async () => {
-      await apiRequest(`/api/folders/${folder.id}`, {
+      await apiRequest(`/api/folders/${folder.id}${query}`, {
         method: 'DELETE',
         fallback: FOLDER_REQUEST_FAILED,
       })
       void changed()
       onDeleted(folder)
-      toast({ title: 'Folder removed' })
+      toast({
+        title: deleting ? 'Folder and contents deleted' : 'Folder removed',
+      })
       onClose()
     })
   return (
     <>
-      {parentShared && (
+      {usedBy && <p className="break-words text-sm">{usedBy}</p>}
+      {option}
+      {!deleting && (
+        <p className="text-sm text-muted-foreground">
+          {folder.parentId
+            ? 'Files and subfolders move to the parent folder.'
+            : 'Files become unfiled. Subfolders move to the top level.'}
+        </p>
+      )}
+      {parentShared && !deleting && (
         <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground dark:bg-accent dark:text-accent-foreground">
           The parent folder is shared. Its link will show the public files moved
           there.
@@ -653,7 +666,9 @@ function FolderDeletePanel({
           onClick={() => void remove()}
         >
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          Remove folder, keep files
+          {deleting
+            ? 'Delete folder and contents'
+            : 'Remove folder, keep files'}
         </Button>
       </DialogFooter>
     </>

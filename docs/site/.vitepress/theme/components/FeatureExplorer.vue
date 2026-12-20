@@ -75,13 +75,13 @@ const features = [
   [
     'Organize',
     'Folders & subfolders',
-    'Give files a home, create a folder right where you pick one, move files or whole folders, and share direct public contents in a folder gallery.',
+    'Give files a home, create a folder right where you pick one, move files or whole folders, and share direct public contents in a folder gallery. Keep the contents or delete the entire folder tree.',
     '/guide/folders',
   ],
   [
     'Organize',
     'Tags & automatic rules',
-    'Create a tag where you pick one, edit tags across a retained selection, filter by a tag, and tag files automatically by filename or extracted image text, including files you already have.',
+    'Create a tag where you pick one, edit tags across a retained selection, filter by a tag, and tag files automatically by filename or extracted image text, including files you already have. Delete a tag alone or with all files carrying it.',
     '/guide/tags',
   ],
   [

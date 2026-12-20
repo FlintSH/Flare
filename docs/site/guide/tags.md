@@ -52,7 +52,11 @@ Tags filter your own library. A bookmarked tagged view is not a public collectio
 
 ## Rename and remove tags
 
-Open **Filter** in the library's search field and choose **Manage tags** beside **Tag** to edit the tag list. Renaming updates the label wherever that tag is used. Choose **Delete tag…** to review the warning. **Cancel** returns to the editor with your changes intact. Choose **Delete tag** to confirm. Deleting a tag removes the label from files, from your Default and upload profiles, and from connections that add it, while keeping all files intact. Its confirmation asks **Delete “…”?** (or **Delete “…” and its rule?** when the tag has an automatic rule) and notes that files with the tag aren't deleted; if your Default, another upload profile, or an active connection adds the tag (and your role can read them), it adds a **Used by …** line naming them.
+Open **Filter** in the library's search field and choose **Manage tags** beside **Tag** to edit the tag list. Renaming updates the label wherever that tag is used. Choose **Delete tag…** to review the warning. **Cancel** returns to the editor with your changes intact. Leave the checkbox clear and choose **Delete tag** to keep your files. Deleting a tag removes the label from files, from your Default and upload profiles, and from connections that add it, while keeping all files intact. Its confirmation asks **Delete “…”?** (or **Delete “…” and its rule?** when the tag has an automatic rule) and notes that files with the tag aren't deleted; if your Default, another upload profile, or an active connection adds the tag (and your role can read them), it adds a **Used by …** line naming them.
+
+To delete the files too, check **Also permanently delete** and choose **Delete tag and files**. The checkbox starts clear and appears when the tag has files and you have `files.delete`. This permanently deletes every file currently carrying that tag, even in another folder, under other tags or hidden by a filter. Other tags survive. Files you previously untagged stay in your library. If the count changes, refresh and review the tag again.
+
+<Screenshot src="/evidence/delete-files/tagphone.webp" alt="Edit tag on a phone with Delete tag and files selected for 4,000 Favorites and a warning that their links will stop working." />
 
 Deleting a tag also removes its matching rule. Disabling a rule without deleting the tag leaves existing assignments in place.
 

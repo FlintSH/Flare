@@ -35,8 +35,11 @@ export function savesNewRule(
  * What the confirm asks before a tag is deleted. Its rule goes with it, and
  * is only mentioned when it has one.
  */
-export function deleteTagQuestion(tag: Pick<TagView, 'name' | 'ruleSource'>) {
-  return `Delete “${tag.name}”${tag.ruleSource ? ' and its rule' : ''}? Files with this tag aren’t deleted.`
+export function deleteTagQuestion(
+  tag: Pick<TagView, 'name' | 'ruleSource'>,
+  deleting = false
+) {
+  return `Delete “${tag.name}”${tag.ruleSource ? ' and its rule' : ''}?${deleting ? '' : ' Files with this tag aren’t deleted.'}`
 }
 
 /** Under “Apply rule to existing files?”, right after a rule is saved. */

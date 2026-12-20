@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client'
 
 import { lockUploadProfiles } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { deleteAssociatedFiles } from '@/lib/library/delete-files'
 import { nameKey } from '@/lib/library/names'
 import { removeTagFromSavedSettings } from '@/lib/uploads/saved-references'
 
@@ -68,9 +69,21 @@ export async function updateTag(userId: string, id: string, input: TagInput) {
 }
 
 /** Removes a tag from its files and from the upload profiles and tokens that select it. */
-export async function deleteTag(userId: string, id: string) {
+export async function deleteTag(
+  userId: string,
+  id: string,
+  fileCount?: number
+) {
   await prisma.$transaction(async (tx) => {
     await lockUploadProfiles(tx, userId)
+    if (fileCount !== undefined) {
+      const owned = await tx.vaultTag.findFirst({
+        where: { id, userId },
+        select: { id: true },
+      })
+      if (!owned) throw new TagError('Tag not found.', 404)
+      await deleteAssociatedFiles(tx, userId, { tagId: id }, fileCount)
+    }
     const removed = await tx.vaultTag.deleteMany({ where: { id, userId } })
     if (!removed.count) throw new TagError('Tag not found.', 404)
     await removeTagFromSavedSettings(tx, userId, id)

@@ -417,6 +417,8 @@ No new environment variables are required. [Roles and permissions](/admin/roles)
 
 Migration `20260926020000_durable_account_cleanup` adds the `StorageDeletion` table. Normal image startup applies it. No new environment variable, separate worker service, or manual backfill is required. Each application process starts the worker; database leases coordinate its work across replicas.
 
+When someone deletes files with a folder or tag, the same queue handles the stored objects. The files disappear from the library and quota immediately on commit. Physical cleanup can take longer. Historical files without a known storage target require operator verification as described below. No new migration or setting is needed.
+
 Whole-account deletions committed after this migration preserve cleanup jobs independently of the deleted account and file rows. Earlier deleted accounts have no remaining records from which this migration can reconstruct every orphaned object, so it does not retrospectively repair earlier cleanup failures. Reconcile those against storage records and backups separately. Include the queue in database backups and read the [restore precautions](#restore-into-a-separate-environment) before starting a copied database.
 
 ### Storage-provenance migration
