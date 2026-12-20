@@ -2,6 +2,55 @@ import type { Readable } from 'node:stream'
 
 import type { StorageTarget } from './targets'
 
+export interface ListedStorageObject {
+  /** Canonical Flare storage path starting with `uploads/`. */
+  path: string
+  size: number
+  modifiedAt: Date
+}
+
+export interface UnrecognizedPrefixSummary {
+  prefix: string
+  count: number
+  bytes: number
+}
+
+export interface ListStorageObjectsOptions {
+  /** Maximum objects to collect before marking the listing truncated. */
+  maxObjects?: number
+  /** Maximum wall-clock milliseconds before stopping and marking truncated. */
+  deadlineMs?: number
+  /** Known user `urlId` prefixes for distinguishing Flare keys in shared buckets. */
+  knownUrlIds?: ReadonlySet<string>
+  signal?: AbortSignal
+}
+
+export interface ListStorageObjectsResult {
+  objects: ListedStorageObject[]
+  truncated: boolean
+  skippedSymlinks: number
+  unrecognizedPrefixes: UnrecognizedPrefixSummary[]
+}
+
+export interface IncompleteMultipartUpload {
+  /** Canonical Flare storage path starting with `uploads/`. */
+  path: string
+  uploadId: string
+  initiatedAt: Date
+}
+
+export interface ListIncompleteMultipartResult {
+  supported: boolean
+  uploads: IncompleteMultipartUpload[]
+  truncated: boolean
+}
+
+export interface StorageObjectInfo {
+  size: number
+  modifiedAt: Date
+  isSymlink?: boolean
+}
+
 export interface RangeOptions {
   start?: number
   end?: number
@@ -114,6 +163,29 @@ export interface StorageProvider {
   ): Promise<string | null>
   /** Close idle pooled connections after this provider is replaced. */
   retire?(): void
+  /** Bounded listing of Flare-managed objects for maintenance scans. */
+  listObjects?(
+    options?: ListStorageObjectsOptions
+  ): Promise<ListStorageObjectsResult>
+  /** Live metadata probe for re-verifying an object before deletion. */
+  getObjectInfo?(
+    path: string,
+    signal?: AbortSignal
+  ): Promise<StorageObjectInfo | null>
+  /** Lists incomplete multipart uploads (S3); returns `supported: false` when unavailable. */
+  listIncompleteMultipartUploads?(options?: {
+    maxUploads?: number
+    deadlineMs?: number
+    /** Known user `urlId` prefixes for filtering shared S3 buckets to Flare keys. */
+    knownUrlIds?: ReadonlySet<string>
+    /** Only return uploads initiated at or before this timestamp (skipped uploads do not count toward `maxUploads`). */
+    olderThan?: Date
+    /** Active upload IDs to skip before counting toward `maxUploads`. */
+    excludeUploadIds?: ReadonlySet<string>
+    signal?: AbortSignal
+  }): Promise<ListIncompleteMultipartResult>
+  /** Removes now-empty parent directories inside `uploads/` after local deletion. */
+  pruneEmptyDirectories?(path: string): Promise<void>
 }
 
 export interface S3Config {

@@ -36,6 +36,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  Wrench,
   XCircle,
 } from 'lucide-react'
 import { useTheme } from 'next-themes'
@@ -50,6 +51,7 @@ import {
   PreferencesShell,
 } from '@/components/preferences/preferences-shell'
 import { InstanceVersion } from '@/components/settings/instance-version'
+import { Maintenance } from '@/components/settings/maintenance'
 import { SearchIndexing } from '@/components/settings/search-indexing'
 import {
   destructiveActionClassName,
@@ -330,6 +332,12 @@ function settingsSections(
       title: 'Email',
       description: 'Password recovery, verification',
       icon: Mail,
+    },
+    {
+      id: 'maintenance',
+      title: 'Maintenance',
+      description: 'Storage integrity, queues, system checks',
+      icon: Wrench,
     },
   ] as const
 }
@@ -673,6 +681,13 @@ export function InstanceSettings({
         ) : (
           <NoAccessNote area="email" />
         )}
+      </PreferencesPanel>
+
+      <PreferencesPanel active={activeSection === 'maintenance'}>
+        <Maintenance
+          active={activeSection === 'maintenance'}
+          storageDirty={isFieldChanged('general', ['storage'])}
+        />
       </PreferencesPanel>
 
       {hasChanges && (

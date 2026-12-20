@@ -101,3 +101,8 @@ export async function tryLockAuditRetention(tx: RowTx): Promise<boolean> {
   `
   return Boolean(row?.locked)
 }
+
+/** Serializes brief maintenance lease, scan-snapshot, and history writes across processes. */
+export async function lockMaintenance(tx: Tx) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347215)`
+}

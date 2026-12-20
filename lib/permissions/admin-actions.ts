@@ -40,4 +40,8 @@ export const ADMIN_PERMISSIONS = {
   /** See search indexing, queue existing files for it, or empty the queue. */
   readSearchIndex: ['settings.read'],
   manageSearchIndex: ['settings.general'],
+  /** Read instance health, queue aggregates, and redacted diagnostics. */
+  readMaintenance: ['settings.read'],
+  /** Run storage integrity scans and maintenance repairs. */
+  runMaintenance: ['administrator'],
 } as const satisfies Record<string, readonly Permission[]>

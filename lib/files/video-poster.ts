@@ -560,3 +560,13 @@ export async function videoStills(
   }
   return found
 }
+
+/** Clears this process's in-memory video poster cache so cleared database rows take effect immediately. */
+export function clearVideoPosterMemoryCache(mode: 'failed_only' | 'all') {
+  state.failed.clear()
+  state.warned = false
+  if (mode === 'all') {
+    state.cached.clear()
+    state.bytes = 0
+  }
+}

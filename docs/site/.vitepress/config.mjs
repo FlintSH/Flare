@@ -127,6 +127,7 @@ export default defineConfig({
         ['Account email', '/admin/email'],
         ['Single sign-on', '/admin/sso'],
         ['Agent access (MCP)', '/admin/agents'],
+        ['Maintenance & health', '/admin/maintenance'],
       ]),
       group('Build integrations', [
         ['API overview', '/api/'],

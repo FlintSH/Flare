@@ -181,6 +181,12 @@ const features = [
     '/admin/audit',
   ],
   [
+    'Host & administer',
+    'Maintenance & instance health',
+    'Inspect PostgreSQL, storage, tools, and background queues, scan for orphaned or missing objects with safety guards, recalculate drifted quotas, prune expired records, and export redacted diagnostics.',
+    '/admin/maintenance',
+  ],
+  [
     'Automate',
     'Scoped API tokens',
     'Give each integration its own revocable permissions, expiration, and optional upload settings.',

@@ -24,14 +24,31 @@ export interface IntervalWorkerOptions {
   failure: string
 }
 
+export interface IntervalWorkerStatus {
+  key: string
+  everyMs: number
+  running: boolean
+  lastStartedAt: string | null
+  lastFinishedAt: string | null
+  lastSucceededAt: string | null
+  lastFailedAt: string | null
+  runs: number
+  failures: number
+}
+
 // One registry per process, shared by every route bundle that loads this module.
 const registryKey = Symbol.for('flare.runtime.interval-workers')
+const statusKey = Symbol.for('flare.runtime.interval-worker-status')
 const processState = globalThis as typeof globalThis & {
   [key: symbol]: unknown
 }
 const workers = (processState[registryKey] ??= new Map()) as Map<
   string,
   IntervalWorker
+>
+const workerStatuses = (processState[statusKey] ??= new Map()) as Map<
+  string,
+  IntervalWorkerStatus
 >
 
 /**
@@ -49,6 +66,19 @@ export function startIntervalWorker({
 }: IntervalWorkerOptions): IntervalWorker {
   const running = workers.get(key)
   if (running) return running
+
+  const status: IntervalWorkerStatus = {
+    key,
+    everyMs,
+    running: false,
+    lastStartedAt: null,
+    lastFinishedAt: null,
+    lastSucceededAt: null,
+    lastFailedAt: null,
+    runs: 0,
+    failures: 0,
+  }
+  workerStatuses.set(key, status)
 
   const timeouts = new Set<NodeJS.Timeout>()
   let busy = false
@@ -91,12 +121,20 @@ export function startIntervalWorker({
         wakeTimer = null
       }
       busy = true
+      status.running = true
+      status.lastStartedAt = new Date().toISOString()
+      status.runs++
       try {
         await run(controls)
+        status.lastSucceededAt = new Date().toISOString()
       } catch {
+        status.failures++
+        status.lastFailedAt = new Date().toISOString()
         logger.warn(failure)
       } finally {
         busy = false
+        status.running = false
+        status.lastFinishedAt = new Date().toISOString()
         if (rerunPending && !stopped) {
           rerunPending = false
           scheduleRun(0, true)
@@ -123,7 +161,10 @@ export function startIntervalWorker({
       clearInterval(interval)
       for (const timeout of timeouts) clearTimeout(timeout)
       timeouts.clear()
-      if (workers.get(key) === worker) workers.delete(key)
+      if (workers.get(key) === worker) {
+        workers.delete(key)
+        workerStatuses.delete(key)
+      }
     },
   }
   workers.set(key, worker)
@@ -133,4 +174,9 @@ export function startIntervalWorker({
 /** Wakes the worker named `key` if this process runs it. */
 export function wakeIntervalWorker(key: string) {
   workers.get(key)?.wake()
+}
+
+/** Snapshot of interval workers registered in this process. */
+export function getIntervalWorkerStatuses(): IntervalWorkerStatus[] {
+  return [...workerStatuses.values()].map((status) => ({ ...status }))
 }

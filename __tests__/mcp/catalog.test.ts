@@ -690,6 +690,8 @@ const ADMIN_ROUTE_PERMISSIONS: Record<string, readonly Permission[]> = {
   readAuditLog: ['audit.read'],
   readSearchIndex: ['settings.read'],
   manageSearchIndex: ['settings.general'],
+  readMaintenance: ['settings.read'],
+  runMaintenance: ['administrator'],
 }
 
 /**
