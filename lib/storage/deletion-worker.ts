@@ -35,7 +35,7 @@ export function startStorageDeletionWorker() {
             )
           )
             logger.warn(
-              'Account storage cleanup is pending; failed deletions will retry automatically.'
+              'Storage cleanup is incomplete. Check StorageDeletion for blocked jobs and scheduled retries.'
             )
         }
       )
