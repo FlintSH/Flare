@@ -91,14 +91,14 @@ import {
   isEveryoneRole,
   userManagementRefusal,
 } from '@/lib/permissions/policy'
-import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-policy'
+import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-rules'
 import {
   URL_ID_LENGTH,
   VANITY_ID_MAX_LENGTH,
   VANITY_ID_MIN_LENGTH,
   isUrlIdDraft,
   vanityIdDraft,
-} from '@/lib/users/public-id'
+} from '@/lib/users/public-id-rules'
 import { formatFileSize } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 

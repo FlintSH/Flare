@@ -67,7 +67,7 @@ import {
   expiryOptionsFor,
   inviteUrl,
   usesOptionsFor,
-} from '@/lib/invites/policy'
+} from '@/lib/invites/rules'
 import { canGrantRole } from '@/lib/permissions/policy'
 import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'

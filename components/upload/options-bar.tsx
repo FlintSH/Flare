@@ -27,7 +27,7 @@ import {
 import {
   PROFILE_NAME_MAX_LENGTH,
   PROFILE_TAG_LIMIT,
-} from '@/lib/uploads/schema'
+} from '@/lib/uploads/defaults'
 
 import { useToast } from '@/hooks/use-toast'
 

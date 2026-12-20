@@ -13,10 +13,11 @@ import {
   DEFAULT_APPEARANCE,
   LIGHT_PALETTE,
   defaultDarkPalette,
+  resolveShareStyle,
 } from './defaults'
 import { LOGO_DATA_URL_MAX_LENGTH, isLogoDataUrl } from './logo'
 
-export { DARK_PALETTE, DEFAULT_APPEARANCE, LIGHT_PALETTE }
+export { DARK_PALETTE, DEFAULT_APPEARANCE, LIGHT_PALETTE, resolveShareStyle }
 
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a six-digit hex color')
 const paletteShape = {
@@ -191,17 +192,4 @@ export function readPersonalAppearance(
       : {}
   const result = personalAppearanceSchema.safeParse(record.customization || {})
   return result.success ? result.data : { themeMode: 'inherit' }
-}
-
-export function resolveShareStyle(
-  options: unknown,
-  fallback: ShareStyle
-): ShareStyle {
-  const style =
-    options && typeof options === 'object'
-      ? (options as Record<string, unknown>).shareStyle
-      : undefined
-  return style === 'minimal' || style === 'framed' || style === 'delivery'
-    ? style
-    : fallback
 }

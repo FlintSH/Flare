@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 
 import { DEFAULT_PROFILE_NAME } from '@/lib/client/upload-settings'
-import { filePasswordHint } from '@/lib/files/password-policy'
+import { filePasswordHint } from '@/lib/files/password-rules'
 import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
 import {
   type EffectiveUploadSettings,

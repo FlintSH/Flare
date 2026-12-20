@@ -8,7 +8,7 @@ import {
   GET as adminEmailStatus,
 } from '@/app/api/users/[id]/email/route'
 import { Prisma, type User } from '@prisma/client'
-import { compare, hash } from 'bcryptjs'
+import { hash } from 'bcryptjs'
 import { randomUUID } from 'node:crypto'
 import {
   afterAll,
@@ -31,6 +31,7 @@ import {
 } from '@/lib/email/account'
 import { DEFAULT_EMAIL_CONFIG, type EmailConfig } from '@/lib/email/schema'
 import { issueEmailToken } from '@/lib/email/tokens'
+import { verifyPassword } from '@/lib/security/password-hash'
 import { decryptSecret } from '@/lib/security/secret-box'
 import { updateAccount } from '@/lib/users/update-account'
 
@@ -328,7 +329,9 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       })
       expect(updated.sessionVersion).toBe(account.sessionVersion + 1)
       expect(updated.uploadToken).toBe(account.uploadToken)
-      expect(await compare('old-password', updated.password!)).toBe(false)
+      expect(await verifyPassword('old-password', updated.password!)).toBe(
+        false
+      )
       expect(
         await prisma.emailToken.count({
           where: { userId: account.id, consumedAt: null },
@@ -384,7 +387,7 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         pendingEmail: null,
         sessionVersion: account.sessionVersion + 3,
       })
-      expect(await compare('new-password', updated.password!)).toBe(true)
+      expect(await verifyPassword('new-password', updated.password!)).toBe(true)
     })
 
     it('rejects expired, wrong-purpose and changed-address tokens without consuming them', async () => {
@@ -738,7 +741,7 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         totpSecret: 'retained-authenticator',
         sessionVersion: account.sessionVersion + 1,
       })
-      expect(await compare('new-password', updated.password!)).toBe(true)
+      expect(await verifyPassword('new-password', updated.password!)).toBe(true)
       expect(
         await prisma.passkey.count({ where: { userId: account.id } })
       ).toBe(1)
@@ -764,7 +767,7 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         where: { id: account.id },
       })
       expect(updated.uploadToken).not.toBe(account.uploadToken)
-      expect(await compare('new-password', updated.password!)).toBe(true)
+      expect(await verifyPassword('new-password', updated.password!)).toBe(true)
     })
 
     it('enforces verification for bearer uploads and immediately preserves access when disabled', async () => {

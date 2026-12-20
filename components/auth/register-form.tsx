@@ -18,7 +18,7 @@ import { Label } from '@/components/ui/label'
 
 import { LOCAL_SIGN_IN_PATH, SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
-import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-policy'
+import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-rules'
 
 /** Creates the account and signs in to it; returns what the server asks next. */
 async function registerAndSignIn(account: {

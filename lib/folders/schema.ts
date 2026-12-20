@@ -7,7 +7,19 @@ import {
   nameSchema,
 } from '@/lib/library/names'
 
-export const FOLDER_NAME_MAX_LENGTH = 80
+import {
+  ENSURE_FOLDERS_MAX_DEPTH,
+  ENSURE_FOLDERS_MAX_PATHS,
+  FOLDER_NAME_MAX_LENGTH,
+  type FolderView,
+} from './constants'
+
+export {
+  ENSURE_FOLDERS_MAX_DEPTH,
+  ENSURE_FOLDERS_MAX_PATHS,
+  FOLDER_NAME_MAX_LENGTH,
+  type FolderView,
+}
 
 export const folderNameSchema = z
   .string()
@@ -47,9 +59,6 @@ export const fileFoldersInputSchema = z.strictObject({
   folderId: folderIdSchema.nullable(),
 })
 
-export const ENSURE_FOLDERS_MAX_PATHS = 500
-export const ENSURE_FOLDERS_MAX_DEPTH = 32
-
 export const ensureFoldersInputSchema = z.strictObject({
   parentId: folderIdSchema.nullable().default(null),
   paths: z
@@ -63,11 +72,3 @@ export const ensureFoldersInputSchema = z.strictObject({
 export type FolderInput = z.infer<typeof folderInputSchema>
 export type FolderUpdate = z.infer<typeof folderUpdateSchema>
 export type EnsureFoldersInput = z.infer<typeof ensureFoldersInputSchema>
-
-export interface FolderView {
-  id: string
-  name: string
-  parentId: string | null
-  fileCount: number
-  shareToken: string | null
-}

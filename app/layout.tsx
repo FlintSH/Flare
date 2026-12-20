@@ -14,9 +14,9 @@ import { Toaster } from '@/components/ui/toaster'
 
 import { getRequestSession } from '@/lib/auth/page-session'
 import { getConfigOrDefaults } from '@/lib/config'
+import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 import { faviconUrl } from '@/lib/customization/favicon'
 import { isAppearanceRecovery } from '@/lib/customization/recovery'
-import { DEFAULT_APPEARANCE } from '@/lib/customization/schema'
 import { pageSetupStatus } from '@/lib/setup/status'
 
 import { interLatin, interOther } from './fonts'

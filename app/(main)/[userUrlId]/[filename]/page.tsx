@@ -22,7 +22,7 @@ import { Footer } from '@/components/layout/footer'
 
 import { recordAudit } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
-import { resolveShareStyle } from '@/lib/customization/schema'
+import { resolveShareStyle } from '@/lib/customization/defaults'
 import { showsShareFooter } from '@/lib/customization/sharing'
 import { embedMetadata } from '@/lib/embeds/document'
 import { embedFileFields, fileEmbed } from '@/lib/embeds/file-embed'

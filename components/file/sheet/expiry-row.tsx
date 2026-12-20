@@ -12,7 +12,7 @@ import {
   RELATIVE_EXPIRATIONS,
   type RelativeExpiration,
 } from '@/lib/uploads/choices'
-import { expirationDate } from '@/lib/uploads/schema'
+import { expirationDate } from '@/lib/uploads/defaults'
 import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'

@@ -72,7 +72,7 @@ import {
   setupSchema,
 } from '@/lib/setup/schema'
 import { storageSettingsSchema } from '@/lib/storage/settings'
-import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-policy'
+import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-rules'
 import { cn } from '@/lib/utils'
 
 import { useMarkSetupComplete } from '@/hooks/use-setup-status'

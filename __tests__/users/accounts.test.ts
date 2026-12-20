@@ -1,7 +1,7 @@
-import { compare, getRounds } from 'bcryptjs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_EMAIL_CONFIG, type EmailConfig } from '@/lib/email/schema'
+import { verifyPassword } from '@/lib/security/password-hash'
 
 const mocks = vi.hoisted(() => ({
   lockEmailAddress: vi.fn(),
@@ -208,10 +208,10 @@ describe('changeCredentials', () => {
 })
 
 describe('hashAccountPassword', () => {
-  it('stores an account password as a cost-10 bcrypt hash', async () => {
+  it('stores an account password as an Argon2id PHC hash', async () => {
     const stored = await hashAccountPassword('correct horse battery')
-    expect(getRounds(stored)).toBe(10)
-    expect(await compare('correct horse battery', stored)).toBe(true)
-    expect(await compare('wrong horse battery', stored)).toBe(false)
+    expect(stored).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/)
+    expect(await verifyPassword('correct horse battery', stored)).toBe(true)
+    expect(await verifyPassword('wrong horse battery', stored)).toBe(false)
   })
 })

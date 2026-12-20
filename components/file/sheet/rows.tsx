@@ -7,7 +7,7 @@ import { Globe, Loader2, Lock, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-import { filePasswordHint } from '@/lib/files/password-policy'
+import { filePasswordHint } from '@/lib/files/password-rules'
 import { cn } from '@/lib/utils'
 
 /**

@@ -26,7 +26,7 @@ import {
   PROFILE_NAME_MAX_LENGTH,
   RECIPE_MAX_BYTES,
   type UploadProfileView,
-} from '@/lib/uploads/schema'
+} from '@/lib/uploads/defaults'
 
 import { useFolders } from '@/hooks/use-folders'
 import { useTags } from '@/hooks/use-tags'

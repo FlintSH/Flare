@@ -19,9 +19,12 @@ import { PickerFrame } from '@/components/tags/tag-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
+import {
+  FOLDER_NAME_MAX_LENGTH,
+  type FolderView,
+} from '@/lib/folders/constants'
 import { folderPath } from '@/lib/folders/navigation'
-import { FOLDER_NAME_MAX_LENGTH, type FolderView } from '@/lib/folders/schema'
-import { nameKey, normalizeName } from '@/lib/library/names'
+import { nameKey, normalizeName } from '@/lib/library/normalize'
 import { allows } from '@/lib/permissions/actions'
 import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'

@@ -1,9 +1,9 @@
 import { DEFAULT_CONFIG, type FlareConfig } from '@/lib/config'
+import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 import {
   defaultClassicColors,
   legacyColors,
-} from '@/lib/customization/legacy-appearance'
-import { DEFAULT_APPEARANCE } from '@/lib/customization/schema'
+} from '@/lib/customization/legacy-palette'
 import { themeStyles } from '@/lib/customization/theme'
 
 export function initialThemeStyles(

@@ -9,7 +9,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 import { updateProfile } from '@/lib/client/profile'
-import { VANITY_ID_MAX_LENGTH, vanityIdDraft } from '@/lib/users/public-id'
+import {
+  VANITY_ID_MAX_LENGTH,
+  vanityIdDraft,
+} from '@/lib/users/public-id-rules'
 
 import { useToast } from '@/hooks/use-toast'
 

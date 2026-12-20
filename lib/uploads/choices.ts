@@ -6,7 +6,7 @@
 import { format } from 'date-fns'
 
 import type { UploadOptions } from './client'
-import { UPLOAD_DEFAULTS, type UploadProfileOptions } from './schema'
+import { UPLOAD_DEFAULTS, type UploadProfileOptions } from './defaults'
 
 export type Visibility = 'PUBLIC' | 'PRIVATE'
 export type ExpiryAction = 'DELETE' | 'SET_PRIVATE'

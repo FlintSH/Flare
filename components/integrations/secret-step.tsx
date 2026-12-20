@@ -14,7 +14,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
-import { SHARE_LINK_PATH } from '@/lib/uploads/uploader-clients'
+import { SHARE_LINK_PATH } from '@/lib/uploads/uploader-clients/catalog'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { Snippet } from './connect-agent'

@@ -28,10 +28,10 @@ import { Label } from '@/components/ui/label'
 import { RadioGroup } from '@/components/ui/radio-group'
 
 import { apiRequest } from '@/lib/client/request'
+import { DARK_PALETTE } from '@/lib/customization/defaults'
 import {
   type AppearanceDocument,
   type CustomizationState,
-  DARK_PALETTE,
   appearanceDocumentSchema,
   customizationSchema,
 } from '@/lib/customization/schema'

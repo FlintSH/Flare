@@ -2,8 +2,8 @@
 import {
   type UploaderClientId,
   type UploaderOptions,
-  uploaderClients,
-} from '@/lib/uploads/uploader-clients'
+  uploaderClientCatalog,
+} from '@/lib/uploads/uploader-clients/catalog'
 
 /** The switches of the tools that have any. */
 export type ToolSwitches = {
@@ -13,8 +13,8 @@ export type ToolSwitches = {
 
 /** Every tool's switches as the tool ships them. */
 export const DEFAULT_TOOL_SWITCHES: ToolSwitches = {
-  flameshot: uploaderClients.flameshot.defaults,
-  spectacle: uploaderClients.spectacle.defaults,
+  flameshot: uploaderClientCatalog.flameshot.defaults,
+  spectacle: uploaderClientCatalog.spectacle.defaults,
 }
 
 /** Whether a tool has switches of its own to set before its file is made. */

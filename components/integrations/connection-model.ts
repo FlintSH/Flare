@@ -14,11 +14,11 @@ import {
   settingsBase,
   uploadSettingsSummary,
 } from '@/lib/uploads/choices'
-import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
+import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 import {
   UPLOADER_CLIENT_IDS,
   type UploaderClientId,
-} from '@/lib/uploads/uploader-clients'
+} from '@/lib/uploads/uploader-clients/catalog'
 
 import {
   DEFAULT_TOOL_SWITCHES,

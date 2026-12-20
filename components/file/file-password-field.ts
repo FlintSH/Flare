@@ -1,4 +1,4 @@
-import { filePasswordHint } from '@/lib/files/password-policy'
+import { filePasswordHint } from '@/lib/files/password-rules'
 
 /** Field attributes that connect a password input to its hint. */
 export function filePasswordFieldProps(id: string, password: string) {

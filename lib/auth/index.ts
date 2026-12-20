@@ -2,13 +2,13 @@ import { headers } from 'next/headers'
 
 import { Prisma } from '@prisma/client'
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server'
-import { compare } from 'bcryptjs'
 import { NextAuthOptions, Session, getServerSession } from 'next-auth'
 import { JWT } from 'next-auth/jwt'
 import CredentialsProvider from 'next-auth/providers/credentials'
 import type { OAuthConfig } from 'next-auth/providers/oauth'
 
 import { setAuditActor } from '@/lib/audit'
+import { auditContext } from '@/lib/audit/context'
 import { type FlareConfig, getConfig } from '@/lib/config'
 import {
   isOidcProviderConfigured,
@@ -19,6 +19,11 @@ import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
 import type { Permission, RoleSummary } from '@/lib/permissions/catalog'
 import { clientIp, headerRecord } from '@/lib/security/client-ip'
+import {
+  hashPassword,
+  needsPasswordRehash,
+  verifyPassword,
+} from '@/lib/security/password-hash'
 
 import { sessionAccount } from './account'
 import {
@@ -206,13 +211,14 @@ export const authOptions: NextAuthOptions = {
               })
               if (
                 !user?.password ||
-                !(await compare(credentials.password, user.password))
+                !(await verifyPassword(credentials.password, user.password))
               )
                 return null
-              return await prisma.$transaction(async (tx) => {
+              const verifiedHash = user.password
+              const authenticated = await prisma.$transaction(async (tx) => {
                 const fresh = await lockSecurityUser(tx, user.id)
                 if (
-                  fresh.password !== user.password ||
+                  fresh.password !== verifiedHash ||
                   fresh.email !== user.email ||
                   fresh.sessionVersion !== user.sessionVersion
                 )
@@ -237,6 +243,24 @@ export const authOptions: NextAuthOptions = {
                     : {}),
                 }
               })
+              if (authenticated && needsPasswordRehash(verifiedHash)) {
+                try {
+                  const upgraded = await hashPassword(credentials.password)
+                  await auditContext.run({ prismaAuditDisabled: true }, () =>
+                    prisma.user.updateMany({
+                      where: {
+                        id: authenticated.id,
+                        password: verifiedHash,
+                        sessionVersion: authenticated.sessionVersion,
+                      },
+                      data: { password: upgraded },
+                    })
+                  )
+                } catch {
+                  // Best-effort transparent upgrade to Argon2id; login still succeeds.
+                }
+              }
+              return authenticated
             } catch (error) {
               if (
                 reports(

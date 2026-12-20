@@ -27,9 +27,9 @@ import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import { withScheme } from '@/lib/links/compose'
 import {
   type ShortLink,
-  shortLinkUpdateSchema,
   shortLinkUrl,
-} from '@/lib/links/schema'
+  validateShortLinkDestination,
+} from '@/lib/links/url'
 import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
@@ -268,13 +268,10 @@ function LinkSheetBody({
   const save = async () => {
     if (destination === null || busy || running.current) return
     // Checked here first, with the reason under the field.
-    const checked = shortLinkUpdateSchema.safeParse({
-      url: withScheme(destination.trim()),
-    })
-    if (!checked.success)
-      return setInvalid(
-        checked.error.issues[0]?.message ?? 'Check the address and try again.'
-      )
+    const invalidReason = validateShortLinkDestination(
+      withScheme(destination.trim())
+    )
+    if (invalidReason) return setInvalid(invalidReason)
     setInvalid(null)
     running.current = true
     setBusy(true)

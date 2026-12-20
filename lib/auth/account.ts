@@ -44,13 +44,17 @@ export type Account = Omit<AccountRow, 'roles'> & {
 /**
  * What every account's access also depends on: the role everyone holds and
  * the email policy. Start it beside the read of the account's own row.
+ * Deduplicated per request so role revocations take effect immediately across
+ * all replicas.
  */
 export function accountPolicy(): Promise<[RoleSummary | null, EmailConfig]> {
   return Promise.all([
-    prisma.role.findUnique({
-      where: { systemKey: EVERYONE_ROLE },
-      select: roleSelect,
-    }),
+    oncePerRequest('account:everyone-role', () =>
+      prisma.role.findUnique({
+        where: { systemKey: EVERYONE_ROLE },
+        select: roleSelect,
+      })
+    ),
     getEmailConfig(),
   ])
 }

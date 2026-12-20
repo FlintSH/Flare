@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   signedIn: true,
   findMany: vi.fn(),
   count: vi.fn(),
-  groupBy: vi.fn(),
+  queryRaw: vi.fn(),
   auditWrite: vi.fn(),
 }))
 vi.mock('@/lib/auth', () => ({
@@ -22,8 +22,8 @@ vi.mock('@/lib/database/prisma', () => ({
     auditEvent: {
       findMany: mocks.findMany,
       count: mocks.count,
-      groupBy: mocks.groupBy,
     },
+    $queryRaw: mocks.queryRaw,
   },
 }))
 
@@ -34,8 +34,10 @@ beforeEach(() => {
   mocks.signedIn = true
   mocks.findMany.mockResolvedValue([])
   mocks.count.mockResolvedValue(0)
-  mocks.groupBy.mockImplementation(async ({ by }: { by: string[] }) =>
-    by[0] === 'category' ? [{ category: 'files' }] : [{ action: 'file.create' }]
+  mocks.queryRaw.mockImplementation(async (strings: TemplateStringsArray) =>
+    strings.join('?').includes('SELECT category AS val')
+      ? [{ val: 'files' }]
+      : [{ val: 'file.create' }]
   )
 })
 

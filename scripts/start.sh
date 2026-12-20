@@ -1,10 +1,14 @@
 #!/bin/sh
 
+PRISMA_CLI="/app/node_modules/prisma/build/index.js"
+export CHECKPOINT_DISABLE=1
+export PRISMA_HIDE_UPDATE_MESSAGE=1
+
 # Connect without migrating, so a failing migration stops the start with its
 # own error instead of being retried as an unreachable database. A missing
 # database counts as reachable: migrate deploy creates it.
 database_reachable() {
-    output=$(echo 'SELECT 1' | pnpm prisma db execute --stdin --schema prisma/schema.prisma 2>&1) && return 0
+    output=$(echo 'SELECT 1' | node "$PRISMA_CLI" db execute --stdin --schema /app/prisma/schema.prisma 2>&1) && return 0
     case $output in
         *P1003*) return 0 ;;
     esac
@@ -41,7 +45,7 @@ if ! wait_for_db; then
 fi
 
 echo "Running database migrations..."
-if ! pnpm prisma migrate deploy; then
+if ! node "$PRISMA_CLI" migrate deploy --schema /app/prisma/schema.prisma; then
     echo "Failed to run migrations" >&2
     exit 1
 fi
@@ -59,4 +63,5 @@ if ! node /app/scripts/hash-file-passwords.js; then
 fi
 
 echo "Starting the application..."
-exec pnpm start
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+exec node /app/server.js

@@ -18,7 +18,7 @@ import {
   CLASSIC_PALETTE,
   LEGACY_COLOR_MESSAGE,
   legacyColorValue,
-} from '@/lib/customization/legacy-appearance'
+} from '@/lib/customization/legacy-palette'
 import { cn } from '@/lib/utils'
 
 interface ColorConfig {

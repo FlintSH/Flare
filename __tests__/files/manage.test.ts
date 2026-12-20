@@ -1,4 +1,3 @@
-import { compare } from 'bcryptjs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type AuditInput, configureAuditWriter } from '@/lib/audit'
@@ -10,6 +9,7 @@ import {
   updateFileSettings,
 } from '@/lib/files/manage'
 import { loggers } from '@/lib/logger'
+import { verifyPassword } from '@/lib/security/password-hash'
 
 const mocks = vi.hoisted(() => {
   const tx = {
@@ -106,7 +106,9 @@ describe('changing file settings', () => {
     })
     const { data } = files.update.mock.lastCall![0]
     expect(Object.keys(data)).toEqual(['password'])
-    expect(await compare('correct horse battery', data.password)).toBe(true)
+    expect(await verifyPassword('correct horse battery', data.password)).toBe(
+      true
+    )
 
     for (const password of ['', null]) {
       await updateFileSettings(owner, 'file-one', { password })

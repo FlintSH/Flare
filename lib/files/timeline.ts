@@ -10,6 +10,24 @@ import {
 } from '@/lib/library/contract'
 import { visualMatchIds } from '@/lib/search/visual/search'
 
+const SEARCH_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 60_000 }
+
+/**
+ * Run a search read with a transaction-local custom plan so Postgres does not
+ * switch to a generic single-threaded index scan after five prepared calls on
+ * skewed multi-user libraries.
+ */
+function withSearchPlan<T>(
+  hasSearch: boolean,
+  run: (db: Prisma.TransactionClient | typeof prisma) => Promise<T>
+): Promise<T> {
+  if (!hasSearch) return run(prisma)
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SET LOCAL plan_cache_mode = 'force_custom_plan'`
+    return run(tx)
+  }, SEARCH_TRANSACTION_OPTIONS)
+}
+
 /** A database-clock read plus one aggregate; no file metadata or IDs are loaded. */
 export async function fileTimeline(
   userId: string,
@@ -33,6 +51,7 @@ export async function fileTimeline(
   const snapshot = clock.snapshot.toISOString()
   const filters = new URLSearchParams(params)
   filters.set('snapshot', snapshot)
+  const search = params.get('search') || ''
   const { where, sql } = fileListFilters(
     userId,
     filters,
@@ -40,7 +59,9 @@ export async function fileTimeline(
   )
   const sort = fileSort(params.get('sortBy') || 'newest')
   if (!isDateOrder(sort)) {
-    const total = await prisma.file.count({ where })
+    const total = await withSearchPlan(Boolean(search), (db) =>
+      db.file.count({ where })
+    )
     return {
       total,
       snapshot,
@@ -64,21 +85,21 @@ export async function fileTimeline(
   // weeks start Monday; local interval arithmetic keeps DST weeks/months correct.
   // Truncating straight to the bucket's starting instant converts each row
   // once and sorts 8-byte keys, about a third less work than a local timestamp.
-  const rows = await prisma.$queryRaw<
-    { from: Date; to: Date; count: bigint }[]
-  >(Prisma.sql`
-    SELECT bucket AT TIME ZONE 'UTC' AS "from",
-      ((bucket AT TIME ZONE ${timezone} + ${interval}) AT TIME ZONE ${timezone})
-        AT TIME ZONE 'UTC' AS "to",
-      count
-    FROM (
-      SELECT date_trunc(${groupBy}, f."uploadedAt" AT TIME ZONE 'UTC', ${timezone}) AS bucket,
-        COUNT(*) AS count
-      FROM "File" f WHERE ${sql}
-      GROUP BY bucket
-    ) buckets
-    ORDER BY bucket ${order}
-  `)
+  const rows = await withSearchPlan(Boolean(search), (db) =>
+    db.$queryRaw<{ from: Date; to: Date; count: bigint }[]>(Prisma.sql`
+      SELECT bucket AT TIME ZONE 'UTC' AS "from",
+        ((bucket AT TIME ZONE ${timezone} + ${interval}) AT TIME ZONE ${timezone})
+          AT TIME ZONE 'UTC' AS "to",
+        count
+      FROM (
+        SELECT date_trunc(${groupBy}, f."uploadedAt" AT TIME ZONE 'UTC', ${timezone}) AS bucket,
+          COUNT(*) AS count
+        FROM "File" f WHERE ${sql}
+        GROUP BY bucket
+      ) buckets
+      ORDER BY bucket ${order}
+    `)
+  )
   let total = 0
   const buckets = rows.map((row) => {
     const offset = total

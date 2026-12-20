@@ -14,7 +14,7 @@ import { Label } from '@/components/ui/label'
 
 import { RECOVERY_CODE_INPUT_LENGTH } from '@/lib/auth/security/policy'
 import { updateProfile } from '@/lib/client/profile'
-import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-policy'
+import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-rules'
 
 import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'

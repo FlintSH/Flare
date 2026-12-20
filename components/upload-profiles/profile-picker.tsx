@@ -21,7 +21,7 @@ import {
   UPLOAD_DEFAULTS,
   type UploadProfileOptions,
   type UploadProfileView,
-} from '@/lib/uploads/schema'
+} from '@/lib/uploads/defaults'
 
 import {
   accountKey,

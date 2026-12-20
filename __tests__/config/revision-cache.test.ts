@@ -50,6 +50,7 @@ const { DEFAULT_CONFIG, configSchema, getConfig, getConfigOrDefaults } =
 const { loggers } = await import('@/lib/logger')
 const { getEmailConfig, getSavedEmailConfig } =
   await import('@/lib/email/config')
+const { emailConfigSchema } = await import('@/lib/email/schema')
 
 function saved(
   edit: (config: typeof DEFAULT_CONFIG) => void = () => {},
@@ -261,5 +262,44 @@ describe('configuration revision cache', () => {
     const email = await getSavedEmailConfig()
     email.verification.mode = 'all_users'
     expect((await getSavedEmailConfig()).verification.mode).toBe('off')
+  })
+
+  it('caches parsed effective email settings per config revision and env', async () => {
+    saved((config) => (config.settings.email.recovery.enabled = false), 'row-p')
+    const parse = vi.spyOn(emailConfigSchema, 'parse')
+
+    const first = await getEmailConfig()
+    const second = await getEmailConfig()
+    const third = await getEmailConfig()
+
+    expect(first.recovery.enabled).toBe(false)
+    expect(second).toBe(first)
+    expect(third).toBe(first)
+    expect(Object.isFrozen(first)).toBe(true)
+    const initialParses = parse.mock.calls.length
+    expect(initialParses).toBeGreaterThan(0)
+
+    // Repeat calls with the same revision and environment do zero Zod parses.
+    await getEmailConfig()
+    expect(parse.mock.calls.length).toBe(initialParses)
+
+    // Changing the config revision invalidates the cached email config.
+    saved(
+      (config) => (config.settings.email.recovery.enabled = true),
+      'row-p',
+      '101'
+    )
+    const updated = await getEmailConfig()
+    expect(updated.recovery.enabled).toBe(true)
+    expect(updated).not.toBe(first)
+
+    // Changing an email env override invalidates without a DB revision bump.
+    vi.stubEnv('FLARE_EMAIL_RECOVERY_ENABLED', 'false')
+    try {
+      expect((await getEmailConfig()).recovery.enabled).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    expect((await getEmailConfig()).recovery.enabled).toBe(true)
   })
 })

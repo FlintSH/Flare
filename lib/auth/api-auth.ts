@@ -49,6 +49,8 @@ export type AuthenticatedUser = {
   agentConnection?: { id: string; scopes: string[] }
 }
 
+const LAST_USED_TOUCH_INTERVAL_MS = 60_000
+
 export async function getAuthenticatedUser(
   req: Request
 ): Promise<AuthenticatedUser | null> {
@@ -71,9 +73,17 @@ export async function getAuthenticatedUser(
     if (account.emailAccessRequired) return null
     setAuditActor({ id: account.id, name: account.name, tokenId: token.id })
     // Best-effort activity metadata must not make an otherwise valid request fail.
-    await prisma.apiToken
-      .update({ where: { id: token.id }, data: { lastUsedAt: new Date() } })
-      .catch(() => {})
+    // Debounce writes to once per minute (mirroring BrowserSession.lastSeenAt) to
+    // avoid row-lock and WAL contention under concurrent bearer traffic.
+    const now = new Date()
+    if (
+      !token.lastUsedAt ||
+      now.getTime() - token.lastUsedAt.getTime() >= LAST_USED_TOUCH_INTERVAL_MS
+    ) {
+      await prisma.apiToken
+        .update({ where: { id: token.id }, data: { lastUsedAt: now } })
+        .catch(() => {})
+    }
     return {
       ...authenticated(account, 'token'),
       apiToken: {

@@ -283,6 +283,7 @@ model File {
   @@index([searchIndexedAt])
   @@index([userId, folderId])
   @@index([userId, uploadedAt(sort: Desc), id])
+  @@index([userId, size(sort: Desc), id])
   @@index([userId, mimeType])
   @@index([path])
 }

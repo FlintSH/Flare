@@ -68,19 +68,22 @@ import { Switch } from '@/components/ui/switch'
 
 import { apiRequest } from '@/lib/client/request'
 import { saveBlobAsFile } from '@/lib/client/save-file'
+import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 import { LOGO_ACCEPT, logoProblem } from '@/lib/customization/logo'
 import { PALETTE_PRESETS, presetPalettes } from '@/lib/customization/presets'
 import {
   type AppearanceCommand,
   type AppearanceDocument,
   type CustomizationState,
-  DEFAULT_APPEARANCE,
   type Palette,
   appearanceDocumentSchema,
   appearancePackSchema,
 } from '@/lib/customization/schema'
 import { exportAppearancePack } from '@/lib/customization/state'
-import { type EmbedCardTemplates, instanceEmbedCard } from '@/lib/embeds/schema'
+import {
+  type EmbedCardTemplates,
+  instanceEmbedCard,
+} from '@/lib/embeds/defaults'
 import { CUSTOM_STYLES_PERMISSION } from '@/lib/permissions/settings'
 import { cn } from '@/lib/utils'
 

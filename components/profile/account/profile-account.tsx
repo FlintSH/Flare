@@ -23,7 +23,7 @@ import { RECOVERY_CODE_INPUT_LENGTH } from '@/lib/auth/security/policy'
 import { updateProfile } from '@/lib/client/profile'
 import { apiRequest } from '@/lib/client/request'
 import { AVATAR_ACCEPT, avatarProblem } from '@/lib/storage/avatar-policy'
-import { ACCOUNT_NAME_MIN_LENGTH } from '@/lib/users/account-policy'
+import { ACCOUNT_NAME_MIN_LENGTH } from '@/lib/users/account-rules'
 
 import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'

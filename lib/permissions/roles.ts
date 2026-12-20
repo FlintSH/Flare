@@ -120,13 +120,13 @@ export async function updateRole(
       throw new PermissionError('Only Everyone may use position zero', 400)
     assertMayChange(actor, next)
     await check?.(tx, { before: current.permissions, after: next.permissions })
-    const updated = await tx.role.update({
+    const saved = await tx.role.update({
       where: { id },
       data: changes,
       select: roleSelect,
     })
     await assertAccessibleAdministrator(tx)
-    return updated
+    return saved
   })
 }
 

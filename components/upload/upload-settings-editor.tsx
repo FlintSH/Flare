@@ -16,7 +16,7 @@ import {
   settingsSetHere,
   uploadSettingsParts,
 } from '@/lib/uploads/choices'
-import { PROFILE_TAG_LIMIT, UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
+import { PROFILE_TAG_LIMIT, UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 
 import { useFolders } from '@/hooks/use-folders'
 import { useTags } from '@/hooks/use-tags'

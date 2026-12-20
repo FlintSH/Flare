@@ -5,7 +5,7 @@ import { useCallback, useLayoutEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { type LibraryList, libraryChanged } from '@/lib/library/changes'
-import { nameKey } from '@/lib/library/names'
+import { nameKey } from '@/lib/library/normalize'
 
 import {
   accountKey,

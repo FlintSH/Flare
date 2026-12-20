@@ -1,5 +1,8 @@
 import { fileTypeFromBuffer } from 'file-type'
+import { type ChildProcess, fork } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
+import { join } from 'node:path'
 import type { Readable } from 'node:stream'
 
 import { readBoundedStream } from '@/lib/files/stream-guard'
@@ -21,6 +24,10 @@ const MAX_SOURCE_BYTES = 32 * 1024 ** 2
 const MAX_SOURCE_PIXELS = 100_000_000
 /** How long reading an original may take, and again how long resizing it may. */
 const MAX_SECONDS = 20
+/** How long an idle thumbnail worker stays alive before exiting to free RSS. */
+const WORKER_IDLE_MS = 15_000
+/** How long a forked thumbnail worker has to send its ready handshake. */
+const WORKER_STARTUP_MS = 10_000
 /**
  * Resizes that may wait for a slot. Past this the answer is the original at
  * once, so a flood of requests can't queue without end.
@@ -53,10 +60,41 @@ type ThumbnailState = {
   waiting: (() => void)[]
 }
 
-// Route bundles each load their own copy of this module; they share one cache.
+type WorkerAnswer = {
+  ready?: boolean
+  id?: number
+  result?: Buffer | Uint8Array | null
+  error?: string
+}
+
+type PendingResize = {
+  child: ChildProcess
+  resolve: (result: Thumbnail) => void
+  reject: (error: Error) => void
+  timer: ReturnType<typeof setTimeout>
+  cleanupAbort?: () => void
+}
+
+type WorkerState = {
+  child: ChildProcess | null
+  ready: Promise<ChildProcess> | null
+  pending: Map<number, PendingResize>
+  nextId: number
+  idle: ReturnType<typeof setTimeout> | null
+  /** Test overrides; unset in production. */
+  scriptPath?: string
+  idleMs?: number
+  requestMs?: number
+  startupMs?: number
+}
+
+// Route bundles each load their own copy of this module; they share one cache
+// and one forked resize worker.
 const stateKey = Symbol.for('flare.files.thumbnails')
+const workerStateKey = Symbol.for('flare.files.thumbnailWorker')
 const processState = globalThis as typeof globalThis & {
   [stateKey]?: ThumbnailState
+  [workerStateKey]?: WorkerState
 }
 const state: ThumbnailState = (processState[stateKey] ??= {
   cached: new Map(),
@@ -65,6 +103,367 @@ const state: ThumbnailState = (processState[stateKey] ??= {
   running: 0,
   waiting: [],
 })
+const workerState: WorkerState = (processState[workerStateKey] ??= {
+  child: null,
+  ready: null,
+  pending: new Map(),
+  nextId: 1,
+  idle: null,
+})
+
+class WorkerUnavailableError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'WorkerUnavailableError'
+  }
+}
+
+const defaultWorkerPath = () =>
+  join(
+    /* turbopackIgnore: true */ process.cwd(),
+    'lib',
+    'files',
+    'thumbnail-worker.mjs'
+  )
+
+/**
+ * Use the isolated worker process by default in development and production,
+ * while staying in-process under test runners (unless explicitly opted in with
+ * `FLARE_THUMBNAIL_IN_PROCESS=0`) or when `FLARE_THUMBNAIL_IN_PROCESS=1`.
+ */
+function shouldUseWorker(): boolean {
+  if (process.env.FLARE_THUMBNAIL_IN_PROCESS === '1') return false
+  if (process.env.FLARE_THUMBNAIL_IN_PROCESS === '0') return true
+  if (process.env.NODE_ENV === 'test' || Boolean(process.env['VITEST'])) {
+    return false
+  }
+  return true
+}
+
+function unrefWorker(child: ChildProcess) {
+  child.unref()
+  const channel = child.channel as { unref?: () => void } | undefined
+  channel?.unref?.()
+  const stderr = child.stderr as { unref?: () => void } | null
+  stderr?.unref?.()
+}
+
+function refWorker(child: ChildProcess) {
+  child.ref()
+  const channel = child.channel as { ref?: () => void } | undefined
+  channel?.ref?.()
+}
+
+function clearIdleTimer() {
+  if (workerState.idle) {
+    clearTimeout(workerState.idle)
+    workerState.idle = null
+  }
+}
+
+function stopWorker(
+  child: ChildProcess | null = workerState.child,
+  signal: NodeJS.Signals = 'SIGTERM'
+) {
+  if (!child) return
+  if (workerState.child === child) {
+    clearIdleTimer()
+    workerState.child = null
+    workerState.ready = null
+  }
+  try {
+    child.kill(signal)
+  } catch {
+    // Already exited.
+  }
+}
+
+function scheduleIdleStop() {
+  clearIdleTimer()
+  if (!workerState.child || workerState.pending.size > 0) return
+  unrefWorker(workerState.child)
+  const idleMs = workerState.idleMs ?? WORKER_IDLE_MS
+  workerState.idle = setTimeout(() => {
+    workerState.idle = null
+    if (workerState.pending.size === 0 && workerState.child) {
+      stopWorker(workerState.child, 'SIGTERM')
+    } else {
+      scheduleIdleStop()
+    }
+  }, idleMs)
+  workerState.idle.unref()
+}
+
+function failAllForChild(child: ChildProcess, error: Error) {
+  for (const [id, pending] of workerState.pending) {
+    if (pending.child !== child) continue
+    clearTimeout(pending.timer)
+    pending.cleanupAbort?.()
+    workerState.pending.delete(id)
+    pending.reject(error)
+  }
+}
+
+function startWorker(): Promise<ChildProcess> {
+  clearIdleTimer()
+  if (
+    workerState.child &&
+    workerState.child.connected &&
+    workerState.child.exitCode === null &&
+    workerState.child.signalCode === null
+  ) {
+    return Promise.resolve(workerState.child)
+  }
+  if (workerState.ready) return workerState.ready
+
+  const scriptPath = workerState.scriptPath ?? defaultWorkerPath()
+  if (!existsSync(scriptPath)) {
+    return Promise.reject(
+      new WorkerUnavailableError(
+        `Thumbnail worker script not found at ${scriptPath}`
+      )
+    )
+  }
+
+  const startupMs = workerState.startupMs ?? WORKER_STARTUP_MS
+  const workerExecArgv =
+    typeof process.versions?.node === 'string' &&
+    !('bun' in process.versions) &&
+    !('deno' in process.versions)
+      ? ['--max-old-space-size=192']
+      : []
+  const ready = new Promise<ChildProcess>((resolve, reject) => {
+    let child: ChildProcess
+    try {
+      child = fork(scriptPath, [], {
+        // Image buffers travel as binary typed arrays, not JSON number lists.
+        serialization: 'advanced',
+        execArgv: workerExecArgv,
+        env: {
+          ...process.env,
+          MALLOC_ARENA_MAX: process.env.MALLOC_ARENA_MAX ?? '2',
+        },
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      })
+    } catch (error) {
+      reject(
+        new WorkerUnavailableError(
+          `Thumbnail worker could not fork: ${error instanceof Error ? error.message : String(error)}`
+        )
+      )
+      return
+    }
+
+    let settled = false
+    let errors = ''
+    // Never let the stderr pipe alone keep the server alive on shutdown.
+    const stderr = child.stderr as { unref?: () => void } | null
+    stderr?.unref?.()
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (errors.length < 2000) errors += chunk.toString()
+    })
+
+    const startup = setTimeout(() => {
+      if (settled) return
+      settled = true
+      reject(new WorkerUnavailableError('Thumbnail worker did not start'))
+      try {
+        child.kill('SIGKILL')
+      } catch {
+        // Already exited.
+      }
+    }, startupMs)
+    startup.unref()
+
+    child.on('message', (message: WorkerAnswer) => {
+      if (message.ready) {
+        if (settled) return
+        settled = true
+        clearTimeout(startup)
+        if (workerState.ready !== ready) {
+          try {
+            child.kill('SIGTERM')
+          } catch {
+            // Already exited.
+          }
+          reject(
+            new WorkerUnavailableError(
+              'Thumbnail worker was replaced before starting'
+            )
+          )
+          return
+        }
+        workerState.child = child
+        if (workerState.pending.size === 0) unrefWorker(child)
+        resolve(child)
+        return
+      }
+
+      if (typeof message.id !== 'number') return
+      const pending = workerState.pending.get(message.id)
+      if (!pending || pending.child !== child) return
+      workerState.pending.delete(message.id)
+      clearTimeout(pending.timer)
+      pending.cleanupAbort?.()
+
+      if (workerState.pending.size === 0 && workerState.child === child) {
+        scheduleIdleStop()
+      }
+
+      if ('result' in message) {
+        const raw = message.result
+        if (raw === null || raw === undefined) {
+          pending.resolve(null)
+        } else if (Buffer.isBuffer(raw)) {
+          pending.resolve(raw)
+        } else if (ArrayBuffer.isView(raw)) {
+          pending.resolve(
+            Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
+          )
+        } else {
+          pending.reject(new Error('Thumbnail worker sent invalid output'))
+        }
+      } else {
+        pending.reject(new Error(message.error ?? 'Thumbnail worker failed'))
+      }
+    })
+
+    child.on('error', (error) => {
+      clearTimeout(startup)
+      if (!settled) {
+        settled = true
+        reject(
+          new WorkerUnavailableError(
+            `Thumbnail worker failed to start: ${error.message}`
+          )
+        )
+      }
+    })
+
+    child.on('exit', (code, signal) => {
+      clearTimeout(startup)
+      const detail = errors ? `: ${errors.trim().split('\n').pop()}` : ''
+      const message = `Thumbnail worker exited (${signal ?? code})${detail}`
+      if (workerState.child === child) {
+        clearIdleTimer()
+        workerState.child = null
+      }
+      if (workerState.ready === ready) {
+        workerState.ready = null
+      }
+      if (!settled) {
+        settled = true
+        reject(new WorkerUnavailableError(message))
+      } else if (signal !== 'SIGTERM') {
+        logger.debug(message)
+      }
+      failAllForChild(child, new Error(message))
+    })
+  })
+
+  workerState.ready = ready
+  ready.catch(() => {
+    if (workerState.ready === ready) workerState.ready = null
+  })
+  return ready
+}
+
+async function resizeInWorker(
+  source: Buffer,
+  width: number,
+  signal?: AbortSignal
+): Promise<Thumbnail> {
+  if (signal?.aborted) return null
+  let child = await startWorker()
+  if (
+    !child.connected ||
+    child.exitCode !== null ||
+    child.signalCode !== null
+  ) {
+    if (workerState.child === child) {
+      workerState.child = null
+      workerState.ready = null
+    }
+    child = await startWorker()
+  }
+  if (signal?.aborted) return null
+
+  clearIdleTimer()
+  refWorker(child)
+
+  const requestMs = workerState.requestMs ?? MAX_SECONDS * 1000
+  const id = workerState.nextId++
+
+  return new Promise<Thumbnail>((resolve, reject) => {
+    const settleIdle = () => {
+      if (workerState.pending.size === 0 && workerState.child === child) {
+        scheduleIdleStop()
+      }
+    }
+
+    const timer = setTimeout(() => {
+      const entry = workerState.pending.get(id)
+      if (!entry) return
+      workerState.pending.delete(id)
+      entry.cleanupAbort?.()
+      reject(new Error('Thumbnail worker timed out'))
+      if (workerState.child === child) stopWorker(child, 'SIGKILL')
+    }, requestMs)
+
+    let cleanupAbort: (() => void) | undefined
+    if (signal) {
+      const onAbort = () => {
+        const entry = workerState.pending.get(id)
+        if (!entry) return
+        workerState.pending.delete(id)
+        clearTimeout(timer)
+        settleIdle()
+        resolve(null)
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      cleanupAbort = () => signal.removeEventListener('abort', onAbort)
+    }
+
+    workerState.pending.set(id, {
+      child,
+      resolve,
+      reject,
+      timer,
+      cleanupAbort,
+    })
+
+    const failSend = (error: unknown) => {
+      const entry = workerState.pending.get(id)
+      if (!entry) return
+      workerState.pending.delete(id)
+      clearTimeout(timer)
+      entry.cleanupAbort?.()
+      settleIdle()
+      reject(
+        new Error(
+          `Thumbnail worker could not be reached: ${error instanceof Error ? error.message : String(error)}`
+        )
+      )
+    }
+
+    try {
+      child.send(
+        {
+          id,
+          source,
+          width,
+          maxPixels: MAX_SOURCE_PIXELS,
+          timeoutSeconds: Math.max(1, Math.ceil(requestMs / 1000)),
+        },
+        (error) => {
+          if (error) failSend(error)
+        }
+      )
+    } catch (error) {
+      failSend(error)
+    }
+  })
+}
 
 /**
  * The image library, loaded on first use: only thumbnails need it, and a
@@ -138,9 +537,10 @@ async function read(
   })
 }
 
-async function resize(source: Buffer, width: number): Promise<Thumbnail> {
-  const type = await fileTypeFromBuffer(source)
-  if (!type || !RESIZABLE.has(type.mime)) return null
+async function resizeInProcess(
+  source: Buffer,
+  width: number
+): Promise<Thumbnail> {
   const sharp = await loadSharp()
   const image = sharp(source, {
     limitInputPixels: MAX_SOURCE_PIXELS,
@@ -157,6 +557,24 @@ async function resize(source: Buffer, width: number): Promise<Thumbnail> {
       .timeout({ seconds: MAX_SECONDS })
       .toBuffer()
   )
+}
+
+async function resize(source: Buffer, width: number): Promise<Thumbnail> {
+  const type = await fileTypeFromBuffer(source)
+  if (!type || !RESIZABLE.has(type.mime)) return null
+  if (!shouldUseWorker()) return resizeInProcess(source, width)
+  try {
+    return await resizeInWorker(source, width)
+  } catch (error) {
+    if (error instanceof WorkerUnavailableError) {
+      logger.debug(
+        'Thumbnail worker unavailable, falling back to in-process sharp',
+        { error: error.message }
+      )
+      return resizeInProcess(source, width)
+    }
+    throw error
+  }
 }
 
 /** Where a copy is made from: the stored bytes, unless a source is given. */
@@ -194,6 +612,7 @@ async function make(
     logger.debug('Thumbnail source could not be read', reason(error))
     return null
   }
+  if (requesters.every((signal) => signal?.aborted)) return null
   const thumbnail = source
     ? await resize(source, width).catch((error) => {
         logger.debug('Thumbnail could not be resized', reason(error))

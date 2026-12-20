@@ -304,7 +304,7 @@ describe('POST /api/users', () => {
     )
     expect(response.status).toBe(200)
     const account = mocks.createAccount.mock.calls[0][1]
-    expect(account.password).toMatch(/^\$2[aby]\$10\$/)
+    expect(account.password).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/)
     expect(account.roleIds).toEqual(['role-a'])
     expect(account.emailExempt).toBe(true)
     expect(mocks.requireActorPermission.mock.calls).toEqual([

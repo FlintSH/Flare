@@ -14,8 +14,8 @@ import {
   SPECTACLE_CAPTURE_MODES,
   SPECTACLE_RECORDING_MODES,
   type UploaderClientId,
-  uploaderClients,
-} from '@/lib/uploads/uploader-clients'
+  uploaderClientCatalog,
+} from '@/lib/uploads/uploader-clients/catalog'
 
 import { DependencyNotice } from './tool-parts'
 import type { ToolSwitches } from './tool-switches'
@@ -89,7 +89,7 @@ function FlameshotOptions({
   return (
     <>
       <DependencyNotice
-        commands={uploaderClients.flameshot.dependencies(value)}
+        commands={uploaderClientCatalog.flameshot.dependencies(value)}
       />
       <Group title="Environment settings">
         <div className="divide-y rounded-lg border bg-card">
@@ -145,7 +145,7 @@ function SpectacleOptions({
   return (
     <>
       <DependencyNotice
-        commands={uploaderClients.spectacle.dependencies(value)}
+        commands={uploaderClientCatalog.spectacle.dependencies(value)}
       />
       <Group title="Script type">
         <RadioGroup

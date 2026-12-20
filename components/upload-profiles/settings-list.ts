@@ -17,8 +17,8 @@ import {
   type UploadProfileOptions,
   type UploadProfileUse,
   type UploadProfileView,
-  uploadRecipeSchema,
-} from '@/lib/uploads/schema'
+  parseUploadRecipe,
+} from '@/lib/uploads/defaults'
 
 /** What the profile list says is saved, as far as the rows need. */
 export type SavedSettings = {
@@ -216,7 +216,7 @@ export function profileFromFile(
     folderIds: readonly string[] | null
   }
 ): { name: string; options: UploadSettingsOptions; left: string | null } {
-  const { name, options } = uploadRecipeSchema.parse(content).profile
+  const { name, options } = parseUploadRecipe(content).profile
   const { tagIds, folderId, ...rest } = options
   const ownTags = known.tagIds && new Set(known.tagIds)
   const kept =

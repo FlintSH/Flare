@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
   role: { findUnique: vi.fn() },
   apiToken: { findUnique: vi.fn(), update: vi.fn() },
+  file: { count: vi.fn() },
   queryRaw: vi.fn(),
+  executeRaw: vi.fn(),
+  transaction: vi.fn(),
   emailConfig: vi.fn(),
   error: vi.fn(),
 }))
@@ -27,7 +30,10 @@ vi.mock('@/lib/database/prisma', () => ({
     user: mocks.user,
     role: mocks.role,
     apiToken: mocks.apiToken,
+    file: mocks.file,
     $queryRaw: mocks.queryRaw,
+    $executeRaw: mocks.executeRaw,
+    $transaction: mocks.transaction,
   },
 }))
 vi.mock('@/lib/email/config', () => ({
@@ -153,6 +159,22 @@ beforeEach(() => {
   mocks.apiToken.findUnique.mockResolvedValue(null)
   mocks.apiToken.update.mockResolvedValue({})
   mocks.emailConfig.mockResolvedValue({ enabled: false })
+  mocks.file.count.mockResolvedValue(4)
+  mocks.executeRaw.mockResolvedValue(0)
+  mocks.transaction.mockImplementation(
+    async (
+      callback: (tx: {
+        file: typeof mocks.file
+        $queryRaw: typeof mocks.queryRaw
+        $executeRaw: typeof mocks.executeRaw
+      }) => Promise<unknown>
+    ) =>
+      callback({
+        file: mocks.file,
+        $queryRaw: mocks.queryRaw,
+        $executeRaw: mocks.executeRaw,
+      })
+  )
   mocks.queryRaw.mockImplementation(async (query: Prisma.Sql) =>
     query.sql.includes('clock_timestamp')
       ? [{ snapshot: new Date('2026-10-06T12:00:00.000Z') }]
@@ -174,7 +196,16 @@ describe('timeline authentication and audit integration', () => {
     expect((await response.json()).data.total).toBe(2)
     expect(mocks.session).toHaveBeenCalledOnce()
     expect(mocks.apiToken.findUnique).not.toHaveBeenCalled()
+    expect(mocks.transaction).toHaveBeenCalledOnce()
+    expect(mocks.executeRaw).toHaveBeenCalledOnce()
+    const [planSql] = mocks.executeRaw.mock.calls[0] as [TemplateStringsArray]
+    expect(planSql.join('')).toContain(
+      "SET LOCAL plan_cache_mode = 'force_custom_plan'"
+    )
     expect(mocks.queryRaw).toHaveBeenCalledTimes(2)
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.queryRaw.mock.invocationCallOrder[1]
+    )
     const aggregate = mocks.queryRaw.mock.calls[1][0] as Prisma.Sql
     expect(aggregate.values).toContain(account.id)
     expect(aggregate.values).toContain(`%${search}%`)
@@ -235,6 +266,31 @@ describe('timeline authentication and audit integration', () => {
       else expect(event.details).not.toHaveProperty('tokenId')
     }
   )
+
+  it('skips the search-plan transaction when no search query is given', async () => {
+    const response = await GET(
+      new Request('https://flare.example/api/files/timeline')
+    )
+    expect(response.status).toBe(200)
+    expect(mocks.transaction).not.toHaveBeenCalled()
+    expect(mocks.executeRaw).not.toHaveBeenCalled()
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(2)
+  })
+
+  it('forces a custom plan for non-date-ordered timeline searches too', async () => {
+    const response = await GET(
+      new Request(
+        `https://flare.example/api/files/timeline?sortBy=largest&search=${encodeURIComponent(search)}`
+      )
+    )
+    expect(response.status).toBe(200)
+    expect((await response.json()).data.total).toBe(4)
+    expect(mocks.transaction).toHaveBeenCalledOnce()
+    expect(mocks.executeRaw).toHaveBeenCalledOnce()
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.file.count.mock.invocationCallOrder[0]
+    )
+  })
 
   it('denies a missing or revoked browser session before accessing library metadata', async () => {
     mocks.session.mockResolvedValue(null)

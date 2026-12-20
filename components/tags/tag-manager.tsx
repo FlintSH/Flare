@@ -34,8 +34,11 @@ import { Switch } from '@/components/ui/switch'
 
 import { apiRequest } from '@/lib/client/request'
 import { allows } from '@/lib/permissions/actions'
-import { TAG_NAME_MAX_LENGTH, TAG_RULE_MAX_LENGTH } from '@/lib/tags/schema'
-import type { TagView } from '@/lib/tags/schema'
+import {
+  TAG_NAME_MAX_LENGTH,
+  TAG_RULE_MAX_LENGTH,
+  type TagView,
+} from '@/lib/tags/constants'
 
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'

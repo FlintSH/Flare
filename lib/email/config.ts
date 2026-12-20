@@ -23,6 +23,7 @@ import { emailOverrides } from './environment'
 import { EmailHttpError } from './errors'
 import { effectiveVerificationMode, isEnforcedVerificationMode } from './policy'
 import {
+  DEFAULT_EMAIL_CONFIG,
   EmailConfig,
   emailConfigSchema,
   redactEmailConfig,
@@ -147,12 +148,75 @@ export async function getEmailConfigForUpdate(
   return config
 }
 
+const EMAIL_OVERRIDE_ENV_NAMES = emailOverrides(DEFAULT_EMAIL_CONFIG).map(
+  ({ name }) => name
+)
+const EMAIL_FILE_ENV_NAMES = [
+  ...EMAIL_OVERRIDE_ENV_NAMES.map((name) => `${name}_FILE`),
+  'FLARE_EMAIL_ENCRYPTION_KEY_FILE',
+]
+const EMAIL_SCALAR_ENV_NAMES = [
+  ...EMAIL_OVERRIDE_ENV_NAMES,
+  'NEXTAUTH_URL',
+  'FLARE_EMAIL_ENCRYPTION_KEY',
+  'NEXTAUTH_SECRET',
+]
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const child of Object.values(value)) deepFreeze(child)
+  }
+  return value
+}
+
+function captureEmailEnv(
+  env: Environment = process.env
+): (string | undefined)[] | null {
+  for (const fileVar of EMAIL_FILE_ENV_NAMES) {
+    if (env[fileVar]) return null
+  }
+  return EMAIL_SCALAR_ENV_NAMES.map((name) => env[name])
+}
+
+function sameEmailEnv(
+  a: (string | undefined)[],
+  b: (string | undefined)[]
+): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+// Keyed by the CachedConfigRow instance from readSavedConfigRow(), so every
+// committed revision gets a new WeakMap entry automatically and old rows GC.
+const cachedEffectiveConfigs = new WeakMap<
+  object,
+  { env: (string | undefined)[]; config: EmailConfig }
+>()
+
 export async function getEmailConfig(): Promise<EmailConfig> {
-  const config = effectiveConfig(await getSavedEmailConfig())
+  const row = await readSavedConfigRow()
+  const env = row ? captureEmailEnv() : null
+  if (row && env) {
+    const cached = cachedEffectiveConfigs.get(row)
+    if (cached && sameEmailEnv(cached.env, env)) return cached.config
+  }
+  const settings = (
+    row?.value as { settings?: { email?: unknown } } | null | undefined
+  )?.settings
+  const config = effectiveConfig(emailConfigSchema.parse(settings?.email ?? {}))
   // A mutation uses getEmailConfigForUpdate directly, keeping policy stable until
   // commit. Ordinary reads take the lock only to record an environment transition.
   if (config.verification.appliedMode !== effectiveVerificationMode(config))
     return prisma.$transaction(getEmailConfigForUpdate)
+  if (row && env) {
+    const frozen = deepFreeze(config)
+    cachedEffectiveConfigs.set(row, { env, config: frozen })
+    return frozen
+  }
   return config
 }
 
