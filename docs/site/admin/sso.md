@@ -20,12 +20,31 @@ The administrator recovery safeguard checks that an SSO-only administrator’s s
    https://files.example.com/api/auth/callback/oidc
    ```
 
-4. Ensure the provider permits the `openid email profile` scopes and returns a stable subject plus an email claim.
+4. Ensure the provider permits the `openid email profile` scopes and returns a stable subject plus an email claim, in the ID token or from its userinfo endpoint.
 5. Enter the issuer URL, client ID, and client secret in Flare. The issuer must serve discovery at `ISSUER/.well-known/openid-configuration`.
 6. Enable OIDC, set the sign-in button label, and save.
 7. Test sign-in in a separate browser/private window using a new eligible provider identity before enabling auto-login.
 
 Flare uses provider discovery, ID tokens, PKCE, and state checks. The callback origin should match `NEXTAUTH_URL` and your public HTTPS hostname. Do not enter a discovery-document URL as the issuer: Flare appends the discovery path itself.
+
+### What Flare checks
+
+The sign-in button starts SSO with a `POST` that carries the page's CSRF token. Opening `/api/auth/signin/oidc` in a browser shows the sign-in page instead of going to the provider. Flare then refuses a sign-in, before any account is created or found, when:
+
+- The provider's response names another issuer in its `iss` parameter. A provider whose discovery document advertises `authorization_response_iss_parameter_supported` must send `iss` on every response. Both checks happen before Flare redeems the code.
+- The ID token's signature doesn't verify with a key from the provider's `jwks_uri`, or its `iss` or `aud` doesn't match the issuer and client ID.
+- The ID token has no `iss`, `sub`, `aud`, `exp` or `iat`, or it expired more than 10 seconds ago by the server clock.
+- Its `azp` names another client, or it names several audiences without an `azp`.
+- It carries a `nonce`. Flare sends none, so a token with one was issued for another request.
+- Its `at_hash` doesn't match the access token issued with it.
+
+Flare 3.2 and earlier made the same checks through next-auth, but accepted only RS256 signatures; Flare now accepts any algorithm the provider's published key supports, such as ES256. Some rolling builds from December 2026 checked only the signature, issuer, audience and expiry, allowed 15 seconds of clock difference, and started SSO from a plain link.
+
+When a provider replaces a signing key, even under the same key ID, Flare fetches the key set again as soon as a token doesn't verify with its saved copy, at most once every 30 seconds. Some rolling builds kept refusing sign-ins for up to 10 minutes after such a change.
+
+When the provider refuses, the code exchange fails or one of these checks fails, Flare writes `SSO sign-in failed:` and the reason to the server log at the `error` level, for example `SSO sign-in failed: OIDC ID token azp claim names another client`. The person only sees a generic message. The line can quote the provider's own error text, but Flare never writes tokens or the client secret to it.
+
+Flare's account rules don't write that line. When the provider shared no email, an account with that email already exists, automatic sign-up is off, a new account's email isn't verified, or the account requires a passkey or local two-factor authentication, the login page tells the person which one. The [audit log](/admin/audit) records a failed `auth.login` with the method `oidc`, under **Sign-ins**.
 
 <Screenshot src="/screenshots/preferences/settings-access.png" alt="Access settings with registration and OIDC provider controls" caption="Password registration and OIDC provisioning are separate access decisions." />
 
@@ -51,7 +70,7 @@ A session that ends without a sign-out, for example one an administrator revokes
 
 ## Account creation and identity
 
-Flare identifies an OIDC account by **issuer and subject**, not by its email alone. New provisioned accounts inherit **Everyone**, just like local registrations. Assign additional roles through **Users** when needed. Provider groups or role claims are not mapped to Flare roles; changing identity-provider membership does not edit Flare role assignments. Existing OIDC accounts keep their assigned Flare roles on sign-in.
+Flare identifies an OIDC account by **issuer and subject**, not by its email alone. A provider that sends the subject as a number, such as `12345`, links the account as that number's text, as Flare 3.2 and earlier did; some rolling builds from December 2026 refused such sign-ins. New provisioned accounts inherit **Everyone**, just like local registrations. Assign additional roles through **Users** when needed. Provider groups or role claims are not mapped to Flare roles; changing identity-provider membership does not edit Flare role assignments. Existing OIDC accounts keep their assigned Flare roles on sign-in.
 
 | Situation                                                             | Result                                      |
 | --------------------------------------------------------------------- | ------------------------------------------- |
@@ -62,6 +81,8 @@ Flare identifies an OIDC account by **issuer and subject**, not by its email alo
 | Different identity using an existing linked account's email           | Sign-in rejected; the original link remains |
 | New identity without an email                                         | Sign-in rejected                            |
 | New identity without verified email when required                     | Sign-in rejected                            |
+
+When the ID token has no email, Flare asks the provider's userinfo endpoint for the same subject and takes both the address and `email_verified` from that answer. An `email_verified` in the ID token without an address there vouches for nothing, so an address userinfo doesn't mark verified counts as unverified. Flare 3.2 and earlier read only the ID token and refused such a sign-in. Some rolling builds from December 2026 took the ID token's `email_verified` for the userinfo address.
 
 Precreating a local user with the same email does **not** provision an SSO identity. An explicit account-linking flow is not available. Local users continue using their password, and linked users use their original provider identity. Older configuration data containing `allowLinking` may be accepted, but that field is ignored.
 
@@ -95,15 +116,15 @@ When trust is enabled, Flare accepts a verified claim tied to the current accoun
 
 ## Common sign-in messages
 
-| Message                                 | Administrator action                                                                                                      |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Provider did not share an email address | Configure the email claim and requested scopes                                                                            |
-| Account with this email already exists  | Ask the person to use local sign-in or their original linked identity; do not expect email-based linking                  |
-| Automatic sign-up is disabled           | Review whether auto-provisioning should be enabled for eligible provider users                                            |
-| Provider has not verified this email    | Complete provider verification or deliberately reconsider the verified-email requirement                                  |
-| Account requires a passkey              | Use local login's passkey or dedicated recovery option; resetting the provider/password does not disable the requirement. |
-| Account uses local two-factor           | Sign in with the account's password and authenticator or recovery code, or a passkey; SSO stays refused for this account. |
-| Generic sign-in failure                 | Check callback URI, issuer discovery, secret, provider logs, public origin, and connectivity                              |
+| Message                                 | Administrator action                                                                                                                              |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Provider did not share an email address | Configure the email claim and requested scopes                                                                                                    |
+| Account with this email already exists  | Ask the person to use local sign-in or their original linked identity; do not expect email-based linking                                          |
+| Automatic sign-up is disabled           | Review whether auto-provisioning should be enabled for eligible provider users                                                                    |
+| Provider has not verified this email    | Complete provider verification or deliberately reconsider the verified-email requirement                                                          |
+| Account requires a passkey              | Use local login's passkey or dedicated recovery option; resetting the provider/password does not disable the requirement.                         |
+| Account uses local two-factor           | Sign in with the account's password and authenticator or recovery code, or a passkey; SSO stays refused for this account.                         |
+| Generic sign-in failure                 | Read the `SSO sign-in failed:` server log line, then check callback URI, issuer discovery, secret, provider logs, public origin, and connectivity |
 
 The passkey and two-factor refusals open the local sign-in form (`/auth/login?local=1`) with the message, so auto-login doesn't send the person straight back to the provider.
 

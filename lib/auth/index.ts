@@ -272,15 +272,28 @@ export const authOptions: AuthOptions = {
                 !(await verifyPassword(credentials.password!, user.password))
               )
                 return null
-              const verifiedHash = user.password
+              let verifiedHash = user.password
               const authenticated = await prisma.$transaction(async (tx) => {
                 const fresh = await lockSecurityUser(tx, user.id)
                 if (
-                  fresh.password !== verifiedHash ||
                   fresh.email !== user.email ||
                   fresh.sessionVersion !== user.sessionVersion
                 )
                   return null
+                // A concurrent sign-in may have upgraded the stored hash since
+                // it was read. The password still counts if it matches the
+                // hash stored now; a changed password no longer matches.
+                if (fresh.password !== verifiedHash) {
+                  if (
+                    !fresh.password ||
+                    !(await verifyPassword(
+                      credentials.password!,
+                      fresh.password
+                    ))
+                  )
+                    return null
+                  verifiedHash = fresh.password
+                }
                 if (fresh.passkeyRequired)
                   throw new Error(SignInError.PasskeyRequired)
                 if (fresh.totpSecret && !credentials.code)
@@ -304,15 +317,20 @@ export const authOptions: AuthOptions = {
               if (authenticated && needsPasswordRehash(verifiedHash)) {
                 try {
                   const upgraded = await hashPassword(credentials.password!)
-                  await auditContext.run({ prismaAuditDisabled: true }, () =>
-                    prisma.user.updateMany({
-                      where: {
-                        id: authenticated.id,
-                        password: verifiedHash,
-                        sessionVersion: authenticated.sessionVersion,
-                      },
-                      data: { password: upgraded },
-                    })
+                  // A Prisma query runs when it is awaited, so await it inside
+                  // the context: returned unawaited, it would run after the
+                  // context ends and be audited as an anonymous password change.
+                  await auditContext.run(
+                    { ...auditContext.getStore(), prismaAuditDisabled: true },
+                    async () =>
+                      await prisma.user.updateMany({
+                        where: {
+                          id: authenticated.id,
+                          password: verifiedHash,
+                          sessionVersion: authenticated.sessionVersion,
+                        },
+                        data: { password: upgraded },
+                      })
                   )
                 } catch {
                   // Best-effort transparent upgrade to Argon2id; login still succeeds.

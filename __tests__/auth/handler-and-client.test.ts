@@ -275,6 +275,44 @@ describe('auth protocol handler (/api/auth/*)', () => {
     )
   })
 
+  it.each([
+    ['/api/auth/signin', 'callbackUrl=http%3A%2F%2Flocalhost%3A3000'],
+    [
+      '/api/auth/signin?callbackUrl=%2Fdashboard%2Ffiles&error=SessionRequired',
+      'callbackUrl=http%3A%2F%2Flocalhost%3A3000%2Fdashboard%2Ffiles&error=SessionRequired',
+    ],
+    [
+      '/api/auth/signin/credentials',
+      'callbackUrl=http%3A%2F%2Flocalhost%3A3000&error=credentials',
+    ],
+    [
+      '/api/auth/signin/oidc?callbackUrl=https%3A%2F%2Fevil.example.test%2F',
+      'callbackUrl=http%3A%2F%2Flocalhost%3A3000&error=oidc',
+    ],
+  ])(
+    'GET %s leads to the sign-in page as next-auth did',
+    async (path, query) => {
+      const response = await handleAuthRequest(new Request(`${APP}${path}`))
+      expect(response.status).toBe(302)
+      expect(response.headers.get('location')).toBe(`/auth/login?${query}`)
+      expect(response.headers.getSetCookie()).toEqual([])
+      expect(mocks.config).not.toHaveBeenCalled()
+    }
+  )
+
+  it('GET /api/auth/signin falls back to the callback URL cookie', async () => {
+    const response = await handleAuthRequest(
+      new Request(`${APP}/api/auth/signin`, {
+        headers: {
+          cookie: `${authCookieNames(false).callbackUrl}=${encodeURIComponent(`${APP}/dashboard/settings`)}`,
+        },
+      })
+    )
+    expect(response.headers.get('location')).toBe(
+      '/auth/login?callbackUrl=http%3A%2F%2Flocalhost%3A3000%2Fdashboard%2Fsettings'
+    )
+  })
+
   it('rejects credentials callback with 403 on missing CSRF and returns 401 on invalid credentials', async () => {
     const { csrfToken, cookieValue } = createCsrfToken(SECRET)
     const names = authCookieNames(false)

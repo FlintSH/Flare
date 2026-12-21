@@ -1,5 +1,6 @@
 import { getConfig } from '@/lib/config'
 import { isOidcProviderConfigured } from '@/lib/config/oidc'
+import { createLogger } from '@/lib/logger'
 import {
   getRequestContext,
   parseCookieHeader,
@@ -38,6 +39,24 @@ import { SIGN_IN_PATH } from './sign-in'
 
 export interface AuthHandlerOptions {
   secret?: string
+}
+
+const logger = createLogger('auth')
+
+/**
+ * Records why an SSO sign-in failed, at the error level next-auth used. The
+ * person only sees a generic message, so this line is how an operator finds
+ * the cause. Only the reason's message is written: never tokens or secrets.
+ */
+function logSsoFailure(
+  step: 'start' | 'callback',
+  code: string,
+  reason: unknown
+) {
+  const text = (reason instanceof Error ? reason.message : String(reason))
+    .replace(/\p{Cc}+/gu, ' ')
+    .slice(0, 500)
+  logger.error(`SSO sign-in failed: ${text}`, undefined, { step, code })
 }
 
 function resolveBaseUrl(request: Request): string {
@@ -440,6 +459,33 @@ async function handleSignOut(
   })
 }
 
+/**
+ * `GET /api/auth/signin[/<provider>]`: next-auth's sign-in page, which is
+ * Flare's login page. It never starts a sign-in; like next-auth, it passes on
+ * the callback URL and an `error`, which defaults to the provider ID.
+ */
+function handleSignInPage(
+  request: Request,
+  cookies: Map<string, string>,
+  baseUrl: string,
+  secure: boolean,
+  providerId?: string
+): Response {
+  const query = new URL(request.url).searchParams
+  const callbackUrl = resolveCallbackUrl(
+    query.get('callbackUrl') ||
+      cookies.get(authCookieNames(secure).callbackUrl),
+    baseUrl
+  )
+  const error = query.get('error') ?? providerId
+  return redirectResponse(
+    `${SIGN_IN_PATH}?callbackUrl=${encodeURIComponent(callbackUrl)}${
+      error ? `&error=${encodeURIComponent(error)}` : ''
+    }`
+  )
+}
+
+/** `POST /api/auth/signin/oidc` with the CSRF token: starts an SSO sign-in. */
 async function handleOidcSignIn(
   request: Request,
   cookies: Map<string, string>,
@@ -448,20 +494,13 @@ async function handleOidcSignIn(
   secure: boolean
 ): Promise<Response> {
   const names = authCookieNames(secure)
-  let body: Record<string, string> = {}
-  if (request.method === 'POST') {
-    body = await readBodyParams(request)
-    if (
-      !verifyCsrfToken(cookies.get(names.csrfToken), body.csrfToken, secret)
-    ) {
-      const errorUrl = `${baseUrl.replace(/\/$/, '')}${SIGN_IN_PATH}?csrf=true`
-      return redirectOrJson(errorUrl, wantsJsonRedirect(request, body), {
-        statusForJson: 403,
-      })
-    }
+  const body = await readBodyParams(request)
+  const returnJson = wantsJsonRedirect(request, body)
+  if (!verifyCsrfToken(cookies.get(names.csrfToken), body.csrfToken, secret)) {
+    const errorUrl = `${baseUrl.replace(/\/$/, '')}${SIGN_IN_PATH}?csrf=true`
+    return redirectOrJson(errorUrl, returnJson, { statusForJson: 403 })
   }
 
-  const returnJson = wantsJsonRedirect(request, body)
   const config = await getConfig()
   const oidc = config.settings.general.oidc
   if (!isOidcProviderConfigured(oidc)) {
@@ -470,9 +509,10 @@ async function handleOidcSignIn(
     })
   }
 
-  const queryCallback = new URL(request.url).searchParams.get('callbackUrl')
   const callbackUrl = resolveCallbackUrl(
-    body.callbackUrl ?? queryCallback ?? cookies.get(names.callbackUrl),
+    body.callbackUrl ??
+      new URL(request.url).searchParams.get('callbackUrl') ??
+      cookies.get(names.callbackUrl),
     baseUrl
   )
 
@@ -490,7 +530,8 @@ async function handleOidcSignIn(
       statusForJson: 200,
       setCookies: setCookieHeaders,
     })
-  } catch {
+  } catch (error) {
+    logSsoFailure('start', 'OAuthSignin', error)
     return redirectOrJson(`${SIGN_IN_PATH}?error=OAuthSignin`, returnJson, {
       statusForJson: 500,
     })
@@ -512,6 +553,14 @@ async function handleOidcCallback(
   const providerError = url.searchParams.get('error')
 
   if (providerError || !code || !state) {
+    const description = url.searchParams.get('error_description')
+    logSsoFailure(
+      'callback',
+      'OAuthCallback',
+      providerError
+        ? `the provider answered ${providerError}${description ? ` (${description.slice(0, 200)})` : ''}`
+        : `the provider's response has no ${code ? 'state' : 'code'}`
+    )
     return redirectResponse(
       `${SIGN_IN_PATH}?error=OAuthCallback`,
       clearedTransient
@@ -521,6 +570,7 @@ async function handleOidcCallback(
   const config = await getConfig()
   const oidc = config.settings.general.oidc
   if (!isOidcProviderConfigured(oidc)) {
+    logSsoFailure('callback', 'OAuthCallback', 'SSO is not configured')
     return redirectResponse(
       `${SIGN_IN_PATH}?error=OAuthCallback`,
       clearedTransient
@@ -537,9 +587,11 @@ async function handleOidcCallback(
       cookies,
       code,
       state,
+      iss: url.searchParams.get('iss'),
     })
     profile = completed.profile
-  } catch {
+  } catch (error) {
+    logSsoFailure('callback', 'OAuthCallback', error)
     return redirectResponse(
       `${SIGN_IN_PATH}?error=OAuthCallback`,
       clearedTransient
@@ -630,10 +682,12 @@ async function dispatchAuthRequest(
     return handleSignOut(request, cookies, baseUrl, secret, secure)
   }
 
-  if (action === 'signin' && providerId === 'oidc') {
-    if (method === 'GET' || method === 'POST') {
-      return handleOidcSignIn(request, cookies, baseUrl, secret, secure)
-    }
+  if (action === 'signin' && method === 'GET') {
+    return handleSignInPage(request, cookies, baseUrl, secure, providerId)
+  }
+
+  if (action === 'signin' && providerId === 'oidc' && method === 'POST') {
+    return handleOidcSignIn(request, cookies, baseUrl, secret, secure)
   }
 
   if (action === 'callback' && providerId === 'oidc' && method === 'GET') {
@@ -661,7 +715,8 @@ async function dispatchAuthRequest(
 
 /**
  * Handles all `/api/auth/*` endpoints (`csrf`, `providers`, `session`,
- * `callback/:provider`, `signout`, `signin/oidc`, `callback/oidc`, `error`).
+ * `callback/:provider`, `signout`, `signin`, `signin/oidc`, `callback/oidc`,
+ * `error`).
  */
 export async function handleAuthRequest(
   request: Request,

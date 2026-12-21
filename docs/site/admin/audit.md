@@ -84,7 +84,7 @@ When a folder or tag is deleted with its files, search for `file.delete` to see 
 
 Some operations produce several events: a request result and individual changes made while handling it can both be relevant. Bulk and background operations may provide counts or IDs instead of a separate readable filename for every affected object. Anonymous or unresolvable activity cannot always name an account; background jobs can be attributed to the system. The audit viewer is not a complete HTTP access log or a replacement for application error logs.
 
-A password or sign-in address change records one `user.update` event for the account, whether the person changes it, an administrator edits it, or a reset or confirmation link applies it.
+A password or sign-in address change records one `user.update` event for the account, whether the person changes it, an administrator edits it, or a reset or confirmation link applies it. Replacing an older password hash with Argon2id on the account's next sign-in keeps the same password, so it records nothing. Some rolling builds from December 2026 recorded it as a `user.updateMany` of `password` by an anonymous actor.
 
 A person signing out their own sessions records `auth.session.revoked` for one session, with its ID as the target, or `auth.sessions.revoked` for several, in the `authentication` category with target type `session`. The details of `auth.sessions.revoked` give `count`, the number of sessions signed out, and `includesCurrent`: `false` for **Sign out everywhere else**, which keeps the person's own session, and `true` when every session ended.
 
