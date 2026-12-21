@@ -53,6 +53,11 @@ const CREDENTIAL_PROVIDERS = new Set([
 type SessionListener = (session: Session | null) => void
 const localListeners = new Set<SessionListener>()
 
+// Marks this tab's own messages. A BroadcastChannel delivers to every other
+// channel of the same name, this tab's provider included, which has already
+// been told of the change.
+const TAB_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+
 function notifyLocalListeners(session: Session | null) {
   for (const listener of localListeners) {
     listener(session)
@@ -61,7 +66,7 @@ function notifyLocalListeners(session: Session | null) {
 
 function broadcastAuthChange() {
   if (typeof window === 'undefined') return
-  const payload = { type: 'session', timestamp: Date.now() }
+  const payload = { type: 'session', timestamp: Date.now(), source: TAB_ID }
   try {
     if (typeof BroadcastChannel !== 'undefined') {
       const channel = new BroadcastChannel(AUTH_CHANNEL_NAME)
@@ -129,6 +134,30 @@ async function fetchSessionFromServer(
     return session
   } catch {
     return null
+  }
+}
+
+/**
+ * Asks the server to refresh this browser's session. `undefined` when the
+ * refresh didn't reach a working server: offline, a proxy's 503 during a
+ * restart, or a CSRF refusal.
+ */
+async function refreshSessionOnServer(): Promise<Session | null | undefined> {
+  try {
+    const csrfToken = await fetchCsrfToken()
+    const response = await fetch('/api/auth/session', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({ csrfToken }),
+    })
+    if (!response.ok) return undefined
+    return parseSessionPayload(await response.json())
+  } catch {
+    return undefined
   }
 }
 
@@ -332,6 +361,12 @@ export function SessionProvider({
     }
   }, [initialSession])
 
+  // The session a failed refresh keeps.
+  const dataRef = useRef(data)
+  useEffect(() => {
+    dataRef.current = data
+  }, [data])
+
   const applySession = useCallback((next: Session | null) => {
     setData(next)
     setStatus(next ? 'authenticated' : 'unauthenticated')
@@ -357,7 +392,9 @@ export function SessionProvider({
     if (typeof BroadcastChannel !== 'undefined') {
       try {
         channel = new BroadcastChannel(AUTH_CHANNEL_NAME)
-        channel.onmessage = () => {
+        channel.onmessage = (event: MessageEvent) => {
+          if ((event.data as { source?: unknown } | null)?.source === TAB_ID)
+            return
           void fetchSessionFromServer({ broadcast: false })
         }
       } catch {
@@ -388,27 +425,17 @@ export function SessionProvider({
 
   const update = useCallback(async (): Promise<Session | null> => {
     setStatus('loading')
-    try {
-      const csrfToken = await fetchCsrfToken()
-      const response = await fetch('/api/auth/session', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json',
-        },
-        body: JSON.stringify({ csrfToken }),
-      })
-      const next = response.ok
-        ? parseSessionPayload(await response.json())
-        : null
-      notifyLocalListeners(next)
-      broadcastAuthChange()
-      return next
-    } catch {
-      const fallback = await fetchSessionFromServer({ broadcast: false })
-      return fallback
+    const next = await refreshSessionOnServer()
+    if (next === undefined) {
+      // Keep the session as it was rather than sign the page out, as
+      // next-auth did.
+      const kept = dataRef.current
+      setStatus(kept ? 'authenticated' : 'unauthenticated')
+      return null
     }
+    notifyLocalListeners(next)
+    broadcastAuthChange()
+    return next
   }, [])
 
   const value = useMemo<SessionContextValue>(

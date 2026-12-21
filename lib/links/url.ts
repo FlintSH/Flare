@@ -3,6 +3,7 @@
  * apart from the Zod schemas in `schema.ts`, so client routes don't bundle
  * the validator.
  */
+import { characterCount } from '@/lib/utils/text'
 
 /** The most characters a custom ending may have. */
 export const SHORT_CODE_MAX_LENGTH = 64
@@ -58,7 +59,7 @@ export function validateShortLinkInput(input: {
   if (urlProblem) return { ok: false, error: urlProblem }
   const code = input.code?.trim() || undefined
   if (code !== undefined) {
-    if (code.length > SHORT_CODE_MAX_LENGTH)
+    if (characterCount(code) > SHORT_CODE_MAX_LENGTH)
       return {
         ok: false,
         error: `Endings can be at most ${SHORT_CODE_MAX_LENGTH} characters.`,

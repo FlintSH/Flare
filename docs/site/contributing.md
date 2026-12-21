@@ -719,7 +719,7 @@ node scripts/perf/loading-states.cjs --base http://localhost:3312 \
 
 ## Bundled fonts
 
-The application serves Inter from `public/fonts/inter/Inter-latin.woff2` and `Inter-other.woff2`, which `scripts/fonts/split-inter.py` makes from `Inter-VariableFont_opsz_wght.ttf` in the same folder. After replacing that TTF, rebuild both files and copy the two `unicode-range` values the script prints into `app/fonts.ts`:
+The application serves Inter from `app/fonts/Inter-latin.woff2` and `Inter-other.woff2`, which `app/globals.css` loads by relative address so the build copies them to `/assets/` under hashed names, and which every page's font preload names through the build manifest. `server/static.ts` also answers their 3.1 addresses under `/fonts/inter/` with the build's copy. `scripts/fonts/split-inter.py` makes both from `public/fonts/inter/Inter-VariableFont_opsz_wght.ttf`. After replacing that TTF, rebuild both files and copy the two `unicode-range` values the script prints into `app/globals.css`:
 
 ```sh
 python3 -m venv /tmp/fonts && /tmp/fonts/bin/pip install fonttools brotli

@@ -7,16 +7,17 @@
 Inter-latin.woff2 holds the characters English and Western European pages
 use; Inter-other.woff2 holds every other character of the same font. Both keep
 the weight and optical-size axes, hinting and all layout features, so text is
-drawn exactly as the TTF draws it. The script prints the `unicode-range` of
-each file for app/fonts.ts.
+drawn exactly as the TTF draws it. The script writes them to app/fonts/ and
+prints the `unicode-range` of each file for app/globals.css.
 """
 from pathlib import Path
 
 from fontTools import subset
 from fontTools.ttLib import TTFont
 
-FONTS = Path(__file__).resolve().parents[2] / "public" / "fonts" / "inter"
-SOURCE = FONTS / "Inter-VariableFont_opsz_wght.ttf"
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "public" / "fonts" / "inter" / "Inter-VariableFont_opsz_wght.ttf"
+FONTS = ROOT / "app" / "fonts"
 # The range Google Fonts serves as "latin".
 LATIN = (
     "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,"

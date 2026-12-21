@@ -28,6 +28,7 @@ import {
 import { iconSvg } from './icons'
 import {
   getDevReactRefreshHead,
+  getFontPreloadHref,
   getSharePageStylesheets,
   getSpaAssets,
 } from './manifest'
@@ -246,8 +247,13 @@ export function renderDocumentHtml({
     )
   }
 
+  const fontHref = getFontPreloadHref()
+  if (fontHref) {
+    headParts.push(
+      `<link rel="preload" as="font" type="font/woff2" crossorigin href="${escapeAttr(fontHref)}">`
+    )
+  }
   headParts.push(
-    '<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/inter/Inter-latin.woff2">',
     `<link rel="icon" href="${escapeAttr(favicon.href)}" type="${escapeAttr(favicon.type)}">`
   )
 

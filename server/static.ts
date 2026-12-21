@@ -3,6 +3,8 @@ import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 
+import { getBuiltAssetFile } from './html/manifest'
+
 const MIME_TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
   '.gif': 'image/gif',
@@ -197,6 +199,13 @@ const PUBLIC_STATIC_FILES = new Set([
   '/wayland.svg',
 ])
 
+// Flare 3.1 and 3.2 served the two WOFF2 files here too. They now come from
+// the build's copy, or from the source file in dev.
+const EARLIER_FONT_ADDRESSES = new Map([
+  ['/fonts/inter/Inter-latin.woff2', 'app/fonts/Inter-latin.woff2'],
+  ['/fonts/inter/Inter-other.woff2', 'app/fonts/Inter-other.woff2'],
+])
+
 export async function serveStaticAsset(
   request: Request,
   pathname: string
@@ -210,12 +219,25 @@ export async function serveStaticAsset(
     )
   }
 
+  // Fonts that custom CSS may load by name. A later release can replace one
+  // under the same name, so they are not cached for good; pages load their
+  // fonts from `/assets/` under hashed names.
   if (pathname.startsWith('/fonts/')) {
+    const source = EARLIER_FONT_ADDRESSES.get(pathname)
+    if (source) {
+      const built = getBuiltAssetFile(source)
+      return serveStaticFile(
+        request,
+        built ? DIST_CLIENT_DIR : process.cwd(),
+        built ?? source,
+        'public, max-age=86400'
+      )
+    }
     return serveStaticFile(
       request,
       PUBLIC_DIR,
       pathname.slice(1),
-      'public, max-age=31536000, immutable'
+      'public, max-age=86400'
     )
   }
 

@@ -4,6 +4,7 @@
  * carry the validator.
  */
 import type { AppearanceDocument } from '@/lib/customization/schema'
+import { characterCount } from '@/lib/utils/text'
 
 import { isEmbedTemplate } from './template'
 
@@ -74,13 +75,13 @@ export function isValidPersonalEmbed(embed: PersonalEmbed): boolean {
   if (embed.design !== 'inherit' && embed.design !== 'custom') return false
   if (embed.color !== '' && !HEX_COLOR.test(embed.color)) return false
   return (
-    embed.siteName.length <= EMBED_LIMITS.siteName &&
+    characterCount(embed.siteName) <= EMBED_LIMITS.siteName &&
     isEmbedTemplate(embed.siteName) &&
-    embed.author.length <= EMBED_LIMITS.author &&
+    characterCount(embed.author) <= EMBED_LIMITS.author &&
     isEmbedTemplate(embed.author) &&
-    embed.title.length <= EMBED_LIMITS.title &&
+    characterCount(embed.title) <= EMBED_LIMITS.title &&
     isEmbedTemplate(embed.title) &&
-    embed.description.length <= EMBED_LIMITS.description &&
+    characterCount(embed.description) <= EMBED_LIMITS.description &&
     isEmbedTemplate(embed.description)
   )
 }
