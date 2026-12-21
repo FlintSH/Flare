@@ -146,7 +146,9 @@ export function modelStore(
     })
     try {
       await pipeline(
-        Readable.fromWeb(response.body as import('stream/web').ReadableStream),
+        Readable.fromWeb(
+          response.body as unknown as import('stream/web').ReadableStream
+        ),
         counter,
         createWriteStream(partial)
       )

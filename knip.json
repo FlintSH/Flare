@@ -7,7 +7,7 @@
     "components/**/*.{ts,tsx}",
     "lib/**/*.{ts,tsx}",
     "hooks/**/*.{ts,tsx}",
-    "scripts/**/*.{js,mjs,cjs}",
+    "scripts/**/*.{js,mjs,cjs,ts}",
     "vite.config.ts"
   ],
   "project": ["**/*.{ts,tsx}"],

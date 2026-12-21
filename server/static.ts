@@ -174,8 +174,14 @@ export async function serveStaticFile(
     return new Response(null, { status: 200, headers })
   }
 
+  if (typeof Bun !== 'undefined') {
+    return new Response(Bun.file(servedPath), { status: 200, headers })
+  }
+
   const stream = createReadStream(servedPath)
-  const webStream = Readable.toWeb(stream) as ReadableStream<Uint8Array>
+  const webStream = Readable.toWeb(
+    stream
+  ) as unknown as ReadableStream<Uint8Array>
   return new Response(webStream, { status: 200, headers })
 }
 

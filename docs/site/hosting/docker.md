@@ -77,7 +77,7 @@ volumes:
   uploads:
 ```
 
-Compose waits for the database health check before starting Flare. Flare's entrypoint also waits for the database, applies Prisma migrations, initializes configuration, migrates legacy file passwords, and starts `/app/dist/server/index.mjs` directly with Node.js (serving the Hono server, API routes, server-rendered share pages, and Vite-built frontend assets from `/app/dist/client`). It uses the traced runtime dependencies and Prisma CLI built into the image and installs or generates nothing. It retries only the connection, 30 times at 2-second intervals; the migration step creates the database named in `DATABASE_URL` if the server doesn't have it yet. If any step fails, the container exits before starting Flare, and its log ends with that step's error. One file password that can't be hashed doesn't stop the start: the log names the file, and its password won't open it until a later start hashes it or its owner sets a new one. Earlier images ran a Next.js standalone server at `/app/server.js`, retried a failing migration as if the database were unreachable, started Flare after a failed configuration or password migration, and regenerated the Prisma client at every start (`Ensuring Prisma Client is generated...` in the log). The image keeps `/app/server.js` as a symlink to `/app/dist/server/index.mjs` for custom startup overrides that still point there. [Docker documents the dependency behavior](https://docs.docker.com/compose/how-tos/startup-order/).
+Compose waits for the database health check before starting Flare. Flare's entrypoint also waits for the database, applies Prisma migrations, initializes configuration, migrates legacy file passwords, and starts `/app/dist/server/index.mjs` directly with Bun via `Bun.serve` (serving the Hono server, API routes, server-rendered share pages, and Vite-built frontend assets from `/app/dist/client`). All startup steps (`prisma`, `scripts/migrate-config.js`, `scripts/hash-file-passwords.js`, and the server itself) execute under `bun` using the traced runtime dependencies and Prisma CLI built into the image, installing or generating nothing. It retries only the connection, 30 times at 2-second intervals; the migration step creates the database named in `DATABASE_URL` if the server doesn't have it yet. If any step fails, the container exits before starting Flare, and its log ends with that step's error. One file password that can't be hashed doesn't stop the start: the log names the file, and its password won't open it until a later start hashes it or its owner sets a new one. Upgrading from earlier Node.js images keeps the same `nextjs:nodejs` (UID/GID `1001:1001`) `/app/uploads` ownership, environment variables, active browser sessions, stored passwords, and PostgreSQL schema without manual migration. The image keeps `/app/server.js` as a symlink to `/app/dist/server/index.mjs` (and includes Bun's `node` compatibility shim) so custom startup overrides that still point there continue to work. [Docker documents the dependency behavior](https://docs.docker.com/compose/how-tos/startup-order/).
 
 ## 3. Start Flare
 
@@ -147,7 +147,7 @@ cd Flare
 docker build -t flare:local .
 ```
 
-Use `flare:local` as `FLARE_IMAGE` in your deployment. The Dockerfile builds on `node:24-bookworm-slim`, compiles the Vite React SPA (`dist/client/`) and esbuild Hono server bundle (`dist/server/index.mjs`), and copies only the `node_modules` actually imported by the server bundle alongside the extra packages required by startup migrations (`prisma`, `bcryptjs`) and OCR/visual-search child processes (`onnxruntime-node`, `@huggingface/tokenizers`, `sharp`). Client-only UI packages already bundled by Vite, unused Prisma WASM engines, duplicate query engine binaries, type declarations, source maps, and non-target-architecture ONNX libraries are stripped during the build while keeping `curl`, `openssl`, `ffmpeg`, writable `/app/uploads` and `/app/tmp` directories owned by `1001:1001`, and offline `pnpm prisma` support; see [what the image contains](./maintenance#smaller-official-image). The handbook, screenshots, CI files, and tests are left out of the build context, so a build needs none of them. If a build from an older checkout stops with `corepack: not found`, its Dockerfile uses `node:lts`, which became Node.js 26 without Corepack on 2026-10-28. Update the checkout, or change its three `FROM node:lts` lines to `FROM node:24`. To identify a custom rolling build in Settings:
+Use `flare:local` as `FLARE_IMAGE` in your deployment. The Dockerfile builds on `oven/bun:1.4.2-slim`, compiles the Vite React SPA (`dist/client/`) and `Bun.build` Hono server bundle (`dist/server/index.mjs`), and copies only the `node_modules` actually imported by the server bundle alongside the extra packages required by startup migrations (`prisma`, `@prisma/client`) and OCR/visual-search child processes (`onnxruntime-node`, `@huggingface/tokenizers`, `sharp`). Client-only UI packages already bundled by Vite, unused Prisma WASM engines, duplicate query engine binaries, type declarations, source maps, and non-target-architecture ONNX libraries are stripped during the build while keeping `curl`, `openssl`, `ffmpeg`, writable `/app/uploads` and `/app/tmp` directories owned by `1001:1001`, and offline `bun x prisma` support (no Node.js, Corepack, or `pnpm`); see [what the image contains](./maintenance#smaller-official-image). The handbook, screenshots, CI files, and tests are left out of the build context, so a build needs none of them. To identify a custom rolling build in Settings:
 
 ```sh
 docker build \
@@ -156,27 +156,26 @@ docker build \
   -t flare:local .
 ```
 
-For a source checkout outside Docker, use Node.js 22.13 or later and the exact pnpm release in `package.json`'s `packageManager` field. That pnpm release needs Node.js 22.13. CI and the official image use Node.js 24 (`node:24-bookworm-slim` in the image). Node.js 25 and later no longer include Corepack: on those versions, run `npm install -g corepack` before the commands below, or use Node.js 24. Supply `DATABASE_URL`, `NEXTAUTH_URL`, and `NEXTAUTH_SECRET` to the shell/process manager, then:
+For a source checkout outside Docker, use Bun 1.4 or later (CI and the official image use Bun `1.4.2` on `oven/bun:1.4.2-slim`). Supply `DATABASE_URL`, `NEXTAUTH_URL`, and `NEXTAUTH_SECRET` to the shell/process manager, then:
 
 ```sh
-corepack enable pnpm
-pnpm install --frozen-lockfile
-pnpm prisma migrate deploy
-node scripts/migrate-config.js
-node scripts/hash-file-passwords.js
-pnpm build
-pnpm start
+bun install --frozen-lockfile
+bun x prisma migrate deploy
+bun scripts/migrate-config.js
+bun scripts/hash-file-passwords.js
+bun run build
+bun run start
 ```
 
 Install ffmpeg too, for example with `apt install ffmpeg`, so video cards and link previews show a frame from the video. Flare runs `ffmpeg` from the `PATH`, or the program named by [`FLARE_FFMPEG_PATH`](./configuration#core-environment-variables). Without it Flare still starts and plays videos; their cards keep a video icon and their link previews show a generic picture, and the log says `Video thumbnails are off` once. The official image includes ffmpeg.
 
-Each command exits with a non-zero status when it fails, so stop there and fix the reported error before running the next one. `pnpm start` runs `node dist/server/index.mjs`, needs a completed `pnpm build`, and requires an always-running process manager. Run from the project root with writable `uploads` and `tmp` directories; `pnpm start` reads both from there. Builds write only `dist/client/` and `dist/server/` and never copy `uploads`. Supply environment variables directly to the process manager or shell (Node.js does not automatically read `.env.local`). For development use `pnpm dev` after setting up the database; it runs the Hono server and Vite dev middleware together on port 3000.
+Each command exits with a non-zero status when it fails, so stop there and fix the reported error before running the next one. `bun run start` runs `bun dist/server/index.mjs` (using native `Bun.serve`), needs a completed `bun run build`, and requires an always-running process manager. Run from the project root with writable `uploads` and `tmp` directories; `bun run start` reads both from there. Builds write only `dist/client/` and `dist/server/` and never copy `uploads`. Supply production environment variables directly to the process manager or shell. For development use `bun run dev` after setting up the database; it runs the Bun Hono server and proxies Vite dev assets and HMR on port 3000.
 
 ### Use the repository's Compose file
 
 The checkout's `docker-compose.yml` builds Flare from that source and starts PostgreSQL with the same protections as the example above: it reads its secrets from `.env` and refuses to start without them, PostgreSQL has no published port, and the app is published on `127.0.0.1:3000` only.
 
-Generate two different values with `openssl rand -hex 32`, then save `.env` in the checkout directory. If you already keep a `.env` there for `pnpm dev`, add these keys to it instead of replacing it.
+Generate two different values with `openssl rand -hex 32`, then save `.env` in the checkout directory. If you already keep a `.env` there for `bun run dev`, add these keys to it instead of replacing it.
 
 ```dotenv
 POSTGRES_PASSWORD=REPLACE_WITH_FIRST_GENERATED_VALUE

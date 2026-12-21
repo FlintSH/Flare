@@ -21,22 +21,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Must run before setup-node so the pnpm store can be located for caching.
-      - name: Install pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          node-version: 24
-          cache: 'pnpm'
+          bun-version: '1.4.2'
+
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
 
       - name: Install dependencies
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         with:
           timeout_minutes: 10
           max_attempts: 3
-          command: pnpm install --frozen-lockfile
+          command: bun install --frozen-lockfile
 
       # Vite keeps pre-bundled dependency metadata in node_modules/.vite so
       # repeat runs can reuse it when dependencies haven't changed.
@@ -45,16 +48,16 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vite
-          key: vite-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          key: vite-build-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
           restore-keys: |
-            vite-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            vite-build-${{ runner.os }}-${{ hashFiles('bun.lock') }}-
             vite-build-${{ runner.os }}-
 
       # Like the Docker image build, this needs no database: the install's
       # postinstall script generates the Prisma client. Code Quality checks
       # types, so the build skips the check it would repeat.
       - name: Build
-        run: pnpm build
+        run: bun run build
         env:
           NEXTAUTH_SECRET: test-secret
           NEXTAUTH_URL: http://localhost:3000
@@ -63,8 +66,8 @@ jobs:
       # Main saves after every push. A pull request saves once, and only when
       # nothing was saved for its lockfile yet, so its later pushes have a cache.
       - name: Save the build cache
-        if: github.event_name == 'push' || !startsWith(steps.build-cache.outputs.cache-matched-key, format('vite-build-{0}-{1}-', runner.os, hashFiles('pnpm-lock.yaml')))
+        if: github.event_name == 'push' || !startsWith(steps.build-cache.outputs.cache-matched-key, format('vite-build-{0}-{1}-', runner.os, hashFiles('bun.lock')))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vite
-          key: vite-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          key: vite-build-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}

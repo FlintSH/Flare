@@ -30,6 +30,15 @@ const ARGON2_PARAMS_PATTERN = /^m=([1-9]\d*),t=([1-9]\d*),p=([1-9]\d*)$/
 const SCRYPT_PARAMS_PATTERN = /^ln=([1-9]\d*),r=([1-9]\d*),p=([1-9]\d*)$/
 const PHC_BASE64_PATTERN = /^[A-Za-z0-9+/]+$/
 
+function getBunPassword() {
+  return typeof Bun !== 'undefined' &&
+    Bun.password &&
+    typeof Bun.password.hash === 'function' &&
+    typeof Bun.password.verify === 'function'
+    ? Bun.password
+    : null
+}
+
 function hasNativeArgon2() {
   return typeof crypto.argon2 === 'function'
 }
@@ -184,6 +193,14 @@ function scryptDerive(plain, salt, params) {
 }
 
 async function hashArgon2id(plain) {
+  const bunPassword = getBunPassword()
+  if (bunPassword) {
+    return bunPassword.hash(plain, {
+      algorithm: ARGON2_ALGORITHM,
+      memoryCost: ARGON2_MEMORY_KIB,
+      timeCost: ARGON2_PASSES,
+    })
+  }
   if (!hasNativeArgon2()) {
     const salt = crypto.randomBytes(SCRYPT_SALT_LENGTH)
     const derived = await scryptDerive(plain, salt, {
@@ -219,7 +236,16 @@ async function verifyArgon2id(plain, storedHash) {
     )
   }
   const parsed = parseArgon2idHash(storedHash)
-  if (!parsed || !hasNativeArgon2()) return false
+  if (!parsed) return false
+  const bunPassword = getBunPassword()
+  if (bunPassword) {
+    try {
+      return await bunPassword.verify(plain, storedHash)
+    } catch {
+      return false
+    }
+  }
+  if (!hasNativeArgon2()) return false
   const derived = await argon2Derive(plain, parsed.salt, {
     memory: parsed.memory,
     passes: parsed.passes,

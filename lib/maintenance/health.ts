@@ -1036,10 +1036,12 @@ export async function getMaintenanceSnapshot(
 
   const memory = process.memoryUsage()
   const build = getBuildInfo()
+  const runtimeVersion =
+    typeof Bun !== 'undefined' ? `Bun ${Bun.version}` : process.version
   const runtime: RuntimeInfo = {
     flareVersion: build.version,
     commit: build.commitSha,
-    nodeVersion: process.version,
+    nodeVersion: runtimeVersion,
     uptimeSeconds: Math.floor(process.uptime()),
     rssBytes: memory.rss,
     heapUsedBytes: memory.heapUsed,

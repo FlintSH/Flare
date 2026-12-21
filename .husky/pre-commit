@@ -4,10 +4,10 @@
 # Format the staged files; lint-staged stages its own changes and nothing else,
 # so unstaged and untracked files stay out of the commit.
 echo "🔍 Formatting staged files..."
-pnpm lint-staged
+bun --bun x lint-staged
 
 echo "🧹 Running lint check..."
-pnpm lint || (
+bun run lint || (
     echo "❌ Lint check failed. Please fix the issues and commit again."
     exit 1
 )

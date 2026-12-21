@@ -1,4 +1,3 @@
-import bcrypt from 'bcryptjs'
 import * as crypto from 'node:crypto'
 
 const ARGON2_ALGORITHM = 'argon2id' as const
@@ -37,6 +36,7 @@ const SCRYPT_PARAMS_PATTERN = /^ln=([1-9]\d*),r=([1-9]\d*),p=([1-9]\d*)$/
 const PHC_BASE64_PATTERN = /^[A-Za-z0-9+/]+$/
 
 type Argon2Fn = typeof crypto.argon2
+type BunPasswordApi = typeof Bun.password
 
 interface ParsedArgon2idHash {
   memory: number
@@ -52,6 +52,34 @@ interface ParsedScryptHash {
   p: number
   salt: Buffer
   hash: Buffer
+}
+
+function getBunPassword(): BunPasswordApi | null {
+  const bunGlobal = (globalThis as { Bun?: { password?: BunPasswordApi } }).Bun
+  return bunGlobal?.password &&
+    typeof bunGlobal.password.hash === 'function' &&
+    typeof bunGlobal.password.verify === 'function'
+    ? bunGlobal.password
+    : null
+}
+
+async function verifyBcryptNodeFallback(
+  plain: string,
+  storedHash: string
+): Promise<boolean> {
+  // Loaded dynamically only under Node.js (Vitest). Production runs on Bun and
+  // verifies legacy bcrypt hashes natively through Bun.password.verify without
+  // needing bcryptjs in the container image.
+  const specifier = ['bcrypt', 'js'].join('')
+  const mod = (await import(/* @vite-ignore */ specifier)) as {
+    compare?: (data: string, encrypted: string) => Promise<boolean>
+    default?: {
+      compare?: (data: string, encrypted: string) => Promise<boolean>
+    }
+  }
+  const compare = mod.compare ?? mod.default?.compare
+  if (typeof compare !== 'function') return false
+  return compare(plain, storedHash)
 }
 
 function getNativeArgon2(): Argon2Fn | null {
@@ -246,13 +274,20 @@ export async function hashPasswordScrypt(plain: string): Promise<string> {
 }
 
 /**
- * Hashes a password with Node's built-in async Argon2id (OWASP interactive
- * parameters: 19 MiB memory, 2 passes, parallelism 1, 32-byte tag, 16-byte
- * random salt) in standard PHC string format when supported (Node 24.7+),
- * falling back to Node's built-in async `scrypt` on Node 22. Both run on the
- * libuv thread pool without blocking the event loop.
+ * Hashes a password with Argon2id (OWASP interactive parameters: 19 MiB memory,
+ * 2 passes, parallelism 1, 32-byte tag) in standard PHC string format. Uses
+ * native `Bun.password.hash` on Bun, falling back to Node's built-in async
+ * `crypto.argon2` (Node 24.7+) or async `crypto.scrypt` (Node 22).
  */
 export async function hashPassword(plain: string): Promise<string> {
+  const bunPassword = getBunPassword()
+  if (bunPassword) {
+    return bunPassword.hash(plain, {
+      algorithm: ARGON2_ALGORITHM,
+      memoryCost: ARGON2_MEMORY_KIB,
+      timeCost: ARGON2_PASSES,
+    })
+  }
   const argon2Fn = getNativeArgon2()
   if (!argon2Fn) return hashPasswordScrypt(plain)
   const salt = crypto.randomBytes(ARGON2_SALT_LENGTH)
@@ -282,10 +317,20 @@ export async function verifyPassword(
     return false
   }
 
+  const bunPassword = getBunPassword()
+
   if (storedHash.startsWith('$argon2id$')) {
-    const argon2Fn = getNativeArgon2()
     const parsed = parseArgon2idHash(storedHash)
-    if (!argon2Fn || !parsed) return false
+    if (!parsed) return false
+    if (bunPassword) {
+      try {
+        return await bunPassword.verify(plain, storedHash)
+      } catch {
+        return false
+      }
+    }
+    const argon2Fn = getNativeArgon2()
+    if (!argon2Fn) return false
     try {
       const derived = await argon2Derive(argon2Fn, plain, parsed.salt, {
         memory: parsed.memory,
@@ -323,7 +368,10 @@ export async function verifyPassword(
 
   if (isBcryptHash(storedHash)) {
     try {
-      return await bcrypt.compare(plain, storedHash)
+      if (bunPassword) {
+        return await bunPassword.verify(plain, storedHash)
+      }
+      return await verifyBcryptNodeFallback(plain, storedHash)
     } catch {
       return false
     }
@@ -335,12 +383,13 @@ export async function verifyPassword(
 /**
  * Reports whether a stored password hash should be transparently upgraded to
  * the runtime's preferred hash format (legacy bcrypt hashes on every runtime,
- * weaker parameters, or scrypt hashes once running on Node 24.7+ with Argon2id).
+ * weaker parameters, or scrypt hashes once running on Bun or Node 24.7+ with
+ * Argon2id).
  */
 export function needsPasswordRehash(storedHash: string): boolean {
   if (typeof storedHash !== 'string' || storedHash.length === 0) return false
   if (isBcryptHash(storedHash)) return true
-  const hasArgon2 = getNativeArgon2() !== null
+  const hasArgon2 = getBunPassword() !== null || getNativeArgon2() !== null
   const scryptParsed = parseScryptHash(storedHash)
   if (scryptParsed) {
     if (hasArgon2) return true

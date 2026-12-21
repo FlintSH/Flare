@@ -509,7 +509,7 @@ export function toGuardedWebStream(
   body.on('error', () => {})
   body.once('close', release)
 
-  const source = Readable.toWeb(body) as ReadableStream<Uint8Array>
+  const source = Readable.toWeb(body) as unknown as ReadableStream<Uint8Array>
 
   if (options.signal?.aborted) {
     onAbort()
@@ -535,7 +535,7 @@ export function toGuardedWebStream(
         // (for example on a stalled local filesystem read() callback).
         readPromise.catch(() => {})
         const { done, value } = await new Promise<
-          ReadableStreamReadResult<Uint8Array>
+          { done: true; value?: undefined } | { done: false; value: Uint8Array }
         >((resolve, reject) => {
           if (terminalError) {
             reject(terminalError)
@@ -545,7 +545,11 @@ export function toGuardedWebStream(
           readPromise.then(
             (chunk) => {
               if (abortPull === reject) abortPull = null
-              resolve(chunk)
+              resolve(
+                chunk.done
+                  ? { done: true }
+                  : { done: false, value: chunk.value }
+              )
             },
             (err) => {
               if (abortPull === reject) abortPull = null

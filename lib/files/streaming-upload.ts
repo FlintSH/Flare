@@ -207,7 +207,7 @@ export async function parseSingleFileUpload({
       filePromise = (async () => {
         try {
           const destination = await resolveDestination({
-            filename: uploadDisplayName(info.filename) ?? 'file',
+            filename: uploadDisplayName(info.filename ?? '') ?? 'file',
             mimeType,
           })
           resolvedFilePath = destination.filePath
