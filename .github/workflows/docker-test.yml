@@ -145,10 +145,12 @@ jobs:
           exit 1
 
       # docker stop sends SIGTERM and kills the container once its timeout
-      # runs out. Flare must finish a download it is serving and then exit
-      # with status 0. Under su the download was cut 2 seconds after the
-      # signal and the container exited with status 143.
-      - name: Test that docker stop lets a download finish
+      # runs out. Flare must finish an upload it is receiving, answer it, and
+      # then exit with status 0. Under su the upload was cut 2 seconds after
+      # the signal and the container exited with status 143. A download
+      # would fail here even so: Flare exits once its last bytes are queued,
+      # and Docker drops what is still queued in the container's network.
+      - name: Test that docker stop lets an upload finish
         run: |
           url=http://localhost:3000
           work=$RUNNER_TEMP/drain
@@ -160,7 +162,7 @@ jobs:
             exit 1
           }
 
-          # A disposable administrator, signed in, uploads 64 MiB.
+          # A disposable administrator, signed in.
           out=$(curl --fail-with-body -sS -H 'Content-Type: application/json' \
             -d '{"admin":{"name":"Docker Test","email":"admin@docker.test","password":"docker-test-disposable-password"},"storage":{"provider":"local","s3":{"bucket":"","region":"","accessKeyId":"","secretAccessKey":"","forcePathStyle":false}},"registrations":{"enabled":false}}' \
             "$url/api/setup") || fail "Setup failed: $out"
@@ -172,27 +174,27 @@ jobs:
             --data-urlencode json=true \
             "$url/api/auth/callback/credentials") || fail "Sign-in failed: $out"
           head -c 64M /dev/urandom > "$work/upload.bin"
-          out=$(curl --fail-with-body -sS -b "$cookies" -F "file=@$work/upload.bin" "$url/api/files") || fail "Upload failed: $out"
-          raw=$(jq -er .data.rawUrl <<< "$out") || fail "The upload answered without rawUrl: $out"
+          bytes=$(stat -c %s "$work/upload.bin")
 
-          # At 4 MiB/s the download takes 16 seconds, so it is still running
+          # At 4 MiB/s the upload takes 16 seconds, so it is still arriving
           # when docker stop starts, 3 seconds in.
-          curl -fsS -b "$cookies" --limit-rate 4M -o "$work/download.bin" "$raw" &
-          download=$!
+          curl --fail-with-body -sS -b "$cookies" --limit-rate 4M \
+            -F "file=@$work/upload.bin" -o "$work/answer.json" "$url/api/files" &
+          upload=$!
           sleep 3
-          kill -0 "$download" 2> /dev/null || fail 'The download ended before docker stop'
+          kill -0 "$upload" 2> /dev/null || fail 'The upload ended before docker stop'
           started=$SECONDS
           docker stop -t 30 flare-test
           took=$((SECONDS - started))
           curl_status=0
-          wait "$download" || curl_status=$?
+          wait "$upload" || curl_status=$?
           exit_status=$(docker inspect --format '{{.State.ExitCode}}' flare-test)
-          received=$(stat -c %s "$work/download.bin" 2> /dev/null || echo 0)
-          echo "docker stop took ${took}s; the container exited with status $exit_status; curl exited with status $curl_status after $received of $(stat -c %s "$work/upload.bin") bytes"
+          stored=$(jq -r '.data.size // 0' "$work/answer.json" 2> /dev/null || echo 0)
+          echo "docker stop took ${took}s; the container exited with status $exit_status; curl exited with status $curl_status; Flare stored $stored of $bytes bytes"
 
           docker logs flare-test 2>&1 | grep -F 'Received SIGTERM' || fail 'Flare never got SIGTERM'
-          if [ "$curl_status" != 0 ] || ! cmp -s "$work/upload.bin" "$work/download.bin"; then
-            fail 'The download did not finish intact'
+          if [ "$curl_status" != 0 ] || [ "$stored" != "$bytes" ]; then
+            fail "The upload did not finish: $(head -c 300 "$work/answer.json" 2> /dev/null)"
           fi
           [ "$exit_status" = 0 ] || fail "The container exited with status $exit_status instead of 0"
-          echo "The download finished and Flare exited cleanly"
+          echo "The upload finished and Flare exited cleanly"

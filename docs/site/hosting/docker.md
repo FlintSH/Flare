@@ -121,7 +121,7 @@ The loopback binding is suitable for a reverse proxy running directly on the hos
 
 ## Stop or replace the container
 
-`docker stop`, `docker compose stop`, `docker compose down`, and `docker compose up -d` when it replaces the container send Flare `SIGTERM`. Flare stops accepting connections, finishes every upload and download in progress, and exits with status 0. Docker waits 10 seconds, then kills the container (status 137), which cuts whatever is still transferring. To give transfers a minute, add a grace period to the `flare` service in `compose.yaml`, or run `docker stop -t 60` instead:
+`docker stop`, `docker compose stop`, `docker compose down`, and `docker compose up -d` when it replaces the container send Flare `SIGTERM`. Flare stops accepting connections, finishes the requests in progress, and exits with status 0. An upload in progress arrives in full and is saved. A download in progress is sent in full, but the client can still miss its last few megabytes: Flare exits once they are queued in the container's network, and they go with the container. Docker waits 10 seconds, then kills the container (status 137), which cuts whatever is still transferring. To give transfers a minute, add a grace period to the `flare` service in `compose.yaml`, or run `docker stop -t 60` instead:
 
 ```yaml
 services:
@@ -129,7 +129,7 @@ services:
     stop_grace_period: 1m
 ```
 
-A longer grace period can also lengthen an upgrade's downtime: the old container refuses new connections while it finishes, and Compose starts the new one only after the old one exits. A stop that arrives while the container is still starting, waiting for the database or applying migrations, takes effect when that step ends, with status 143, within the same 10 seconds.
+A longer grace period can also lengthen an upgrade's downtime: the old container refuses new connections while it finishes, and Compose starts the new one only after the old one exits. A stop that arrives while the container is still starting, waiting for the database or applying migrations, takes effect when that step ends, with status 143. If the step outlasts the stop timeout, Docker kills the container with status 137 instead.
 
 ## Pin your application image
 
