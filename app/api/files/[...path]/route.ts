@@ -38,7 +38,11 @@ async function serveContent(request: Request, { params }: Context) {
       })
     } catch (error) {
       logger.error('File serve error:', error as Error)
-      return new Response(null, { status: 404 })
+      // The path ends in the file's extension, which some CDNs cache by.
+      return new Response(null, {
+        status: 404,
+        headers: { 'Cache-Control': 'private, no-store' },
+      })
     }
   })
 }

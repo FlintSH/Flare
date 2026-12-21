@@ -1,6 +1,7 @@
 import type { Readable } from 'node:stream'
 
 import { contentDisposition } from '@/lib/files/content-disposition'
+import { localFileBody } from '@/lib/files/sized-body'
 import {
   FILE_STREAM_LIMITS,
   acquireFileStreamSlot,
@@ -37,9 +38,8 @@ const gone = () => new HttpError(404, 'This export is no longer available.')
 /**
  * The account's finished export, named by `?id=` so a page showing an
  * export that has since been replaced gets a 404, never the newer ZIP. S3
- * sends it from a signed URL; local storage
- * is streamed from here, with byte ranges so an interrupted download can
- * resume.
+ * sends it from a signed URL; local storage sends it from here with its
+ * length and byte ranges, so an interrupted download can resume.
  */
 export const GET = api((request) =>
   withFileAdmission(request, async () => {
@@ -118,6 +118,35 @@ export const GET = api((request) =>
       )
       if (release === 'aborted') return new Response(null, { status: 204 })
       if (release === 'busy') return busyStreamResponse()
+
+      // Bun.serve sends a stream without its length, so a local ZIP goes out
+      // as a file body Bun sends with it.
+      const local = localFileBody(
+        storage,
+        prepared.path,
+        range,
+        responseHeaders
+      )
+      if (local) {
+        try {
+          // Bun opens the file once this returns: a ZIP deleted or expired
+          // meanwhile answers 404 rather than Bun's own error page.
+          await storage.getFileSize(
+            prepared.path,
+            AbortSignal.any([
+              request.signal,
+              AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
+            ])
+          )
+          if (left() <= 0) throw gone()
+          return new Response(local, {
+            status: range ? 206 : 200,
+            headers: responseHeaders,
+          })
+        } finally {
+          release()
+        }
+      }
 
       let body: Readable
       try {

@@ -24,11 +24,17 @@ import {
 } from './access'
 import { contentDisposition } from './content-disposition'
 import {
+  SIZED_BODY_BYTES,
+  localFileBody,
+  sendsStreamsWithoutLength,
+} from './sized-body'
+import {
   FILE_STREAM_LIMITS,
   acquireFileStreamSlot,
   busyStreamResponse,
   fileRequester,
   isStreamAbort,
+  readBoundedStream,
   toGuardedWebStream,
 } from './stream-guard'
 
@@ -628,7 +634,7 @@ export async function serveFile(
       ...delivery.headers,
       ...cacheControl,
     }
-    // Next.js answers HEAD by calling GET and dropping the response body
+    // Hono answers HEAD by calling GET and dropping the response body
     // without cancelling it. Never open a storage stream for HEAD.
     if (request.method === 'HEAD') {
       const size = await storage.getFileSize(file.path, boundedSignal())
@@ -693,70 +699,167 @@ export async function serveFile(
 
     let size: number
     let range: ReturnType<typeof parseByteRange>
-    let body: Readable
     try {
       size = await storage.getFileSize(file.path, boundedSignal())
-      // HTTP defines ranges for GET only; Next.js answers HEAD with GET.
+      // HTTP defines ranges for GET only; HEAD was answered above.
       range =
         request.method === 'POST'
           ? null
           : parseByteRange(request.headers.get('range'), size)
-      if (range === 'unsatisfiable') {
-        release()
-        return new Response(null, {
-          status: 416,
-          headers: {
-            'Content-Range': `bytes */${size}`,
-            'Accept-Ranges': 'bytes',
-            ...guard,
-            ...cacheControl,
-          },
-        })
-      }
-      body = range
-        ? await storage.getFileStream(file.path, range, request.signal)
-        : await storage.getFileStream(file.path, undefined, request.signal)
     } catch (error) {
       release()
       throw error
     }
-    if (!range)
-      return await respond(
+    if (range === 'unsatisfiable') {
+      release()
+      return new Response(null, {
+        status: 416,
+        headers: {
+          'Content-Range': `bytes */${size}`,
+          'Accept-Ranges': 'bytes',
+          ...guard,
+          ...cacheControl,
+        },
+      })
+    }
+    const length = range ? range.end - range.start + 1 : size
+    const headers: Record<string, string> = {
+      ...contentHeaders,
+      'Accept-Ranges': 'bytes',
+      ...(range && {
+        'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+      }),
+      'Content-Length': String(length),
+    }
+    const init: ResponseInit = { status: range ? 206 : 200, headers }
+
+    // Bun.serve sends a stream without its length, so a local file goes out
+    // as a file body and a small object from other storage as bytes.
+    const local = localFileBody(storage, file.path, range, headers)
+    if (local)
+      return await respondWithFile(
+        request,
+        file,
+        delivery,
+        local,
+        init,
+        release,
+        // Bun opens the file only after this returns: a file deleted while
+        // the view was counted answers 404, not Bun's own error page.
+        () => storage.getFileSize(file.path, boundedSignal())
+      )
+    let body: Readable
+    try {
+      body = await storage.getFileStream(
+        file.path,
+        range ?? undefined,
+        request.signal
+      )
+    } catch (error) {
+      release()
+      throw error
+    }
+    if (sendsStreamsWithoutLength() && length <= SIZED_BODY_BYTES)
+      return await respondWithBytes(
         request,
         file,
         delivery,
         body,
-        {
-          headers: {
-            ...contentHeaders,
-            'Accept-Ranges': 'bytes',
-            'Content-Length': String(size),
-          },
-        },
+        init,
+        length,
         release
       )
-    return await respond(
-      request,
-      file,
-      delivery,
-      body,
-      {
-        status: 206,
-        headers: {
-          ...contentHeaders,
-          'Accept-Ranges': 'bytes',
-          'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
-          'Content-Length': String(range.end - range.start + 1),
-        },
-      },
-      release
-    )
+    return await respond(request, file, delivery, body, init, release)
   } catch (error) {
     if (request.signal.aborted || isStreamAbort(error))
       return new Response(null, { status: 204 })
     if (!isMissingObject(error)) throw error
     logger.error('File serve error:', error as Error)
-    return new Response(null, { status: 404 })
+    return refusals.content.missing()
+  }
+}
+
+/** Add the view or download `delivery` counts for this request. */
+async function countDelivery(
+  request: Request,
+  file: DeliveredFile,
+  delivery: Delivery,
+  signal: AbortSignal
+) {
+  if (delivery.count === 'views' && request.method === 'GET')
+    await count(file.id, 'views', signal)
+  else if (delivery.count === 'downloads' && request.method !== 'HEAD')
+    await count(file.id, 'downloads', signal)
+}
+
+function prepareSignalFor(request: Request, delivery: Delivery) {
+  return AbortSignal.any([
+    request.signal,
+    AbortSignal.timeout(
+      delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
+    ),
+  ])
+}
+
+/**
+ * Answer with a local file that Bun sends itself, with its length. The stream
+ * slot covers counting and checking the file; Bun's idle timeout then covers
+ * the transfer.
+ */
+async function respondWithFile(
+  request: Request,
+  file: DeliveredFile,
+  delivery: Delivery,
+  body: Blob,
+  init: ResponseInit,
+  release: () => void,
+  recheck: () => Promise<unknown>
+): Promise<Response> {
+  try {
+    // Invalid headers throw here, before a view or download is counted.
+    const headers = new Headers(init.headers)
+    const signal = prepareSignalFor(request, delivery)
+    await countDelivery(request, file, delivery, signal)
+    await recheck()
+    if (request.signal.aborted) return new Response(null, { status: 204 })
+    return new Response(body, { ...init, headers })
+  } finally {
+    release()
+  }
+}
+
+/**
+ * Answer with the `length` bytes of `body` read into memory, so the response
+ * carries its length. A body that ends early or runs long is an error rather
+ * than a response that breaks after its headers were sent.
+ */
+async function respondWithBytes(
+  request: Request,
+  file: DeliveredFile,
+  delivery: Delivery,
+  body: Readable,
+  init: ResponseInit,
+  length: number,
+  release: () => void
+): Promise<Response> {
+  try {
+    const headers = new Headers(init.headers)
+    const signal = prepareSignalFor(request, delivery)
+    const bytes = await readBoundedStream(body, {
+      idleMs: delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs,
+      maxBytes: length,
+      signal,
+    })
+    if (!bytes || bytes.length !== length)
+      throw new Error(
+        `Storage sent ${bytes ? bytes.length : 'more than'} of ${length} expected bytes`
+      )
+    await countDelivery(request, file, delivery, signal)
+    if (request.signal.aborted) return new Response(null, { status: 204 })
+    return new Response(new Uint8Array(bytes), { ...init, headers })
+  } finally {
+    body.destroy()
+    release()
   }
 }
 
@@ -832,10 +935,7 @@ async function respond(
       destroyBody()
       return new Response(null, { status: 204 })
     }
-    if (delivery.count === 'views' && request.method === 'GET')
-      await count(file.id, 'views', prepareSignal)
-    else if (delivery.count === 'downloads' && request.method !== 'HEAD')
-      await count(file.id, 'downloads', prepareSignal)
+    await countDelivery(request, file, delivery, prepareSignal)
     if (failure) throw failure
     if (body.destroyed || body.closed)
       throw failure ?? new Error('Storage stream closed before serving')

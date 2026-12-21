@@ -3,6 +3,7 @@ import { hashSync } from 'bcryptjs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
+import { DOCUMENT_CACHE_CONTROL } from '@/lib/http/document'
 
 const mocks = vi.hoisted(() => ({
   file: undefined as unknown,
@@ -25,7 +26,7 @@ const image = {
   uploadedAt: new Date('2026-10-01T00:00:00Z'),
   path: 'uploads/owner/photo.png',
   uploadOptions: null,
-  folderId: null,
+  folderId: null as string | null,
   user: { name: 'Owner', image: null, preferences: {} },
 }
 const owner = {
@@ -103,6 +104,39 @@ describe('share page states', () => {
     expect(html).not.toContain('This file is private')
   })
 
+  it('keeps every state out of caches and declares its length', async () => {
+    const states = [
+      await open(),
+      await (async () => {
+        mocks.file = { ...image, visibility: 'PRIVATE' }
+        return open()
+      })(),
+      await (async () => {
+        mocks.file = { ...image, password: hashSync(password, 4) }
+        return open()
+      })(),
+      await (async () => {
+        mocks.file = null
+        return open()
+      })(),
+    ]
+    for (const { response, html } of states) {
+      expect(response.headers.get('cache-control')).toBe(DOCUMENT_CACHE_CONTROL)
+      expect(response.headers.get('content-length')).toBe(
+        String(Buffer.byteLength(html))
+      )
+    }
+    // The same address sends link-preview crawlers an embed.
+    expect(states[0].response.headers.get('vary')).toBe('User-Agent')
+    expect(states[2].response.headers.get('vary')).toBe('User-Agent')
+  })
+
+  it('varies on the Referer when the back link to a shared folder can show', async () => {
+    mocks.file = { ...image, folderId: 'folder-1' }
+    const { response } = await open()
+    expect(response.headers.get('vary')).toBe('User-Agent, Referer')
+  })
+
   it('answers not found for a private file the visitor may not see', async () => {
     mocks.file = { ...image, visibility: 'PRIVATE' }
     const { response, html } = await open()
@@ -123,7 +157,7 @@ describe('share page states', () => {
     mocks.session = owner
     const { response, html } = await open()
     expect(response.status).toBe(200)
-    expect(response.headers.get('cache-control')).toBe('private, no-store')
+    expect(response.headers.get('cache-control')).toBe(DOCUMENT_CACHE_CONTROL)
     expect(hasImagePreview(html)).toBe(true)
   })
 
@@ -132,7 +166,7 @@ describe('share page states', () => {
     const prompt = await open()
     expect(prompt.response.status).toBe(200)
     expect(prompt.response.headers.get('cache-control')).toBe(
-      'private, no-store'
+      DOCUMENT_CACHE_CONTROL
     )
     expect(prompt.html).toContain('Password-protected file')
     expect(hasImagePreview(prompt.html)).toBe(false)
@@ -144,7 +178,7 @@ describe('share page states', () => {
     const unlocked = await open(password)
     expect(unlocked.response.status).toBe(200)
     expect(unlocked.response.headers.get('cache-control')).toBe(
-      'private, no-store'
+      DOCUMENT_CACHE_CONTROL
     )
     expect(hasImagePreview(unlocked.html)).toBe(true)
     expect(unlocked.html).not.toContain('Password-protected file')

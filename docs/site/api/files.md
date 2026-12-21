@@ -471,7 +471,7 @@ File-list and timeline reads can appear as request-level `http.get` events in th
 
 ## Byte ranges
 
-`GET /{userUrlId}/{filename}/raw`, `GET /api/files/{path}`, and `GET /api/files/{id}/download` honor one `Range` header per request, so media players can seek and download tools can resume. `Content-Length` always matches the bytes in the body.
+`GET /{userUrlId}/{filename}/raw`, `GET /api/files/{path}`, and `GET /api/files/{id}/download` honor one `Range` header per request, so media players can seek and download tools can resume. `Content-Length` matches the bytes in the body, for whole files, ranges, and `HEAD`. An S3 body over 512 KiB that Flare streams from the bucket arrives in chunks without it, because Bun sends a stream without its length; see [downloads show no size](../hosting/troubleshooting#downloads-show-no-size-or-progress).
 
 | `Range` header                                                                                | Response                                                                                    |
 | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -480,6 +480,7 @@ File-list and timeline reads can appear as request-level `http.get` events in th
 | `bytes=-500`                                                                                  | `206` with the last 500 bytes, or the whole file if it is shorter                           |
 | A last byte past the end, such as `bytes=0-999999999`                                         | `206` that stops at the file's last byte; `Content-Range` names the bytes actually sent     |
 | A first byte at or past the end, `bytes=-0`, or any range of an empty file                    | `416` with `Content-Range: bytes */<size>` and no body                                      |
+| Spaces or tabs around `=` and `-`, such as `bytes = 0 - 99`                                   | Read as `bytes=0-99`, as Bun's own file serving reads it                                    |
 | Several ranges such as `bytes=0-99,200-299`, a reversed range such as `bytes=9-1`, or garbage | `200` with the whole file; the header is ignored, which HTTP allows for ranges it can't use |
 
 A `416` keeps the content routes' `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff` headers. It does not count as a raw view, and the [audit log](/admin/audit) records it as a failed `file.read` or `file.download` request. Access checks run first, so a private or password-protected file returns `404` or `401` before its size is revealed.

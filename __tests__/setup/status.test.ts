@@ -131,12 +131,12 @@ describe('pages while the database is unreachable', () => {
     const app = createHomeApp()
     mocks.findFirst.mockResolvedValue(null)
     const toSetup = await app.request('http://localhost/')
-    expect(toSetup.status).toBe(302)
+    expect(toSetup.status).toBe(307)
     expect(toSetup.headers.get('location')).toBe('/setup')
 
     mocks.findFirst.mockResolvedValue({ id: 'admin' })
     const toLogin = await app.request('http://localhost/')
-    expect(toLogin.status).toBe(302)
+    expect(toLogin.status).toBe(307)
     expect(toLogin.headers.get('location')).toBe('/auth/login')
 
     mocks.findFirst.mockRejectedValue(outage)

@@ -18,6 +18,8 @@ import type { Context, Hono, Next } from 'hono'
 
 import { getRequestSession } from '@/lib/auth/server'
 import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
+import { DOCUMENT_CACHE_CONTROL } from '@/lib/http/document'
+import { headResponse } from '@/lib/http/head'
 import { isFileUrlPath, isSharePagePath } from '@/lib/middleware/constants'
 import { SETUP_PATH, getSetupResumePath } from '@/lib/setup/navigation'
 import { isSetupComplete } from '@/lib/setup/status'
@@ -85,18 +87,33 @@ function isHttpMethod(method: string): method is HttpMethod {
   return (HTTP_METHODS as readonly string[]).includes(method)
 }
 
+/**
+ * The `Allow` value for a route module: its methods, HEAD with GET, and
+ * OPTIONS, which every route answers. Sorted, as Next.js listed them.
+ */
 function allowedMethodsFor<P extends Record<string, unknown>>(
   mod: RouteModule<P>
-): HttpMethod[] {
-  const allowed: HttpMethod[] = []
+): string {
+  const allowed = new Set<string>(['OPTIONS'])
   for (const method of HTTP_METHODS) {
-    if (typeof mod[method] === 'function') {
-      allowed.push(method)
-    } else if (method === 'HEAD' && typeof mod.GET === 'function') {
-      allowed.push('HEAD')
-    }
+    if (typeof mod[method] === 'function') allowed.add(method)
   }
-  return allowed
+  if (typeof mod.GET === 'function') allowed.add('HEAD')
+  return [...allowed].sort().join(', ')
+}
+
+/** What a page answers: it is only read. */
+const PAGE_METHODS = 'GET, HEAD, OPTIONS'
+
+/**
+ * The answer to a method a route has no handler for: `204` with `Allow` for
+ * OPTIONS, and `405` with `Allow` for anything else.
+ */
+function unhandledMethod(method: string, allow: string): Response {
+  return new Response(null, {
+    status: method === 'OPTIONS' ? 204 : 405,
+    headers: { Allow: allow },
+  })
 }
 
 /**
@@ -142,23 +159,11 @@ async function dispatchRouteModule<P extends Record<string, unknown>>(
       return direct(c.req.raw, routeCtx)
     }
     if (method === 'HEAD' && typeof mod.GET === 'function') {
-      const response = await mod.GET(c.req.raw, routeCtx)
-      void response.body?.cancel().catch(() => {})
-      return new Response(null, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: response.headers,
-      })
+      return headResponse(await mod.GET(c.req.raw, routeCtx))
     }
   }
 
-  const allowed = allowedMethodsFor(mod)
-  return new Response(null, {
-    status: 405,
-    headers: {
-      Allow: allowed.join(', '),
-    },
-  })
+  return unhandledMethod(method, allowedMethodsFor(mod))
 }
 
 function safeDecode(value: string): string {
@@ -179,29 +184,17 @@ function splitTail(pathname: string, prefix: string): string[] {
   return tail.split('/').map(safeDecode)
 }
 
-function adapt<P extends Record<string, unknown>>(
-  handler: WebRouteHandler<P>,
-  getParams?: (c: Context) => P
-) {
-  return (c: Context) => {
-    const params = getParams ? getParams(c) : ({} as P)
-    return handler(c.req.raw, { params: Promise.resolve(params) })
-  }
-}
-
+/**
+ * Every method on `path` goes to `mod`, including ones it has no handler for,
+ * so a request never falls through to a later route such as `/api/files/:id`.
+ */
 function mount<P extends Record<string, unknown>>(
   app: Hono,
   path: string,
   mod: RouteModule<P>,
   getParams?: (c: Context) => P
 ) {
-  if (mod.GET) app.get(path, adapt(mod.GET, getParams))
-  if (mod.HEAD) app.on('HEAD', path, adapt(mod.HEAD, getParams))
-  if (mod.POST) app.post(path, adapt(mod.POST, getParams))
-  if (mod.PUT) app.put(path, adapt(mod.PUT, getParams))
-  if (mod.PATCH) app.patch(path, adapt(mod.PATCH, getParams))
-  if (mod.DELETE) app.delete(path, adapt(mod.DELETE, getParams))
-  if (mod.OPTIONS) app.options(path, adapt(mod.OPTIONS, getParams))
+  app.all(path, (c) => dispatchRouteModule(c, mod, getParams))
 }
 
 export function mountLazy<P extends Record<string, unknown>>(
@@ -223,22 +216,41 @@ function mountGated<P extends Record<string, unknown>>(
   guard: (pathname: string) => boolean,
   getParams: (c: Context) => P
 ) {
-  const wrap =
-    (handler: WebRouteHandler<P>) => async (c: Context, next: Next) => {
-      const pathname = new URL(c.req.raw.url).pathname
-      if (!guard(pathname)) return next()
-      return handler(c.req.raw, { params: Promise.resolve(getParams(c)) })
-    }
-  if (mod.GET) app.get(path, wrap(mod.GET))
-  if (mod.OPTIONS) app.options(path, wrap(mod.OPTIONS))
+  app.all(path, (c: Context, next: Next) => {
+    if (!guard(new URL(c.req.raw.url).pathname)) return next()
+    return dispatchRouteModule(c, mod, getParams)
+  })
 }
 
-function redirect302(location: string): Response {
+/**
+ * A page at `path` answers GET and HEAD with `handler`, OPTIONS with `204`
+ * and other methods with `405`. A page whose `guard` rejects the address
+ * leaves it to later routes.
+ */
+function page(
+  app: Hono,
+  path: string,
+  handler: (c: Context) => Response | Promise<Response>,
+  guard?: (pathname: string) => boolean
+) {
+  app.all(path, (c: Context, next: Next) => {
+    if (guard && !guard(new URL(c.req.raw.url).pathname)) return next()
+    const method = c.req.method.toUpperCase()
+    if (method === 'GET' || method === 'HEAD') return handler(c)
+    return unhandledMethod(method, PAGE_METHODS)
+  })
+}
+
+/**
+ * A page that sends the visitor elsewhere: a `307` that no cache keeps,
+ * as Next.js answered `redirect()` from a page.
+ */
+function pageRedirect(location: string): Response {
   return new Response(null, {
-    status: 302,
+    status: 307,
     headers: {
       Location: location,
-      'Cache-Control': 'private, no-store',
+      'Cache-Control': DOCUMENT_CACHE_CONTROL,
     },
   })
 }
@@ -249,7 +261,7 @@ async function handleSpaPage(c: Context): Promise<Response> {
   const bootstrap = await loadSpaBootstrap(c.req.raw, url.pathname, url.search)
 
   if (bootstrap.redirectTo) {
-    return redirect302(bootstrap.redirectTo)
+    return pageRedirect(bootstrap.redirectTo)
   }
 
   if (bootstrap.notFound) {
@@ -274,7 +286,6 @@ async function handleSpaPage(c: Context): Promise<Response> {
     bootstrap,
     recovery: bootstrap.recovery,
     headExtra: extraMeta.length > 0 ? extraMeta.join('\n') : undefined,
-    headers: { 'Cache-Control': 'private, no-store' },
   })
 }
 
@@ -292,7 +303,7 @@ export function registerRoutes(app: Hono): void {
   )
 
   // ── 1. Favicon rewrite ────────────────────────────────────────────────────
-  app.get('/favicon.ico', async (c) => {
+  app.all('/favicon.ico', async (c) => {
     const mod = await faviconRoute()
     return dispatchRouteModule(c, mod)
   })
@@ -326,7 +337,7 @@ export function registerRoutes(app: Hono): void {
   )
 
   // ── 3. Internal SPA bootstrap JSON endpoint ───────────────────────────────
-  app.get('/_flare/data', async (c) => {
+  page(app, '/_flare/data', async (c) => {
     const url = new URL(c.req.raw.url)
     const targetPath = url.searchParams.get('path') || '/'
     const targetSearch = url.searchParams.get('search') || ''
@@ -1040,30 +1051,30 @@ export function registerRoutes(app: Hono): void {
   }))
 
   // ── 6. Pure server redirects ──────────────────────────────────────────────
-  app.get('/', async (c) => {
+  page(app, '/', async (c) => {
     if (!(await isSetupComplete())) {
-      return redirect302(SETUP_PATH)
+      return pageRedirect(SETUP_PATH)
     }
     const session = await getRequestSession(c.req.raw)
     if (!session?.user) {
-      return redirect302(SIGN_IN_PATH)
+      return pageRedirect(SIGN_IN_PATH)
     }
-    return redirect302('/dashboard')
+    return pageRedirect('/dashboard')
   })
 
-  app.get('/setup/email', () => redirect302(getSetupResumePath('email')))
+  page(app, '/setup/email', () => pageRedirect(getSetupResumePath('email')))
 
   // ── 7. SPA shell routes (/setup, /auth/*, /dashboard, /dashboard/*) ───────
-  app.get('/setup', handleSpaPage)
-  app.get('/auth/*', handleSpaPage)
-  app.get('/dashboard', handleSpaPage)
-  app.get('/dashboard/*', handleSpaPage)
+  page(app, '/setup', handleSpaPage)
+  page(app, '/auth/*', handleSpaPage)
+  page(app, '/dashboard', handleSpaPage)
+  page(app, '/dashboard/*', handleSpaPage)
 
   // ── 8. Zero-JS shared folder routes (/s/folders/*) ────────────────────────
-  app.get('/s/folders/:token', (c) =>
+  page(app, '/s/folders/:token', (c) =>
     renderSharedFolderPage(c.req.raw, { token: param(c, 'token') })
   )
-  app.get('/s/folders/:token/files/:fileId', (c) =>
+  page(app, '/s/folders/:token/files/:fileId', (c) =>
     renderSharedFolderFilePage(c.req.raw, {
       token: param(c, 'token'),
       fileId: param(c, 'fileId'),
@@ -1106,11 +1117,12 @@ export function registerRoutes(app: Hono): void {
   )
 
   // Zero-JS public file share page
-  app.get('/:userUrlId/:filename', async (c, next) => {
-    const pathname = new URL(c.req.raw.url).pathname
-    if (!isSharePagePath(pathname)) return next()
-    return renderFileSharePage(c.req.raw, fileParams(c))
-  })
+  page(
+    app,
+    '/:userUrlId/:filename',
+    (c) => renderFileSharePage(c.req.raw, fileParams(c)),
+    isSharePagePath
+  )
 
   // ── 10. 404 fallback ──────────────────────────────────────────────────────
   app.notFound(() => renderNotFoundPage())

@@ -33,6 +33,13 @@ describe('single byte-range parsing', () => {
     expect(parseByteRange('bytes=007-008', 100)).toEqual({ start: 7, end: 8 })
   })
 
+  it('reads spaces and tabs where Bun.serve reads them, so both decide alike', () => {
+    expect(parseByteRange('bytes = 2 - 5', 100)).toEqual({ start: 2, end: 5 })
+    expect(parseByteRange('bytes\t=\t90-', 100)).toEqual({ start: 90, end: 99 })
+    expect(parseByteRange('bytes= -5', 100)).toEqual({ start: 95, end: 99 })
+    expect(parseByteRange('bytes =0-1, 4-5', 100)).toBeNull()
+  })
+
   it('clamps ranges that run past the end of the file', () => {
     expect(parseByteRange('bytes=50-500', 100)).toEqual({ start: 50, end: 99 })
     expect(parseByteRange('bytes=0-999999999999999999999', 100)).toEqual({

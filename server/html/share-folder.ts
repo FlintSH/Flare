@@ -17,6 +17,7 @@ import {
   withPassword,
 } from '@/lib/files/urls'
 import { getSharedFolder } from '@/lib/folders/shared'
+import { DOCUMENT_CACHE_CONTROL, htmlResponse } from '@/lib/http/document'
 import { cn, formatFileSize } from '@/lib/utils'
 
 import { escapeAttr, escapeHtml } from './escape'
@@ -191,10 +192,7 @@ ${showFooter ? renderFooter(appearance) : ''}
     bodyHtml: `<div class="flex-1">${bodyHtml}</div>`,
   })
 
-  return new Response(html, {
-    status: 200,
-    headers: { 'Content-Type': 'text/html; charset=utf-8' },
-  })
+  return htmlResponse(html)
 }
 
 /**
@@ -241,7 +239,7 @@ export async function renderSharedFolderFilePage(
       status: 307,
       headers: {
         Location: withPassword(fileUrls(file).page, providedPassword),
-        'Cache-Control': 'private, no-store',
+        'Cache-Control': DOCUMENT_CACHE_CONTROL,
       },
     })
   }
@@ -279,11 +277,5 @@ export async function renderSharedFolderFilePage(
     bodyHtml: `<div class="flex-1">${bodyHtml}</div>`,
   })
 
-  return new Response(html, {
-    status: 200,
-    headers: {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'private, no-store',
-    },
-  })
+  return htmlResponse(html)
 }

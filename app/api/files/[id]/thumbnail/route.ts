@@ -5,6 +5,7 @@ import { fileRequester, withFileAdmission } from '@/lib/files/stream-guard'
 import { resizedThumbnail, thumbnailWidth } from '@/lib/files/thumbnail'
 import { videoPoster } from '@/lib/files/video-poster'
 import { preflight } from '@/lib/http/cors'
+import { textResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
 
@@ -42,9 +43,7 @@ export const GET = api(
         const requested = new URL(request.url).searchParams.get('w')
         const width = requested === null ? null : thumbnailWidth(requested)
         if (requested !== null && width === null)
-          return new Response('w must be a positive whole number', {
-            status: 400,
-          })
+          return textResponse('w must be a positive whole number', 400)
         const grant = await authorizeFile(request, { id }, 'thumbnail', {
           size: true,
         })
@@ -59,16 +58,15 @@ export const GET = api(
             if (request.signal.aborted)
               return new Response(null, { status: 204 })
             markAuditOverload()
-            return new Response('Too many video frames are being made', {
-              status: 503,
-              headers: { 'Cache-Control': 'no-store', 'Retry-After': '5' },
+            return textResponse('Too many video frames are being made', 503, {
+              'Cache-Control': 'no-store',
+              'Retry-After': '5',
             })
           }
           if (!poster)
-            return new Response('No frame to show', {
-              status: 404,
+            return textResponse('No frame to show', 404, {
               // Asked again once ffmpeg may have been installed or storage is back.
-              headers: { 'Cache-Control': 'private, max-age=600' },
+              'Cache-Control': 'private, max-age=600',
             })
           // The saved frame as it is when it is no wider than asked, rather
           // than encoded again at the same size.
@@ -84,7 +82,7 @@ export const GET = api(
           return webp(resized || poster.image, grant.file, publicCache)
         }
         if (!grant.file.mimeType.startsWith('image/'))
-          return new Response('Not an image', { status: 400 })
+          return textResponse('Not an image', 400)
 
         // With a width, a small WebP copy when the image can be resized.
         const resized =

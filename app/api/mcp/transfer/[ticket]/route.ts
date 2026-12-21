@@ -277,11 +277,14 @@ async function sendExport(request: Request, transfer: Transfer) {
       409,
       'This export URL is in use by another download, or was already used. If that download fails before it starts the URL can be used again; otherwise call export_account for a new one.'
     )
-  // Next.js answers HEAD with GET and never reads the body. Asking what is
-  // here takes nothing: the URL is still to be used, unless a download has it.
+  // HEAD is answered with GET's headers and no body. Asking what is here
+  // takes nothing: the URL is still to be used, unless a download has it.
+  // The ZIP is made as it is sent, so its length is not known ahead.
   if (request.method === 'HEAD') {
     if (transfer.claimedAt) throw inUse()
-    return new Response(null, { headers })
+    return new Response(null, {
+      headers: { ...headers, 'Transfer-Encoding': 'chunked' },
+    })
   }
   // One request gets the URL, even of two that arrive together.
   const claimedAt = new Date()

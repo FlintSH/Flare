@@ -214,13 +214,13 @@ describe('mountLazy', () => {
       method: 'GET',
     })
     expect(getWriteOnly.status).toBe(405)
-    expect(getWriteOnly.headers.get('Allow')).toBe('POST')
+    expect(getWriteOnly.headers.get('Allow')).toBe('OPTIONS, POST')
 
     const headWriteOnly = await app.request('http://localhost/api/write-only', {
       method: 'HEAD',
     })
     expect(headWriteOnly.status).toBe(405)
-    expect(headWriteOnly.headers.get('Allow')).toBe('POST')
+    expect(headWriteOnly.headers.get('Allow')).toBe('OPTIONS, POST')
   })
 
   it('preserves RequestContext across async lazy module loading', async () => {

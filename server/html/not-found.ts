@@ -2,6 +2,7 @@ import { buttonVariants } from '@/components/ui/button-variants'
 
 import { getConfigOrDefaults } from '@/lib/config'
 import { showsShareFooter } from '@/lib/customization/sharing'
+import { htmlResponse } from '@/lib/http/document'
 import { cn } from '@/lib/utils'
 
 import { iconSvg } from './icons'
@@ -39,8 +40,5 @@ export async function renderNotFoundPage(options?: {
     bodyHtml: `<div class="flex-1">${bodyHtml}</div>`,
   })
 
-  return new Response(html, {
-    status: options?.status ?? 404,
-    headers: { 'Content-Type': 'text/html; charset=utf-8' },
-  })
+  return htmlResponse(html, { status: options?.status ?? 404 })
 }

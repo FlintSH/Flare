@@ -1,7 +1,9 @@
 /** A satisfiable single byte range with an inclusive end, as storage reads take it. */
 export type ByteRange = { start: number; end: number }
 
-const SINGLE_RANGE = /^bytes=(\d*)-(\d*)$/i
+// Spaces and tabs are allowed where Bun.serve allows them, so a range Flare
+// ignores is one Bun's own file serving ignores too.
+const SINGLE_RANGE = /^bytes[ \t]*=[ \t]*(\d*)[ \t]*-[ \t]*(\d*)$/i
 
 /**
  * Interpret a `Range` header for a resource of `size` bytes (RFC 9110 §14).

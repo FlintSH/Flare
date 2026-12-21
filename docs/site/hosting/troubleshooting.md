@@ -42,7 +42,9 @@ docker compose exec -T db pg_isready -U flare -d flare
 docker compose logs --tail=150 flare
 ```
 
-Flare logs the database error under `GET /api/setup/check failed` when a browser checks setup, under each failing API route, and as `Could not read settings; page shell uses defaults` when it draws the frame around the error message with the default appearance. Once the database answers again, choose **Try again** or reload the page; nothing in Flare needs repairing. In earlier versions, **Try again** showed the error again until the page was reloaded. If the setup form appears while the database is reachable, Flare is connected to a database with no accounts: read [Files disappear after redeploying](#files-disappear-after-redeploying) before you complete setup again.
+Flare draws the error page on the server, without the app's scripts: status `500`, the instance's published appearance when Flare can read it within a second and the default appearance otherwise, **Try again** to load the same address, and **Go to your files**. It is sent with `Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate`, so no proxy or CDN keeps it. An unexpected failure on an `/api/` or `/_flare/` address answers `500` with `{ "error": "Internal server error" }` and `Cache-Control: private, no-store` instead.
+
+Flare logs the database error under `GET /api/setup/check failed` when a browser checks setup, under each failing API route, as `Unhandled server error on GET /path` for the page or request that failed, and as `Could not read settings; page shell uses defaults` when it draws the frame around the error message with the default appearance. Once the database answers again, choose **Try again** or reload the page; nothing in Flare needs repairing. In earlier versions, **Try again** showed the error again until the page was reloaded. If the setup form appears while the database is reachable, Flare is connected to a database with no accounts: read [Files disappear after redeploying](#files-disappear-after-redeploying) before you complete setup again.
 
 Pages and requests fail the same way while the saved settings document doesn't pass Flare's checks, for example after an edit made directly in the database, and the logged error names the value that failed. Correct that value, or restore it from your [database backup](./maintenance); the next request uses it without a restart. Earlier versions quietly used the default settings until the document was corrected.
 
@@ -85,13 +87,35 @@ An unknown file URL or a private file requested by an unauthorized visitor retur
 
 ## Downloads show no size or progress
 
-Flare sends `Content-Length` with raw files, downloads, resized thumbnails, and archive entries, for whole files, `HEAD` requests, and ranges. Check what a client receives:
+Flare sends `Content-Length` with raw files, `/api/files/{path}`, downloads, thumbnails, prepared data exports, and archive entries, for whole files, ranges, and `HEAD` requests. Two kinds of answer arrive in chunks without it:
+
+- **Large S3 bodies read through Flare.** On S3, a body over 512 KiB that Flare streams from the bucket, at `/raw` or `/api/files/{path}`, has no `Content-Length`, because Bun sends a stream without its length and Flare doesn't hold a large file in memory to measure it. Downloads from `/api/files/{id}/download` and prepared exports redirect to a signed S3 URL, and S3 sends the length. On local storage every file has it.
+- **Large archive entries.** An entry over 512 KiB is decompressed while it is sent.
+
+Check what a client receives:
 
 ```sh
 curl -sI https://flare.example.com/USER/FILE/raw
 ```
 
-If the header is present when you ask Flare directly and missing through your proxy or CDN, that layer is rewriting the response, usually by compressing it; a response compressed on the fly has no fixed length. Flare itself restores the header at startup, because Next.js 16.4.5 and later drop it from route responses; see [dependency maintenance](/contributing#dependency-maintenance).
+If the header is present when you ask Flare directly and missing through your proxy or CDN, that layer is rewriting the response, usually by compressing it; a response compressed on the fly has no fixed length. Builds of `main` after 3.2.0 that ran on Bun, before this was fixed, sent every file in chunks without a length.
+
+## A file still shows 404 after it was made public {#file-still-404-after-made-public}
+
+When a CDN sits in front of Flare, a visitor, or you while signed in, may keep seeing **not found** at a file's share address after the file is made public. Builds of `main` after 3.2.0 that ran on Bun, before this was fixed, sent share pages, password prompts, shared folder pages, and not-found pages without `Cache-Control`. A CDN that caches by file extension, as Cloudflare does by default for addresses ending in `.png`, `.jpg`, `.mp4`, `.pdf`, and similar, then stored a private file's `404` under its share address and kept answering it. Cloudflare also adds `Cache-Control: max-age=14400` to an answer that has none, so browsers kept the `404` for up to four hours too.
+
+Flare now sends `Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate` with every page on file and folder addresses, including their `404` and redirect answers, and a CDN that follows origin headers keeps none of them. After upgrading:
+
+1. Purge the affected addresses in the CDN, or purge everything.
+2. Reload the page without the browser cache: <kbd>Shift</kbd> and the reload button, or clear the site's cached data.
+
+Check that the header arrives through the CDN, here with a file name that doesn't exist:
+
+```sh
+curl -sI https://flare.example.com/USER/no-such-file.png | grep -iE '^(HTTP|cache-control|cf-cache-status)'
+```
+
+Expect `404`, the `private, no-cache, no-store, …` value, and on Cloudflare `cf-cache-status: BYPASS` or `DYNAMIC`. A `HIT` means a CDN rule caches regardless of origin headers, such as Cloudflare's **Cache Everything** with an edge TTL: exclude share addresses from it. File bytes weren't affected: `/api/files/{path}` already sent `no-cache` (a year for public video, by design), and a `/raw` address doesn't end in an extension.
 
 ## Image thumbnails fail
 
