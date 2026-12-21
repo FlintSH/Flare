@@ -20,6 +20,7 @@ import {
   type SessionScope,
   SessionScoped,
   forgetEndedSessions,
+  forgetOldAccess,
   useAccountQuery,
   useKeptAccountData,
 } from '@/hooks/use-account-query'
@@ -579,5 +580,81 @@ describe('session refresh', () => {
     expect(render(Scoped)).toBe('Checking your session')
     auth.status = 'unauthenticated'
     expect(render(Scoped)).toBe('Signed out')
+  })
+})
+
+// Answers outside account data, such as Settings' indexing details, share
+// one key across accounts, and what they hold depends on the reader's access.
+describe('answers read with access the session no longer has', () => {
+  const alice = { userId: 'alice', access: 'administrator' }
+  const LIVE = ['settings', 'search-index', 'live']
+  const STATUS = ['settings', 'search-index', true, true]
+  const KEPT = ['kept-probe', 'alice', 'alice-browser']
+  const BOBS = ['kept-probe', 'bob', 'bob-browser']
+  let unsubscribe = () => {}
+
+  /** Alice's answers: one on screen, one no page shows, and a kept page. */
+  function seedAlice() {
+    client.setQueryData(LIVE, 'alice-private-photo.png')
+    client.setQueryDefaults(['kept-probe'], ACCOUNT_DATA)
+    client.setQueryData(KEPT, 'alice-kept-page')
+    client.setQueryData(STATUS, 'status-on-screen')
+    const readStatus = vi.fn(async () => 'status-read-again')
+    const observer = new QueryObserver(client, {
+      queryKey: STATUS,
+      queryFn: readStatus,
+      staleTime: Infinity,
+    })
+    unsubscribe = observer.subscribe(() => {})
+    return readStatus
+  }
+
+  afterEach(() => unsubscribe())
+
+  it('forgets every answer but account data when another account signs in', () => {
+    seedAlice()
+    client.setQueryData(BOBS, 'bob-kept-page')
+    forgetOldAccess(client, alice, { userId: 'bob', access: alice.access })
+    expect(client.getQueryData(LIVE)).toBeUndefined()
+    expect(client.getQueryData(STATUS)).toBeUndefined()
+    // Account data goes with its session, in `forgetEndedSessions`.
+    expect(client.getQueryData(KEPT)).toBe('alice-kept-page')
+    expect(client.getQueryData(BOBS)).toBe('bob-kept-page')
+  })
+
+  it('forgets every answer but account data when the account signs out', () => {
+    seedAlice()
+    forgetOldAccess(client, alice, null)
+    expect(client.getQueryData(LIVE)).toBeUndefined()
+    expect(client.getQueryData(STATUS)).toBeUndefined()
+  })
+
+  it('keeps answers on screen and reads them again when the roles change', async () => {
+    const readStatus = seedAlice()
+    forgetOldAccess(client, alice, { userId: 'alice', access: 'viewer' })
+    expect(client.getQueryData(LIVE)).toBeUndefined()
+    expect(client.getQueryData(KEPT)).toBeUndefined()
+    expect(client.getQueryData(STATUS)).toBe('status-on-screen')
+    await vi.waitFor(() =>
+      expect(client.getQueryData(STATUS)).toBe('status-read-again')
+    )
+    expect(readStatus).toHaveBeenCalledOnce()
+  })
+
+  it('keeps what was read signed out when someone signs in', () => {
+    client.setQueryData(['setup-status'], { completed: true })
+    client.setQueryData(LIVE, 'public-answer')
+    forgetOldAccess(client, null, alice)
+    expect(client.getQueryData(['setup-status'])).toEqual({ completed: true })
+    expect(client.getQueryData(LIVE)).toBe('public-answer')
+  })
+
+  it('changes nothing while the account and its access stay', () => {
+    const readStatus = seedAlice()
+    forgetOldAccess(client, alice, { ...alice })
+    expect(client.getQueryData(LIVE)).toBe('alice-private-photo.png')
+    expect(client.getQueryData(KEPT)).toBe('alice-kept-page')
+    expect(client.getQueryData(STATUS)).toBe('status-on-screen')
+    expect(readStatus).not.toHaveBeenCalled()
   })
 })

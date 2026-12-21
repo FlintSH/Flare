@@ -290,10 +290,10 @@ function SpaRouterView({
 
   // Another account signed in (in another tab, say) or this one signed out,
   // seen here or in the server's answer: the page read for the old account
-  // goes, and is read again for whoever is signed in now. Account data in
-  // queries belongs to its session already (see `ForgetEndedSessions`), so
-  // the rest stays, setup's answer included. New roles for the same account
-  // keep the page, as before.
+  // goes, and is read again for whoever is signed in now. What queries read
+  // for it goes too (`ForgetEndedSessions`), without clearing them here: new
+  // roles for the same account keep the page, as before, and signing in
+  // keeps setup's answer.
   useEffect(() => {
     if (showsPage) return
     invalidateRouteDataCache()

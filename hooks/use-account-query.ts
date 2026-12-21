@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
 } from 'react'
 
 import {
@@ -18,6 +19,7 @@ import {
 } from '@tanstack/react-query'
 
 import { useSession } from '@/lib/auth/client'
+import type { SessionUser } from '@/lib/auth/server'
 import { apiRequest } from '@/lib/client/request'
 import { forgetTimelines } from '@/lib/library/timeline-memory'
 
@@ -27,6 +29,27 @@ export interface SessionScope {
   sessionId: string
   /** Both as one string, which names the session in keys. */
   key: string
+}
+
+/** Who is signed in, and what the session lets them see. */
+export interface SignedInAccess {
+  userId: string
+  /** The session's roles, permissions and email standing as one string. */
+  access: string
+}
+
+function accessOf({
+  roles = [],
+  permissions = [],
+  emailAccessRequired,
+}: Partial<
+  Pick<SessionUser, 'roles' | 'permissions' | 'emailAccessRequired'>
+>) {
+  return JSON.stringify([
+    roles.map((role) => role.id).sort(),
+    [...permissions].sort(),
+    emailAccessRequired === true,
+  ])
 }
 
 function useScope() {
@@ -43,7 +66,7 @@ function useScope() {
         : null,
     [userId, sessionId]
   )
-  return { status, scope }
+  return { status, scope, access: user ? accessOf(user) : undefined }
 }
 
 /** The signed-in session, or null while signed out or before it is known. */
@@ -112,12 +135,37 @@ export function forgetEndedSessions(
 }
 
 /**
+ * Forgets the answers read with access the session here no longer has.
+ * Another account or signing out removes every one that isn't account data
+ * (that goes with its session): it can hold what only the old account could
+ * see, such as the indexing details in Settings. New roles for the same
+ * account remove what no page shows and read again what one does, so the
+ * page and its unsaved edits stay. Signing in keeps what was read signed
+ * out, setup's answer included: it was public.
+ */
+export function forgetOldAccess(
+  client: QueryClient,
+  before: SignedInAccess | null,
+  after: SignedInAccess | null
+) {
+  if (!before) return
+  if (!after || after.userId !== before.userId) {
+    client.removeQueries({ predicate: ({ meta }) => meta?.account !== true })
+    return
+  }
+  if (after.access === before.access) return
+  client.removeQueries({ type: 'inactive' })
+  void client.invalidateQueries()
+}
+
+/**
  * Forgets every account query of a session other than the current one, as
- * soon as the account or browser session changes or signs out.
+ * soon as the account or browser session changes or signs out, and the
+ * answers read with access the session no longer has (`forgetOldAccess`).
  */
 export function ForgetEndedSessions() {
   const client = useQueryClient()
-  const { status, scope } = useScope()
+  const { status, scope, access } = useScope()
   // A refresh through `update()` keeps the session (see `useScope`); only an
   // answer about who is signed in counts.
   const settled = status !== 'loading' || !!scope
@@ -130,6 +178,14 @@ export function ForgetEndedSessions() {
       userId && sessionId ? { userId, sessionId } : null
     )
   }, [client, settled, userId, sessionId])
+  // Who was signed in, with what access, the last time this looked.
+  const seen = useRef<SignedInAccess | null | undefined>(undefined)
+  useEffect(() => {
+    if (!settled) return
+    const now = userId && access ? { userId, access } : null
+    if (seen.current !== undefined) forgetOldAccess(client, seen.current, now)
+    seen.current = now
+  }, [client, settled, userId, access])
   return null
 }
 

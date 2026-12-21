@@ -207,6 +207,16 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
     return resource
   }
 
+  // Another account, new roles or a new email status: nothing read before,
+  // no visit and no shell, is shown again, not even by Back. The page on
+  // screen stays all the same.
+  function adopt(identity: string) {
+    if (identity === context.identity) return
+    context.identity = identity
+    visits.clear()
+    latest = null
+  }
+
   function newestShell(): LatestShell | null {
     return latest && latest.account === context.account ? latest : null
   }
@@ -264,7 +274,7 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
       return { data: null, error: null, at, accountChanged: true }
     }
     // The same account with new roles or a new email status.
-    context.identity = identity
+    adopt(identity)
     syncClientSession(data.session ?? null)
     return { data, error: null, at }
   }
@@ -389,7 +399,7 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
     /** Keeps the session `prepare` reads for current. */
     note(session: Session | null | undefined) {
       context.account = accountOf(session)
-      context.identity = sessionCacheIdentity(session)
+      adopt(sessionCacheIdentity(session))
       context.userId = session?.user?.id ?? null
     },
   }

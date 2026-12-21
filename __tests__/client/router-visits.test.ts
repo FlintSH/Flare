@@ -7,6 +7,7 @@
  */
 import { createElement } from 'react'
 
+import type { QueryClient } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -52,6 +53,8 @@ const fixtures = vi.hoisted(() => {
 const probes = vi.hoisted(() => ({
   mounts: {} as Record<string, number>,
   unmounts: {} as Record<string, number>,
+  /** The app's query client, as the pages see it. */
+  client: null as QueryClient | null,
 }))
 
 /** What the server says: who is signed in, and how its pages read. */
@@ -72,6 +75,7 @@ vi.mock('@/client/pages/routes', async (importOriginal) => {
   const { useFreshDefaults } = await import('@/hooks/use-fresh-defaults')
   const { useMarkSetupComplete } = await import('@/hooks/use-setup-status')
   const { syncClientSession } = await import('@/lib/auth/client')
+  const { useQueryClient } = await import('@tanstack/react-query')
   const h = React.createElement
 
   // A page with something typed into it, and the ways a page moves on.
@@ -81,6 +85,10 @@ vi.mock('@/client/pages/routes', async (importOriginal) => {
       const [draft, setDraft] = React.useState('initial')
       const defaults = useFreshDefaults()
       const markSetupComplete = useMarkSetupComplete()
+      const queryClient = useQueryClient()
+      React.useEffect(() => {
+        probes.client = queryClient
+      }, [queryClient])
       React.useEffect(() => {
         probes.mounts[name] = (probes.mounts[name] ?? 0) + 1
         return () => {
@@ -456,6 +464,26 @@ describe('Back and Forward', () => {
     await loaded()
     expect(server.calls.length).toBe(calls)
   })
+
+  it('read a page again when new roles came in since it was shown', async () => {
+    await renderAt('/dashboard/settings')
+    await click('to files')
+    await loaded()
+    server.session = fixtures.promoted
+    server.version = 2
+    await click('refresh')
+    await loaded()
+    const calls = server.calls.length
+
+    await act(async () => {
+      window.history.back()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
+    await loaded()
+    expect(window.location.pathname).toBe('/dashboard/settings')
+    expect(server.calls.length).toBe(calls + 1)
+    expect(text('marker')).toBe('v2')
+  })
 })
 
 describe('the route announcer', () => {
@@ -495,6 +523,67 @@ describe('sessions', () => {
     expect(text('draft')).toBe('edited')
   })
 
+  // What only an administrator may see, as Settings' indexing details hold.
+  const PRIVATE = ['settings', 'search-index', 'live']
+  const privateAnswer = { files: ['admin-private-photo.png'] }
+
+  it('forget what no page shows once new roles come in, keeping the page', async () => {
+    await renderAt('/dashboard/settings')
+    await click('edit')
+    probes.client!.setQueryData(PRIVATE, privateAnswer)
+    server.session = fixtures.promoted
+
+    await click('refresh')
+    await loaded()
+    expect(probes.client!.getQueryData(PRIVATE)).toBeUndefined()
+    expect(probes.unmounts.settings ?? 0).toBe(0)
+    expect(text('draft')).toBe('edited')
+  })
+
+  it('read the next page with roles that came in from another tab', async () => {
+    await renderAt('/dashboard/settings')
+    server.session = fixtures.promoted
+    server.version = 2
+
+    const { syncClientSession } = await import('@/lib/auth/client')
+    await act(async () => {
+      syncClientSession(fixtures.promoted as never)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
+    await click('to files')
+    await loaded()
+    expect(shows('files')).toBe(true)
+    expect(text('marker')).toBe('v2')
+  })
+
+  it('forget what one account read once another signs in', async () => {
+    await renderAt('/dashboard/settings')
+    probes.client!.setQueryData(PRIVATE, privateAnswer)
+    server.session = fixtures.other
+
+    const { syncClientSession } = await import('@/lib/auth/client')
+    await act(async () => {
+      syncClientSession(fixtures.other as never)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
+    await loaded()
+    expect(shows('settings')).toBe(true)
+    expect(probes.client!.getQueryData(PRIVATE)).toBeUndefined()
+  })
+
+  it('forget what an account read once it signs out elsewhere', async () => {
+    await renderAt('/dashboard/settings')
+    probes.client!.setQueryData(PRIVATE, privateAnswer)
+    server.session = null
+
+    await click('to files')
+    await loaded()
+    await loaded()
+    await loaded()
+    expect(window.location.pathname).toBe('/auth/login')
+    expect(probes.client!.getQueryData(PRIVATE)).toBeUndefined()
+  })
+
   async function finishSetup() {
     server.session = null
     server.setupComplete = false
@@ -512,6 +601,9 @@ describe('sessions', () => {
     expect(shows('setup')).toBe(true)
     expect(probes.unmounts.setup ?? 0).toBe(0)
     expect(text('draft')).toBe('edited')
+    expect(probes.client!.getQueryData(['setup-status'])).toEqual({
+      completed: true,
+    })
   })
 
   it('open the files page after setup instead of setup again', async () => {
