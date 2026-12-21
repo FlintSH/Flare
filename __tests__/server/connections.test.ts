@@ -1,9 +1,17 @@
-import type { ConnectionLimits } from '@/server/connections'
+import { type ConnectionLimits, listen } from '@/server/connections'
 import { startNodeFallbackServer } from '@/server/node-fallback'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { connect, createServer } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 
 import { clientIp } from '@/lib/security/client-ip'
 
@@ -164,6 +172,45 @@ describe.concurrent('Flare request handler under Bun', () => {
     },
     30_000
   )
+})
+
+describe('listen address', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  function failWith(code: string) {
+    return Object.assign(new Error(code), { code })
+  }
+
+  it('uses IPv4 alone where the system has no IPv6', () => {
+    vi.stubEnv('FLARE_LISTEN_HOST', '')
+    const tried: string[] = []
+    const hostname = listen((name) => {
+      tried.push(name)
+      if (name === '::') throw failWith('EAFNOSUPPORT')
+      return name
+    })
+    expect(hostname).toBe('0.0.0.0')
+    expect(tried).toEqual(['::', '0.0.0.0'])
+  })
+
+  it('reports a port in use instead of falling back to IPv4', () => {
+    vi.stubEnv('FLARE_LISTEN_HOST', '')
+    const tried: string[] = []
+    expect(() =>
+      listen((name) => {
+        tried.push(name)
+        throw failWith('EADDRINUSE')
+      })
+    ).toThrow('EADDRINUSE')
+    expect(tried).toEqual(['::'])
+  })
+
+  it('listens on the one address FLARE_LISTEN_HOST names', () => {
+    vi.stubEnv('FLARE_LISTEN_HOST', '[::1]')
+    expect(listen((name) => name)).toBe('::1')
+  })
 })
 
 describe('Node fallback server', () => {

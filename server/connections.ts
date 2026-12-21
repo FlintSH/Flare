@@ -38,7 +38,10 @@ export function listen<T>(start: (hostname: string) => T): T {
   if (host) return start(host)
   try {
     return start('::')
-  } catch {
+  } catch (error) {
+    // A port in use stays an error, rather than leaving Flare on IPv4 alone
+    // beside whatever holds the port on IPv6.
+    if ((error as { code?: unknown } | null)?.code === 'EADDRINUSE') throw error
     return start('0.0.0.0')
   }
 }
