@@ -6,6 +6,7 @@ import { chmod, mkdtemp, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import {
   afterAll,
   beforeAll,
@@ -18,6 +19,7 @@ import {
 
 import { configureAuditWriter } from '@/lib/audit'
 import { SIZED_BODY_BYTES } from '@/lib/files/sized-body'
+import { MAX_COMPRESSED_BYTES } from '@/lib/http/compression'
 
 // What Bun.serve puts on the wire is the contract here: these tests run on
 // Bun (CI's "Bun Runtime Tests" step) and are skipped under Node.
@@ -360,5 +362,92 @@ describe.skipIf(!onBun)('file bytes on the wire', () => {
     expect(response.status).toBe(400)
     expect(response.header('content-type')).toBe('text/plain; charset=utf-8')
     expect(response.body.toString()).toBe('w must be a positive whole number')
+  })
+})
+
+describe.skipIf(!onBun)('pages and JSON on the wire', () => {
+  const gzip = { 'Accept-Encoding': 'gzip, deflate, br, zstd' }
+
+  it('sends a page gzipped, with the length of what it sends', async () => {
+    const plain = await wire('/api/no-such-route')
+    expect(plain.header('content-encoding')).toBeUndefined()
+    expect(plain.header('vary')).toBe('Accept-Encoding')
+
+    const page = await wire('/api/no-such-route', { headers: gzip })
+    expect(page.status).toBe(404)
+    expect(page.header('content-encoding')).toBe('gzip')
+    expect(page.header('vary')).toBe('Accept-Encoding')
+    expect(page.header('transfer-encoding')).toBeUndefined()
+    expect(page.header('content-length')).toBe(String(page.body.length))
+    expect(page.body.length).toBeLessThan(plain.body.length / 2)
+    expect(sha(gunzipSync(page.body))).toBe(sha(plain.body))
+
+    const head = await wire('/api/no-such-route', {
+      method: 'HEAD',
+      headers: gzip,
+    })
+    expect(head.header('content-encoding')).toBeUndefined()
+    expect(head.header('content-length')).toBe(String(plain.body.length))
+    expect(head.body.length).toBe(0)
+  })
+
+  it('sends a JSON answer gzipped', async () => {
+    mocks.file = {
+      ...fileRow('scan.png', 'image/png'),
+      isOcrProcessed: true,
+      ocrText: 'Text Flare read from this image. '.repeat(100),
+      ocrConfidence: 0.9,
+      ocrTagsPendingAt: null,
+    }
+    const plain = await wire('/api/files/file-scan.png/ocr')
+    expect(plain.status).toBe(200)
+    const json = await wire('/api/files/file-scan.png/ocr', { headers: gzip })
+    expect(json.header('content-encoding')).toBe('gzip')
+    expect(json.header('content-length')).toBe(String(json.body.length))
+    expect(sha(gunzipSync(json.body))).toBe(sha(plain.body))
+
+    mocks.file = {
+      ...mocks.file,
+      ocrText: 'Text Flare read from this image. '.repeat(40_000),
+    }
+    const long = await wire('/api/files/file-scan.png/ocr', { headers: gzip })
+    expect(long.status).toBe(200)
+    expect(long.body.length).toBeGreaterThan(MAX_COMPRESSED_BYTES)
+    expect(long.header('content-encoding')).toBeUndefined()
+    expect(long.header('vary')).toBe('Accept-Encoding')
+    expect(long.header('content-length')).toBe(String(long.body.length))
+  })
+
+  it('sends file bytes as stored, whatever their type', async () => {
+    const markup = Buffer.from('<p>stored page</p>\n'.repeat(200))
+    await writeFile(join(root, 'page.html'), markup)
+    await writeFile(join(root, 'data.json'), markup)
+    for (const [name, type] of [
+      ['page.html', 'text/html'],
+      ['data.json', 'application/json'],
+    ]) {
+      mocks.file = fileRow(name, type)
+      for (const path of [
+        `/owner/${name}/raw`,
+        `/api/files/owner/${name}`,
+        `/api/files/owner/${name}?download=true`,
+        `/api/files/file-${name}/download`,
+      ]) {
+        const whole = await wire(path, { headers: gzip })
+        expect(whole.status, path).toBe(200)
+        expect(whole.header('content-encoding'), path).toBeUndefined()
+        expect(whole.header('vary') ?? '', path).not.toMatch(/accept-encoding/i)
+        expect(whole.header('content-length'), path).toBe(String(markup.length))
+        expect(sha(whole.body), path).toBe(sha(markup))
+
+        const part = await wire(path, {
+          headers: { ...gzip, Range: 'bytes=0-1499' },
+        })
+        expect(part.status, path).toBe(206)
+        expect(part.header('content-encoding'), path).toBeUndefined()
+        expect(part.header('content-length'), path).toBe('1500')
+        expect(sha(part.body), path).toBe(sha(markup.subarray(0, 1500)))
+      }
+    }
   })
 })

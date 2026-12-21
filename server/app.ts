@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 
 import { canonicalPathRedirect } from '@/lib/http/canonical-path'
+import { compressResponse } from '@/lib/http/compression'
 import { headResponse } from '@/lib/http/head'
 import { loggers } from '@/lib/logger'
 
@@ -32,6 +33,18 @@ export function createApp(): Hono {
     // Hono answers HEAD with the GET response's headers and drops its body.
     // Declare the length GET sends, and stop a stream behind the body.
     if (c.req.raw.method === 'HEAD') c.res = await headResponse(c.res)
+  })
+
+  // Every answer leaves through here: pages and JSON go out gzipped to a
+  // client that accepts it, as Next.js sent pages.
+  app.use('*', async (c, next) => {
+    await next()
+    const response = await compressResponse(c.req.raw, c.res)
+    if (response === c.res) return
+    // Hono copies the previous answer's headers onto a new one, which would
+    // put back the uncompressed Content-Length.
+    c.res = undefined
+    c.res = response
   })
 
   app.use('*', createServerMiddleware())
