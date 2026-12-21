@@ -3,7 +3,7 @@
 # ENTRYPOINT. A PR can change this image; the separate trusted gateway and
 # deployment controller enforce the public boundary, limits and expiry.
 FROM flare-preview-app AS application
-FROM oven/bun:1.4.2-slim AS preview
+FROM oven/bun:1.5.0-slim AS preview
 
 ENV NODE_ENV=production \
     HUSKY=0 \

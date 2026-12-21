@@ -168,7 +168,7 @@ docker build \
   -t flare:local .
 ```
 
-For a source checkout outside Docker, use Bun 1.4 or later (CI and the official image use Bun `1.4.2` on `oven/bun:1.4.2-slim`). Supply `DATABASE_URL`, `NEXTAUTH_URL`, and `NEXTAUTH_SECRET` to the shell/process manager, then:
+For a source checkout outside Docker, use Bun 1.5 or later (CI and the official image use Bun `1.5.0` on `oven/bun:1.5.0-slim`). Supply `DATABASE_URL`, `NEXTAUTH_URL`, and `NEXTAUTH_SECRET` to the shell/process manager, then:
 
 ```sh
 bun install --frozen-lockfile

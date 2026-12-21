@@ -34,7 +34,7 @@ Given that AI written code is such a contentious topic, I want to make it explic
 
 Flare is (by design) pretty easy to develop for. Since the backend and frontend are bundled together as one Bun server, everything is pretty plug and play. To get going you just need a Postgres instance running, Docker and Bun.
 
-Flare uses [Bun](https://bun.sh) 1.4 or newer to install packages and run everything. CI uses Bun 1.4.2. If you don't have it yet, [Bun's install guide](https://bun.sh/docs/installation) is the quickest way to get started.
+Flare uses [Bun](https://bun.sh) 1.5 or newer to install packages and run everything. CI uses Bun 1.5.0. If you don't have it yet, [Bun's install guide](https://bun.sh/docs/installation) is the quickest way to get started.
 
 ```bash
 # intall deps
