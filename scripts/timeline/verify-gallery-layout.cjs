@@ -1,7 +1,10 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 // Run against the disposable timeline fixture after scripts/timeline/seed.cjs.
 const assert = require('node:assert/strict')
-const { chromium } = require('../../docs/site/node_modules/@playwright/test')
+const {
+  chromium,
+  expect,
+} = require('../../docs/site/node_modules/@playwright/test')
 const origin = process.env.FLARE_TIMELINE_TEST_ORIGIN || 'http://localhost:3064'
 if (new URL(origin).hostname !== 'localhost')
   throw new Error('Use disposable localhost fixtures')
@@ -24,6 +27,40 @@ if (new URL(origin).hostname !== 'localhost')
     } else {
       await page.goto(`${origin}/dashboard`)
     }
+    // Delay one real thumbnail while its neighbour loads normally.
+    const first = page.locator('[data-file-index="0"]')
+    const path = await first
+      .locator('img')
+      .evaluate((img) => new URL(img.src).pathname)
+    const pattern = `**${path}?*`
+    const { promise, resolve } = Promise.withResolvers()
+    await page.route(pattern, async (route) => {
+      await promise
+      await route.continue()
+    })
+    const name = first.locator('a[title]')
+    const preview = first.locator('img')
+    try {
+      await page.reload()
+      await expect(preview).toHaveCSS('opacity', '0')
+      await expect(name).toBeVisible()
+      await expect(name).not.toHaveCSS('color', 'rgba(0, 0, 0, 0)')
+      await expect(preview).toHaveAttribute(
+        'alt',
+        await name.getAttribute('title')
+      )
+      await expect(page.locator('[data-file-index="1"] img')).toHaveCSS(
+        'opacity',
+        '1'
+      )
+    } finally {
+      resolve()
+    }
+    await expect(preview).toHaveCSS('opacity', '1')
+    await page.unroute(pattern)
+    console.log(
+      'PASS pending thumbnail stays hidden while the filename remains visible'
+    )
     for (const width of [320, 390, 640, 768, 1024, 1100, 1280, 1440]) {
       await page.setViewportSize({ width, height: 900 })
       const list = page.getByRole('list', { name: 'Your files', exact: true })
@@ -66,14 +103,14 @@ if (new URL(origin).hostname !== 'localhost')
       assert(!geometry.overflow)
       if (width < 640) {
         assert.equal(geometry.columns, 2)
-        const toggle = page.getByRole('button', { name: /Sort & filters/ })
-        await toggle.click()
-        await page.getByRole('combobox', { name: 'Sort files' }).waitFor()
-        await toggle.click()
-        assert.equal(
-          await page.getByRole('combobox', { name: 'Sort files' }).isVisible(),
-          false
-        )
+        await page.getByRole('button', { name: /Sort files:/ }).click()
+        await expect(page.getByRole('menu')).toBeVisible()
+        await page.keyboard.press('Escape')
+        await page.getByRole('button', { name: 'Filter', exact: true }).click()
+        await expect(
+          page.getByRole('dialog', { name: 'Filters' })
+        ).toBeVisible()
+        await page.keyboard.press('Escape')
       }
       console.log(
         `PASS ${width}px: ${geometry.columns} columns, aligned edges, no rail overlap or overflow`
@@ -85,7 +122,8 @@ if (new URL(origin).hostname !== 'localhost')
     await page.setViewportSize({ width: 390, height: 844 })
     await page.locator('[data-file-index="11999"]').waitFor()
     await page.evaluate(() => window.scrollTo(0, 0))
-    await page.getByRole('button', { name: 'Browse by date' }).click()
+    await page.getByRole('button', { name: /Sort files:/ }).click()
+    await page.getByRole('menuitem', { name: /Browse by date/ }).click()
     await rail.press('End')
     await page.locator('[data-file-index="11999"]').waitFor()
     assert(await rail.isVisible())

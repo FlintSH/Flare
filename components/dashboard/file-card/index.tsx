@@ -240,13 +240,18 @@ function CardPreview({
     return (
       <>
         <Image
+          key={thumbnail}
           loader={thumbnailLoader}
           src={thumbnail}
           alt={file.name}
           fill
-          className="object-cover"
+          className="object-cover opacity-0 data-[loaded=true]:opacity-100"
           sizes="(min-width: 1280px) 25vw, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
           loading="lazy"
+          // Hide native alt text and the broken-image glyph until the image loads.
+          onLoad={(event) => {
+            event.currentTarget.dataset.loaded = 'true'
+          }}
           onError={() => setPreviewFailed(true)}
         />
         {/* Steps aside for the hover and focus controls, as the
