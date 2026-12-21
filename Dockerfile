@@ -257,6 +257,11 @@ RUN groupadd --system --gid 1001 nodejs && \
     chown nextjs:nodejs /app /app/uploads /app/tmp && \
     chmod 775 /app/uploads /app/tmp
 
+# The entrypoint prepares the directories as root, then setpriv replaces it
+# with the command as nextjs. su stayed behind as PID 1 and, on docker stop's
+# SIGTERM, gave the command 2 seconds before killing it. Now the command is
+# PID 1 and gets the signal itself, so Flare finishes its open requests. The
+# exports keep the values su set.
 RUN echo '#!/bin/bash' > /entrypoint.sh && \
     echo 'mkdir -p /app/uploads /app/tmp' >> /entrypoint.sh && \
     echo 'if [ "$(stat -c "%u:%g" /app/uploads)" != "$(id -u nextjs):$(id -g nextjs)" ]; then' >> /entrypoint.sh && \
@@ -266,7 +271,8 @@ RUN echo '#!/bin/bash' > /entrypoint.sh && \
     echo '  chown -R nextjs:nodejs /app/tmp' >> /entrypoint.sh && \
     echo 'fi' >> /entrypoint.sh && \
     echo 'chmod 775 /app/uploads /app/tmp' >> /entrypoint.sh && \
-    echo 'exec su nextjs -s /bin/bash -c "$*"' >> /entrypoint.sh && \
+    echo 'export HOME=/home/nextjs USER=nextjs LOGNAME=nextjs SHELL=/bin/bash' >> /entrypoint.sh && \
+    echo 'exec setpriv --reuid=nextjs --regid=nodejs --init-groups -- "$@"' >> /entrypoint.sh && \
     chmod +x /entrypoint.sh
 
 # Each copy sets its owner. A chown over /app afterwards would store every

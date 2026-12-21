@@ -119,6 +119,18 @@ Environment changes require container recreation; `docker compose restart` alone
 
 The loopback binding is suitable for a reverse proxy running directly on the host. A proxy running in another container needs to join the Compose network and connect to `flare:3000`, rather than its own `127.0.0.1`.
 
+## Stop or replace the container
+
+`docker stop`, `docker compose stop`, `docker compose down`, and `docker compose up -d` when it replaces the container send Flare `SIGTERM`. Flare stops accepting connections, finishes every upload and download in progress, and exits with status 0. Docker waits 10 seconds, then kills the container (status 137), which cuts whatever is still transferring. To give transfers a minute, add a grace period to the `flare` service in `compose.yaml`, or run `docker stop -t 60` instead:
+
+```yaml
+services:
+  flare:
+    stop_grace_period: 1m
+```
+
+A longer grace period can also lengthen an upgrade's downtime: the old container refuses new connections while it finishes, and Compose starts the new one only after the old one exits. A stop that arrives while the container is still starting, waiting for the database or applying migrations, takes effect when that step ends, with status 143, within the same 10 seconds.
+
 ## Pin your application image
 
 After pulling the release you intend to run:
