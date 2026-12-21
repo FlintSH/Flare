@@ -70,10 +70,14 @@ export function getBuildInfo(): BuildInfo {
 }
 
 /**
- * GitHub's JSON for `path`, or null for a 404. Only a 200 is kept, so a
- * failure or a 404 is asked again by the next check.
+ * GitHub's JSON for `path` as `schema` reads it, or null for a 404. Only a 200
+ * that `schema` accepts is kept, so a failure, a 404 or a reply of another
+ * shape is asked again by the next check and leaves a kept answer in place.
  */
-async function requestGitHub(path: string): Promise<unknown> {
+async function requestGitHub(
+  path: string,
+  schema: z.ZodType
+): Promise<unknown> {
   const response = await fetch(`${GITHUB_API_URL}${path}`, {
     headers: {
       Accept: 'application/vnd.github+json',
@@ -88,16 +92,20 @@ async function requestGitHub(path: string): Promise<unknown> {
     throw new Error(`GitHub update check failed (${response.status})`)
   }
 
-  const data: unknown = await response.json()
+  const data = schema.parse(await response.json())
   if (response.status === 200) keep(path, { data, fetchedAt: Date.now() })
   return data
 }
 
-function requestOnce(path: string): Promise<unknown> {
+/**
+ * Checks that arrive together share one request. Each path is always read
+ * with the same schema, so the first check's schema serves them all.
+ */
+function requestOnce(path: string, schema: z.ZodType): Promise<unknown> {
   const { fetching } = answers()
   let request = fetching.get(path)
   if (!request) {
-    request = requestGitHub(path).finally(() => fetching.delete(path))
+    request = requestGitHub(path, schema).finally(() => fetching.delete(path))
     fetching.set(path, request)
   }
   return request
@@ -113,15 +121,15 @@ async function fetchGitHub<T>(
     if (Date.now() - kept.fetchedAt > ANSWER_FRESH_MS) {
       // An older answer is still used while one request replaces it in the
       // background. If that fails, the answer stays until a later one works.
-      requestOnce(path).catch((error: unknown) => {
+      requestOnce(path, schema).catch((error: unknown) => {
         loggers.api.warn('Update check could not refresh a GitHub answer', {
           error: error instanceof Error ? error.message : String(error),
         })
       })
     }
   }
-  const data = kept ? kept.data : await requestOnce(path)
-  return data === null ? null : schema.parse(data)
+  // `schema` read every answer, kept or new, when it arrived.
+  return (kept ? kept.data : await requestOnce(path, schema)) as T | null
 }
 
 function parseStableVersion(version: string): number[] | null {

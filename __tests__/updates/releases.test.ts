@@ -484,4 +484,32 @@ describe('GitHub answer cache', () => {
     })
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
+
+  it('keeps the last answer when a newer reply has another shape', async () => {
+    respond([stableRelease('v2.1.0')])
+    await checkForUpdates(stableBuild)
+
+    minutes(6)
+    respond({ releases: [stableRelease('v2.2.0')] })
+    expect(await checkForUpdates(stableBuild)).toMatchObject({
+      latestVersion: 'v2.1.0',
+    })
+    await requestsFinished()
+    await vi.waitFor(() =>
+      expect(mocks.loggerWarn).toHaveBeenCalledWith(
+        'Update check could not refresh a GitHub answer',
+        { error: expect.any(String) }
+      )
+    )
+
+    respond([stableRelease('v2.2.0')])
+    expect(await checkForUpdates(stableBuild)).toMatchObject({
+      latestVersion: 'v2.1.0',
+    })
+    await requestsFinished()
+    expect(await checkForUpdates(stableBuild)).toMatchObject({
+      latestVersion: 'v2.2.0',
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
 })
