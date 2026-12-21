@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 
+import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -8,6 +9,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  * before the island loads. The island must keep that mode even when the
  * browser saved another one for the visitor's dashboard.
  */
+
+// The island creates its React roots when it loads, so record them here and
+// unmount them after each test. A root left mounted keeps waiting on its lazy
+// chunks and fetches. If one finishes after the file ends, React's scheduler
+// reads `window` after vitest has removed the jsdom window.
+const roots = vi.hoisted((): Root[] => [])
+vi.mock('react-dom/client', async (importOriginal) => {
+  const client = await importOriginal<typeof import('react-dom/client')>()
+  return {
+    ...client,
+    createRoot: (...args: Parameters<typeof client.createRoot>) => {
+      const root = client.createRoot(...args)
+      roots.push(root)
+      return root
+    },
+  }
+})
 
 const answers: Record<string, unknown> = {
   '/api/files/f1/ocr': {
@@ -46,7 +64,10 @@ beforeEach(() => {
   )
 })
 
-afterEach(() => {
+afterEach(async () => {
+  await act(async () => {
+    for (const root of roots.splice(0)) root.unmount()
+  })
   document.body.innerHTML = ''
   localStorage.clear()
   vi.unstubAllGlobals()
@@ -71,6 +92,12 @@ describe('share island theme', () => {
     await act(async () => {
       await import('@/client/share-island')
     })
+    // The spreadsheet viewer loads lazily, so wait until it shows the file.
+    await vi.waitFor(() =>
+      expect(
+        [...document.querySelectorAll('th')].map((th) => th.textContent)
+      ).toEqual(['a', 'b'])
+    )
     expect(mode()).toEqual(['dark'])
     expect(document.documentElement.style.colorScheme).toBe('dark')
     expect(localStorage.getItem('theme')).toBe('light')
