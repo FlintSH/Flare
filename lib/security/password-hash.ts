@@ -31,6 +31,8 @@ const MAX_TAG_LENGTH = 128
 
 const BCRYPT_HASH_PATTERN =
   /^\$2[aby]\$(?:0[4-9]|[12]\d|3[01])\$[./A-Za-z0-9]{53}$/
+// bcrypt reads at most 72 bytes of a password.
+const BCRYPT_MAX_KEY_BYTES = 72
 const ARGON2_PARAMS_PATTERN = /^m=([1-9]\d*),t=([1-9]\d*),p=([1-9]\d*)$/
 const SCRYPT_PARAMS_PATTERN = /^ln=([1-9]\d*),r=([1-9]\d*),p=([1-9]\d*)$/
 const PHC_BASE64_PATTERN = /^[A-Za-z0-9+/]+$/
@@ -63,13 +65,64 @@ function getBunPassword(): BunPasswordApi | null {
     : null
 }
 
+/**
+ * The bytes bcryptjs 2.4.3 used as the bcrypt key for `plain`, for verifying
+ * the bcrypt hashes Flare stored before it moved to Argon2id. bcryptjs
+ * encoded the string as UTF-8 and ignored every byte after the 72nd, even in
+ * the middle of a character. Its encoder treats unpaired surrogates its own
+ * way: it writes three bytes where TextEncoder writes U+FFFD, and it joins a
+ * low surrogate with a following low surrogate. bcryptjs never finished a
+ * password where such a surrogate is followed by an ordinary character or
+ * ends it, so no stored hash comes from one; this encodes it and moves on.
+ *
+ * Bun.password.verify cannot take the string itself: it pre-hashes a
+ * password over 72 bytes with SHA-512, so no bcryptjs hash would match.
+ */
+function legacyBcryptKey(plain: string): Uint8Array {
+  const bytes: number[] = []
+  for (
+    let i = 0;
+    i < plain.length && bytes.length < BCRYPT_MAX_KEY_BYTES;
+    i++
+  ) {
+    let codePoint = plain.charCodeAt(i)
+    if (codePoint >= 0xd800 && codePoint <= 0xdfff && i + 1 < plain.length) {
+      const next = plain.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        codePoint = (codePoint - 0xd800) * 0x400 + next - 0xdc00 + 0x10000
+        i++
+      }
+    }
+    if (codePoint < 0x80) {
+      bytes.push(codePoint)
+    } else if (codePoint < 0x800) {
+      bytes.push(0xc0 | ((codePoint >> 6) & 0x1f), 0x80 | (codePoint & 0x3f))
+    } else if (codePoint < 0x10000) {
+      bytes.push(
+        0xe0 | ((codePoint >> 12) & 0x0f),
+        0x80 | ((codePoint >> 6) & 0x3f),
+        0x80 | (codePoint & 0x3f)
+      )
+    } else {
+      bytes.push(
+        0xf0 | ((codePoint >> 18) & 0x07),
+        0x80 | ((codePoint >> 12) & 0x3f),
+        0x80 | ((codePoint >> 6) & 0x3f),
+        0x80 | (codePoint & 0x3f)
+      )
+    }
+  }
+  return Uint8Array.from(bytes.slice(0, BCRYPT_MAX_KEY_BYTES))
+}
+
 async function verifyBcryptNodeFallback(
   plain: string,
   storedHash: string
 ): Promise<boolean> {
-  // Loaded dynamically only under Node.js (Vitest). Production runs on Bun and
-  // verifies legacy bcrypt hashes natively through Bun.password.verify without
-  // needing bcryptjs in the container image.
+  // Loaded dynamically only under Node.js (Vitest), where bcryptjs itself
+  // checks the whole string. Production runs on Bun and passes
+  // legacyBcryptKey() to Bun.password.verify, without needing bcryptjs in the
+  // container image.
   const specifier = ['bcrypt', 'js'].join('')
   const mod = (await import(/* @vite-ignore */ specifier)) as {
     compare?: (data: string, encrypted: string) => Promise<boolean>
@@ -303,7 +356,8 @@ export async function hashPassword(plain: string): Promise<string> {
 /**
  * Verifies a plaintext password against an Argon2id PHC hash, a native scrypt
  * PHC hash (using constant-time comparison), or a legacy `$2a$`/`$2b$`/`$2y$`
- * bcrypt hash. Malformed or empty stored values always return `false`.
+ * bcrypt hash, which checks only the first 72 bytes, as bcryptjs did.
+ * Malformed or empty stored values always return `false`.
  */
 export async function verifyPassword(
   plain: string,
@@ -369,7 +423,7 @@ export async function verifyPassword(
   if (isBcryptHash(storedHash)) {
     try {
       if (bunPassword) {
-        return await bunPassword.verify(plain, storedHash)
+        return await bunPassword.verify(legacyBcryptKey(plain), storedHash)
       }
       return await verifyBcryptNodeFallback(plain, storedHash)
     } catch {

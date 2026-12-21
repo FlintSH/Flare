@@ -10,6 +10,12 @@ import {
   verifyPassword,
 } from '@/lib/security/password-hash'
 
+import {
+  EXPECTED_LEGACY_BCRYPT_RESULTS,
+  LEGACY_BCRYPT,
+  legacyBcryptResults,
+} from '../fixtures/legacy-bcrypt'
+
 const authMocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   updateMany: vi.fn(),
@@ -186,7 +192,10 @@ describe('password hashing (Argon2id + legacy bcrypt compatibility)', () => {
 
       const legacy = await bcryptHash('legacy-bun', 4)
       expect(await verifyPassword('legacy-bun', legacy)).toBe(true)
-      expect(bunVerify).toHaveBeenCalledWith('legacy-bun', legacy)
+      expect(bunVerify).toHaveBeenCalledWith(
+        new TextEncoder().encode('legacy-bun'),
+        legacy
+      )
 
       // Malformed / DoS PHC hashes must be rejected before calling Bun.password.verify.
       bunVerify.mockClear()
@@ -210,6 +219,73 @@ describe('password hashing (Argon2id + legacy bcrypt compatibility)', () => {
       }
     }
   })
+
+  it('gives Bun.password the bytes bcryptjs hashed, never more than 72', async () => {
+    // Bun pre-hashes a password over 72 bytes with SHA-512 before bcrypt, so
+    // passing the whole string would never match a hash bcryptjs wrote.
+    const keys: unknown[] = []
+    const bunVerify = vi.fn(async (key: unknown) => {
+      keys.push(key)
+      return true
+    })
+    const globalObj = globalThis as { Bun?: unknown }
+    const previousBun = globalObj.Bun
+    globalObj.Bun = { password: { hash: vi.fn(), verify: bunVerify } }
+    // Alternating ASCII text and hex bytes: key('pw-', 'ed a0 80', '-pw').
+    const key = (...parts: string[]) =>
+      Uint8Array.from(
+        parts.flatMap((part, index) =>
+          index % 2
+            ? [...Buffer.from(part.replaceAll(' ', ''), 'hex')]
+            : [...Buffer.from(part, 'latin1')]
+        )
+      )
+    const cases: Array<[password: string, key: Uint8Array]> = [
+      [LEGACY_BCRYPT['100 bytes'].password, key('C'.repeat(72))],
+      // 密 is e5 af 86 and 🔑 is f0 9f 94 91: the cut falls inside them.
+      [
+        LEGACY_BCRYPT['split 3-byte character'].password,
+        key('x'.repeat(70), 'e5 af'),
+      ],
+      [
+        LEGACY_BCRYPT['split 4-byte character'].password,
+        key('y'.repeat(71), 'f0'),
+      ],
+      [LEGACY_BCRYPT['NUL inside'].password, key('nul\u0000inside-password')],
+      // bcryptjs's own encoding of surrogates, not TextEncoder's U+FFFD.
+      [
+        LEGACY_BCRYPT['two low surrogates'].password,
+        key('pw-', 'f4 90 80 80', '-pw'),
+      ],
+      [
+        LEGACY_BCRYPT['unpaired high surrogate'].password,
+        key('pw-', 'ed a0 80 f0 9f 94 91', '-pw'),
+      ],
+      // bcryptjs looped until it threw on this one, so no stored hash comes
+      // from it; it still gets a key and an answer.
+      ['a\uD800b-password', key('a', 'ed a0 80', 'b-password')],
+    ]
+
+    try {
+      for (const [password] of cases) {
+        expect(
+          await verifyPassword(password, LEGACY_BCRYPT['100 bytes'].hash)
+        ).toBe(true)
+      }
+      expect(keys).toEqual(cases.map(([, expected]) => expected))
+    } finally {
+      if (previousBun === undefined) {
+        delete globalObj.Bun
+      } else {
+        globalObj.Bun = previousBun
+      }
+    }
+  })
+
+  it('keeps the Node.js fallback in line with bcryptjs for long and multibyte passwords', async () => {
+    // password-hash-bun.test.ts expects the same answers from Bun.password.
+    expect(await legacyBcryptResults()).toEqual(EXPECTED_LEGACY_BCRYPT_RESULTS)
+  }, 30_000)
 })
 
 describe('credentials sign-in transparent rehash', () => {
@@ -270,6 +346,38 @@ describe('credentials sign-in transparent rehash', () => {
     expect(
       await verifyPassword('my-legacy-password', updateArg.data.password)
     ).toBe(true)
+  })
+
+  it('upgrades a legacy bcrypt password over 72 bytes to Argon2id of the whole password', async () => {
+    const { password, hash } = LEGACY_BCRYPT['121 bytes']
+    const userRow = {
+      id: 'user-4',
+      email: 'noor@example.test',
+      name: 'Noor',
+      password: hash,
+      image: null,
+      sessionVersion: 1,
+      passkeyRequired: false,
+      totpSecret: null,
+    }
+    authMocks.findUnique.mockResolvedValue(userRow)
+    authMocks.lockSecurityUser.mockResolvedValue(userRow)
+
+    const authorize = await getCredentialsAuthorize()
+    const result = await authorize(
+      { email: 'noor@example.test', password },
+      { headers: {} }
+    )
+
+    expect(result).toMatchObject({ id: 'user-4', sessionVersion: 1 })
+    expect(authMocks.updateMany).toHaveBeenCalledTimes(1)
+    const upgraded = authMocks.updateMany.mock.calls[0][0].data.password
+    expect(upgraded).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/)
+    expect(await verifyPassword(password, upgraded)).toBe(true)
+    // bcrypt accepted any password with the same first 72 bytes; Argon2id
+    // checks the whole password.
+    expect(await verifyPassword(`${password}-and-more`, hash)).toBe(true)
+    expect(await verifyPassword(`${password}-and-more`, upgraded)).toBe(false)
   })
 
   it('hashes and verifies Node 22 scrypt fallback hashes and marks them for upgrade on Node 24', async () => {
