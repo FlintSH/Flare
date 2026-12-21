@@ -128,7 +128,7 @@ jobs:
           bun x vitest run
 
       - name: Bun Runtime Tests
-        run: bun --bun x vitest run __tests__/http/content-length.test.ts
+        run: bun --bun x vitest run __tests__/http/content-length.test.ts __tests__/security/password-hash-bun.test.ts
 
       - name: Lint
         run: bun run lint
