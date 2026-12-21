@@ -44,11 +44,20 @@ export interface EmbedHeadOptions {
    * the visitor's browser chrome.
    */
   includeThemeColor?: boolean
+  /**
+   * Give a video a Twitter card of its poster, which a fetcher Flare doesn't
+   * know can fall back on. Enabled on visitor share pages; crawler documents
+   * leave it out.
+   */
+  includeVideoPosterCard?: boolean
 }
 
 export function embedHeadTags(
   { url, card, media, oembed, locked }: EmbedDocument,
-  { includeThemeColor = true }: EmbedHeadOptions = {}
+  {
+    includeThemeColor = true,
+    includeVideoPosterCard = false,
+  }: EmbedHeadOptions = {}
 ): EmbedTag[] {
   const property = (name: string, content: string | number): EmbedTag => ({
     tag: 'property',
@@ -97,8 +106,21 @@ export function embedHeadTags(
       property('og:audio', media.url),
       property('og:audio:type', media.type)
     )
-  // A video is described by its Open Graph tags alone: a card type here
-  // would compete with the player in the apps known to play it.
+  // A crawler document describes a video by its Open Graph tags alone: a card
+  // type would compete with the player in the apps known to play it.
+  if (media?.kind === 'video' && includeVideoPosterCard) {
+    list.push(
+      meta('twitter:card', 'summary_large_image'),
+      meta('twitter:title', card.title)
+    )
+    if (card.description)
+      list.push(meta('twitter:description', card.description))
+    list.push(
+      meta('twitter:image', media.poster),
+      meta('twitter:image:width', String(media.width)),
+      meta('twitter:image:height', String(media.height))
+    )
+  }
   if (media?.kind !== 'video') {
     list.push(
       meta(
@@ -211,11 +233,14 @@ export interface EmbedMetadata {
     }>
     audio?: Array<{ url: string; type: string }>
   }
-  twitter?: {
+  twitter: {
     card: 'summary_large_image' | 'summary'
     title: string
     description?: string
-    images?: Array<{ url: string; alt: string }>
+    images?: Array<
+      | { url: string; alt: string }
+      | { url: string; width: number; height: number }
+    >
   }
 }
 
@@ -278,17 +303,23 @@ export function embedMetadata({
         ? { audio: [{ url: media.url, type: media.type }] }
         : {}),
     },
-    ...(media?.kind === 'video'
-      ? {}
-      : {
-          twitter: {
-            card: media?.kind === 'image' ? 'summary_large_image' : 'summary',
-            title: card.title,
-            description,
-            ...(media?.kind === 'image'
-              ? { images: [{ url: media.url, alt: media.alt }] }
-              : {}),
-          },
-        }),
+    twitter: {
+      card:
+        media?.kind === 'image' || media?.kind === 'video'
+          ? 'summary_large_image'
+          : 'summary',
+      title: card.title,
+      description,
+      ...(media?.kind === 'image'
+        ? { images: [{ url: media.url, alt: media.alt }] }
+        : {}),
+      ...(media?.kind === 'video'
+        ? {
+            images: [
+              { url: media.poster, width: media.width, height: media.height },
+            ],
+          }
+        : {}),
+    },
   }
 }

@@ -31,7 +31,7 @@ An image in another format, such as SVG, BMP, or HEIC, counts as "anything else"
 
 Earlier builds sent every preview fetcher whose name contained "bot" the file's bytes, unless the link ended in a video extension. A link to a text file, a PDF or an archive therefore showed nothing in Discord or Slack, and image links showed nothing on X or Mastodon, which only preview pages. Those links now show the card. In-app browsers and phones whose names happened to match, such as the X and LinkedIn apps, were sent the bare file instead of the share page; they now get the page.
 
-Each app draws previews its own way, and not every app shows every line. Flare is checked against what the apps document and against the requests their fetchers send, not inside each app.
+Each app draws previews its own way, and not every app shows every line. Flare is checked against what the apps document and against the requests their fetchers send, not inside each app. Apps Flare doesn't know by name read the share page itself, which carries the same card; for a video it also carries a Twitter card of the frame, which apps that read only those tags show as a large picture.
 
 ## Choose your own embed
 

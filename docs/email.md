@@ -224,7 +224,7 @@ explicitly supplied disposable databases:
 FLARE_EMAIL_AUTH_DATABASE_URL=postgresql://dev@127.0.0.1:55432/flare_email_test \
 FLARE_EMAIL_DELIVERY_DATABASE_URL=postgresql://dev@127.0.0.1:55432/flare_email_delivery \
 FLARE_EMAIL_CONFIG_DATABASE_URL=postgresql://dev@127.0.0.1:55432/flare_email_config_test \
-pnpm test
+bun run test
 ```
 
 Create and migrate those databases before running the tests. These suites delete

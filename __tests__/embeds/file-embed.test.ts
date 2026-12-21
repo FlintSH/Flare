@@ -428,6 +428,34 @@ describe('the share page and the crawler page', () => {
     }
   })
 
+  it('give a visitor a Twitter card of a video poster, which crawlers are not sent', () => {
+    const document = page({
+      file: video,
+      crawler: null,
+      videoFrame: frame,
+    })
+    const visitor = embedHeadHtml(document, {
+      includeThemeColor: false,
+      includeVideoPosterCard: true,
+    })
+    const poster = 'https://flare.example/api/files/file/thumbnail?w=1280'
+    expect(visitor.match(/<meta name="twitter:[^>]*>/g)).toEqual([
+      '<meta name="twitter:card" content="summary_large_image">',
+      '<meta name="twitter:title" content="clip.mp4 (1.80 MB)">',
+      '<meta name="twitter:description" content="Uploaded by Mira">',
+      `<meta name="twitter:image" content="${poster}">`,
+      '<meta name="twitter:image:width" content="1280">',
+      '<meta name="twitter:image:height" content="720">',
+    ])
+    expect(embedHtml(document)).not.toContain('twitter:')
+    expect(embedMetadata(document).twitter).toEqual({
+      card: 'summary_large_image',
+      title: 'clip.mp4 (1.80 MB)',
+      description: 'Uploaded by Mira',
+      images: [{ url: poster, width: 1280, height: 720 }],
+    })
+  })
+
   it('give a visitor every tag an unknown fetcher needs', () => {
     const metadata = embedMetadata(page({ crawler: null }))
     expect(metadata.openGraph).toMatchObject({

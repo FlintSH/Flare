@@ -656,7 +656,10 @@ export async function renderFileSharePage(
   })
   const embedHead =
     embed.kind === 'document'
-      ? embedHeadHtml(embed.document, { includeThemeColor: false })
+      ? embedHeadHtml(embed.document, {
+          includeThemeColor: false,
+          includeVideoPosterCard: true,
+        })
       : ''
 
   if (!access.allowed) {

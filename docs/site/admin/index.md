@@ -42,7 +42,7 @@ Reading instance settings needs `settings.read`; changing General needs `setting
 
 ### Version
 
-The first card in **General** shows the installed version. Choose **Check for updates** to check your release channel. On a phone, use the circular arrows beside the version. Official rolling images include a commit identity and check for newer rolling releases. A custom image needs the corresponding build metadata to show it accurately. Update notices are informational; deploy a new image through your hosting system to upgrade.
+The first card in **General** shows the installed version. Choose **Check for updates** to check your release channel. On a phone, use the circular arrows beside the version. Official rolling images include a commit identity and check for newer rolling releases. A custom image needs the corresponding build metadata to show it accurately. Flare reuses each answer from GitHub for five minutes, so a new release can take that long to appear, and keeps showing the last answer while later requests to GitHub fail. Update notices are informational; deploy a new image through your hosting system to upgrade.
 
 ### Search
 

@@ -29,6 +29,12 @@ const WORKER_IDLE_MS = 15_000
 /** How long a forked thumbnail worker has to send its ready handshake. */
 const WORKER_STARTUP_MS = 10_000
 /**
+ * How much longer than an image's resize limit its worker has to answer
+ * before it counts as stuck. The worker reports an image that ran out of time
+ * itself, so one slow image doesn't cost the other images their resizes.
+ */
+const WORKER_GRACE_MS = 5_000
+/**
  * Resizes that may wait for a slot. Past this the answer is the original at
  * once, so a flood of requests can't queue without end.
  */
@@ -85,6 +91,7 @@ type WorkerState = {
   scriptPath?: string
   idleMs?: number
   requestMs?: number
+  graceMs?: number
   startupMs?: number
 }
 
@@ -115,6 +122,18 @@ class WorkerUnavailableError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'WorkerUnavailableError'
+  }
+}
+
+/**
+ * The worker exited, stopped answering or couldn't be sent the job. That says
+ * nothing about the image, so it isn't remembered as one that can't be
+ * resized, and its next request tries again.
+ */
+class WorkerLostError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'WorkerLostError'
   }
 }
 
@@ -357,7 +376,7 @@ function startWorker(): Promise<ChildProcess> {
       } else if (signal !== 'SIGTERM') {
         logger.debug(message)
       }
-      failAllForChild(child, new Error(message))
+      failAllForChild(child, new WorkerLostError(message))
     })
   })
 
@@ -391,7 +410,11 @@ async function resizeInWorker(
   clearIdleTimer()
   refWorker(child)
 
+  // The worker stops an image at this limit and answers with an error, which
+  // is remembered like any other image that can't be resized. Only a worker
+  // that hasn't answered by the limit plus the grace is stuck, and is killed.
   const requestMs = workerState.requestMs ?? MAX_SECONDS * 1000
+  const graceMs = workerState.graceMs ?? WORKER_GRACE_MS
   const id = workerState.nextId++
 
   return new Promise<Thumbnail>((resolve, reject) => {
@@ -406,9 +429,9 @@ async function resizeInWorker(
       if (!entry) return
       workerState.pending.delete(id)
       entry.cleanupAbort?.()
-      reject(new Error('Thumbnail worker timed out'))
+      reject(new WorkerLostError('Thumbnail worker stopped answering'))
       if (workerState.child === child) stopWorker(child, 'SIGKILL')
-    }, requestMs)
+    }, requestMs + graceMs)
 
     let cleanupAbort: (() => void) | undefined
     if (signal) {
@@ -440,7 +463,7 @@ async function resizeInWorker(
       entry.cleanupAbort?.()
       settleIdle()
       reject(
-        new Error(
+        new WorkerLostError(
           `Thumbnail worker could not be reached: ${error instanceof Error ? error.message : String(error)}`
         )
       )
@@ -453,7 +476,7 @@ async function resizeInWorker(
           source,
           width,
           maxPixels: MAX_SOURCE_PIXELS,
-          timeoutSeconds: Math.max(1, Math.ceil(requestMs / 1000)),
+          timeoutSeconds: requestMs / 1000,
         },
         (error) => {
           if (error) failSend(error)
@@ -613,12 +636,20 @@ async function make(
     return null
   }
   if (requesters.every((signal) => signal?.aborted)) return null
-  const thumbnail = source
-    ? await resize(source, width).catch((error) => {
-        logger.debug('Thumbnail could not be resized', reason(error))
+  let thumbnail: Thumbnail = null
+  if (source) {
+    try {
+      thumbnail = await resize(source, width)
+    } catch (error) {
+      // Every image the worker had when it went away lands here, not only
+      // the one that may have caused it, so none of them is remembered.
+      if (error instanceof WorkerLostError) {
+        logger.debug('Thumbnail worker stopped before answering', reason(error))
         return null
-      })
-    : null
+      }
+      logger.debug('Thumbnail could not be resized', reason(error))
+    }
+  }
   remember(key, thumbnail)
   return thumbnail
 }
@@ -626,9 +657,11 @@ async function make(
 /**
  * A WebP copy of a stored image no wider than `width`, or null when the
  * original should be sent instead: it isn't a still JPEG, PNG, WebP or AVIF,
- * it is too large to resize, it couldn't be read or decoded in time, or too
- * many resizes are waiting. Copies are kept in memory up to `CACHE_BYTES`, so
- * a library's recent thumbnails are made once.
+ * it is too large to resize, it couldn't be read or decoded in time, too
+ * many resizes are waiting, or the resize worker went away while it had the
+ * image. Copies are kept in memory up to `CACHE_BYTES`, so a library's recent
+ * thumbnails are made once, and so are the answers that an image can't be
+ * resized. The last two reasons aren't kept: the next request tries again.
  *
  * `signal` is the request's: a copy every requester stopped waiting for is
  * not made, and they get null. The caller has already checked that the

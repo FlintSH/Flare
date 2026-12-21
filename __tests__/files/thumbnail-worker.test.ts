@@ -47,6 +47,7 @@ type WorkerState = {
   scriptPath?: string
   idleMs?: number
   requestMs?: number
+  graceMs?: number
   startupMs?: number
 }
 
@@ -140,6 +141,7 @@ let hangWorkerPath = ''
 let crashWorkerPath = ''
 let failStartWorkerPath = ''
 let envProbeWorkerPath = ''
+let slowWorkerPath = ''
 const originalInProcessEnv = process.env.FLARE_THUMBNAIL_IN_PROCESS
 const originalMallocArenaMax = process.env.MALLOC_ARENA_MAX
 
@@ -208,6 +210,26 @@ beforeAll(async () => {
       'process.send({ ready: true });',
     ].join('\n')
   )
+
+  // Answers a 1920-wide job the way the real worker answers an image that
+  // runs out of time, at its limit, and any other job 100 ms after it arrives.
+  slowWorkerPath = join(fixtureDir, 'slow-worker.mjs')
+  writeFileSync(
+    slowWorkerPath,
+    [
+      'process.on("message", (msg) => {',
+      '  if (!msg || typeof msg.id !== "number") return;',
+      '  if (msg.width === 1920) {',
+      '    const error = `Thumbnail resize timed out after ${msg.timeoutSeconds}s`;',
+      '    setTimeout(() => process.send({ id: msg.id, error }), msg.timeoutSeconds * 1000);',
+      '    return;',
+      '  }',
+      '  setTimeout(() => process.send({ id: msg.id, result: Buffer.from("resized") }), 100);',
+      '});',
+      'process.on("disconnect", () => process.exit(0));',
+      'process.send({ ready: true });',
+    ].join('\n')
+  )
 })
 
 afterAll(() => {
@@ -238,6 +260,7 @@ beforeEach(() => {
   ws.scriptPath = undefined
   ws.idleMs = undefined
   ws.requestMs = undefined
+  ws.graceMs = undefined
   ws.startupMs = undefined
   ws.pending.clear()
 
@@ -260,6 +283,7 @@ afterEach(() => {
   ws.scriptPath = undefined
   ws.idleMs = undefined
   ws.requestMs = undefined
+  ws.graceMs = undefined
   ws.startupMs = undefined
   if (originalInProcessEnv === undefined) {
     delete process.env.FLARE_THUMBNAIL_IN_PROCESS
@@ -357,6 +381,10 @@ describe('isolated thumbnail worker process', () => {
     expect(
       await resizedThumbnail(file('corrupt.png', images.corruptPng), 256)
     ).toBeNull()
+    // The worker's own answer about an image is kept, so it isn't sent again.
+    const corruptKey = 'corrupt.png:uploads/worker-test/corrupt.png:256'
+    expect(kept().cached.has(corruptKey)).toBe(true)
+    expect(kept().cached.get(corruptKey)).toBeNull()
 
     // Worker stays healthy and answers subsequent valid images.
     expect(workerState().child?.pid).toBe(workerPid)
@@ -470,18 +498,75 @@ describe('isolated thumbnail worker process', () => {
       height: 64,
     })
     expect(workerState().child?.pid).toBeTypeOf('number')
+
+    // The crash says nothing about the image, so it is resized next time.
+    expect(
+      await describeImage(await resizedThumbnail(file('poison.png'), 256))
+    ).toMatchObject({ format: 'webp', width: 256, height: 64 })
   })
 
-  it('kills a timed-out worker and recovers on the next resize', async () => {
+  it('forgets every image a killed worker had in flight, so each is resized on its next request', async () => {
+    workerState().scriptPath = hangWorkerPath
+    const names = ['in-flight-1.png', 'in-flight-2.jpg', 'in-flight-3.png']
+    const first = names.map((name) =>
+      resizedThumbnail(
+        file(name, name.endsWith('.jpg') ? images.jpeg : images.png),
+        256
+      )
+    )
+    await vi.waitFor(() => expect(workerState().pending.size).toBe(3), {
+      timeout: 3000,
+    })
+    process.kill(workerState().child!.pid!, 'SIGKILL')
+
+    expect(await Promise.all(first)).toEqual([null, null, null])
+    expect(kept().cached.size).toBe(0)
+    expect(workerState().pending.size).toBe(0)
+
+    workerState().scriptPath = undefined
+    for (const name of names) {
+      expect(
+        await describeImage(await resizedThumbnail(file(name), 256))
+      ).toMatchObject({ format: 'webp', width: 256 })
+    }
+  })
+
+  it('remembers an image the worker reports as too slow, without stopping the worker or other images', async () => {
+    workerState().scriptPath = slowWorkerPath
+    workerState().requestMs = 200
+    workerState().graceMs = 1000
+    expect(await resizedThumbnail(file('warm.png', images.png), 256)).toEqual(
+      Buffer.from('resized')
+    )
+    const workerPid = workerState().child!.pid!
+
+    const slow = resizedThumbnail(file('slow.png', images.png), 1920)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    // Still being made when the slow image runs out of time.
+    const other = resizedThumbnail(file('other.png', images.png), 256)
+
+    expect(await slow).toBeNull()
+    expect(await other).toEqual(Buffer.from('resized'))
+    expect(workerState().child?.pid).toBe(workerPid)
+    expect(isProcessAlive(workerPid)).toBe(true)
+    const slowKey = 'slow.png:uploads/worker-test/slow.png:1920'
+    expect(kept().cached.has(slowKey)).toBe(true)
+    expect(kept().cached.get(slowKey)).toBeNull()
+  })
+
+  it('kills a worker that stops answering without remembering its image, then recovers', async () => {
     workerState().scriptPath = hangWorkerPath
     workerState().requestMs = 150
+    workerState().graceMs = 50
 
     expect(await resizedThumbnail(file('hung.png', images.png), 256)).toBeNull()
     expect(workerState().child).toBeNull()
     expect(workerState().pending.size).toBe(0)
+    expect(kept().cached.size).toBe(0)
 
     workerState().scriptPath = undefined
     workerState().requestMs = undefined
+    workerState().graceMs = undefined
     const recovered = await resizedThumbnail(
       file('after-timeout.jpg', images.jpeg),
       256
@@ -491,6 +576,9 @@ describe('isolated thumbnail worker process', () => {
       width: 256,
       height: 171,
     })
+    expect(
+      await describeImage(await resizedThumbnail(file('hung.png'), 256))
+    ).toMatchObject({ format: 'webp', width: 256, height: 64 })
   })
 
   it('falls back to in-process sharp when FLARE_THUMBNAIL_IN_PROCESS=1 or in default Vitest mode', async () => {
