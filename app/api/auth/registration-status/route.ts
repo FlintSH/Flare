@@ -1,5 +1,6 @@
 import { getConfig } from '@/lib/config'
 import { routes } from '@/lib/http/route'
+import { isSetupComplete } from '@/lib/setup/status'
 
 const api = routes('/api/auth/registration-status', {
   failure: { message: 'Internal server error' },
@@ -7,9 +8,13 @@ const api = routes('/api/auth/registration-status', {
 
 export const GET = api(async () => {
   try {
-    const config = await getConfig()
+    const [config, setupComplete] = await Promise.all([
+      getConfig(),
+      isSetupComplete(),
+    ])
     return {
-      enabled: config.settings.general.registrations.enabled,
+      // Closed until setup has created the first administrator.
+      enabled: setupComplete && config.settings.general.registrations.enabled,
       message: config.settings.general.registrations.disabledMessage,
     }
   } catch {

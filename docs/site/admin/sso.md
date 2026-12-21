@@ -106,6 +106,8 @@ Keep an independently usable administrator method and saved recovery codes befor
 
 **Allow registrations** controls public local password-account creation. **Auto-provision users** independently controls new OIDC account creation. For a private team, restrict access in your identity provider and review both Flare switches. [Invite links](/admin/users#invite-links) always create local password accounts, even while registration is closed; they do not create or link SSO identities.
 
+Neither creates an account before [setup](./setup#_1-create-the-administrator) has created the first administrator.
+
 **OIDC auto-login** simplifies the normal login screen; it is not a mechanism for deleting or cryptographically disabling all local credentials. The local sign-in escape URL is deliberate. The setting also suppresses local email password recovery, so administrators should keep their local fallback password available.
 
 ## Verified email versus Flare email policy

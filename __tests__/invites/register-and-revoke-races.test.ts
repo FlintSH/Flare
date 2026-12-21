@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   inviteFindUniqueOrThrow: vi.fn(),
   inviteUpdate: vi.fn(),
   queryRaw: vi.fn(),
+  userFindFirst: vi.fn(),
 }))
 
 vi.mock('@/lib/security/rate-limit', () => ({
@@ -58,6 +59,7 @@ vi.mock('@/lib/permissions/server', async (importOriginal) => ({
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
+    user: { findFirst: mocks.userFindFirst },
     $transaction: async <T>(cb: (tx: unknown) => Promise<T>): Promise<T> =>
       cb({
         $queryRaw: mocks.queryRaw,
@@ -111,6 +113,42 @@ beforeEach(() => {
     permissions: ['administrator'],
   })
   mocks.queryRaw.mockResolvedValue([{ id: 'inv-1' }])
+  // An account exists, so setup is done.
+  mocks.userFindFirst.mockResolvedValue({ id: 'admin' })
+})
+
+describe('POST /api/auth/register before setup', () => {
+  it.each([
+    ['without an invite', {}],
+    ['with an invite', { invite: 'invite-token' }],
+  ])(
+    'answers 404 with an empty body %s and creates nothing',
+    async (_label, extra) => {
+      // Registration is open in the defaults, but no account exists yet.
+      mocks.userFindFirst.mockResolvedValue(null)
+      mocks.getConfig.mockResolvedValue(configWithRegistration(true))
+
+      const response = await register(
+        new Request('https://flare.example/api/auth/register', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            email: 'first@example.test',
+            name: 'First',
+            password: 'a-valid-password',
+            ...extra,
+          }),
+        })
+      )
+
+      expect(response.status).toBe(404)
+      expect(await response.text()).toBe('')
+      expect(mocks.hashAccountPassword).not.toHaveBeenCalled()
+      expect(mocks.lockRoleChanges).not.toHaveBeenCalled()
+      expect(mocks.inviteFindUnique).not.toHaveBeenCalled()
+      expect(mocks.createAccount).not.toHaveBeenCalled()
+    }
+  )
 })
 
 describe('POST /api/auth/register TOCTOU protection', () => {
