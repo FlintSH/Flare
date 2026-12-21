@@ -40,6 +40,7 @@ import {
 } from '@/lib/files/urls'
 import { readyVideoPoster } from '@/lib/files/video-poster'
 import { sharedFolderBackLink } from '@/lib/folders/shared'
+import { htmlResponse } from '@/lib/http/document'
 import { getStorageProvider } from '@/lib/storage'
 import { cn, formatFileSize } from '@/lib/utils'
 
@@ -76,6 +77,9 @@ export interface ShareIslandProps {
 }
 
 const ISLAND_KINDS = new Set<FileKind>(['archive', 'csv', 'code', 'text'])
+
+/** Link-preview crawlers get an embed from the same URL. */
+const SHARE_PAGE_VARY = 'User-Agent'
 
 /**
  * Whether a file kind needs the progressive React viewer island (`archive`,
@@ -636,13 +640,7 @@ export async function renderFileSharePage(
       bodyHtml: `<div class="flex-1">${promptBody}</div>`,
     })
 
-    return new Response(html, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'private, no-store',
-      },
-    })
+    return htmlResponse(html, { headers: { Vary: SHARE_PAGE_VARY } })
   }
 
   // Only a visitor who may see the file adds a view; refusals never count.
@@ -718,10 +716,7 @@ export async function renderFileSharePage(
     includeDevRefresh: requiresIsland,
   })
 
-  const headers = new Headers({ 'Content-Type': 'text/html; charset=utf-8' })
-  if (file.visibility === 'PRIVATE' || file.password) {
-    headers.set('Cache-Control', 'private, no-store')
-  }
-
-  return new Response(html, { status: 200, headers })
+  // The back link above depends on the Referer for a file in a folder.
+  const vary = file.folderId ? `${SHARE_PAGE_VARY}, Referer` : SHARE_PAGE_VARY
+  return htmlResponse(html, { headers: { Vary: vary } })
 }

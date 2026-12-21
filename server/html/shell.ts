@@ -17,6 +17,7 @@ import {
 import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 import { faviconUrl } from '@/lib/customization/favicon'
 import type { AppearanceDocument } from '@/lib/customization/schema'
+import { htmlResponse } from '@/lib/http/document'
 import { cn } from '@/lib/utils'
 
 import {
@@ -444,9 +445,7 @@ export async function renderSpaShell(
     bodyHtml,
   })
 
-  const headers = new Headers(extraHeaders)
-  headers.set('Content-Type', 'text/html; charset=utf-8')
-  return new Response(html, { status, headers })
+  return htmlResponse(html, { status, headers: extraHeaders })
 }
 
 /**

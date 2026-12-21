@@ -272,7 +272,7 @@ Normal pages use offsets, so a library changing between requests can move entrie
 
 `views` includes share-page visits that show the file and successful `GET /{userUrlId}/{filename}/raw` responses. Each full response or `206` range response increments the total once. Raw access denials, missing files, failures opening storage, and `HEAD` requests do not increment it. This counts requests, including bots and repeated media ranges, rather than unique visitors or completed transfers. Existing totals are preserved after upgrading; earlier raw traffic is not backfilled. See [sharing and privacy](/guide/sharing#view-counts) for caching and direct-storage limits.
 
-The stored file must open successfully before Flare writes the counter. A stored object that is gone returns `404`; another storage failure or a failed counter write returns `500`, and the acquired stream is closed. After resolving the [storage or database failure](/hosting/troubleshooting#raw-links-return-500), retry the request.
+The stored file must open successfully before Flare writes the counter. A stored object that is gone returns `404`; another storage failure, such as a local file the Flare process isn't allowed to read, or a failed counter write returns `500`, and the acquired stream is closed. After resolving the [storage or database failure](/hosting/troubleshooting#raw-links-return-500), retry the request.
 
 To check a disposable **public file without a password** that you own, set `FLARE_FILE_IDS` to its ID and `FLARE_FILE_PATH` to its URL-encoded `urlPath` from the list response, such as `/abc123/fixture.txt`. The file must contain at least three bytes. Run the metadata read below before and after the raw requests; in an otherwise idle fixture, `views` increases by two. The bearer token needs `files:read` for the metadata read. Raw content uses the file's public access and receives no bearer token.
 
@@ -471,7 +471,7 @@ File-list and timeline reads can appear as request-level `http.get` events in th
 
 ## Byte ranges
 
-`GET /{userUrlId}/{filename}/raw`, `GET /api/files/{path}`, and `GET /api/files/{id}/download` honor one `Range` header per request, so media players can seek and download tools can resume. `Content-Length` always matches the bytes in the body.
+`GET /{userUrlId}/{filename}/raw`, `GET /api/files/{path}`, and `GET /api/files/{id}/download` honor one `Range` header per request, so media players can seek and download tools can resume. `Content-Length` matches the bytes in the body, for whole files, ranges, and `HEAD`. An S3 body over 512 KiB that Flare streams from the bucket arrives in chunks without it, because Bun sends a stream without its length; see [downloads show no size](../hosting/troubleshooting#downloads-show-no-size-or-progress).
 
 | `Range` header                                                                                | Response                                                                                    |
 | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -480,6 +480,7 @@ File-list and timeline reads can appear as request-level `http.get` events in th
 | `bytes=-500`                                                                                  | `206` with the last 500 bytes, or the whole file if it is shorter                           |
 | A last byte past the end, such as `bytes=0-999999999`                                         | `206` that stops at the file's last byte; `Content-Range` names the bytes actually sent     |
 | A first byte at or past the end, `bytes=-0`, or any range of an empty file                    | `416` with `Content-Range: bytes */<size>` and no body                                      |
+| Spaces or tabs around `=` and `-`, such as `bytes = 0 - 99`                                   | Read as `bytes=0-99`, as Bun's own file serving reads it                                    |
 | Several ranges such as `bytes=0-99,200-299`, a reversed range such as `bytes=9-1`, or garbage | `200` with the whole file; the header is ignored, which HTTP allows for ranges it can't use |
 
 A `416` keeps the content routes' `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff` headers. It does not count as a raw view, and the [audit log](/admin/audit) records it as a failed `file.read` or `file.download` request. Access checks run first, so a private or password-protected file returns `404` or `401` before its size is revealed.
