@@ -42,7 +42,9 @@ Flare 3.2 and earlier made the same checks through next-auth, but accepted only 
 
 When a provider replaces a signing key, even under the same key ID, Flare fetches the key set again as soon as a token doesn't verify with its saved copy, at most once every 30 seconds. Some rolling builds kept refusing sign-ins for up to 10 minutes after such a change.
 
-Each refused sign-in writes `SSO sign-in failed:` and the reason to the server log at the `error` level, for example `SSO sign-in failed: OIDC ID token azp claim names another client`. The person only sees a generic message. The line can quote the provider's own error text, but Flare never writes tokens or the client secret to it.
+When the provider refuses, the code exchange fails or one of these checks fails, Flare writes `SSO sign-in failed:` and the reason to the server log at the `error` level, for example `SSO sign-in failed: OIDC ID token azp claim names another client`. The person only sees a generic message. The line can quote the provider's own error text, but Flare never writes tokens or the client secret to it.
+
+Flare's account rules don't write that line. When the provider shared no email, an account with that email already exists, automatic sign-up is off, a new account's email isn't verified, or the account requires a passkey or local two-factor authentication, the login page tells the person which one. The [audit log](/admin/audit) records a failed `auth.login` with the method `oidc`, under **Sign-ins**.
 
 <Screenshot src="/screenshots/preferences/settings-access.png" alt="Access settings with registration and OIDC provider controls" caption="Password registration and OIDC provisioning are separate access decisions." />
 
