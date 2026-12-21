@@ -34,7 +34,7 @@ vi.mock('@/lib/permissions/server', () => ({
   ensureBuiltInRoles: mocks.ensureBuiltInRoles,
 }))
 
-const { createAccount, verifiesNewAccounts } =
+const { SetupIncompleteError, createAccount, verifiesNewAccounts } =
   await import('@/lib/users/create-account')
 const { changeCredentials, hashAccountPassword } =
   await import('@/lib/users/credentials')
@@ -52,7 +52,10 @@ function emailConfig(changes: Partial<EmailConfig> = {}): EmailConfig {
 
 beforeEach(() => {
   vi.resetAllMocks()
-  mocks.tx.user.findFirst.mockResolvedValue(null)
+  // No account holds the address, and an account exists: setup is done.
+  mocks.tx.user.findFirst.mockImplementation(async (query) =>
+    query.where ? null : { id: 'administrator-account' }
+  )
   mocks.tx.user.findMany.mockResolvedValue([])
   mocks.tx.user.findUnique.mockResolvedValue(null)
   mocks.tx.user.create.mockImplementation(async ({ data }) => ({
@@ -104,9 +107,14 @@ describe('createAccount', () => {
     expect(mocks.sendAccountToken).not.toHaveBeenCalled()
   })
 
-  it('makes the first account an administrator and mints its upload token', async () => {
+  it("makes setup's first account an administrator and mints its upload token", async () => {
     // findFirst finds no account, so setup has not created one yet.
-    await createAccount(tx, { ...account, roleIds: ['moderator'] })
+    mocks.tx.user.findFirst.mockResolvedValue(null)
+    await createAccount(tx, {
+      ...account,
+      roleIds: ['moderator'],
+      firstAdministrator: true,
+    })
     const { data } = mocks.tx.user.create.mock.calls[0][0]
     expect(data.roles).toEqual({
       connect: [{ id: 'moderator' }, { id: 'administrator' }],
@@ -114,6 +122,26 @@ describe('createAccount', () => {
     expect(data.uploadToken).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
     )
+  })
+
+  it('refuses every other account until setup has created the first administrator', async () => {
+    mocks.tx.user.findFirst.mockResolvedValue(null)
+    await expect(
+      createAccount(tx, account, { verifyWith: emailConfig() })
+    ).rejects.toBeInstanceOf(SetupIncompleteError)
+    expect(mocks.ensureBuiltInRoles).not.toHaveBeenCalled()
+    expect(mocks.tx.user.create).not.toHaveBeenCalled()
+    expect(mocks.sendAccountToken).not.toHaveBeenCalled()
+
+    // Once an account exists, the same account is created with only its own roles.
+    mocks.tx.user.findFirst.mockImplementation(async (query) =>
+      query.where ? null : { id: 'administrator-account' }
+    )
+    await createAccount(tx, { ...account, roleIds: ['moderator'] })
+    expect(mocks.ensureBuiltInRoles).not.toHaveBeenCalled()
+    expect(mocks.tx.user.create.mock.calls[0][0].data.roles).toEqual({
+      connect: [{ id: 'moderator' }],
+    })
   })
 
   it('sends a verification link to a typed address when the settings ask for one', async () => {

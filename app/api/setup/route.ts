@@ -61,6 +61,7 @@ export const POST = api(async (request) => {
       email: validatedData.admin.email,
       password: hashedPassword,
       emailExempt: true,
+      firstAdministrator: true,
     })
     if (!admin) throw new HttpError(400, 'Setup already completed')
     await replaceConfig(tx, initialConfig)

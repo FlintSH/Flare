@@ -1,5 +1,6 @@
 import { lockRoleChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { isSetupComplete } from '@/lib/setup/status'
 import { createAccount } from '@/lib/users/create-account'
 
 export interface OidcProfile {
@@ -106,7 +107,8 @@ export async function resolveOidcUser(
     return { ok: false, reason: 'account_exists' }
   }
 
-  if (!config.autoProvision) {
+  // Setup creates the first account, so no one is provisioned before it.
+  if (!config.autoProvision || !(await isSetupComplete())) {
     return { ok: false, reason: 'not_provisioned' }
   }
 

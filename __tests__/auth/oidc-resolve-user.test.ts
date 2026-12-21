@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   userFindUnique: vi.fn(),
+  userFindFirst: vi.fn(),
   userUpdate: vi.fn(),
   transaction: vi.fn(),
   createAccount: vi.fn(),
@@ -9,7 +10,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
-    user: { findUnique: mocks.userFindUnique, update: mocks.userUpdate },
+    user: {
+      findUnique: mocks.userFindUnique,
+      findFirst: mocks.userFindFirst,
+      update: mocks.userUpdate,
+    },
     $transaction: mocks.transaction,
   },
 }))
@@ -53,6 +58,8 @@ const dbUser = {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  // An account exists, so setup is done.
+  mocks.userFindFirst.mockResolvedValue({ id: 'administrator-account' })
   mocks.transaction.mockImplementation((cb: (tx: unknown) => unknown) =>
     cb({ $executeRaw: vi.fn() })
   )
@@ -238,6 +245,20 @@ describe('resolveOidcUser', () => {
     )
 
     expect(result).toEqual({ ok: false, reason: 'not_provisioned' })
+    expect(mocks.createAccount).not.toHaveBeenCalled()
+  })
+
+  it('provisions no one before setup has created the first administrator', async () => {
+    mocks.userFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
+    mocks.userFindFirst.mockResolvedValue(null)
+
+    const result = await resolveOidcUser(
+      makeProfile(),
+      makeConfig({ autoProvision: true })
+    )
+
+    expect(result).toEqual({ ok: false, reason: 'not_provisioned' })
+    expect(mocks.transaction).not.toHaveBeenCalled()
     expect(mocks.createAccount).not.toHaveBeenCalled()
   })
 

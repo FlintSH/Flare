@@ -174,10 +174,11 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     })
   })
 
-  it('creates exactly one first administrator under simultaneous registration', async () => {
+  it('creates only the first administrator before setup, under simultaneous creation', async () => {
     await prisma.user.deleteMany()
-    const created = await Promise.all(
-      ['one', 'two', 'three'].map((name) =>
+    const { SetupIncompleteError } = await import('@/lib/users/create-account')
+    const outcomes = await Promise.allSettled(
+      ['setup', 'two', 'three'].map((name) =>
         prisma.$transaction(async (tx) => {
           // Every caller creates accounts under the role lock.
           await lockRoleChanges(tx)
@@ -185,16 +186,25 @@ suite.sequential('roles against disposable PostgreSQL', () => {
             name,
             email: `${name}@example.test`,
             password: 'fixture-only',
+            ...(name === 'setup' ? { firstAdministrator: true as const } : {}),
           })
         })
       )
     )
+    expect(outcomes[0].status).toBe('fulfilled')
+    // The others waited for the administrator, or were refused before it.
+    for (const outcome of outcomes.slice(1))
+      if (outcome.status === 'rejected')
+        expect(outcome.reason).toBeInstanceOf(SetupIncompleteError)
+    const created = outcomes.flatMap((outcome) =>
+      outcome.status === 'fulfilled' ? [outcome.value!] : []
+    )
     const access = await Promise.all(
-      created.map((user) => service.getUserAccess(user!.id))
+      created.map((user) => service.getUserAccess(user.id))
     )
     expect(
-      access.filter((user) => user.permissions.includes('administrator'))
-    ).toHaveLength(1)
+      access.map((user) => user.permissions.includes('administrator'))
+    ).toEqual(created.map((user) => user.name === 'setup'))
     expect(
       access.every((user) =>
         user.roles.some((role) => role.systemKey === 'everyone')

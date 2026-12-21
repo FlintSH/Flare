@@ -272,7 +272,7 @@ The following paths are relative to `settings` in Flare's saved configuration. T
 
 | Saved path                                         | Initial value      | Meaning                                                                                                                       |
 | -------------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `general.registrations.enabled`                    | `true`             | Allow local account registration                                                                                              |
+| `general.registrations.enabled`                    | `true`             | Allow local account registration, once setup has created the first administrator                                              |
 | `general.registrations.disabledMessage`            | Empty string       | Message shown when registration is closed                                                                                     |
 | `general.registrations.inviteLimits.activeInvites` | `5`                | Active invites a person without `users.create` can have, 1–100                                                                |
 | `general.registrations.inviteLimits.usesPerInvite` | `1`                | Most accounts one invite from a person without `users.create` can create, 1–100                                               |

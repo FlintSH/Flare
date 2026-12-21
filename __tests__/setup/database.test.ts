@@ -14,6 +14,7 @@ import { verifyPassword } from '@/lib/security/password-hash'
 vi.mock('@/lib/security/rate-limit', () => ({
   rateLimit: async () => null,
   setupLimiter: {},
+  authLimiter: {},
 }))
 
 const databaseUrl = process.env.FLARE_SETUP_DATABASE_URL
@@ -79,6 +80,41 @@ suite('setup contracts against disposable PostgreSQL', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
+  }
+
+  async function register(body: Record<string, string>) {
+    const { POST } = await import('@/app/api/auth/register/route')
+    return POST(
+      new Request('http://localhost/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    )
+  }
+
+  async function registrationStatus() {
+    const { GET } = await import('@/app/api/auth/registration-status/route')
+    return (
+      await GET(new Request('http://localhost/api/auth/registration-status'))
+    ).json()
+  }
+
+  async function accountRoles(): Promise<[string | null, (string | null)[]][]> {
+    const accounts = await prisma.user.findMany({
+      include: { roles: true },
+      orderBy: { createdAt: 'asc' },
+    })
+    return accounts.map((account) => [
+      account.email,
+      account.roles.map((role) => role.systemKey),
+    ])
+  }
+
+  const walkIn = {
+    name: 'walkin',
+    email: 'walk-in@example.test',
+    password: 'walk-in-password',
   }
 
   it('counts setup as complete from the first account, inside a transaction too', async () => {
@@ -173,6 +209,74 @@ suite('setup contracts against disposable PostgreSQL', () => {
     expect(saved.settings.general.registrations.enabled).toBe(
       winner.email === 'other@example.test'
     )
+  })
+
+  it('keeps registration closed, invites included, until setup has created the administrator', async () => {
+    // The defaults allow registration, but no account exists yet.
+    expect(await registrationStatus()).toEqual({ enabled: false, message: '' })
+    for (const body of [walkIn, { ...walkIn, invite: 'made-up-token' }]) {
+      const response = await register(body)
+      expect(response.status).toBe(404)
+      expect(await response.text()).toBe('')
+    }
+    expect(await prisma.user.count()).toBe(0)
+
+    const open = payload()
+    open.registrations = { enabled: true, disabledMessage: '' }
+    expect((await setup.POST(request(open))).status).toBe(200)
+    expect(await registrationStatus()).toEqual({ enabled: true, message: '' })
+    expect((await register(walkIn)).status).toBe(200)
+    expect(await accountRoles()).toEqual([
+      ['admin@example.test', ['administrator']],
+      ['walk-in@example.test', []],
+    ])
+  })
+
+  it('lets setup create the administrator while registrations race it', async () => {
+    const open = payload()
+    open.registrations = { enabled: true, disabledMessage: '' }
+    const [wizard, ...joined] = await Promise.all([
+      setup.POST(request(open)),
+      ...['one', 'two', 'three', 'four'].map((name) =>
+        register({ ...walkIn, name, email: `${name}@example.test` })
+      ),
+    ])
+    expect(wizard.status).toBe(200)
+    // Each one arrived before setup finished and was refused, or after it.
+    const statuses = joined.map((response) => response.status)
+    expect(statuses.every((status) => status === 200 || status === 404)).toBe(
+      true
+    )
+    const roles = await accountRoles()
+    expect(roles.filter(([, keys]) => keys.length > 0)).toEqual([
+      ['admin@example.test', ['administrator']],
+    ])
+    expect(roles).toHaveLength(
+      1 + statuses.filter((status) => status === 200).length
+    )
+  })
+
+  it('provisions no SSO account before setup, then an ordinary one', async () => {
+    const { resolveOidcUser } = await import('@/lib/auth/oidc-resolve-user')
+    const profile = {
+      sub: 'https://id.example.test|subject-1',
+      email: 'sso@example.test',
+      email_verified: true,
+      name: 'SSO person',
+    }
+    const oidc = { autoProvision: true, requireEmailVerified: true }
+    expect(await resolveOidcUser(profile, oidc)).toEqual({
+      ok: false,
+      reason: 'not_provisioned',
+    })
+    expect(await prisma.user.count()).toBe(0)
+
+    expect((await setup.POST(request())).status).toBe(200)
+    expect(await resolveOidcUser(profile, oidc)).toMatchObject({ ok: true })
+    expect(await accountRoles()).toEqual([
+      ['admin@example.test', ['administrator']],
+      ['sso@example.test', []],
+    ])
   })
 
   it('rejects missing S3 credentials before creating an administrator', async () => {

@@ -12,6 +12,7 @@ import { parseInput, readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import { InviteError, redeemInvite } from '@/lib/invites/service'
 import { authLimiter, rateLimit } from '@/lib/security/rate-limit'
+import { isSetupComplete } from '@/lib/setup/status'
 import {
   accountEmailSchema,
   accountNameSchema,
@@ -41,7 +42,10 @@ export const POST = api(async (request) => {
   const limited = await rateLimit(request, authLimiter)
   if (limited) return limited
 
-  const config = await getConfig()
+  const [config, setupComplete] = await Promise.all([
+    getConfig(),
+    isSetupComplete(),
+  ])
   // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the settings are read before the body, so a settings failure answers before a 413
   const json = await readJson(request).catch((error: unknown) => {
     // Unreadable JSON is answered after the registration check below.
@@ -52,8 +56,13 @@ export const POST = api(async (request) => {
     json && typeof json === 'object' && 'invite' in json
       ? json.invite
       : undefined
-  // An invite is the only way to create an account while registration is closed.
-  if (!config.settings.general.registrations.enabled && invite === undefined) {
+  // Until setup has created the first administrator, registration is closed,
+  // invites included, and createAccount refuses any other first account. An
+  // invite is the only way to create an account while registration is closed.
+  if (
+    !setupComplete ||
+    (!config.settings.general.registrations.enabled && invite === undefined)
+  ) {
     return new Response(null, { status: 404 })
   }
   if (!json || typeof json !== 'object' || Array.isArray(json))

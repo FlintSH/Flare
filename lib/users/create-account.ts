@@ -24,6 +24,16 @@ interface NewAccount {
   emailVerifiedFor?: string
   emailVerificationSource?: string
   emailExempt?: boolean
+  /** Setup's first administrator, the only account allowed before setup. */
+  firstAdministrator?: true
+}
+
+/** No account but setup's first administrator can be created before setup. */
+export class SetupIncompleteError extends Error {
+  constructor() {
+    super('Setup has not created the first administrator yet')
+    this.name = 'SetupIncompleteError'
+  }
 }
 
 /**
@@ -44,9 +54,10 @@ export function verifiesNewAccounts(config: EmailConfig) {
 /**
  * Creates an account that claims its address, or returns null when another
  * account already uses it: exactly, or in any letter case while email is
- * enabled. The first account becomes an administrator and a new URL ID is
- * claimed, so call this with `lockRoleChanges` held, after the caller's own
- * authority checks.
+ * enabled. Until an account exists, only `firstAdministrator` is created, as
+ * an administrator; anything else throws `SetupIncompleteError`. That check
+ * and the new URL ID need `lockRoleChanges`, so call this with it held, after
+ * the caller's own authority checks.
  * Setup's first administrator passes no email settings.
  */
 export async function createAccount(
@@ -62,6 +73,7 @@ export async function createAccount(
 
   const roleIds = [...new Set(account.roleIds ?? [])]
   if (!(await isSetupComplete(tx))) {
+    if (!account.firstAdministrator) throw new SetupIncompleteError()
     const { administrator } = await ensureBuiltInRoles(tx)
     if (!roleIds.includes(administrator.id)) roleIds.push(administrator.id)
   }

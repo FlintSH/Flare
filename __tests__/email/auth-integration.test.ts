@@ -558,6 +558,8 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
 
     it('applies the 72-byte password limit and the one-character name rule with email disabled', async () => {
       state.config = { ...config, enabled: false }
+      // Registration opens once setup has created the first account.
+      await user()
       const address = `${randomUUID()}@signup.example`
       const long = await register(
         request({ email: address, name: 'J', password: '🔒'.repeat(19) })
