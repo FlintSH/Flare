@@ -17,6 +17,7 @@ import {
 import { loggers } from '@/lib/logger'
 
 const mocks = vi.hoisted(() => ({
+  viaDirectPool: vi.fn(),
   account: vi.fn(),
   session: vi.fn(),
   transaction: vi.fn(),
@@ -38,6 +39,10 @@ vi.mock('@/lib/auth/api-auth', () => ({
 vi.mock('@/lib/auth', () => ({
   authOptions: {},
   getAccessSession: mocks.session,
+}))
+vi.mock('@/lib/database/pg', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/database/pg')>()),
+  viaDirectPool: mocks.viaDirectPool,
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -69,6 +74,10 @@ const params = <T>(value: T) => ({ params: Promise.resolve(value) })
 
 beforeEach(() => {
   vi.resetAllMocks()
+  // As in every test run: the direct pool is off, so Prisma answers.
+  mocks.viaDirectPool.mockImplementation(
+    (_fast: unknown, fallback: () => Promise<unknown>) => fallback()
+  )
   mocks.transaction.mockImplementation((work) =>
     work({
       shortenedUrl: mocks.shortenedUrl,
@@ -431,6 +440,45 @@ describe('public redirect', () => {
         targetName: 'aB3_dE',
       }),
     ])
+  })
+
+  it('percent-encodes a destination stored with spaces or non-ASCII text', async () => {
+    for (const [targetUrl, location] of [
+      ['https://example.com/😀', 'https://example.com/%F0%9F%98%80'],
+      [
+        'https://example.com/ünï/päth?q=a b',
+        'https://example.com/%C3%BCn%C3%AF/p%C3%A4th?q=a%20b',
+      ],
+      [
+        'https://пример.рф/путь',
+        'https://xn--e1afmkfd.xn--p1ai/%D0%BF%D1%83%D1%82%D1%8C',
+      ],
+      [
+        'https://example.com/日本#章',
+        'https://example.com/%E6%97%A5%E6%9C%AC#%E7%AB%A0',
+      ],
+    ]) {
+      links.findUnique.mockResolvedValue({ ...stored, targetUrl })
+      const response = await open('aB3_dE')
+      expect(response.status).toBe(307)
+      expect(response.headers.get('location')).toBe(location)
+    }
+  })
+
+  it('redirects without counting the click again after the direct pool loses its connection', async () => {
+    // The pool may have saved the click before the connection broke.
+    mocks.viaDirectPool.mockImplementationOnce(
+      (
+        _fast: unknown,
+        _fallback: unknown,
+        afterLostConnection: () => Promise<unknown>
+      ) => afterLostConnection()
+    )
+    links.findUnique.mockResolvedValue(stored)
+    const response = await open('aB3_dE')
+    expect(response.status).toBe(307)
+    expect(response.headers.get('location')).toBe(stored.targetUrl)
+    expect(links.update).not.toHaveBeenCalled()
   })
 
   it('answers an unknown code with an empty 404', async () => {

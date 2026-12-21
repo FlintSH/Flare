@@ -15,7 +15,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { buildBunSqlConfig } from '@/lib/database/pg'
 import { RouterProvider } from '@/lib/router/context'
 import {
   usePathname,
@@ -24,56 +23,6 @@ import {
 } from '@/lib/router/navigation'
 
 import { usePreferenceSection } from '@/hooks/use-preference-section'
-
-describe('buildBunSqlConfig', () => {
-  it('maps ?schema= from DATABASE_URL to connection.search_path and strips it from the URL', () => {
-    const config = buildBunSqlConfig(
-      'postgresql://user:pass@localhost:5432/flare?schema=flare',
-      10
-    )
-    expect(config.url).toBe('postgresql://user:pass@localhost:5432/flare')
-    expect(config.connection).toEqual({ search_path: '"flare"' })
-    expect(config.max).toBe(10)
-    expect(config.idleTimeout).toBe(30)
-    expect(config.connectionTimeout).toBe(10)
-    expect(config.prepare).toBeUndefined()
-  })
-
-  it('safely double-quotes custom schema names containing quotes and whitespace', () => {
-    const config = buildBunSqlConfig(
-      'postgresql://user:pass@localhost:5432/flare?schema=my%20%22custom%22',
-      5
-    )
-    expect(config.url).toBe('postgresql://user:pass@localhost:5432/flare')
-    expect(config.connection).toEqual({ search_path: '"my ""custom"""' })
-    expect(config.max).toBe(5)
-  })
-
-  it('strips Prisma-only params, maps pgbouncer=true and connect_timeout, and preserves standard params', () => {
-    const config = buildBunSqlConfig(
-      'postgresql://user:pass@localhost:5432/flare?schema=tenant_a&pgbouncer=true&connection_limit=20&pool_timeout=15&statement_cache_size=0&connect_timeout=25&socket_timeout=30&sslaccept=strict&sslmode=disable&application_name=flare',
-      8
-    )
-    expect(config.url).toBe(
-      'postgresql://user:pass@localhost:5432/flare?sslmode=disable&application_name=flare'
-    )
-    expect(config.connection).toEqual({ search_path: '"tenant_a"' })
-    expect(config.prepare).toBe(false)
-    expect(config.connectionTimeout).toBe(25)
-    expect(config.max).toBe(8)
-  })
-
-  it('leaves connection and prepare unset when DATABASE_URL has no Prisma params', () => {
-    const config = buildBunSqlConfig(
-      'postgresql://user:pass@localhost:5432/flare',
-      10
-    )
-    expect(config.url).toBe('postgresql://user:pass@localhost:5432/flare')
-    expect(config.connection).toBeUndefined()
-    expect(config.prepare).toBeUndefined()
-    expect(config.connectionTimeout).toBe(10)
-  })
-})
 
 describe('RouterProvider external history writes', () => {
   function SearchReader() {

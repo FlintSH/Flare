@@ -133,7 +133,7 @@ The `rolling` tag tracks development prereleases. For a pinned prerelease, relea
 
 ## Existing PostgreSQL or bind mounts
 
-To use an existing database, remove the `db` service and `depends_on`, and set `DATABASE_URL` to that database. The account needs privileges to create and migrate Flare's schema. Keep the database reachable privately and apply your database provider's TLS requirements. Flare uses PostgreSQL; SQLite and MySQL are not alternative backends.
+To use an existing database, remove the `db` service and `depends_on`, and set `DATABASE_URL` to that database. It must run PostgreSQL 13 or later. The account needs privileges to create and migrate Flare's schema. Keep the database reachable privately and apply your database provider's TLS requirements with the [`DATABASE_URL` options](./configuration#database-connections) Flare reads; the same section shows how many connections each Flare process needs. Flare uses PostgreSQL; SQLite and MySQL are not alternative backends.
 
 To store local files in a directory you manage, replace `uploads:/app/uploads` with `./uploads:/app/uploads`. The image prepares this directory and runs Flare as UID/GID `1001`. Its entrypoint starts as root to fix upload ownership when `/app/uploads` is not already owned by `1001:1001` (avoiding a recursive ownership walk on large existing volumes on every restart) before switching users; forcing an arbitrary container user can prevent startup. Network filesystems with root squashing or restrictive ownership need corresponding host-side permissions.
 

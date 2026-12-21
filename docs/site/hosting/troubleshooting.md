@@ -54,6 +54,16 @@ Flare warns at startup when `NEXTAUTH_SECRET` is `your-secret-key-here`, the exa
 
 Generate a value with `openssl rand -hex 32`, set it, and recreate the container. Replacing the published example signs everyone out once and loses nothing else, because Flare never encrypted data with a value that short. Replacing a secret that is already 32 characters or longer is different: follow [secrets and key rotation](/hosting/maintenance#secrets-and-key-rotation) so enrolled authenticators stay readable. [Upgrading from the earlier Compose file](/hosting/docker#upgrade-from-the-earlier-repository-compose-file) covers the whole change.
 
+## Logs mention the direct PostgreSQL pool {#direct-postgresql-pool-warnings}
+
+File delivery and short-link redirects read PostgreSQL through a direct pool beside Prisma's; see [database connections](./configuration#database-connections). Its warnings don't mean requests failed: whenever the direct pool can't answer, Prisma's pool does. The text after the colon gives the reason, with PostgreSQL's error code in parentheses when there is one.
+
+- **`Direct PostgreSQL pool is off: …`** appears once at startup. `DATABASE_URL` uses an option the direct pool can't apply the way Prisma does, or the first connection failed in a way that waiting won't fix, such as a rejected password or certificate. Every request uses Prisma's pool until the next restart. If you don't need the named option, remove it and restart Flare; otherwise nothing needs to change.
+- **`Direct PostgreSQL pool could not connect: …`** means the server refused the connection, had no free connection slots (`53300`), was starting or stopping, or didn't have Flare's tables yet. Flare tries again with the first file or short-link request after 30 seconds. If the line keeps coming back, check that `max_connections` leaves room for both pools in every process.
+- **`Direct PostgreSQL pool failed: …`** means a connection the direct pool was using broke, for example because PostgreSQL restarted. Requests use Prisma's pool for 30 seconds, then the direct pool connects again. An occasional line after a database restart needs no action.
+
+`Direct PostgreSQL pool connected` at startup, with its `maxConnections`, shows that the direct pool is working.
+
 ## Upload error reference
 
 | Symptom                                                    | Check                                                                                                                                      |

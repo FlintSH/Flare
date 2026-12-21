@@ -130,6 +130,8 @@ Deletion stops future redirects through that code. It does not delete the target
 
 `GET /u/{shortCode}` is a public redirect route. It increments the link's click count and sends the visitor to the target URL. It does not require a Flare account. A missing/deleted code, including one deleted while a redirect is in flight, returns `404`. The [audit log](/admin/audit) records each redirect as an `http.get` request event that names the link by its short code; the click increment itself is not a separate change event.
 
+The `Location` header holds the target as an encoded URL: spaces and characters outside ASCII are percent-encoded as UTF-8, and an internationalized domain name uses its ASCII form. For example, a link to `https://пример.рф/путь` redirects to `https://xn--e1afmkfd.xn--p1ai/%D0%BF%D1%83%D1%82%D1%8C`. Earlier rolling builds answered `500` for such targets after counting the click, or sent accented Latin letters as raw bytes.
+
 The count reflects redirect requests, including requests from bots and link previews. It is not a unique-person analytics metric. A short link does not change the destination's permissions: a target private file remains private.
 
 ## Error handling

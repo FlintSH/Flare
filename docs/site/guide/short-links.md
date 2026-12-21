@@ -58,7 +58,7 @@ Changing a destination needs both `links.create` and `links.delete`, because it 
 
 ## Understand clicks
 
-The click count increments when the redirect route is requested. It is not a count of unique people. Opening your own link, repeated visits, and services that fetch links can contribute to activity.
+The click count increments when the redirect route is requested. If the database connection breaks during a redirect, that one click can go uncounted, but no click is counted twice. It is not a count of unique people. Opening your own link, repeated visits, and services that fetch links can contribute to activity.
 
 Use the count as an indication that a link is being followed. Flare does not show a per-person analytics report on this page.
 
@@ -80,5 +80,6 @@ For a custom integration, use a [named API token](../api/authentication) with `u
 | Link goes to the wrong page          | Open the link's sheet, choose **Change** beside **Leads to** and correct the address. The short link people already have keeps working.                                                                                                                                                                                |
 | Short link no longer opens           | Check that it still exists and that the instance's domain is reachable.                                                                                                                                                                                                                                                |
 | Short link opens a destination error | The redirect may be working while the target page is unavailable or requires sign-in. Test the original URL.                                                                                                                                                                                                           |
+| Destination with non-Latin letters   | Nothing to fix: the redirect sends the address encoded the way browsers write it, such as `https://example.com/%E6%97%A5%E6%9C%AC` for `https://example.com/日本`, and the page opens. Earlier rolling builds answered `500` for these links.                                                                          |
 | Your list fails to load              | Use **Try again** or reload after checking your connection. A load failure is not a successful deletion. Links you create meanwhile still appear, under the error. After you create, change or delete a link, Flare reads the list again; if that read fails, the list on screen stays as it is, your change included. |
 | Ending already taken                 | Another link uses that ending in some letter case. Choose another, or leave it empty for a random one.                                                                                                                                                                                                                 |
