@@ -46,7 +46,7 @@ Open **Profile → Security** and scroll to **Active sessions** or **Login histo
 ### Sign out other browsers
 
 1. In **Active sessions**, find the browser sign-in you want to end. Each shows the device, sign-in method, IP address, **Signed in**, **Last active** and **Expires**, with **Browser details** for the full browser description. The one you are using is marked **This browser**.
-2. Choose **Sign out** on that session. It ends at once, without a confirmation, and **Signed out …** names the device. That browser loses access on its next request.
+2. Choose **Sign out** on that session. It ends at once, without a confirmation, and **Signed out …** names the device. That browser loses access on its next request: a Flare tab left open there goes to the sign-in form on the next page it opens.
 3. To end every session except this one, choose **Sign out everywhere else**, below the list. It also ends at once, and **Signed out 2 other sessions** says how many. You stay signed in here.
 4. Use **Refresh** to reload the list after activity in another browser. If signing out fails, **Couldn’t sign out** gives the reason; an error does not confirm the session ended.
 

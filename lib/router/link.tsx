@@ -2,7 +2,10 @@
 
 import {
   type ComponentPropsWithoutRef,
+  type FocusEvent,
   type MouseEvent,
+  type PointerEvent,
+  type TouchEvent,
   forwardRef,
   useEffect,
   useMemo,
@@ -40,6 +43,9 @@ export const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link(
     target,
     download,
     onClick,
+    onPointerEnter,
+    onTouchStart,
+    onFocus,
     children,
     ...rest
   },
@@ -55,6 +61,12 @@ export const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link(
   }, [prefetch, href, router])
 
   const status = useMemo(() => ({ pending }), [pending])
+
+  // Each sign of intent asks again, as Next.js's Link did: a page fetched a
+  // while ago is fetched afresh, one still fresh costs nothing.
+  const prefetchAgain = () => {
+    if (prefetch === true) router.prefetch(href)
+  }
 
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(event)
@@ -83,6 +95,18 @@ export const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link(
       target={target}
       download={download}
       onClick={handleClick}
+      onPointerEnter={(event: PointerEvent<HTMLAnchorElement>) => {
+        onPointerEnter?.(event)
+        prefetchAgain()
+      }}
+      onTouchStart={(event: TouchEvent<HTMLAnchorElement>) => {
+        onTouchStart?.(event)
+        prefetchAgain()
+      }}
+      onFocus={(event: FocusEvent<HTMLAnchorElement>) => {
+        onFocus?.(event)
+        prefetchAgain()
+      }}
       {...rest}
     >
       <LinkStatusContext.Provider value={status}>

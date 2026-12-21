@@ -31,6 +31,26 @@ export function rememberTimeline(
   while (views.size > VIEWS) views.delete(views.keys().next().value!)
 }
 
+/**
+ * Keeps the view the server sent with the page, so its cards draw on the
+ * first frame. The server groups it in UTC. Without headings it shows the
+ * same files in the same order in any zone, and the library's own read
+ * swaps in unseen. With week, month or year headings another zone would
+ * show wrong ones until that read regrouped them, so there it isn't kept
+ * and the library reads its files in its own zone.
+ */
+export function rememberServerTimeline(
+  key: string,
+  view: Omit<RememberedTimeline, 'at'>,
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+): boolean {
+  if (view.data.groupBy !== 'none' && view.data.timezone !== timeZone) {
+    return false
+  }
+  rememberTimeline(key, view)
+  return true
+}
+
 /** The view kept for `key`, unless it's too old to show. */
 export function recallTimeline(key: string) {
   const view = views.get(key)

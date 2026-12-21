@@ -1,13 +1,12 @@
 import {
   Suspense,
+  use,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
-
-import { useQueryClient } from '@tanstack/react-query'
 
 import { AppearanceProvider } from '@/components/customization/appearance-provider'
 import {
@@ -23,7 +22,7 @@ import { ThemeProvider } from '@/components/theme/theme-provider'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Toaster } from '@/components/ui/toaster'
 
-import { getSession, syncClientSession, useSession } from '@/lib/auth/client'
+import { getSession, useSession } from '@/lib/auth/client'
 import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import type { AppearanceDocument } from '@/lib/customization/schema'
 import { showsShareFooter } from '@/lib/customization/sharing'
@@ -32,7 +31,6 @@ import {
   resolveSpaUrl,
   useRouterContext,
 } from '@/lib/router/context'
-import { getSetupResumePath } from '@/lib/setup/navigation'
 
 import {
   type DashboardShellData,
@@ -40,14 +38,18 @@ import {
   type SpaDataResponse,
   type SpaDocumentHead,
   type SpaPageData,
-  fetchRouteData,
-  getCachedRouteData,
   invalidateRouteDataCache,
   prefetchRouteData,
   readInitialBootstrap,
-  routeDataSearch,
-  sessionCacheIdentity,
 } from './bootstrap'
+import {
+  LEGACY_REDIRECTS,
+  type PageData,
+  type PageResult,
+  accountOf,
+  createPageData,
+  pageResourceOf,
+} from './page-data'
 import {
   AppErrorFallback,
   DashboardErrorFallback,
@@ -79,20 +81,6 @@ import {
   resolveDocumentTitle,
 } from './pages/routes'
 
-interface FetchedRouteState {
-  key: string
-  sessionIdentity: string
-  refreshTick: number
-  retryCount: number
-  data: SpaDataResponse | null
-  error: Error | null
-}
-
-interface ScopedDashboardShell {
-  sessionIdentity: string
-  data: DashboardShellData | null
-}
-
 const DASHBOARD_PAGES: ReadonlySet<string> = new Set<DashboardPage>([
   '/dashboard',
   '/dashboard/upload',
@@ -104,45 +92,6 @@ const DASHBOARD_PAGES: ReadonlySet<string> = new Set<DashboardPage>([
   '/dashboard/audit',
   '/dashboard/settings',
 ])
-
-const LEGACY_REDIRECTS: Record<string, string> = {
-  '/setup/email': getSetupResumePath('email'),
-  '/dashboard/integrations': '/dashboard/profile?section=integrations',
-  '/dashboard/upload-profiles':
-    '/dashboard/profile?section=uploads#upload-profiles',
-}
-
-function isClientImmediateRoute(
-  pathname: string,
-  search: string,
-  hasDashboardShell: boolean,
-  hasSavedUploadSettings: boolean,
-  hasUserId: boolean
-): boolean {
-  const normalized = normalizePathname(pathname)
-  if (
-    normalized === '/auth/reset-password' ||
-    normalized === '/auth/verify-email'
-  ) {
-    return true
-  }
-  if (!hasDashboardShell) return false
-  switch (normalized) {
-    case '/dashboard':
-    case '/dashboard/urls':
-    case '/dashboard/roles':
-    case '/dashboard/users':
-      return true
-    case '/dashboard/paste':
-      return hasSavedUploadSettings && hasUserId
-    case '/dashboard/audit': {
-      const params = new URLSearchParams(search)
-      return !params.get('actorId')
-    }
-    default:
-      return false
-  }
-}
 
 function DashboardRouteFallback() {
   return (
@@ -161,58 +110,7 @@ function StandaloneRouteFallback() {
   )
 }
 
-function createInitialFetchedState(
-  initialBootstrap: SpaBootstrapPayload,
-  locationKey: string
-): FetchedRouteState {
-  const initialIdentity = sessionCacheIdentity(initialBootstrap.session)
-  const initialPath = normalizePathname(
-    initialBootstrap.path ??
-      (typeof window !== 'undefined' ? window.location.pathname : '/')
-  )
-  const initialSearch = routeDataSearch(
-    initialPath,
-    initialBootstrap.search ??
-      (typeof window !== 'undefined' ? window.location.search : '')
-  )
-  const initialKey = `${initialPath}${initialSearch}`
-  if (
-    initialKey === locationKey &&
-    (initialBootstrap.page !== undefined ||
-      initialBootstrap.redirectTo !== undefined ||
-      initialBootstrap.notFound !== undefined)
-  ) {
-    return {
-      key: initialKey,
-      sessionIdentity: initialIdentity,
-      refreshTick: 0,
-      retryCount: 0,
-      data: {
-        title: initialBootstrap.title,
-        appearance: initialBootstrap.appearance,
-        legacyTheme: initialBootstrap.legacyTheme,
-        recovery: initialBootstrap.recovery,
-        setupComplete: initialBootstrap.setupComplete,
-        session: initialBootstrap.session,
-        showFooter: initialBootstrap.showFooter,
-        showShareFooter: initialBootstrap.showShareFooter,
-        dashboard: initialBootstrap.dashboard,
-        page: initialBootstrap.page,
-        redirectTo: initialBootstrap.redirectTo,
-        notFound: initialBootstrap.notFound,
-      },
-      error: null,
-    }
-  }
-  return {
-    key: '',
-    sessionIdentity: initialIdentity,
-    refreshTick: 0,
-    retryCount: 0,
-    data: null,
-    error: null,
-  }
-}
+const NO_RESULT: PageResult = { data: null, error: null, at: 0 }
 
 function DashboardRouteContent({
   normalizedPath,
@@ -220,8 +118,6 @@ function DashboardRouteContent({
   shell,
   userId,
   activeError,
-  needsFetch,
-  immediate,
   showShareFooter,
   onRetry,
 }: {
@@ -230,16 +126,11 @@ function DashboardRouteContent({
   shell: DashboardShellData
   userId: string | undefined
   activeError: Error | null
-  needsFetch: boolean
-  immediate: boolean
   showShareFooter: boolean
   onRetry: () => void
 }) {
   if (activeError) {
     return <DashboardErrorFallback onRetry={onRetry} />
-  }
-  if (needsFetch && !pageData && !immediate) {
-    return <DashboardRouteFallback />
   }
 
   switch (normalizedPath) {
@@ -363,118 +254,64 @@ function SpaRouterView({
   initialBootstrap,
   appearance,
   showShareFooter,
+  pages,
   onShellUpdate,
-  onSessionIdentityChange,
 }: {
   initialBootstrap: SpaBootstrapPayload
   appearance: AppearanceDocument
   showShareFooter: boolean
+  pages: PageData
   onShellUpdate: (update: SpaDataResponse) => void
-  onSessionIdentityChange: (identity: string) => void
 }) {
-  const { pathname, search, refreshTick, router } = useRouterContext()
+  const { pathname, visit, router, revalidate } = useRouterContext()
   const { data: session, status: sessionStatus } = useSession()
-  const queryClient = useQueryClient()
 
   const normalizedPath = normalizePathname(pathname)
-  const normalizedSearch = routeDataSearch(normalizedPath, search)
-  const locationKey = `${normalizedPath}${normalizedSearch}`
-  const sessionIdentity = sessionCacheIdentity(session)
-  const accountKey = session?.user?.id ?? 'anon'
+  const accountKey = accountOf(session)
 
-  const [dashboardShellState, setDashboardShellState] =
-    useState<ScopedDashboardShell>(() => ({
-      sessionIdentity: sessionCacheIdentity(initialBootstrap.session),
-      data: initialBootstrap.dashboard ?? null,
-    }))
-  const [retryCount, setRetryCount] = useState(0)
+  // The visit's data. While a navigation or a refresh loads, its render waits
+  // here and the page already on screen stays, with its state, as it did
+  // under Next.js. Data read for another account is never shown; a page read
+  // signed out stays when someone signs in on it, as setup does.
+  const resource = pageResourceOf(visit)
+  const forAccount =
+    resource !== null &&
+    (resource.account === accountKey || resource.account === 'anon')
+  const result = forAccount ? use(resource.promise) : NO_RESULT
+  const showsPage = forAccount && !result.accountChanged
+  const activeData = showsPage ? result.data : null
+  const activeError = showsPage ? result.error : null
 
-  const [fetchedState, setFetchedState] = useState<FetchedRouteState>(() =>
-    createInitialFetchedState(initialBootstrap, locationKey)
-  )
-
-  const currentSessionIdentityRef = useRef(sessionIdentity)
-  const currentUserIdRef = useRef<string | null>(session?.user?.id ?? null)
-  const previousSessionIdentityRef = useRef(
-    sessionCacheIdentity(initialBootstrap.session)
-  )
+  const effectiveDashboardShell = activeData?.dashboard ?? null
 
   useEffect(() => {
-    currentSessionIdentityRef.current = sessionIdentity
-    currentUserIdRef.current = session?.user?.id ?? null
-  }, [session?.user?.id, sessionIdentity])
+    pages.note(session)
+  }, [pages, session])
 
-  // Reset cached route responses, React Query cache, active page state, and
-  // account-scoped dashboard shell whenever the active account changes (for
-  // example after signing into another account in a different tab).
+  // Another account signed in (in another tab, say) or this one signed out,
+  // seen here or in the server's answer: the page read for the old account
+  // goes, and is read again for whoever is signed in now. Account data in
+  // queries belongs to its session already (see `ForgetEndedSessions`), so
+  // the rest stays, setup's answer included. New roles for the same account
+  // keep the page, as before.
   useEffect(() => {
-    onSessionIdentityChange(sessionIdentity)
-    if (previousSessionIdentityRef.current === sessionIdentity) return
-    previousSessionIdentityRef.current = sessionIdentity
+    if (showsPage) return
     invalidateRouteDataCache()
-    queryClient.clear()
-    setDashboardShellState({ sessionIdentity, data: null })
-    setFetchedState({
-      key: '',
-      sessionIdentity,
-      refreshTick,
-      retryCount,
-      data: null,
-      error: null,
-    })
-  }, [
-    onSessionIdentityChange,
-    queryClient,
-    refreshTick,
-    retryCount,
-    sessionIdentity,
-  ])
+    revalidate()
+  }, [showsPage, revalidate])
+
+  // What the server sent with a page, once: Back to an older visit doesn't
+  // bring back the appearance it had then.
+  const appliedAt = useRef(0)
+  useEffect(() => {
+    if (!activeData || result.at <= appliedAt.current) return
+    appliedAt.current = result.at
+    onShellUpdate(activeData)
+  }, [activeData, onShellUpdate, result.at])
 
   const isDashboard = isDashboardPathname(normalizedPath)
   const legacyRedirect = LEGACY_REDIRECTS[normalizedPath]
   const knownRoute = isKnownSpaRoute(normalizedPath)
-
-  const isPendingRefresh = refreshTick > fetchedState.refreshTick
-  const isPendingRetry = retryCount > fetchedState.retryCount
-
-  const stateMatches =
-    fetchedState.key === locationKey &&
-    fetchedState.sessionIdentity === sessionIdentity &&
-    !isPendingRefresh &&
-    !isPendingRetry
-
-  const cachedData =
-    !stateMatches &&
-    !isPendingRefresh &&
-    !isPendingRetry &&
-    knownRoute &&
-    !legacyRedirect
-      ? getCachedRouteData(normalizedPath, normalizedSearch, sessionIdentity)
-      : null
-
-  const activeData = stateMatches ? fetchedState.data : cachedData
-  const activeError = stateMatches ? fetchedState.error : null
-
-  const scopedDashboardShell =
-    dashboardShellState.sessionIdentity === sessionIdentity
-      ? dashboardShellState.data
-      : null
-  const effectiveDashboardShell = activeData?.dashboard ?? scopedDashboardShell
-
-  const immediate = isClientImmediateRoute(
-    normalizedPath,
-    normalizedSearch,
-    effectiveDashboardShell !== null,
-    effectiveDashboardShell?.saved != null,
-    Boolean(session?.user?.id)
-  )
-
-  const needsFetch =
-    knownRoute &&
-    !legacyRedirect &&
-    !stateMatches &&
-    (!cachedData || isPendingRefresh || isPendingRetry) &&
-    (!immediate || isPendingRefresh || isPendingRetry)
 
   useEffect(() => {
     if (legacyRedirect) {
@@ -500,110 +337,6 @@ function SpaRouterView({
     }
   }, [isDashboard, normalizedPath, router, session, sessionStatus])
 
-  useEffect(() => {
-    if (!needsFetch) return
-
-    const controller = new AbortController()
-    const force = isPendingRefresh || isPendingRetry
-
-    const requestSessionIdentity = sessionIdentity
-    const requestUserId = session?.user?.id ?? null
-
-    fetchRouteData(normalizedPath, normalizedSearch, {
-      force,
-      signal: controller.signal,
-      sessionIdentity: requestSessionIdentity,
-    })
-      .then((data) => {
-        if (
-          controller.signal.aborted ||
-          currentSessionIdentityRef.current !== requestSessionIdentity
-        ) {
-          return
-        }
-        const hasServerSession = data.session !== undefined
-        const returnedUserId = data.session?.user?.id ?? null
-        const resolvedIdentity = hasServerSession
-          ? sessionCacheIdentity(data.session)
-          : requestSessionIdentity
-
-        if (hasServerSession && resolvedIdentity !== requestSessionIdentity) {
-          if (returnedUserId !== requestUserId) {
-            // Cookie already switched to another account (or signed out):
-            // drop cached state and reconcile `SessionProvider` to the new
-            // account so the tab reloads cleanly under the new identity.
-            invalidateRouteDataCache()
-            syncClientSession(data.session ?? null)
-            return
-          }
-          // Same account, updated roles or email-verification status:
-          // reconcile `SessionProvider` in-place so `stateMatches` stays true
-          // and the page renders with the updated permissions without stalling.
-          previousSessionIdentityRef.current = resolvedIdentity
-          currentSessionIdentityRef.current = resolvedIdentity
-          onSessionIdentityChange(resolvedIdentity)
-          syncClientSession(data.session ?? null)
-        }
-
-        if (data.dashboard) {
-          setDashboardShellState({
-            sessionIdentity: resolvedIdentity,
-            data: data.dashboard,
-          })
-        }
-        onShellUpdate(data)
-        if (data.redirectTo) {
-          if (resolveSpaUrl(data.redirectTo)) {
-            router.replace(data.redirectTo)
-          } else {
-            window.location.replace(data.redirectTo)
-          }
-          return
-        }
-        setFetchedState({
-          key: locationKey,
-          sessionIdentity: resolvedIdentity,
-          refreshTick,
-          retryCount,
-          data,
-          error: null,
-        })
-      })
-      .catch((err: unknown) => {
-        if (
-          controller.signal.aborted ||
-          currentSessionIdentityRef.current !== requestSessionIdentity
-        ) {
-          return
-        }
-        setFetchedState({
-          key: locationKey,
-          sessionIdentity: requestSessionIdentity,
-          refreshTick,
-          retryCount,
-          data: null,
-          error:
-            err instanceof Error ? err : new Error('Couldn’t load this page'),
-        })
-      })
-
-    return () => controller.abort()
-  }, [
-    isPendingRefresh,
-    isPendingRetry,
-    locationKey,
-    needsFetch,
-    normalizedPath,
-    normalizedSearch,
-    onSessionIdentityChange,
-    onShellUpdate,
-    refreshTick,
-    retryCount,
-    router,
-    session?.user?.id,
-    sessionIdentity,
-  ])
-
   const pageData: SpaPageData | null = activeData?.page ?? null
 
   useEffect(() => {
@@ -623,9 +356,10 @@ function SpaRouterView({
     }
   }, [activeData?.redirectTo, router])
 
+  // Like Next.js's retry: the error stays until the page has been read again.
   function handleDataRetry() {
     invalidateRouteDataCache()
-    setRetryCount((count) => count + 1)
+    revalidate()
   }
 
   const effectiveShowShareFooter =
@@ -635,13 +369,8 @@ function SpaRouterView({
     return <NotFoundPage showFooter={effectiveShowShareFooter} />
   }
 
-  if (legacyRedirect || activeData?.redirectTo) {
-    return isDashboard ? (
-      <DashboardRouteFallback />
-    ) : (
-      <StandaloneRouteFallback />
-    )
-  }
+  const waiting =
+    !showsPage || Boolean(legacyRedirect) || Boolean(activeData?.redirectTo)
 
   if (isDashboard) {
     const shell = effectiveDashboardShell ?? {
@@ -664,23 +393,28 @@ function SpaRouterView({
             fallback={(retry) => <DashboardErrorFallback onRetry={retry} />}
           >
             <Suspense fallback={<DashboardRouteFallback />}>
-              <DashboardRouteContent
-                key={accountKey}
-                normalizedPath={normalizedPath}
-                pageData={pageData}
-                shell={shell}
-                userId={session?.user?.id}
-                activeError={activeError}
-                needsFetch={needsFetch}
-                immediate={immediate}
-                showShareFooter={effectiveShowShareFooter}
-                onRetry={handleDataRetry}
-              />
+              {waiting ? (
+                <DashboardRouteFallback />
+              ) : (
+                <DashboardRouteContent
+                  normalizedPath={normalizedPath}
+                  pageData={pageData}
+                  shell={shell}
+                  userId={session?.user?.id}
+                  activeError={activeError}
+                  showShareFooter={effectiveShowShareFooter}
+                  onRetry={handleDataRetry}
+                />
+              )}
             </Suspense>
           </ErrorBoundary>
         </DashboardShell>
       </Suspense>
     )
+  }
+
+  if (waiting) {
+    return <StandaloneRouteFallback />
   }
 
   if (activeError) {
@@ -690,7 +424,6 @@ function SpaRouterView({
   return (
     <Suspense fallback={<StandaloneRouteFallback />}>
       <StandaloneRouteContent
-        key={accountKey}
         normalizedPath={normalizedPath}
         pageData={pageData}
         showShareFooter={effectiveShowShareFooter}
@@ -768,11 +501,7 @@ export function App({
       bootstrap.showShareFooter ??
       showsShareFooter(bootstrap.appearance, bootstrap.showFooter ?? true)
   )
-  const sessionIdentityRef = useRef(sessionCacheIdentity(bootstrap.session))
-
-  const handleSessionIdentityChange = useCallback((identity: string) => {
-    sessionIdentityRef.current = identity
-  }, [])
+  const [pages] = useState(() => createPageData(bootstrap))
 
   const handleShellUpdate = useCallback((update: SpaDataResponse) => {
     if (update.appearance) setAppearance(update.appearance)
@@ -784,24 +513,32 @@ export function App({
     if (update.head) syncDocumentHead(update.head)
   }, [])
 
-  const handleRefresh = useCallback(async () => {
+  // The page itself is read again by the refresh visit (see page-data.ts).
+  const handleRefresh = useCallback(() => {
     invalidateRouteDataCache()
-    await getSession().catch(() => null)
+    void getSession().catch(() => null)
   }, [])
 
-  const handlePrefetch = useCallback((href: string) => {
-    const resolved = resolveSpaUrl(href)
-    if (!resolved) return
-    preloadRouteChunk(resolved.pathname)
-    prefetchRouteData(href, sessionIdentityRef.current)
-  }, [])
+  const handlePrefetch = useCallback(
+    (href: string) => {
+      const resolved = resolveSpaUrl(href)
+      if (!resolved) return
+      preloadRouteChunk(resolved.pathname)
+      prefetchRouteData(href, pages.identity())
+    },
+    [pages]
+  )
 
   const defaultTheme = appearance.theme.enabled
     ? appearance.theme.defaultMode
     : legacyTheme
 
   return (
-    <RouterProvider onRefresh={handleRefresh} onPrefetch={handlePrefetch}>
+    <RouterProvider
+      onRefresh={handleRefresh}
+      onPrefetch={handlePrefetch}
+      prepareVisit={pages.prepare}
+    >
       <ThemeProvider
         attribute="class"
         defaultTheme={defaultTheme}
@@ -819,13 +556,16 @@ export function App({
                 <ErrorBoundary
                   fallback={(retry) => <AppErrorFallback onRetry={retry} />}
                 >
-                  <SpaRouterView
-                    initialBootstrap={bootstrap}
-                    appearance={appearance}
-                    showShareFooter={showShareFooter}
-                    onShellUpdate={handleShellUpdate}
-                    onSessionIdentityChange={handleSessionIdentityChange}
-                  />
+                  {/* Shown only if the first page's data isn't in the HTML. */}
+                  <Suspense fallback={<StandaloneRouteFallback />}>
+                    <SpaRouterView
+                      initialBootstrap={bootstrap}
+                      appearance={appearance}
+                      showShareFooter={showShareFooter}
+                      pages={pages}
+                      onShellUpdate={handleShellUpdate}
+                    />
+                  </Suspense>
                 </ErrorBoundary>
               </div>
             </AppearanceProvider>
