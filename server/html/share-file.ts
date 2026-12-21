@@ -46,7 +46,11 @@ import { cn, formatFileSize } from '@/lib/utils'
 
 import { escapeAttr, escapeHtml } from './escape'
 import { fileTypeIconSvg, iconSvg } from './icons'
-import { getShareIslandAssets, getShareIslandEntryUrl } from './manifest'
+import {
+  SHARE_ISLAND_OCR_EXPORT,
+  getShareIslandAssets,
+  getShareIslandEntryUrl,
+} from './manifest'
 import { renderNotFoundPage } from './not-found'
 import {
   type PublicBackLinkTarget,
@@ -134,9 +138,13 @@ function renderUploaderChip(uploader: {
   image?: string
 }): string {
   const initial = escapeHtml(uploader.name.charAt(0) || '?')
+  const initialClass =
+    'h-full w-full items-center justify-center rounded-full bg-muted text-xs'
+  // A display utility outranks the `hidden` attribute, so the initial behind
+  // an avatar becomes a flex box only once the image fails and shows it.
   const avatarInner = uploader.image
-    ? `<img src="${escapeAttr(uploader.image)}" alt="" class="aspect-square h-full w-full object-cover" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden class="flex h-full w-full items-center justify-center rounded-full bg-muted text-xs">${initial}</span>`
-    : `<span class="flex h-full w-full items-center justify-center rounded-full bg-muted text-xs">${initial}</span>`
+    ? `<img src="${escapeAttr(uploader.image)}" alt="" class="aspect-square h-full w-full object-cover" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden class="${initialClass} [&:not([hidden])]:flex">${initial}</span>`
+    : `<span class="flex ${initialClass}">${initial}</span>`
 
   return `<div class="flex min-w-0 items-center gap-2">
 <span class="shrink-0 text-sm text-muted-foreground max-[359px]:sr-only">Uploaded by</span>
@@ -265,6 +273,35 @@ ${buttons.join('\n')}
 </div>`
 }
 
+/**
+ * The compact card a PDF share page shows when the browser can't display the
+ * PDF inside the page.
+ */
+function renderPdfCard(href: string): string {
+  // Outline, so Download stays the page's one filled button.
+  const buttonClass = cn(
+    buttonVariants({ variant: 'outline', size: 'sm' }),
+    'mt-2'
+  )
+  return `<div class="w-full p-4 sm:p-5" data-flare-pdf-card="">
+<div class="flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-muted px-6 py-10 text-center dark:bg-muted/30">
+${iconSvg.text('mb-1 h-5 w-5 text-muted-foreground')}
+<h2 class="text-balance text-sm font-semibold">Open this PDF in a new tab</h2>
+<a href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer" data-flare-control="" class="${buttonClass}">${iconSvg.externalLink()}Open PDF<span class="sr-only"> in a new tab</span></a>
+</div>
+</div>`
+}
+
+/**
+ * A browser without a PDF viewer, such as Chrome on Android or a desktop
+ * browser with its viewer turned off, reports `navigator.pdfViewerEnabled ===
+ * false`. The card then replaces the frame, which would otherwise hold it in
+ * the middle of an empty stage. A browser that doesn't report it keeps the
+ * frame.
+ */
+const PDF_CARD_SCRIPT =
+  "<script>(function(){var s=document.getElementById('flare-pdf-stage');if(!s||navigator.pdfViewerEnabled!==false)return;var c=s.querySelector('[data-flare-pdf-card]');if(c)s.replaceWith(c);})();</script>"
+
 function renderViewerBody({
   viewerFile,
   urls,
@@ -306,21 +343,18 @@ function renderViewerBody({
     case 'audio':
       return `<audio controls preload="metadata" src="${escapeAttr(urls.content)}" aria-label="${escapeAttr(viewerFile.name)} audio player" class="w-full"></audio>`
 
-    case 'pdf': {
-      const fallbackBtnClass = cn(
-        buttonVariants({ variant: 'outline', size: 'sm' }),
-        'mt-2'
-      )
-      return `<div class="relative w-full h-[var(--stage-max,70vh)] min-h-80">
+    case 'pdf':
+      // Without JavaScript the object still shows the card when it can't show
+      // the PDF, inside a frame the stage's height; the script right after the
+      // stage swaps the frame for the card.
+      return `<div id="flare-pdf-stage" class="relative w-full h-[var(--stage-max,70vh)] min-h-80">
 <object data="${escapeAttr(urls.content)}#navpanes=0&amp;view=FitH" type="application/pdf" aria-label="${escapeAttr(viewerFile.name)} document preview" class="relative block h-full w-full">
-<div class="flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center">
-${iconSvg.text('h-10 w-10 text-muted-foreground')}
-<h2 class="text-base font-semibold">Open this PDF in a new tab</h2>
-<a href="${escapeAttr(urls.content)}" target="_blank" rel="noopener noreferrer" data-flare-control="" class="${fallbackBtnClass}">${iconSvg.externalLink()}Open PDF<span class="sr-only"> in a new tab</span></a>
+<div class="flex h-full w-full items-center justify-center">
+${renderPdfCard(urls.content)}
 </div>
 </object>
-</div>`
-    }
+</div>
+${PDF_CARD_SCRIPT}`
 
     case 'unsupported-archive':
       return '<p class="mx-auto max-w-xs text-pretty text-sm leading-relaxed text-muted-foreground">Flare previews ZIP, TAR, TAR.GZ (TGZ) and GZIP. Download this one to open it on your device.</p>'
@@ -372,8 +406,12 @@ function renderShareActionsScript({
   const copyTextBranch = isTextBased
     ? "}else if(a==='copy-text'&&b.dataset.url){\nb.disabled=true;setLabel(b,'Copying\\u2026');\nfetch(b.dataset.url).then(function(r){if(!r.ok)throw 0;return r.arrayBuffer();}).then(function(buf){return navigator.clipboard.writeText(decode(buf));}).then(function(){setLabel(b,'Text copied');resetLater(b,'Copy text');},function(){setLabel(b,'Copy text');}).finally(function(){b.disabled=false;});\n"
     : ''
+  // A missing export throws, so a broken island shows up in the console
+  // instead of a button that quietly does nothing.
   const ocrBranch = showOcr
-    ? "}else if(a==='ocr'&&b.dataset.ocrUrl){\nvar src=b.dataset.islandSrc;if(!src)return;\nb.disabled=true;setLabel(b,'Reading image\\u2026');\nimport(src).then(function(m){if(m&&m.openOcrDialog)return m.openOcrDialog({url:b.dataset.ocrUrl,filename:b.dataset.ocrName||''});}).catch(function(){}).finally(function(){b.disabled=false;setLabel(b,'Extract text');});\n"
+    ? "}else if(a==='ocr'&&b.dataset.ocrUrl){\nvar src=b.dataset.islandSrc;if(!src)return;\nb.disabled=true;setLabel(b,'Reading image\\u2026');\nimport(src).then(function(m){return m." +
+      SHARE_ISLAND_OCR_EXPORT +
+      "({url:b.dataset.ocrUrl,filename:b.dataset.ocrName||''});}).catch(function(e){console.error(e);}).finally(function(){b.disabled=false;setLabel(b,'Extract text');});\n"
     : ''
 
   return `<script>(function(){

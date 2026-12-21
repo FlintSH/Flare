@@ -1,12 +1,52 @@
 import babel from '@rolldown/plugin-babel'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import path from 'node:path'
-import { defineConfig } from 'vite'
+import { type Plugin, defineConfig } from 'vite'
+
+import {
+  SHARE_ISLAND_ENTRY,
+  SHARE_ISLAND_EXPORTS,
+} from './server/html/manifest'
 
 const rootDir = import.meta.dirname
 
+/**
+ * Share pages import the island's entry on demand and call its exports, so
+ * the build fails when the built entry no longer exports one of them.
+ */
+function requireShareIslandExports(): Plugin {
+  const entryId = path.resolve(rootDir, SHARE_ISLAND_ENTRY)
+  return {
+    name: 'flare:share-island-exports',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      const entry = Object.values(bundle).find(
+        (output) =>
+          output.type === 'chunk' &&
+          output.isEntry &&
+          output.facadeModuleId === entryId
+      )
+      if (!entry || entry.type !== 'chunk') {
+        this.error(`The build has no entry chunk for ${SHARE_ISLAND_ENTRY}.`)
+      }
+      const missing = SHARE_ISLAND_EXPORTS.filter(
+        (name) => !entry.exports.includes(name)
+      )
+      if (missing.length > 0) {
+        this.error(
+          `${entry.fileName} doesn't export ${missing.join(', ')}, which share pages call after importing ${SHARE_ISLAND_ENTRY}. It exports: ${entry.exports.join(', ') || 'nothing'}.`
+        )
+      }
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), babel({ presets: [reactCompilerPreset()] })],
+  plugins: [
+    react(),
+    babel({ presets: [reactCompilerPreset()] }),
+    requireShareIslandExports(),
+  ],
   resolve: {
     alias: {
       '@': rootDir,
@@ -19,8 +59,12 @@ export default defineConfig({
     rolldownOptions: {
       input: {
         main: path.resolve(rootDir, 'client/main.tsx'),
-        shareIsland: path.resolve(rootDir, 'client/share-island.tsx'),
+        shareIsland: path.resolve(rootDir, SHARE_ISLAND_ENTRY),
       },
+      // Vite's default for an app (false) drops entry exports, and share
+      // pages call the island's. An entry without exports, like main, is
+      // unaffected.
+      preserveEntrySignatures: 'exports-only',
       output: {
         codeSplitting: {
           groups: [

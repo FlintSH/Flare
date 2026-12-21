@@ -28,7 +28,7 @@ Search switches it too: type `dark mode` or `light theme` and choose **Switch to
 
 The preference is stored with your account, so it follows you when you sign in on another device. With System selected, two devices can show different modes if their operating-system preferences differ. If saving fails, Flare puts the previous theme back at once and says **Couldn’t switch theme** with the reason, such as **Your theme couldn’t be saved.**; you can choose again.
 
-Your personal setting changes the dashboard. Public share pages retain the instance's brand and public appearance behavior.
+Your personal setting changes the dashboard. Share pages, shared folders, and Flare's not-found page keep the instance's brand and its light or dark mode, even in your own browser while you're signed in, so you see them the way your recipients do.
 
 ## Default dark-mode contrast
 

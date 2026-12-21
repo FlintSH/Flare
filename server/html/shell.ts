@@ -164,10 +164,15 @@ export function renderCustomHeadHtml(
  * Inline light/dark class initializer run synchronously in `<head>` to prevent
  * a theme flash before CSS paints. Mirrors `next-themes` storage (`theme`) and
  * `prefers-color-scheme` resolution.
+ *
+ * The saved mode is the one the app last applied, which on the dashboard is
+ * the signed-in person's own theme. Public pages pass `followSavedTheme:
+ * false` and show the instance's mode to everyone.
  */
 export function renderThemeClassScript(
   config: FlareConfig,
-  recovery = false
+  recovery = false,
+  { followSavedTheme = true }: { followSavedTheme?: boolean } = {}
 ): string {
   const appearance = recovery
     ? {
@@ -184,7 +189,10 @@ export function renderThemeClassScript(
       : defaultTheme === 'system'
         ? "'system'"
         : "'dark'"
-  return `<script>(function(){try{var d=document.documentElement,t=localStorage.getItem('theme')||${defaultLiteral};var m=t==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):t;d.classList.remove('light','dark');if(m==='dark'||m==='light'){d.classList.add(m);d.style.colorScheme=m;}}catch(e){}})();</script>`
+  const initialMode = followSavedTheme
+    ? `localStorage.getItem('theme')||${defaultLiteral}`
+    : defaultLiteral
+  return `<script>(function(){try{var d=document.documentElement,t=${initialMode};var m=t==='system'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):t;d.classList.remove('light','dark');if(m==='dark'||m==='light'){d.classList.add(m);d.style.colorScheme=m;}}catch(e){}})();</script>`
 }
 
 /**
@@ -207,6 +215,8 @@ export interface DocumentRenderOptions {
   modulePreloads?: string[]
   scripts?: string[]
   includeDevRefresh?: boolean
+  /** Start from the mode the app saved; see {@link renderThemeClassScript}. */
+  followSavedTheme?: boolean
   bodyHtml: string
 }
 
@@ -224,13 +234,16 @@ export function renderDocumentHtml({
   modulePreloads = [],
   scripts = [],
   includeDevRefresh = false,
+  followSavedTheme = true,
   bodyHtml,
 }: DocumentRenderOptions): string {
   const normalized = normalizeShellConfig(config)
   const favicon = resolveFaviconLink(normalized)
   const themeCss = escapeStyleContent(initialThemeStyles(normalized, recovery))
   const customHead = renderCustomHeadHtml(normalized, recovery)
-  const themeScript = renderThemeClassScript(normalized, recovery)
+  const themeScript = renderThemeClassScript(normalized, recovery, {
+    followSavedTheme,
+  })
   const bodyClass = bodyClassName(normalized, recovery)
 
   const headParts: string[] = [
@@ -450,6 +463,8 @@ export async function renderSpaShell(
 
 /**
  * Render a Zero-JS static HTML page (public shares, shared folders, 404).
+ * These look the same to every visitor, so they show the instance's theme
+ * mode even to someone who chose another one for their dashboard.
  */
 export function renderZeroJsDocument(options: {
   config: FlareConfig
@@ -478,6 +493,7 @@ export function renderZeroJsDocument(options: {
     modulePreloads: options.extraModulePreloads,
     scripts: options.extraScripts,
     includeDevRefresh: options.includeDevRefresh,
+    followSavedTheme: false,
     bodyHtml: options.bodyHtml,
   })
 }

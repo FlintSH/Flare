@@ -1,4 +1,10 @@
-import { Suspense, lazy, useEffect, useEffectEvent } from 'react'
+import {
+  type ReactNode,
+  Suspense,
+  lazy,
+  useEffect,
+  useEffectEvent,
+} from 'react'
 
 import { type Root, createRoot } from 'react-dom/client'
 
@@ -47,9 +53,28 @@ function resolvedDocumentTheme(): 'dark' | 'light' {
     : 'light'
 }
 
+/**
+ * Share pages show the instance's theme to every visitor. next-themes reads
+ * its saved mode first, and under its default key that is a signed-in
+ * visitor's dashboard theme, so the island keeps a key of its own, which
+ * nothing writes, and starts from the mode the page already shows.
+ */
+function IslandTheme({ children }: { children: ReactNode }) {
+  return (
+    <ThemeProvider
+      attribute="class"
+      defaultTheme={resolvedDocumentTheme()}
+      storageKey="flare-share-theme"
+      enableSystem
+      disableTransitionOnChange
+    >
+      {children}
+    </ThemeProvider>
+  )
+}
+
 function ShareViewerIsland({ file, verifiedPassword }: ShareIslandProps) {
   const urls = fileUrls(file, { password: verifiedPassword })
-  const defaultTheme = resolvedDocumentTheme()
 
   let viewer = null
   switch (file.kind) {
@@ -87,15 +112,10 @@ function ShareViewerIsland({ file, verifiedPassword }: ShareIslandProps) {
   }
 
   return (
-    <ThemeProvider
-      attribute="class"
-      defaultTheme={defaultTheme}
-      enableSystem
-      disableTransitionOnChange
-    >
+    <IslandTheme>
       <Suspense fallback={<LoadingState />}>{viewer}</Suspense>
       <Toaster />
-    </ThemeProvider>
+    </IslandTheme>
   )
 }
 
@@ -109,7 +129,6 @@ function OcrIsland({
   requestId: number
 }) {
   const ocr = useOcr(url)
-  const defaultTheme = resolvedDocumentTheme()
   const triggerExtract = useEffectEvent(() => {
     void ocr.extract()
   })
@@ -119,17 +138,12 @@ function OcrIsland({
   }, [requestId])
 
   return (
-    <ThemeProvider
-      attribute="class"
-      defaultTheme={defaultTheme}
-      enableSystem
-      disableTransitionOnChange
-    >
+    <IslandTheme>
       <Suspense fallback={null}>
         <OcrDialog {...ocr.dialog} filename={filename} />
       </Suspense>
       <Toaster />
-    </ThemeProvider>
+    </IslandTheme>
   )
 }
 
