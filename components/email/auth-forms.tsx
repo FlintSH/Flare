@@ -23,7 +23,7 @@ import { apiRequest } from '@/lib/client/request'
 import {
   ACCOUNT_PASSWORD_MIN_LENGTH,
   PASSWORD_MAX_BYTES,
-} from '@/lib/users/account-policy'
+} from '@/lib/users/account-rules'
 
 import { AccountEmail, useAccountEmailStatus } from './account-email'
 import { fetchEmailCapabilities } from './api'

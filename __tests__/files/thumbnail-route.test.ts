@@ -471,3 +471,41 @@ describe('files that are not images', () => {
     }
   )
 })
+
+describe('thumbnail audit logging', () => {
+  it('skips audit events for successful reads while still recording denials and failures', async () => {
+    const events: Array<Record<string, unknown>> = []
+    configureAuditWriter(async (event) => {
+      events.push(event as Record<string, unknown>)
+    })
+
+    const ok = await thumbnail('?w=384')
+    expect(ok.status).toBe(200)
+    await auditSettled()
+    expect(events).toHaveLength(0)
+
+    state.file = { ...photo, password: hashSync(password, 4) }
+    const denied = await thumbnail('?w=384')
+    expect(denied.status).toBe(401)
+
+    state.file = null
+    const missing = await thumbnail('?w=384')
+    expect(missing.status).toBe(404)
+
+    await auditSettled()
+    expect(events).toEqual([
+      expect.objectContaining({
+        action: 'file.thumbnail',
+        category: 'files',
+        outcome: 'denied',
+        status: 401,
+      }),
+      expect.objectContaining({
+        action: 'file.thumbnail',
+        category: 'files',
+        outcome: 'failure',
+        status: 404,
+      }),
+    ])
+  })
+})

@@ -16,8 +16,8 @@ import {
 } from '@/lib/permissions/policy'
 import {
   UPLOADER_CLIENT_IDS,
-  uploaderClients,
-} from '@/lib/uploads/uploader-clients'
+  uploaderClientCatalog,
+} from '@/lib/uploads/uploader-clients/catalog'
 
 import { type NewIntent, newIntentHref } from '@/hooks/use-new-intent'
 
@@ -307,7 +307,7 @@ function toolStart(start: Start, words: string): Start {
     title:
       tool === 'bash'
         ? 'Connect a Bash script'
-        : `Connect ${uploaderClients[tool].label}`,
+        : `Connect ${uploaderClientCatalog[tool].label}`,
     href: newIntentHref(start.href, tool),
   }
 }

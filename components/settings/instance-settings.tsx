@@ -98,7 +98,7 @@ import {
   faviconProblem,
   faviconUrl,
 } from '@/lib/customization/favicon'
-import { CLASSIC_PALETTE } from '@/lib/customization/legacy-appearance'
+import { CLASSIC_PALETTE } from '@/lib/customization/legacy-palette'
 import type { CustomizationState } from '@/lib/customization/schema'
 import { getDocumentationUrl } from '@/lib/documentation'
 import { reachableFromCloud } from '@/lib/mcp/clients'

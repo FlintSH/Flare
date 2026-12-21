@@ -1,16 +1,16 @@
 import type { Prisma } from '@prisma/client'
-import { hash } from 'bcryptjs'
 import { randomUUID } from 'node:crypto'
 
 import { sessionRevocation } from '@/lib/auth/security/service'
 import { invalidateEmailTokens } from '@/lib/email/tokens'
+import { hashPassword } from '@/lib/security/password-hash'
 
 /**
- * The stored form of an account password: its bcrypt hash. Hash before a
- * transaction, so that no lock waits for bcrypt.
+ * The stored form of an account password: its Argon2id PHC hash. Hash before a
+ * transaction, so that no lock waits for password hashing.
  */
 export function hashAccountPassword(password: string) {
-  return hash(password, 10)
+  return hashPassword(password)
 }
 
 /** A new legacy upload token. */

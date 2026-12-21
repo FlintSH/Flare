@@ -1,6 +1,6 @@
 import { DEFAULT_EMBED_CARD } from '@/lib/embeds/defaults'
 
-import type { AppearanceDocument, Palette } from './schema'
+import type { AppearanceDocument, Palette, ShareStyle } from './schema'
 
 /**
  * Flare's own appearance, apart from the schemas that validate one, so a
@@ -160,4 +160,17 @@ export const DEFAULT_APPEARANCE: AppearanceDocument = {
     descriptionTemplate: DEFAULT_EMBED_CARD.description,
     embedColor: DEFAULT_EMBED_CARD.color,
   },
+}
+
+export function resolveShareStyle(
+  options: unknown,
+  fallback: ShareStyle
+): ShareStyle {
+  const style =
+    options && typeof options === 'object'
+      ? (options as Record<string, unknown>).shareStyle
+      : undefined
+  return style === 'minimal' || style === 'framed' || style === 'delivery'
+    ? style
+    : fallback
 }

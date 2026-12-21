@@ -22,7 +22,10 @@ import { Label } from '@/components/ui/label'
 import { copyText, copyWhenReady } from '@/lib/client/clipboard'
 import { apiRequest } from '@/lib/client/request'
 import { sharedFolderUrl } from '@/lib/files/urls'
-import { FOLDER_NAME_MAX_LENGTH, type FolderView } from '@/lib/folders/schema'
+import {
+  FOLDER_NAME_MAX_LENGTH,
+  type FolderView,
+} from '@/lib/folders/constants'
 import { folderTreeIds } from '@/lib/folders/tree'
 
 import { FOLDER_REQUEST_FAILED, useFolders } from '@/hooks/use-folders'

@@ -8,7 +8,7 @@ import { auditQuerySchema } from '@/lib/audit/query'
 const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   count: vi.fn(),
-  groupBy: vi.fn(),
+  queryRaw: vi.fn(),
 }))
 vi.mock('@/lib/auth', () => ({
   getAccessSession: async () => ({
@@ -20,23 +20,29 @@ vi.mock('@/lib/database/prisma', () => ({
     auditEvent: {
       findMany: mocks.findMany,
       count: mocks.count,
-      groupBy: mocks.groupBy,
     },
+    $queryRaw: mocks.queryRaw,
   },
 }))
 
 const event = { id: 'event-1', action: 'file.create', category: 'files' }
+
+function rawSql(call: unknown[]) {
+  const first = call[0] as TemplateStringsArray | { sql: string }
+  return Array.isArray(first) ? first.join('?') : (first as { sql: string }).sql
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
   configureAuditWriter(async () => {})
   mocks.findMany.mockResolvedValue([event])
   mocks.count.mockResolvedValue(0)
-  mocks.groupBy.mockImplementation(async ({ by }: { by: string[] }) =>
-    by[0] === 'category'
-      ? [{ category: 'auth' }, { category: 'files' }]
-      : [{ action: 'file.create' }]
-  )
+  mocks.queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+    const sql = strings.join('?')
+    return sql.includes('SELECT category AS val')
+      ? [{ val: 'auth' }, { val: 'files' }]
+      : [{ val: 'file.create' }]
+  })
 })
 
 describe('audit page', () => {
@@ -58,17 +64,20 @@ describe('audit page', () => {
       take: 50,
     })
     expect(mocks.count).toHaveBeenCalledWith({ where })
-    // The facets ignore the filters, so a filter can always be changed.
-    expect(mocks.groupBy).toHaveBeenCalledWith({
-      by: ['category'],
-      orderBy: { category: 'asc' },
-      take: 100,
-    })
-    expect(mocks.groupBy).toHaveBeenCalledWith({
-      by: ['action'],
-      orderBy: { action: 'asc' },
-      take: 500,
-    })
+    // The facets walk the category and action indexes via loose index scans
+    // and ignore active filters so a filter can always be changed.
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(2)
+    const [categorySql, actionSql] = mocks.queryRaw.mock.calls.map(rawSql)
+    expect(categorySql).toContain('WITH RECURSIVE')
+    expect(categorySql).toContain('SELECT category AS val FROM "AuditEvent"')
+    expect(categorySql).toContain('WHERE category > d.val')
+    expect(categorySql).toContain('ORDER BY category ASC')
+    expect(categorySql).toContain('LIMIT 100')
+    expect(actionSql).toContain('WITH RECURSIVE')
+    expect(actionSql).toContain('SELECT action AS val FROM "AuditEvent"')
+    expect(actionSql).toContain('WHERE action > d.val')
+    expect(actionSql).toContain('ORDER BY action ASC')
+    expect(actionSql).toContain('LIMIT 500')
     // An empty log still has one page.
     expect(await response.json()).toEqual({
       events: [event],
@@ -78,6 +87,13 @@ describe('audit page', () => {
       pages: 1,
       filters: { categories: ['auth', 'files'], actions: ['file.create'] },
     })
+  })
+
+  it('returns empty facet lists when the audit log is empty', async () => {
+    mocks.findMany.mockResolvedValue([])
+    mocks.queryRaw.mockResolvedValue([])
+    const page = await auditPage(auditQuerySchema.parse({}))
+    expect(page.filters).toEqual({ categories: [], actions: [] })
   })
 
   it('answers the same page to a caller that parsed its own filters', async () => {

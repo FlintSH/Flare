@@ -14,9 +14,8 @@ import { Plus, Tag } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-import { nameKey, normalizeName } from '@/lib/library/names'
-import { TAG_NAME_MAX_LENGTH } from '@/lib/tags/schema'
-import type { TagView } from '@/lib/tags/schema'
+import { nameKey, normalizeName } from '@/lib/library/normalize'
+import { TAG_NAME_MAX_LENGTH, type TagView } from '@/lib/tags/constants'
 import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 

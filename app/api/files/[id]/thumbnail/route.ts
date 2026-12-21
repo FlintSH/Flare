@@ -107,7 +107,7 @@ export const GET = api(
       },
       { allowAborted: true }
     ),
-  { audit: { action: 'file.thumbnail', category: 'files' } }
+  { audit: { action: 'file.thumbnail', category: 'files', skipSuccess: true } }
 )
 
 export const OPTIONS = preflight('file')

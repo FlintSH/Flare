@@ -27,22 +27,9 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY prisma ./prisma
 
 # The postinstall script generates the Prisma client from prisma/. Installing
-# also downloads pnpm, which the runtime image copies from here.
+# also downloads pnpm, which the runtime image keeps for PR preview builds
+# (Dockerfile.preview) and ad-hoc container commands like `pnpm prisma`.
 RUN pnpm install --frozen-lockfile && chmod -R a+rX /usr/local/corepack
-
-# The same tree without devDependencies, for the runtime image. Pruning the
-# finished install keeps the generated Prisma client and downloaded engines.
-FROM deps AS prod-deps
-# onnxruntime-node, which runs OCR and visual search, ships its library
-# for every platform: about 300 MB, of which the image needs only its own
-# Linux one.
-ARG TARGETARCH
-RUN pnpm prune --prod --ignore-scripts && \
-    arch=$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64) && \
-    for bin in node_modules/.pnpm/onnxruntime-node@*/node_modules/onnxruntime-node/bin/napi-v*; do \
-      find "$bin" -mindepth 2 -maxdepth 2 -type d ! -path "*/linux/$arch" -exec rm -rf {} + && \
-      find "$bin" -mindepth 1 -maxdepth 1 -type d ! -name linux -exec rm -rf {} + ; \
-    done
 
 FROM deps AS builder
 
@@ -53,19 +40,140 @@ ENV NODE_ENV=production
 # Flare's CI checks types in a job of its own and sets this to 1, so its image
 # builds don't check them a second time. Leave it unset anywhere else.
 ARG FLARE_SKIP_BUILD_TYPECHECK=
-# The compiler's cache is no use to a later build, which starts from this
-# stage's parent, so it stays out of the layer.
+# Build the standalone server output, drop the build cache, overlay the small
+# set of runtime packages used by startup/model child scripts (which Next.js
+# output tracing does not see), and prune unused binaries, WASM engines, and
+# duplicate Prisma query engines.
 RUN FLARE_SKIP_BUILD_TYPECHECK=$FLARE_SKIP_BUILD_TYPECHECK pnpm build && \
-    rm -rf .next/cache
+    rm -rf .next/cache && \
+    node -e ' \
+      const fs = require("node:fs"); \
+      const path = require("node:path"); \
+      const { createRequire } = require("node:module"); \
+      const srcNm = "/app/node_modules"; \
+      const srcPnpm = path.join(srcNm, ".pnpm"); \
+      const dstRoot = "/app/.next/standalone"; \
+      const dstNm = path.join(dstRoot, "node_modules"); \
+      const dstPnpm = path.join(dstNm, ".pnpm"); \
+      const extraRoots = ["bcryptjs", "@huggingface/tokenizers", "onnxruntime-node", "prisma"]; \
+      const visited = new Set(); \
+      const entries = new Set(); \
+      function walk(pkgPath) { \
+        if (!fs.existsSync(pkgPath)) return; \
+        const real = fs.realpathSync(pkgPath); \
+        if (visited.has(real)) return; \
+        visited.add(real); \
+        const rel = path.relative(srcPnpm, real); \
+        const entry = rel.split(path.sep)[0]; \
+        if (entry && !entry.startsWith("..")) entries.add(entry); \
+        const pkgJson = path.join(real, "package.json"); \
+        if (!fs.existsSync(pkgJson)) return; \
+        const pkg = JSON.parse(fs.readFileSync(pkgJson, "utf8")); \
+        const deps = [...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.optionalDependencies || {})]; \
+        const parentNm = path.dirname(pkg.name && pkg.name.startsWith("@") ? path.dirname(real) : real); \
+        for (const d of deps) { \
+          const cand = path.join(parentNm, d); \
+          if (fs.existsSync(cand)) walk(cand); \
+        } \
+      } \
+      for (const r of extraRoots) walk(path.join(srcNm, r)); \
+      for (const e of entries) { \
+        const dst = path.join(dstPnpm, e); \
+        if (!fs.existsSync(dst)) fs.cpSync(path.join(srcPnpm, e), dst, { recursive: true, verbatimSymlinks: true }); \
+      } \
+      for (const r of extraRoots) { \
+        const dstLink = path.join(dstNm, r); \
+        fs.mkdirSync(path.dirname(dstLink), { recursive: true }); \
+        if (!fs.existsSync(dstLink)) fs.symlinkSync(fs.readlinkSync(path.join(srcNm, r)), dstLink); \
+      } \
+      fs.mkdirSync(path.join(dstNm, ".bin"), { recursive: true }); \
+      const prismaBin = path.join(dstNm, ".bin/prisma"); \
+      fs.rmSync(prismaBin, { force: true }); \
+      fs.symlinkSync("../prisma/build/index.js", prismaBin); \
+      let clientQueryEngine = null; \
+      for (const e of fs.readdirSync(dstPnpm)) { \
+        const base = path.join(dstPnpm, e, "node_modules"); \
+        if (e.startsWith("onnxruntime-node@")) { \
+          const binBase = path.join(base, "onnxruntime-node/bin"); \
+          for (const napi of fs.readdirSync(binBase)) { \
+            const napiDir = path.join(binBase, napi); \
+            for (const plat of fs.readdirSync(napiDir)) { \
+              if (plat !== "linux") fs.rmSync(path.join(napiDir, plat), { recursive: true, force: true }); \
+              else for (const a of fs.readdirSync(path.join(napiDir, plat))) { \
+                if (a !== process.arch) fs.rmSync(path.join(napiDir, plat, a), { recursive: true, force: true }); \
+              } \
+            } \
+          } \
+        } else if (e.startsWith("@prisma+client@")) { \
+          const rt = path.join(base, "@prisma/client/runtime"); \
+          if (fs.existsSync(rt)) { \
+            for (const f of fs.readdirSync(rt)) { \
+              if (f.includes("wasm") || f.endsWith(".map") || f.endsWith(".d.mts") || f.endsWith(".d.ts") || f.startsWith("react-native") || f.startsWith("edge") || f.startsWith("binary.")) { \
+                fs.rmSync(path.join(rt, f), { force: true }); \
+              } \
+            } \
+          } \
+          const gen = path.join(base, ".prisma/client"); \
+          if (fs.existsSync(gen)) { \
+            for (const f of fs.readdirSync(gen)) { \
+              if (f.includes("wasm") || f.endsWith(".d.ts")) fs.rmSync(path.join(gen, f), { force: true }); \
+              else if (f.startsWith("libquery_engine-") && f.endsWith(".so.node")) clientQueryEngine = path.join(gen, f); \
+            } \
+          } \
+        } else if (e.startsWith("prisma@")) { \
+          const pDir = path.join(base, "prisma"); \
+          for (const f of fs.readdirSync(pDir)) { \
+            if (f.startsWith("libquery_engine-") || f === "prisma-client") fs.rmSync(path.join(pDir, f), { recursive: true, force: true }); \
+          } \
+          const bDir = path.join(pDir, "build"); \
+          if (fs.existsSync(bDir)) { \
+            for (const f of fs.readdirSync(bDir)) { \
+              if (f === "public" || f.startsWith("query_engine_bg.") || f.startsWith("query_compiler_bg.") || f === "schema_engine_bg.wasm") { \
+                fs.rmSync(path.join(bDir, f), { recursive: true, force: true }); \
+              } \
+            } \
+          } \
+        } else if (e.startsWith("effect@")) { \
+          const efDir = path.join(base, "effect"); \
+          for (const sub of ["src", "dist/dts", "dist/esm"]) fs.rmSync(path.join(efDir, sub), { recursive: true, force: true }); \
+        } \
+      } \
+      if (!clientQueryEngine) throw new Error("Missing generated Prisma query engine in standalone output"); \
+      let schemaEngineFound = false; \
+      for (const e of fs.readdirSync(dstPnpm)) { \
+        if (!e.startsWith("@prisma+engines@")) continue; \
+        const eDir = path.join(dstPnpm, e, "node_modules/@prisma/engines"); \
+        for (const f of fs.readdirSync(eDir)) { \
+          if (f.startsWith("libquery_engine-") && f.endsWith(".so.node")) { \
+            const dstEngine = path.join(eDir, f); \
+            fs.rmSync(dstEngine, { force: true }); \
+            fs.symlinkSync(path.relative(eDir, clientQueryEngine), dstEngine); \
+          } else if (f.startsWith("schema-engine-")) { \
+            schemaEngineFound = true; \
+          } \
+        } \
+      } \
+      if (!schemaEngineFound) throw new Error("Missing Prisma schema engine in standalone output"); \
+      const req = createRequire(path.join(dstRoot, "package.json")); \
+      for (const mod of ["next", "sharp", "@prisma/client", "bcryptjs", "onnxruntime-node", "@huggingface/tokenizers"]) { \
+        const resolved = req.resolve(mod); \
+        if (!resolved.startsWith(dstNm + path.sep)) throw new Error(`${mod} resolved outside standalone node_modules: ${resolved}`); \
+      } \
+      for (const reqPath of [ \
+        path.join(dstNm, "prisma/build/index.js"), \
+        path.join(dstNm, ".bin/prisma"), \
+        path.join(dstNm, "onnxruntime-node/bin/napi-v6/linux", process.arch, "onnxruntime_binding.node"), \
+      ]) { \
+        if (!fs.existsSync(reqPath)) throw new Error(`Missing required standalone artifact: ${reqPath}`); \
+      } \
+    '
 
 FROM base AS runner
 
 ENV NODE_ENV=production
 
-# start.sh shells out to pnpm as the unprivileged nextjs user. node_modules is
-# baked into the image, so pnpm's staleness check is disabled to keep those
-# commands from attempting an install at runtime. pnpm 11 no longer reads this
-# setting from npm_config_ variables.
+# Keep pnpm offline-safe for PR preview builds and ad-hoc `pnpm prisma` calls.
+# Production startup (start.sh) invokes Node and the Prisma CLI directly.
 ENV pnpm_config_verify_deps_before_run=false
 
 # Layers run from the least to the most often changed, so a build that only
@@ -85,29 +193,32 @@ RUN groupadd --system --gid 1001 nodejs && \
 
 RUN echo '#!/bin/bash' > /entrypoint.sh && \
     echo 'mkdir -p /app/uploads' >> /entrypoint.sh && \
-    echo 'chown -R nextjs:nodejs /app/uploads' >> /entrypoint.sh && \
+    echo 'if [ "$(stat -c "%u:%g" /app/uploads)" != "$(id -u nextjs):$(id -g nextjs)" ]; then' >> /entrypoint.sh && \
+    echo '  chown -R nextjs:nodejs /app/uploads' >> /entrypoint.sh && \
+    echo 'fi' >> /entrypoint.sh && \
     echo 'chmod 775 /app/uploads' >> /entrypoint.sh && \
     echo 'exec su nextjs -s /bin/bash -c "$*"' >> /entrypoint.sh && \
     chmod +x /entrypoint.sh
 
-# pnpm, downloaded while installing, so the container needs no network access
-# to start.
+# Keep the pinned pnpm cache from deps so PR preview builds (Dockerfile.preview)
+# and ad-hoc container commands like `pnpm prisma` work without network access.
 COPY --from=deps /usr/local/corepack /usr/local/corepack
 
 # Each copy sets its owner. A chown over /app afterwards would store every
 # file a second time.
-COPY --from=prod-deps --chown=nextjs:nodejs /app/node_modules ./node_modules
-COPY --from=builder --chown=nextjs:nodejs /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
-COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
-COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
-COPY --from=builder --chown=nextjs:nodejs /app/lib ./lib
-COPY --from=builder --chown=nextjs:nodejs /app/scripts/start.sh ./start.sh
-COPY --from=builder --chown=nextjs:nodejs /app/public ./public
-# The build's server output without its traced copy of node_modules, which
-# the full tree above already holds.
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone/node_modules ./node_modules
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone/package.json ./package.json
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone/server.js ./server.js
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone/.next ./.next
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/public ./public
+COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
+COPY --from=builder --chown=nextjs:nodejs /app/lib/email/defaults.json ./lib/email/defaults.json
+COPY --from=builder --chown=nextjs:nodejs /app/lib/files/thumbnail-worker.mjs ./lib/files/thumbnail-worker.mjs
+COPY --from=builder --chown=nextjs:nodejs /app/scripts/start.sh ./start.sh
+COPY --from=builder --chown=nextjs:nodejs /app/scripts/migrate-config.js /app/scripts/hash-file-passwords.js ./scripts/
+COPY --from=builder --chown=nextjs:nodejs /app/scripts/ocr ./scripts/ocr
+COPY --from=builder --chown=nextjs:nodejs /app/scripts/visual-search ./scripts/visual-search
 
 RUN chmod +x /app/start.sh
 
@@ -115,6 +226,9 @@ EXPOSE 3000
 
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
+# Cap glibc malloc arenas on multi-core hosts to curb native RSS bloat across
+# sharp, onnxruntime-node, and the Prisma query engine.
+ENV MALLOC_ARENA_MAX=2
 
 # Failed checks don't count for the first 150 seconds: start.sh tries the
 # database up to 30 times, and each failed try takes about 2 seconds before

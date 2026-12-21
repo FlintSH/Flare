@@ -1,6 +1,8 @@
 import { apiRequest } from '@/lib/client/request'
-import type { FolderView } from '@/lib/folders/schema'
-import { ENSURE_FOLDERS_MAX_PATHS } from '@/lib/folders/schema'
+import {
+  ENSURE_FOLDERS_MAX_PATHS,
+  type FolderView,
+} from '@/lib/folders/constants'
 
 export interface ResolvedFolderRef {
   readonly id: string

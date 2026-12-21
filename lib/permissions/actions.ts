@@ -7,7 +7,7 @@
 import { ExpiryAction } from '@/types/events'
 
 import { requestPermissions } from '@/lib/integrations/bearer-routes'
-import { UPLOADER_DOWNLOAD_PERMISSION } from '@/lib/uploads/uploader-clients'
+import { UPLOADER_DOWNLOAD_PERMISSION } from '@/lib/uploads/uploader-clients/catalog'
 
 import {
   type Permission,

@@ -1,10 +1,10 @@
 import { Prisma, User } from '@prisma/client'
-import { compare } from 'bcryptjs'
 import type { Session } from 'next-auth'
 import { randomBytes } from 'node:crypto'
 
 import { prisma } from '@/lib/database/prisma'
 import { revokeAccountConnections } from '@/lib/oauth/connections'
+import { verifyPassword } from '@/lib/security/password-hash'
 
 import {
   createTotp,
@@ -118,7 +118,10 @@ export async function assertFreshIdentity(
   )
     return
   if (user.password) {
-    if (!proof.password || !(await compare(proof.password, user.password)))
+    if (
+      !proof.password ||
+      !(await verifyPassword(proof.password, user.password))
+    )
       throw new SecurityError('Confirm your current password to continue.')
     if (options.secondFactor)
       await consumeSecondFactor(options.tx, user, proof.code)

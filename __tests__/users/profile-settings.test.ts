@@ -43,7 +43,9 @@ vi.mock('@/lib/auth/security/service', () => ({
 }))
 vi.mock('@/lib/users/credentials', () => ({ hashAccountPassword: mocks.hash }))
 vi.mock('@/lib/users/delete-account', () => ({ deleteAccount: vi.fn() }))
-vi.mock('bcryptjs', () => ({ compare: mocks.compare }))
+vi.mock('@/lib/security/password-hash', () => ({
+  verifyPassword: mocks.compare,
+}))
 
 const account = {
   id: 'owner',

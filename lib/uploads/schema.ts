@@ -4,24 +4,58 @@ import { newFilePasswordSchema } from '@/lib/files/password-policy'
 import { HttpError } from '@/lib/http/errors'
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
-export const expirationSchema = z.enum([
-  'DISABLED',
-  'HOUR',
-  'DAY',
-  'WEEK',
-  'MONTH',
-])
+import {
+  EXPIRATION_VALUES,
+  PROFILE_NAME_MAX_LENGTH,
+  PROFILE_TAG_LIMIT,
+  RECIPE_MAX_BYTES,
+  UPLOAD_DEFAULTS,
+  type UploadProfileInput,
+  type UploadProfileOptions,
+  type UploadProfileUse,
+  type UploadProfileView,
+  type UploadRecipe,
+  expirationDate,
+  uploadRecipe,
+} from './defaults'
 
-export const PROFILE_NAME_MAX_LENGTH = 80
-/** The most tags a profile, or one upload, can select. */
-export const PROFILE_TAG_LIMIT = 20
+export {
+  PROFILE_NAME_MAX_LENGTH,
+  PROFILE_TAG_LIMIT,
+  RECIPE_MAX_BYTES,
+  UPLOAD_DEFAULTS,
+  type UploadProfileInput,
+  type UploadProfileOptions,
+  type UploadProfileUse,
+  type UploadProfileView,
+  type UploadRecipe,
+  expirationDate,
+  uploadRecipe,
+}
+
+export const expirationSchema = z.enum(EXPIRATION_VALUES)
 
 /**
  * The settings an upload profile saves, and a token that carries its own.
  * Fields this version doesn't know, such as the retired copy format, are left
  * out; a known field with a bad value is not.
  */
-export const uploadProfileOptionsSchema = z.object({
+export const uploadProfileOptionsSchema: z.ZodType<UploadProfileOptions> &
+  z.ZodObject<{
+    visibility: z.ZodOptional<
+      z.ZodEnum<{ PUBLIC: 'PUBLIC'; PRIVATE: 'PRIVATE' }>
+    >
+    expiration: z.ZodOptional<typeof expirationSchema>
+    expiryAction: z.ZodOptional<
+      z.ZodEnum<{ DELETE: 'DELETE'; SET_PRIVATE: 'SET_PRIVATE' }>
+    >
+    randomizeFileUrls: z.ZodOptional<z.ZodBoolean>
+    shareStyle: z.ZodOptional<
+      z.ZodEnum<{ minimal: 'minimal'; framed: 'framed'; delivery: 'delivery' }>
+    >
+    tagIds: z.ZodOptional<z.ZodArray<z.ZodString>>
+    folderId: z.ZodOptional<z.ZodNullable<z.ZodString>>
+  }> = z.object({
   visibility: z.enum(['PUBLIC', 'PRIVATE']).optional(),
   expiration: expirationSchema.optional(),
   expiryAction: z.enum(['DELETE', 'SET_PRIVATE']).optional(),
@@ -31,8 +65,6 @@ export const uploadProfileOptionsSchema = z.object({
   /** The folder uploads go in. Null is no folder, whatever a lower layer saves. */
   folderId: z.string().min(1).max(128).nullable().optional(),
 })
-
-export type UploadProfileOptions = z.infer<typeof uploadProfileOptionsSchema>
 
 /**
  * The settings a request may not state differently once a token fixes its
@@ -73,28 +105,12 @@ export const uploadProfileInputSchema = z.strictObject({
   name: z.string().trim().min(1).max(PROFILE_NAME_MAX_LENGTH),
   options: savedUploadOptionsSchema,
 })
-export type UploadProfileInput = z.infer<typeof uploadProfileInputSchema>
-
-/** The largest recipe file the importer reads, and the largest create request. */
-export const RECIPE_MAX_BYTES = 64 * 1024
 
 export const uploadRecipeSchema = z.strictObject({
   format: z.literal('flare-upload-profile'),
   version: z.literal(1),
   profile: uploadProfileInputSchema,
 })
-export type UploadRecipe = z.infer<typeof uploadRecipeSchema>
-
-export function uploadRecipe({
-  name,
-  options,
-}: UploadProfileInput): UploadRecipe {
-  return {
-    format: 'flare-upload-profile',
-    version: 1,
-    profile: { name, options },
-  }
-}
 
 /**
  * A new profile as the browser sends it, or a recipe. Only the browser's form
@@ -110,18 +126,6 @@ export function newProfileSchema(
     : uploadProfileInputSchema
         .extend({ makeDefault: z.boolean().optional() })
         .strict()
-}
-
-/** A live token bound to a profile. */
-export type UploadProfileUse = { id: string; name: string }
-
-export type UploadProfileView = {
-  id: string
-  name: string
-  options: UploadProfileOptions
-  updatedAt: string
-  /** The live tokens bound to the profile; only the profile list carries it. */
-  usedBy?: UploadProfileUse[]
 }
 
 export const uploadRequestOptionFields = {
@@ -147,30 +151,6 @@ export type ResolvedUploadOptions = Required<
   profileEffectiveRevision?: string | null
   expiresAt: string | null
   password: string | null
-}
-
-export const UPLOAD_DEFAULTS: Required<UploadProfileOptions> = {
-  visibility: 'PUBLIC',
-  expiration: 'DISABLED',
-  expiryAction: 'DELETE',
-  randomizeFileUrls: false,
-  shareStyle: 'framed',
-  tagIds: [],
-  folderId: null,
-}
-
-export function expirationDate(
-  expiration: Required<UploadProfileOptions>['expiration'],
-  now: Date
-): string | null {
-  if (expiration === 'DISABLED') return null
-  const date = new Date(now)
-  if (expiration === 'MONTH') date.setUTCMonth(date.getUTCMonth() + 1)
-  else
-    date.setTime(
-      date.getTime() + { HOUR: 1, DAY: 24, WEEK: 168 }[expiration] * 3_600_000
-    )
-  return date.toISOString()
 }
 
 function definedEntries<T extends Record<string, unknown>>(

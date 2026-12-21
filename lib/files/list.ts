@@ -1,3 +1,5 @@
+import type { Prisma } from '@prisma/client'
+
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '@/lib/library/contract'
@@ -43,6 +45,7 @@ export async function fileListPage(userId: string, query: URLSearchParams) {
   const offset = (page - 1) * limit
   if (!Number.isSafeInteger(offset))
     throw new HttpError(400, 'Page is too large')
+  const search = query.get('search') || ''
   const { where } = fileListFilters(
     userId,
     query,
@@ -60,16 +63,33 @@ export async function fileListPage(userId: string, query: URLSearchParams) {
     })
     if (!resultPage) throw new HttpError(404, 'Image not found')
   } else {
+    // On skewed multi-user instances where one account owns most files,
+    // Postgres switches prepared search statements to a generic plan after
+    // five executions, dropping parallel sequential scan for a slow
+    // single-threaded index scan. Scope a custom plan to each search read with
+    // a generous deadline while keeping count and page reads parallel.
+    const searchTxOptions = { maxWait: 10_000, timeout: 60_000 }
+    const runSearch = <T>(
+      query: (db: Prisma.TransactionClient | typeof prisma) => Promise<T>
+    ) =>
+      search
+        ? prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SET LOCAL plan_cache_mode = 'force_custom_plan'`
+            return query(tx)
+          }, searchTxOptions)
+        : query(prisma)
     const [total, files] = await Promise.all([
-      prisma.file.count({ where }),
-      prisma.file.findMany({
-        where,
-        // The grid and anchored navigation share the same deterministic order.
-        orderBy: fileOrderBy(sortBy),
-        take: limit,
-        skip: offset,
-        select: fileListSelect,
-      }),
+      runSearch((db) => db.file.count({ where })),
+      runSearch((db) =>
+        db.file.findMany({
+          where,
+          // The grid and anchored navigation share the same deterministic order.
+          orderBy: fileOrderBy(sortBy),
+          take: limit,
+          skip: offset,
+          select: fileListSelect,
+        })
+      ),
     ])
     resultPage = {
       files,

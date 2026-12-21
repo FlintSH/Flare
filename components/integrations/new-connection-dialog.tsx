@@ -28,7 +28,7 @@ import { holdsAdminScope } from '@/lib/integrations/bearer-routes'
 import {
   UPLOADER_CLIENT_IDS,
   type UploaderClientId,
-} from '@/lib/uploads/uploader-clients'
+} from '@/lib/uploads/uploader-clients/catalog'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { useToast } from '@/hooks/use-toast'

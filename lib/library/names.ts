@@ -1,24 +1,17 @@
 /**
- * How the library's folder and tag names are written and compared. The forms
- * use it too, so this module stays browser-safe.
+ * How the library's folder and tag names are validated. Browser components
+ * should import the plain helpers from `./normalize`.
  */
 import { z } from 'zod'
 
-/** A name as Flare stores and shows it: NFKC, trimmed, single spaces. */
-export function normalizeName(name: string) {
-  return name.normalize('NFKC').trim().replace(/\s+/g, ' ')
-}
+import {
+  PLAIN_NAME_MESSAGE,
+  isPlainName,
+  nameKey,
+  normalizeName,
+} from './normalize'
 
-/** Names are unique without regard to letter case: the stored `normalizedName`. */
-export function nameKey(name: string) {
-  return name.toLowerCase()
-}
-
-export function isPlainName(name: string) {
-  return !/[\p{Cc}\p{Cf}]/u.test(name)
-}
-
-export const PLAIN_NAME_MESSAGE = 'Use a plain-text name.'
+export { PLAIN_NAME_MESSAGE, isPlainName, nameKey, normalizeName }
 
 /** A normalized folder or tag name of 1 to `max` characters, in plain text. */
 export function nameSchema(kind: 'folder' | 'tag', max: number) {

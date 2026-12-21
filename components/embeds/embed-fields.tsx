@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 
-import { EMBED_LIMITS, type EmbedCardTemplates } from '@/lib/embeds/schema'
+import { EMBED_LIMITS, type EmbedCardTemplates } from '@/lib/embeds/defaults'
 import {
   EMBED_PLACEHOLDERS,
   EMBED_PLACEHOLDER_MESSAGE,

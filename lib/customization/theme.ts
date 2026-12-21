@@ -1,4 +1,5 @@
-import { type AppearanceDocument, LIGHT_PALETTE, type Palette } from './schema'
+import { LIGHT_PALETTE } from './defaults'
+import type { AppearanceDocument, Palette } from './schema'
 
 export function hexToHsl(hex: string): string {
   const [r, g, b] = [1, 3, 5].map(

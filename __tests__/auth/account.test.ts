@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { auditContext } from '@/lib/audit/context'
 import { authOptions } from '@/lib/auth'
-import { accountSelect, loadAccount, sessionAccount } from '@/lib/auth/account'
+import {
+  accountPolicy,
+  accountSelect,
+  loadAccount,
+  sessionAccount,
+} from '@/lib/auth/account'
 import { getAuthenticatedUser } from '@/lib/auth/api-auth'
 import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
 import { requireAccount } from '@/lib/http/access'
@@ -82,6 +87,7 @@ let namedToken: {
   profileId: string | null
   revokedAt: Date | null
   expiresAt: Date | null
+  lastUsedAt?: Date | null
 }
 /** Every account must verify its address, and no grace period is left. */
 const verificationRequired = () => ({
@@ -573,6 +579,23 @@ describe('the account behind a request', () => {
     expect(db.apiToken.update).toHaveBeenCalledOnce()
   })
 
+  it('debounces named token lastUsedAt updates to once per minute', async () => {
+    namedToken.lastUsedAt = new Date(Date.now() - 30_000)
+    await expect(
+      getAuthenticatedUser(request(bearer(namedSecret)))
+    ).resolves.toMatchObject({ id: stored.id, credential: 'token' })
+    expect(db.apiToken.update).not.toHaveBeenCalled()
+
+    namedToken.lastUsedAt = new Date(Date.now() - 60_000)
+    await expect(
+      getAuthenticatedUser(request(bearer(namedSecret)))
+    ).resolves.toMatchObject({ id: stored.id, credential: 'token' })
+    expect(db.apiToken.update).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'token-1' },
+      data: { lastUsedAt: expect.any(Date) },
+    })
+  })
+
   it.each([
     [
       'was revoked',
@@ -654,5 +677,22 @@ describe('the account behind a request', () => {
       where: { uploadToken: 'unknown-upload-token' },
       select: accountSelect,
     })
+  })
+})
+
+describe('everyone role scoping in accountPolicy', () => {
+  it('deduplicates within a request scope and reads fresh permissions on the next request', async () => {
+    const [[first], [second]] = await withRequestScope(() =>
+      Promise.all([accountPolicy(), accountPolicy()])
+    )
+    expect(first).toEqual(everyone)
+    expect(second).toBe(first)
+    expect(db.role.findUnique).toHaveBeenCalledTimes(1)
+
+    // A subsequent request immediately observes revoked permissions across replicas.
+    everyone = role('everyone', 0, ['files.read'], 'everyone')
+    const [nextRequest] = await withRequestScope(() => accountPolicy())
+    expect(nextRequest?.permissions).toEqual(['files.read'])
+    expect(db.role.findUnique).toHaveBeenCalledTimes(2)
   })
 })

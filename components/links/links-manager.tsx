@@ -14,7 +14,6 @@ import {
   Search,
   Trash2,
 } from 'lucide-react'
-import { z } from 'zod'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -52,9 +51,9 @@ import {
 import {
   SHORT_CODE_MAX_LENGTH,
   type ShortLink,
-  shortLinkInputSchema,
   shortLinkUrl,
-} from '@/lib/links/schema'
+  validateShortLinkInput,
+} from '@/lib/links/url'
 import { cn } from '@/lib/utils'
 
 import { useKeptAccountData, useSessionScope } from '@/hooks/use-account-query'
@@ -70,11 +69,7 @@ import { useToast } from '@/hooks/use-toast'
 const readable = (url: string) => url.replace(/^https:\/\//i, '')
 
 const problem = (failure: unknown, fallback: string) =>
-  failure instanceof z.ZodError
-    ? (failure.issues[0]?.message ?? fallback)
-    : failure instanceof Error
-      ? failure.message
-      : fallback
+  failure instanceof Error ? failure.message : fallback
 
 async function fetchLinks(signal?: AbortSignal) {
   const data = await apiRequest<{ urls?: ShortLink[] }>('/api/urls', {
@@ -417,13 +412,12 @@ function LinkComposer({
   const create = () => {
     if (busy) return
     setError('')
-    let body: z.infer<typeof shortLinkInputSchema>
-    try {
-      body = shortLinkInputSchema.parse({ url: address, code })
-    } catch (failure) {
-      setError(problem(failure, 'Check the link and try again.'))
+    const checked = validateShortLinkInput({ url: address, code })
+    if (!checked.ok) {
+      setError(checked.error)
       return
     }
+    const body = checked.data
     setUrl(address)
     setBusy(true)
     const creating = apiRequest<ShortLink>('/api/urls', {

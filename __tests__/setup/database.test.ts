@@ -1,4 +1,3 @@
-import { compare } from 'bcryptjs'
 import {
   afterAll,
   beforeAll,
@@ -8,6 +7,8 @@ import {
   it,
   vi,
 } from 'vitest'
+
+import { verifyPassword } from '@/lib/security/password-hash'
 
 // Exercise bootstrap persistence independently of the per-process HTTP limiter.
 vi.mock('@/lib/security/rate-limit', () => ({
@@ -110,7 +111,9 @@ suite('setup contracts against disposable PostgreSQL', () => {
     expect(user.emailExempt).toBe(true)
     expect(user.emailVerified).toBeNull()
     expect(user.emailVerifiedFor).toBeNull()
-    expect(await compare(payload().admin.password, user.password!)).toBe(true)
+    expect(await verifyPassword(payload().admin.password, user.password!)).toBe(
+      true
+    )
     expect(await response.json()).toEqual({
       success: true,
       user: { id: user.id, name: 'Administrator', email: 'admin@example.test' },

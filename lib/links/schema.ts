@@ -1,14 +1,30 @@
-/** Shared by the short-link API and the dashboard. No server imports. */
+/** Shared by the short-link API and tests. Browser components should use `./url`. */
 import { z } from 'zod'
 
-/** The most characters a custom ending may have. */
-export const SHORT_CODE_MAX_LENGTH = 64
+import {
+  type AccountShortLink,
+  type AccountShortLinkPage,
+  SHORT_CODE_MAX_LENGTH,
+  SHORT_CODE_PATTERN,
+  SHORT_CODE_PATTERN_MESSAGE,
+  SHORT_LINK_SCHEME_MESSAGE,
+  type ShortLink,
+  shortLinkUrl,
+} from './url'
+
+export {
+  type AccountShortLink,
+  type AccountShortLinkPage,
+  SHORT_CODE_MAX_LENGTH,
+  type ShortLink,
+  shortLinkUrl,
+}
 
 const destination = z
   .string()
   .url()
   .refine((u) => u.startsWith('https://') || u.startsWith('http://'), {
-    message: 'Only HTTP and HTTPS URLs are allowed',
+    message: SHORT_LINK_SCHEME_MESSAGE,
   })
 
 /**
@@ -21,7 +37,7 @@ export const shortCodeSchema = z
     SHORT_CODE_MAX_LENGTH,
     `Endings can be at most ${SHORT_CODE_MAX_LENGTH} characters.`
   )
-  .regex(/^[A-Za-z0-9_-]+$/, 'Endings can use letters, numbers, - and _ only.')
+  .regex(SHORT_CODE_PATTERN, SHORT_CODE_PATTERN_MESSAGE)
 
 export const shortLinkInputSchema = z.object({
   url: destination,
@@ -36,26 +52,3 @@ export const shortLinkInputSchema = z.object({
 
 /** A link's code is fixed; only where it leads can change. */
 export const shortLinkUpdateSchema = z.strictObject({ url: destination })
-
-/** A short link as the API sends it to its owner. */
-export interface ShortLink {
-  id: string
-  shortCode: string
-  targetUrl: string
-  clicks: number
-  createdAt: string
-  userId: string
-}
-
-/** Moderators list one account's links, so each leaves out the owner. */
-export type AccountShortLink = Omit<ShortLink, 'userId'>
-
-export interface AccountShortLinkPage {
-  urls: AccountShortLink[]
-  pagination: { total: number; pages: number; page: number; limit: number }
-}
-
-/** The public redirect for a code; absolute when given the instance origin. */
-export function shortLinkUrl(shortCode: string, origin = '') {
-  return `${origin}/u/${shortCode}`
-}

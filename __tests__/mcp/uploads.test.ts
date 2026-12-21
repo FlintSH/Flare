@@ -1,4 +1,3 @@
-import { compare } from 'bcryptjs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
@@ -12,6 +11,7 @@ import {
 import { uploadsTools } from '@/lib/mcp/tools/uploads'
 import { MAX_OUTSTANDING_TRANSFERS } from '@/lib/mcp/transfer'
 import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/permissions/catalog'
+import { verifyPassword } from '@/lib/security/password-hash'
 import type { FixedUpload } from '@/lib/uploads/direct'
 
 const mocks = vi.hoisted(() => ({
@@ -992,8 +992,10 @@ describe('create_upload_url', () => {
     // Every setting is there, and no password among them.
     expect(row.options.options).toEqual(DEFAULTS)
     expect(row.options.options).not.toHaveProperty('password')
-    expect(row.options.passwordHash).toMatch(/^\$2[aby]\$10\$/)
-    expect(await compare(password, row.options.passwordHash!)).toBe(true)
+    expect(row.options.passwordHash).toMatch(
+      /^\$argon2id\$v=19\$m=19456,t=2,p=1\$/
+    )
+    expect(await verifyPassword(password, row.options.passwordHash!)).toBe(true)
   })
 
   it('stores no hash without a password', async () => {
@@ -1117,7 +1119,9 @@ describe('create_upload_url', () => {
     expect(stored().options).toEqual({
       filename: 'shot.png',
       options: { folderId: 'folder-work' },
-      passwordHash: expect.stringMatching(/^\$2[aby]\$10\$/),
+      passwordHash: expect.stringMatching(
+        /^\$argon2id\$v=19\$m=19456,t=2,p=1\$/
+      ),
     })
   })
 

@@ -1,7 +1,7 @@
 import type { AppearanceDocument } from '@/lib/customization/schema'
 import { fileTypeLabel } from '@/lib/files/file-kind'
 
-import { EMBED_LIMITS, type EmbedCardTemplates } from './schema'
+import { EMBED_LIMITS, type EmbedCardTemplates } from './defaults'
 import { type EmbedValues, cutToLimit, renderTemplate } from './template'
 
 /** What a card can say about one file. */

@@ -11,7 +11,7 @@ import {
   type EmbedLayout,
   type EmbedMode,
   embedLayout,
-} from '@/lib/embeds/schema'
+} from '@/lib/embeds/defaults'
 import { cn } from '@/lib/utils'
 
 import { SamplePicture, SampleVideo } from './sample-media'

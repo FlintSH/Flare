@@ -1,4 +1,4 @@
-import { filePasswordHint } from '@/lib/files/password-policy'
+import { filePasswordHint } from '@/lib/files/password-rules'
 
 /** The rule for a new file password, shown once the entered value breaks it. */
 export function FilePasswordHint({

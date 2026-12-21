@@ -16,9 +16,9 @@ import {
   EMBED_LIMITS,
   type PersonalEmbed,
   instanceEmbedCard,
-  personalEmbedSchema,
+  isValidPersonalEmbed,
   resolveEmbedSettings,
-} from '@/lib/embeds/schema'
+} from '@/lib/embeds/defaults'
 import { isEmbedTemplate } from '@/lib/embeds/template'
 
 import { useToast } from '@/hooks/use-toast'
@@ -172,11 +172,7 @@ export function PersonalEmbedSettings({
               </p>
               <Button
                 className="w-full sm:ml-auto sm:w-auto"
-                disabled={
-                  busy ||
-                  !changed ||
-                  !personalEmbedSchema.safeParse(draft).success
-                }
+                disabled={busy || !changed || !isValidPersonalEmbed(draft)}
                 onClick={save}
               >
                 {busy ? 'Saving…' : 'Save embed'}

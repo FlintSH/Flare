@@ -1,4 +1,5 @@
-import { DARK_PALETTE, LIGHT_PALETTE, type Palette } from './schema'
+import { DARK_PALETTE, LIGHT_PALETTE } from './defaults'
+import type { Palette } from './schema'
 
 export interface PalettePreset {
   /** Primary and focus colour in dark mode. */

@@ -24,6 +24,11 @@ const nextConfig: NextConfig = {
   outputFileTracingExcludes: {
     '/*': ['./uploads/**/*', './tmp/**/*'],
   },
+  // Forked at runtime via dynamic path, so include it explicitly in standalone
+  // route traces.
+  outputFileTracingIncludes: {
+    '/*': ['./lib/files/thumbnail-worker.mjs'],
+  },
   // Browsers ask for /favicon.ico on pages that link no icon, such as an
   // image or PDF opened on its own, so answer it with the custom favicon.
   async rewrites() {

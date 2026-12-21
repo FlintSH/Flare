@@ -15,7 +15,7 @@ import {
 import { useUploadProfiles } from '@/components/upload-profiles/profile-picker'
 import { useUploadAbilities } from '@/components/upload/use-upload-options'
 
-import { UPLOADER_CLIENT_IDS } from '@/lib/uploads/uploader-clients'
+import { UPLOADER_CLIENT_IDS } from '@/lib/uploads/uploader-clients/catalog'
 
 import { useFolders } from '@/hooks/use-folders'
 import { useNewIntent } from '@/hooks/use-new-intent'

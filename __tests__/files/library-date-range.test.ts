@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   requireAccount: vi.fn(),
   file: { count: vi.fn(), findMany: vi.fn() },
+  executeRaw: vi.fn(),
+  transaction: vi.fn(),
 }))
 
 vi.mock('@/lib/http/access', () => ({ requireAccount: mocks.requireAccount }))
@@ -11,7 +13,13 @@ vi.mock('@/lib/http/access', () => ({ requireAccount: mocks.requireAccount }))
 vi.mock('@/lib/search/visual/search', () => ({
   visualMatchIds: async () => [],
 }))
-vi.mock('@/lib/database/prisma', () => ({ prisma: { file: mocks.file } }))
+vi.mock('@/lib/database/prisma', () => ({
+  prisma: {
+    file: mocks.file,
+    $executeRaw: mocks.executeRaw,
+    $transaction: mocks.transaction,
+  },
+}))
 vi.mock('@/lib/logger', () => ({ loggers: { files: { error: vi.fn() } } }))
 vi.mock('@/lib/config', () => ({ getConfig: vi.fn() }))
 vi.mock('@/lib/files/expiry', () => ({
@@ -38,6 +46,15 @@ beforeEach(() => {
   mocks.requireAccount.mockResolvedValue({ id: 'library-owner' })
   mocks.file.count.mockResolvedValue(0)
   mocks.file.findMany.mockResolvedValue([])
+  mocks.executeRaw.mockResolvedValue(0)
+  mocks.transaction.mockImplementation(
+    async (
+      callback: (tx: {
+        file: typeof mocks.file
+        $executeRaw: typeof mocks.executeRaw
+      }) => Promise<unknown>
+    ) => callback({ file: mocks.file, $executeRaw: mocks.executeRaw })
+  )
 })
 
 describe('file library date boundaries', () => {
@@ -175,6 +192,18 @@ describe('file library filtering and gallery order', () => {
         { OR: [{ visibility: 'PRIVATE' }, { password: { not: null } }] },
       ],
     }
+    expect(mocks.transaction).toHaveBeenCalledTimes(2)
+    for (const call of mocks.transaction.mock.calls) {
+      expect(call[1]).toEqual({ maxWait: 10_000, timeout: 60_000 })
+    }
+    expect(mocks.executeRaw).toHaveBeenCalledTimes(2)
+    const [planSql] = mocks.executeRaw.mock.calls[0] as [TemplateStringsArray]
+    expect(planSql.join('')).toContain(
+      "SET LOCAL plan_cache_mode = 'force_custom_plan'"
+    )
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.file.count.mock.invocationCallOrder[0]
+    )
     expect(mocks.file.count).toHaveBeenCalledWith({ where })
     expect(mocks.file.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -186,8 +215,10 @@ describe('file library filtering and gallery order', () => {
     )
   })
 
-  it('uses a stable tie-breaker when sorting by size', async () => {
+  it('uses a stable tie-breaker when sorting by size without opening a search transaction', async () => {
     await GET(new Request('https://flare.example/api/files?sortBy=largest'))
+    expect(mocks.transaction).not.toHaveBeenCalled()
+    expect(mocks.executeRaw).not.toHaveBeenCalled()
     expect(mocks.file.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { userId: 'library-owner' },

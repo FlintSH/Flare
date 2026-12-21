@@ -3,7 +3,7 @@ import type { ProfileRow } from '@/components/upload/option-chips'
 
 import { RefusedRequest } from '@/lib/client/request'
 import { uploadSettingsParts } from '@/lib/uploads/choices'
-import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
+import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 
 import type { ArchiveProfileSnapshot } from './archive-utils'
 

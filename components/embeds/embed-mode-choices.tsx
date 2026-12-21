@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { EMBED_MODES, type EmbedMode } from '@/lib/embeds/schema'
+import { EMBED_MODES, type EmbedMode } from '@/lib/embeds/defaults'
 
 export interface EmbedModeOption<T extends string> {
   value: T

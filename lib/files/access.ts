@@ -1,6 +1,5 @@
-import { compare } from 'bcryptjs'
-
 import { hasPermission } from '@/lib/permissions/catalog'
+import { verifyPassword } from '@/lib/security/password-hash'
 
 import {
   admitFilePasswordAttempt,
@@ -103,7 +102,7 @@ export async function checkFileAccess(
       if (!admission.admitted) return limited(admission.retryAfterSeconds)
       let isPasswordValid = false
       try {
-        isPasswordValid = await compare(providedPassword, file.password)
+        isPasswordValid = await verifyPassword(providedPassword, file.password)
       } finally {
         admission.settle(isPasswordValid)
       }

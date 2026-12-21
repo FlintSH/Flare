@@ -358,7 +358,7 @@ describe('an upload whose options its caller fixed', () => {
     await directUpload(await request(LOUD), user, {
       options: { password: 'correct horse' },
     })
-    expect(created().password).toMatch(/^\$2[aby]\$10\$/)
+    expect(created().password).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/)
     expect(created().password).not.toContain('correct horse')
     expect(JSON.stringify(created().uploadOptions)).not.toContain('correct')
   })
@@ -813,7 +813,7 @@ describe('an upload URL made earlier', () => {
       visibility: 'PRIVATE',
       password: stored.passwordHash,
     })
-    expect(stored.passwordHash).toMatch(/^\$2[aby]\$10\$/)
+    expect(stored.passwordHash).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/)
   })
 
   it('refuses the upload, publishing nothing, when its profile was deleted in between', async () => {
@@ -1075,7 +1075,7 @@ describe('an upload without fixed options', () => {
       isPaste: true,
       uploadOptions: expect.objectContaining({ profileId: 'profile-header' }),
     })
-    expect(created().password).toMatch(/^\$2[aby]\$10\$/)
+    expect(created().password).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/)
     // The REST answer: links, and the file's ID, as fixed uploads give it.
     expect(Object.keys(answer).sort()).toEqual([
       'copyText',

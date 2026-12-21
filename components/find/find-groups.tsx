@@ -45,7 +45,7 @@ import {
   isNarrowed,
   suggestFilters,
 } from '@/lib/library/narrowing'
-import { shortLinkUrl } from '@/lib/links/schema'
+import { shortLinkUrl } from '@/lib/links/url'
 import { type Place } from '@/lib/navigation/places'
 import {
   type Listed,

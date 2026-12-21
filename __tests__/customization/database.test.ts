@@ -1756,10 +1756,12 @@ suite('customization contracts against disposable PostgreSQL', () => {
       expect(providerBody.url).not.toContain('/api/files/')
       const files = await prisma.file.findMany()
       expect(files).toHaveLength(3)
-      const { compare } = await import('bcryptjs')
+      const { verifyPassword } = await import('@/lib/security/password-hash')
       for (const file of files) {
         expect(file.visibility).toBe('PRIVATE')
-        expect(await compare('upload-password', file.password!)).toBe(true)
+        expect(await verifyPassword('upload-password', file.password!)).toBe(
+          true
+        )
         expect(file.uploadOptions).toMatchObject({
           profileId: profile.id,
           expiration: 'DAY',
@@ -1952,8 +1954,8 @@ suite('customization contracts against disposable PostgreSQL', () => {
         expect(JSON.stringify(metadata)).not.toContain(persisted.password)
         expect(
           await (
-            await import('bcryptjs')
-          ).compare('replacement-password', persisted.password)
+            await import('@/lib/security/password-hash')
+          ).verifyPassword('replacement-password', persisted.password)
         ).toBe(true)
       }
     }

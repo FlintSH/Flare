@@ -2,6 +2,7 @@
 
 import { useCallback } from 'react'
 
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
 
 import { ProfileClientProps } from '@/types/components/profile'
@@ -16,7 +17,6 @@ import {
 } from 'lucide-react'
 
 import { PersonalEmbedSettings } from '@/components/embeds/personal-embed-settings'
-import { IntegrationsPanel } from '@/components/integrations/integrations-panel'
 import { InviteManager } from '@/components/invites/invite-manager'
 import {
   PreferencesPanel,
@@ -31,6 +31,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
 
 import { allows } from '@/lib/permissions/actions'
 import {
@@ -52,7 +53,21 @@ import { ProfileSecurity } from './security'
 import { ProfileSessions } from './security/profile-sessions'
 import { SignInSecurity } from './security/sign-in-security'
 import { ProfileStorage } from './storage'
-import { UploadsSection } from './uploads-section'
+
+const SectionFallback = () => <Skeleton className="h-48 w-full rounded-xl" />
+
+const IntegrationsPanel = dynamic(
+  () =>
+    import('@/components/integrations/integrations-panel').then(
+      (module) => module.IntegrationsPanel
+    ),
+  { loading: SectionFallback }
+)
+
+const UploadsSection = dynamic(
+  () => import('./uploads-section').then((module) => module.UploadsSection),
+  { loading: SectionFallback }
+)
 
 export function ProfileClient({
   user,
