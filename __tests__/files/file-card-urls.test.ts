@@ -6,8 +6,11 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { FileCard } from '@/components/dashboard/file-card'
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => {} }) }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/router/navigation', () => ({
+  useRouter: () => ({ push: () => {} }),
+  useLinkStatus: () => ({ pending: false }),
+}))
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     data: { user: { id: 'owner', permissions: ['files.share'] } },
     status: 'authenticated',

@@ -1,7 +1,10 @@
 'use client'
 
 import {
+  type ComponentProps,
   type ReactNode,
+  Suspense,
+  lazy,
   useDeferredValue,
   useEffect,
   useId,
@@ -9,9 +12,6 @@ import {
   useRef,
   useState,
 } from 'react'
-
-import dynamic from 'next/dynamic'
-import { useRouter } from 'next/navigation'
 
 import {
   AlertCircle,
@@ -54,6 +54,7 @@ import {
 import { renameForLanguage } from '@/lib/files/paste-name'
 import { findSecret } from '@/lib/paste/insights'
 import { allows } from '@/lib/permissions/actions'
+import { useRouter } from '@/lib/router/navigation'
 import { expiryLabel } from '@/lib/uploads/choices'
 import { uploadPaste } from '@/lib/uploads/client'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
@@ -67,17 +68,23 @@ import { UploadOptionsBar } from '../upload/options-bar'
 import { useUploadOptions } from '../upload/use-upload-options'
 import { type PasteDraft, clearDraft, readDraft, writeDraft } from './draft'
 
-const PasteEditor = dynamic(
-  () => import('./paste-editor').then((module) => module.PasteEditor),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="animate-reveal" aria-hidden="true">
-        <div className="h-[14rem] animate-pulse bg-muted/20 sm:h-[18rem]" />
-      </div>
-    ),
-  }
+const LazyPasteEditor = lazy(() =>
+  import('./paste-editor').then((module) => ({ default: module.PasteEditor }))
 )
+
+function PasteEditor(props: ComponentProps<typeof LazyPasteEditor>) {
+  return (
+    <Suspense
+      fallback={
+        <div className="animate-reveal" aria-hidden="true">
+          <div className="h-[14rem] animate-pulse bg-muted/20 sm:h-[18rem]" />
+        </div>
+      }
+    >
+      <LazyPasteEditor {...props} />
+    </Suspense>
+  )
+}
 
 /** Plain text first, then every highlighted language by name. */
 const LANGUAGE_CHOICES = [...LANGUAGES].sort((a, b) =>

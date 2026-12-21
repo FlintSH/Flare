@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect } from 'react'
 
-import Link from 'next/link'
-
 import { useQueryClient } from '@tanstack/react-query'
 
 import { PermissionGate } from '@/components/roles/permission-gate'
@@ -17,6 +15,7 @@ import {
 } from '@/components/ui/select'
 
 import { RefusedRequest } from '@/lib/client/request'
+import Link from '@/lib/router/link'
 import {
   UPLOAD_DEFAULTS,
   type UploadProfileOptions,

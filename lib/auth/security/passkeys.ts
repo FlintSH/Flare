@@ -7,9 +7,9 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
 } from '@simplewebauthn/server'
-import type { Session } from 'next-auth'
 import { randomBytes } from 'node:crypto'
 
+import type { Session } from '@/lib/auth/server'
 import { lockSettingsShared } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 

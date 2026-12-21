@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import type { Prisma } from '@prisma/client'
 
 import { getStorageProvider } from '@/lib/storage'
@@ -105,14 +103,14 @@ export async function archiveListing(
       entries: [],
       entriesFound: 0,
     }
-    return NextResponse.json(
+    return Response.json(
       { data: progress, success: true },
       { status: 202, headers: { 'Retry-After': '1' } }
     )
   }
   if (!view.cached) await options.recheck()
   if (options.after || options.limit !== undefined)
-    return NextResponse.json({
+    return Response.json({
       data: view.index.listing(options.after, options.limit),
       success: true,
     })

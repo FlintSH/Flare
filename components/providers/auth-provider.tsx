@@ -2,8 +2,8 @@
 
 import { useEffect } from 'react'
 
-import type { Session } from 'next-auth'
-import { SessionProvider, getSession } from 'next-auth/react'
+import { SessionProvider, getSession } from '@/lib/auth/client'
+import type { Session } from '@/lib/auth/server'
 
 import { ForgetEndedSessions } from '@/hooks/use-account-query'
 

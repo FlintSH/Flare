@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@simplewebauthn/browser', () => ({
   startAuthentication: mocks.authenticate,
 }))
-vi.mock('next-auth/react', () => ({ signIn: mocks.signIn }))
+vi.mock('@/lib/auth/client', () => ({ signIn: mocks.signIn }))
 
 describe('browser passkey confirmation', () => {
   beforeEach(() => {

@@ -1,4 +1,4 @@
-import { compare as bcryptCompare } from 'bcryptjs'
+import bcrypt from 'bcryptjs'
 import * as crypto from 'node:crypto'
 
 const ARGON2_ALGORITHM = 'argon2id' as const
@@ -323,7 +323,7 @@ export async function verifyPassword(
 
   if (isBcryptHash(storedHash)) {
     try {
-      return await bcryptCompare(plain, storedHash)
+      return await bcrypt.compare(plain, storedHash)
     } catch {
       return false
     }

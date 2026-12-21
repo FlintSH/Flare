@@ -1,5 +1,3 @@
-import { NextRequest } from 'next/server'
-
 import { GET as rawGET } from '@/app/(raw)/[userUrlId]/[filename]/raw/route'
 import { GET as avatarGET } from '@/app/api/avatars/[filename]/route'
 import { GET as contentGET } from '@/app/api/files/[...path]/route'
@@ -27,7 +25,6 @@ import {
   withFileAdmission,
 } from '@/lib/files/stream-guard'
 import { parseSingleFileUpload } from '@/lib/files/streaming-upload'
-import { DECLARED_LENGTH } from '@/lib/http/content-length'
 import {
   requestPermissions,
   requiredApiScope,
@@ -471,7 +468,6 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
     expect(raw.status).toBe(200)
     expect(raw.body).toBeNull()
     expect(raw.headers.get('content-length')).toBe(String(sampleBytes.length))
-    expect(raw.headers.get(DECLARED_LENGTH)).toBe(String(sampleBytes.length))
 
     const content = await contentGET(
       new Request('https://flare.test/api/files/flint/demo.png', {
@@ -497,7 +493,7 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
     expect(thumb.headers.get('content-length')).toBe(String(sampleBytes.length))
 
     const avatar = await avatarGET(
-      new NextRequest('https://flare.test/api/avatars/owner.jpg', {
+      new Request('https://flare.test/api/avatars/owner.jpg', {
         method: 'HEAD',
       }),
       { params: Promise.resolve({ filename: 'owner.jpg' }) }
@@ -507,7 +503,6 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
     expect(avatar.headers.get('content-length')).toBe(
       String(sampleBytes.length)
     )
-    expect(avatar.headers.get(DECLARED_LENGTH)).toBe(String(sampleBytes.length))
 
     expect(mocks.getFileStream).not.toHaveBeenCalled()
     expect(mocks.update).not.toHaveBeenCalled()

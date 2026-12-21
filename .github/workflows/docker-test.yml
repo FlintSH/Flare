@@ -2,9 +2,9 @@ name: Docker Test
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
 
 # A newer push to a pull request replaces the run for the older one.
 concurrency:
@@ -116,9 +116,8 @@ jobs:
               # Video thumbnails and link previews need ffmpeg in the image.
               docker exec --user nextjs flare-test ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=duration=1 -frames:v 1 -f image2pipe -c:v png pipe:1 > /dev/null
               echo "ffmpeg makes frames"
-              # The app must be able to write where it keeps uploads, upload
-              # parts and its own caches.
-              docker exec --user nextjs flare-test sh -c 'touch /app/.write-test /app/uploads/.write-test /app/.next/.write-test && rm /app/.write-test /app/uploads/.write-test /app/.next/.write-test'
+              # The app must be able to write where it keeps uploads and temporary files.
+              docker exec --user nextjs flare-test sh -c 'touch /app/.write-test /app/uploads/.write-test /app/tmp/.write-test && rm /app/.write-test /app/uploads/.write-test /app/tmp/.write-test'
               echo "The app user can write its directories"
               exit 0
             fi

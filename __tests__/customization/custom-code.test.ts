@@ -1,27 +1,11 @@
-import { type ReactElement, type ReactNode, createElement } from 'react'
-
-import RootLayout from '@/app/layout'
+import { renderCustomHeadHtml, renderSpaShell } from '@/server/html/shell'
 import { readFileSync } from 'node:fs'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-
-import { CustomHead } from '@/components/layout/custom-head'
 
 import { customStylesheet, headElements } from '@/lib/customization/custom-code'
 
-const { advanced, passThrough, nothing } = vi.hoisted(() => ({
-  advanced: { customCSS: '', customHead: '' },
-  passThrough: ({ children }: { children?: ReactNode }) => children,
-  nothing: () => null,
-}))
+const advanced = vi.hoisted(() => ({ customCSS: '', customHead: '' }))
 
-// Each family's class is named after the CSS variable it defines.
-vi.mock('next/font/local', () => ({
-  default: ({ variable }: { variable: string }) => ({
-    variable: `defines${variable}`,
-    className: 'inter',
-  }),
-}))
 vi.mock('@/lib/config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/config')>()
   const read = async () => ({
@@ -30,33 +14,6 @@ vi.mock('@/lib/config', async (importOriginal) => {
   })
   return { ...actual, getConfig: read, getConfigOrDefaults: read }
 })
-vi.mock('@/lib/customization/recovery', () => ({
-  isAppearanceRecovery: async () => false,
-}))
-vi.mock('@/lib/setup/status', () => ({ pageSetupStatus: async () => true }))
-vi.mock('@/lib/auth/page-session', () => ({
-  getRequestSession: async () => null,
-}))
-vi.mock('@/components/setup/setup-checker', () => ({ SetupChecker: nothing }))
-vi.mock('@/components/customization/appearance-provider', () => ({
-  AppearanceProvider: passThrough,
-}))
-vi.mock('@/components/providers/auth-provider', () => ({
-  AuthProvider: passThrough,
-}))
-vi.mock('@/components/providers/query-provider', () => ({
-  QueryProvider: passThrough,
-}))
-vi.mock('@/components/theme/theme-provider', () => ({
-  ThemeProvider: passThrough,
-}))
-vi.mock('@/components/theme/theme-initializer', () => ({
-  ThemeInitializer: nothing,
-}))
-vi.mock('@/components/providers/input-modality', () => ({
-  InputModality: nothing,
-}))
-vi.mock('@/components/ui/toaster', () => ({ Toaster: nothing }))
 
 /** The stylesheet with Flare's additions taken out again. */
 const unchanged = (css: string) =>
@@ -197,41 +154,42 @@ describe('custom head HTML', () => {
 
 describe('custom code on the page', () => {
   it('puts head HTML into the head as its own elements, before the custom CSS', async () => {
+    const { getConfigOrDefaults } = await import('@/lib/config')
     advanced.customHead =
       '<meta name="google-site-verification" content="abc"><script>window.ready = true</script>'
     advanced.customCSS = '.a { background: url(data:image/png;base64,AAAA) }'
-    const html = renderToStaticMarkup(await CustomHead({}))
-    expect(html).toBe(
-      '<meta name="google-site-verification" content="abc"/><script>window.ready = true</script><style id="custom-css" data-custom-css="true">.a { background: url(data:image/png;base64,AAAA) !important }</style>'
+    const config = await getConfigOrDefaults()
+    expect(renderCustomHeadHtml(config, false)).toBe(
+      '<meta name="google-site-verification" content="abc"><script>window.ready = true</script><style id="custom-css" data-custom-css="true">.a { background: url(data:image/png;base64,AAAA) !important }</style>'
     )
-    expect(await CustomHead({ recovery: true })).toBeNull()
+    expect(renderCustomHeadHtml(config, true)).toBe('')
+
+    const recoveryHtml = await (
+      await renderSpaShell({ bootstrap: {}, recovery: true })
+    ).text()
+    expect(recoveryHtml).not.toContain('google-site-verification')
+    expect(recoveryHtml).not.toContain('id="custom-css"')
   })
 
   it('keeps Inter defined whatever the custom CSS sets, and body text on the studio’s Typeface once it sets a font', async () => {
-    const render = async () => {
-      const page = await RootLayout({ children: createElement('main') })
-      const [, body] = page.props.children as ReactElement<{
-        className: string
-      }>[]
-      expect(body.type).toBe('body')
-      return { html: page.props.className, body: body.props.className }
+    const bodyClassOf = async (recovery = false) => {
+      const html = await (
+        await renderSpaShell({ bootstrap: {}, recovery })
+      ).text()
+      return /<body class="([^"]+)">/.exec(html)?.[1]
     }
-    // Inter is two families, one for each of its font files.
-    const inter = 'defines--font-inter-latin defines--font-inter-other'
-    expect(await render()).toEqual({
-      html: inter,
-      body: 'font-sans min-h-screen flex flex-col',
-    })
+    expect(await bodyClassOf()).toBe('font-sans min-h-screen flex flex-col')
+
     advanced.customCSS = 'code { font-family: monospace }'
-    expect(await render()).toEqual({
-      html: inter,
-      body: 'min-h-screen flex flex-col',
-    })
-    // --font-inter, which the studio's Typeface reads, is made of both on the
-    // element that carries their classes.
+    expect(await bodyClassOf()).toBe('min-h-screen flex flex-col')
+    expect(await bodyClassOf(true)).toBe('font-sans min-h-screen flex flex-col')
+
+    // Inter @font-face and --font-inter remain defined in globals.css.
     const stylesheet = readFileSync('app/globals.css', 'utf8')
+    expect(stylesheet).toContain("src: url('/fonts/inter/Inter-latin.woff2')")
+    expect(stylesheet).toContain("src: url('/fonts/inter/Inter-other.woff2')")
     expect(stylesheet).toMatch(
-      /html \{[^}]*--font-inter: var\(--font-inter-other\), var\(--font-inter-latin\);/
+      /:root \{[^}]*--font-inter: 'Inter', ui-sans-serif, system-ui, sans-serif;/
     )
   })
 })

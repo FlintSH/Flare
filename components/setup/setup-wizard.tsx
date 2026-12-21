@@ -9,9 +9,6 @@ import {
   useState,
 } from 'react'
 
-import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-
 import {
   AlertCircle,
   ArrowLeft,
@@ -32,7 +29,6 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react'
-import { signIn } from 'next-auth/react'
 
 import { EmailSettings } from '@/components/email/email-settings'
 import { DynamicBackground } from '@/components/layout/dynamic-background'
@@ -57,7 +53,10 @@ import { Label } from '@/components/ui/label'
 import { RadioGroup } from '@/components/ui/radio-group'
 import { Switch } from '@/components/ui/switch'
 
+import { signIn } from '@/lib/auth/client'
 import { refusal } from '@/lib/client/request'
+import Link from '@/lib/router/link'
+import { useRouter } from '@/lib/router/navigation'
 import {
   SETUP_STEPS,
   type SetupResumeStep,

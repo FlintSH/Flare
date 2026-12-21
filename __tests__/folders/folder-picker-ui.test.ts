@@ -32,7 +32,7 @@ import { useFolders } from '@/hooks/use-folders'
 
 const harness = vi.hoisted(() => ({ permissions: [] as string[] }))
 
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {

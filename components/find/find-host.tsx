@@ -10,14 +10,13 @@ import {
   useState,
 } from 'react'
 
-import { useRouter } from 'next/navigation'
-
 import { TagManager } from '@/components/dashboard/library-dialogs'
 import { onDemand } from '@/components/shared/on-demand'
 
 import { onOpenFind } from '@/lib/client/find'
 import { libraryHref } from '@/lib/library/contract'
 import type { InstanceFeatures } from '@/lib/navigation/places'
+import { useRouter } from '@/lib/router/navigation'
 
 const FindPalette = onDemand(() =>
   import('@/components/find/find-palette').then((module) => module.FindPalette)

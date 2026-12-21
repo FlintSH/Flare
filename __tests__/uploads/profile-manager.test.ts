@@ -22,7 +22,7 @@ const harness = vi.hoisted(() => ({
   toast: vi.fn(),
 }))
 
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {
@@ -34,9 +34,10 @@ vi.mock('next-auth/react', () => ({
     },
   }),
 }))
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ refresh: harness.refresh }),
   useSearchParams: () => new URLSearchParams(harness.search),
+  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: harness.toast }),

@@ -28,9 +28,10 @@ vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react')>()),
   useEffect: (effect: () => void) => effect(),
 }))
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   usePathname: () => mocks.pathname,
   useRouter: () => ({ push: mocks.push }),
+  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-query')>()

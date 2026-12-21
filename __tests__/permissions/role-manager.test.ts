@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RoleManager } from '@/components/roles/role-manager'
 
 const harness = vi.hoisted(() => ({ toast: vi.fn() }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     update: async () => null,
@@ -29,9 +29,10 @@ vi.mock('next-auth/react', () => ({
     },
   }),
 }))
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ refresh: () => {} }),
   useSearchParams: () => new URLSearchParams(),
+  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: harness.toast }),

@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react'
 
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser'
 import { Check, KeyRound, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
-import { useSession } from 'next-auth/react'
 
 import { usePasskeysSupported } from '@/components/auth/passkey-sign-in'
 import {
@@ -28,6 +27,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+import { useSession } from '@/lib/auth/client'
 import {
   MAX_PASSKEYS,
   SECURITY_CHALLENGE_MINUTES,

@@ -74,3 +74,6 @@ eng.traineddata
 
 # Python preview controller tests
 scripts/preview/__pycache__/
+
+# hono + vite build output
+/dist/

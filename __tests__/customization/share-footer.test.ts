@@ -14,13 +14,16 @@ import {
 import { showsShareFooter } from '@/lib/customization/sharing'
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     data: { user: { id: 'designer', permissions: session.permissions } },
     status: 'authenticated',
   }),
 }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+vi.mock('@/lib/router/navigation', () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
+  useLinkStatus: () => ({ pending: false }),
+}))
 
 const footer = (showFooter: boolean | null): AppearanceDocument => ({
   ...DEFAULT_APPEARANCE,

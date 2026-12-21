@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import { requireSession } from '@/lib/http/access'
 import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
@@ -16,5 +14,5 @@ export const DELETE = api(async (request, { params }: Context) => {
   const { user } = await requireSession(request, 'users.delete')
   const { id } = await params
   await deleteAccount(user.id, id, 'users.delete')
-  return new NextResponse(null, { status: 204 })
+  return new Response(null, { status: 204 })
 })

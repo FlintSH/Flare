@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 
+import type { DashboardInitialLibrary } from '@/client/bootstrap'
 import type { FileType } from '@/types/components/file'
 import { useQueryClient } from '@tanstack/react-query'
 
@@ -61,6 +69,7 @@ import {
   searchPrompt,
   suggestFilters,
 } from '@/lib/library/narrowing'
+import { rememberTimeline } from '@/lib/library/timeline-memory'
 import { allows } from '@/lib/permissions/actions'
 
 import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
@@ -81,7 +90,13 @@ import {
 import { useTags } from '@/hooks/use-tags'
 import { toast } from '@/hooks/use-toast'
 
-export function FileGrid() {
+const consumedInitialLibraries = new WeakSet<DashboardInitialLibrary>()
+
+export function FileGrid({
+  initialLibrary,
+}: {
+  initialLibrary?: DashboardInitialLibrary
+} = {}) {
   // Replacing an account or browser session discards every retained card,
   // selection, dialog, gallery and pending action together before rendering.
   return (
@@ -89,16 +104,24 @@ export function FileGrid() {
       loading={<p role="status">Loading files…</p>}
       signedOut={<p role="status">Sign in to view your files.</p>}
     >
-      {(scope) => <AccountFileGrid scope={scope.key} />}
+      {(scope) => (
+        <AccountFileGrid scope={scope.key} initialLibrary={initialLibrary} />
+      )}
     </SessionScoped>
   )
 }
 
-function AccountFileGrid({ scope }: { scope: string }) {
+function AccountFileGrid({
+  scope,
+  initialLibrary,
+}: {
+  scope: string
+  initialLibrary?: DashboardInitialLibrary
+}) {
   const lifetime = useRequestLifetime()
   return (
     <RequestLifetimeProvider lifetime={lifetime}>
-      <FileLibrary scope={scope} />
+      <FileLibrary scope={scope} initialLibrary={initialLibrary} />
     </RequestLifetimeProvider>
   )
 }
@@ -338,7 +361,38 @@ function libraryView({
   return total === undefined ? null : 'files'
 }
 
-function FileLibrary({ scope }: { scope: string }) {
+function FileLibrary({
+  scope,
+  initialLibrary,
+}: {
+  scope: string
+  initialLibrary?: DashboardInitialLibrary
+}) {
+  // Seed the server-prefetched timeline and initial page before `useFileTimeline`
+  // runs its layout effect so visible cards and thumbnails start on frame 1.
+  useLayoutEffect(() => {
+    if (
+      !initialLibrary ||
+      initialLibrary.scope !== scope ||
+      consumedInitialLibraries.has(initialLibrary)
+    ) {
+      return
+    }
+    consumedInitialLibraries.add(initialLibrary)
+    const memoryKey = JSON.stringify([
+      initialLibrary.scope,
+      initialLibrary.query,
+      initialLibrary.groupBy,
+      initialLibrary.page,
+      initialLibrary.limit,
+    ])
+    rememberTimeline(memoryKey, {
+      scope: initialLibrary.scope,
+      data: initialLibrary.timeline,
+      pages: new Map(Object.entries(initialLibrary.pages)),
+    })
+  }, [scope, initialLibrary])
+
   const hydrated = useHydrated()
   const lifetime = useRequestLifetime()
   const client = useQueryClient()

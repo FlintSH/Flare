@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import { revokeSecuritySessions } from '@/lib/auth/security/service'
 import { lockUserRow } from '@/lib/database/locks'
 import { requireSession } from '@/lib/http/access'
@@ -32,5 +30,5 @@ export const DELETE = api(async (request, { params }: Context) => {
     await revokeSecuritySessions(tx, id)
   })
 
-  return new NextResponse(null, { status: 204 })
+  return new Response(null, { status: 204 })
 })

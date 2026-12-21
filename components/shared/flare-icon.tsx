@@ -1,4 +1,4 @@
-import Image from 'next/image'
+import Image from '@/components/shared/image'
 
 export function FlareIcon(
   props: Omit<

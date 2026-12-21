@@ -1,12 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import Link from 'next/link'
-import { useRouter, useSearchParams } from 'next/navigation'
-
+import { consumeEarlyLoginState } from '@/client/bootstrap'
 import { AlertCircle, ArrowLeft, Fingerprint, ShieldCheck } from 'lucide-react'
-import { signIn } from 'next-auth/react'
 
 import { AuthFooter, authLinkClassName } from '@/components/auth/auth-shell'
 import {
@@ -20,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+import { signIn } from '@/lib/auth/client'
 import {
   RECOVERY_CODE_INPUT_LENGTH,
   SECURITY_CODE_MAX_LENGTH,
@@ -32,6 +30,8 @@ import {
   TOO_MANY_SIGN_IN_ATTEMPTS,
   getOidcErrorMessage,
 } from '@/lib/auth/sign-in'
+import Link from '@/lib/router/link'
+import { useRouter, useSearchParams } from '@/lib/router/navigation'
 import { getSetupResumePathAfterSignIn } from '@/lib/setup/navigation'
 import { cn } from '@/lib/utils'
 
@@ -108,7 +108,65 @@ export function LoginForm({
   const pendingCredentials = useRef<{ email: string; password: string } | null>(
     null
   )
+  const formRef = useRef<HTMLFormElement>(null)
+  const earlySubmitRef = useRef<{ email: string; password: string } | null>(
+    null
+  )
   const busy = loading !== null
+
+  useLayoutEffect(() => {
+    const early = consumeEarlyLoginState()
+    if (!early) return
+    const form = formRef.current
+    if (form) {
+      const emailInput = form.elements.namedItem(
+        'email'
+      ) as HTMLInputElement | null
+      const passwordInput = form.elements.namedItem(
+        'password'
+      ) as HTMLInputElement | null
+      if (emailInput && early.email) emailInput.value = early.email
+      if (passwordInput && early.password) passwordInput.value = early.password
+      const focusTarget =
+        early.activeId === 'email'
+          ? emailInput
+          : early.activeId === 'password'
+            ? passwordInput
+            : null
+      if (focusTarget) {
+        focusTarget.focus({ preventScroll: true })
+        if (
+          typeof early.selectionStart === 'number' &&
+          typeof early.selectionEnd === 'number'
+        ) {
+          try {
+            focusTarget.setSelectionRange(
+              early.selectionStart,
+              early.selectionEnd
+            )
+          } catch {
+            // Some input types do not support selection ranges.
+          }
+        }
+      }
+    }
+    if (early.submitted && early.email && early.password) {
+      earlySubmitRef.current = {
+        email: early.email,
+        password: early.password,
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    const queued = earlySubmitRef.current
+    if (!queued) return
+    earlySubmitRef.current = null
+    setLoading('password')
+    setError(null)
+    void signInWithPassword(new FormData(), queued)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot handoff from pre-rendered login shell
+  }, [])
 
   useEffect(
     () => () => {
@@ -227,7 +285,7 @@ export function LoginForm({
   }
 
   return (
-    <form onSubmit={onSubmit} aria-busy={busy}>
+    <form ref={formRef} onSubmit={onSubmit} aria-busy={busy}>
       <div className="space-y-4">
         {passkeyRecovery ? (
           <PasskeyRecoveryFields busy={busy} />

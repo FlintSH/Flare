@@ -2,8 +2,6 @@
 
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
-import { useRouter } from 'next/navigation'
-
 import { hasRecentSecurityProof } from '@/components/auth/security-api'
 import { PasskeyConfirmation } from '@/components/profile/security/passkey-confirmation'
 import { Button } from '@/components/ui/button'
@@ -12,6 +10,7 @@ import { Label } from '@/components/ui/label'
 
 import { apiRequest } from '@/lib/client/request'
 import type { AccountEmailStatus } from '@/lib/email/eligibility'
+import { useRouter } from '@/lib/router/navigation'
 
 import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'

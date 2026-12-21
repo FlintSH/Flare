@@ -64,4 +64,4 @@ fi
 
 echo "Starting the application..."
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
-exec node /app/server.js
+exec node /app/dist/server/index.mjs

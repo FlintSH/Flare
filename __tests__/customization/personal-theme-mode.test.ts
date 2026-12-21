@@ -4,8 +4,11 @@ import { personalThemeMode } from '@/components/customization/personal-appearanc
 
 import { personalAppearanceSchema } from '@/lib/customization/schema'
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/' }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/router/navigation', () => ({
+  usePathname: () => '/',
+  useLinkStatus: () => ({ pending: false }),
+}))
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({ status: 'loading' }),
 }))
 vi.mock('next-themes', () => ({ useTheme: () => ({ setTheme: () => {} }) }))

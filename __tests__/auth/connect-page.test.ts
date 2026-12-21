@@ -1,6 +1,8 @@
 import { type ReactElement, isValidElement } from 'react'
 
-import ConnectPage from '@/app/(main)/auth/connect/page'
+import type { ConnectPageData } from '@/client/bootstrap'
+import AuthConnectPage from '@/client/pages/auth-connect'
+import { loadSpaBootstrap } from '@/server/spa-data'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ConnectForm } from '@/components/auth/connect-form'
@@ -11,15 +13,19 @@ const mocks = vi.hoisted(() => ({
   session: vi.fn(),
   administrationOn: vi.fn(),
 }))
-vi.mock('next/navigation', () => ({
-  notFound: () => {
-    throw new Error('not found')
-  },
-  redirect: (path: string) => {
-    throw new Error(`redirect:${path}`)
-  },
+
+vi.mock('@/lib/auth/server', () => ({ getRequestSession: mocks.session }))
+vi.mock('@/lib/customization/recovery', () => ({
+  isAppearanceRecovery: async () => false,
 }))
-vi.mock('@/lib/auth/page-session', () => ({ getPageSession: mocks.session }))
+vi.mock('@/lib/setup/status', () => ({ pageSetupStatus: async () => true }))
+vi.mock('@/lib/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/config')>()
+  return {
+    ...actual,
+    getConfigOrDefaults: async () => structuredClone(actual.DEFAULT_CONFIG),
+  }
+})
 vi.mock('@/lib/mcp/settings', () => ({
   mcpEnabled: async () => true,
   administrationOn: mocks.administrationOn,
@@ -38,9 +44,12 @@ async function formProps(permissions: string[]) {
   mocks.session.mockResolvedValue({
     user: { id: 'alex', name: 'Alex', permissions },
   })
-  const page = await ConnectPage({
-    searchParams: Promise.resolve({ request: 'request.signature' }),
-  })
+  const bootstrap = await loadSpaBootstrap(
+    new Request('http://localhost:3000/auth/connect?request=request.signature'),
+    '/auth/connect',
+    '?request=request.signature'
+  )
+  const page = AuthConnectPage({ data: bootstrap.page as ConnectPageData })
   const find = (node: unknown): ReactElement | null => {
     if (!isValidElement(node)) return null
     if (node.type === ConnectForm) return node

@@ -1,5 +1,4 @@
 import { hash } from 'bcryptjs'
-import type { Session } from 'next-auth'
 import {
   afterAll,
   beforeAll,
@@ -9,6 +8,8 @@ import {
   it,
   vi,
 } from 'vitest'
+
+import type { Session } from '@/lib/auth/server'
 
 import { securityTestDatabaseUrl } from './security-database-guard'
 

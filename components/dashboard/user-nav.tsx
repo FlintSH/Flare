@@ -2,10 +2,7 @@
 
 import { useId, useRef } from 'react'
 
-import { usePathname } from 'next/navigation'
-
 import { LogOut, Search } from 'lucide-react'
-import { useSession } from 'next-auth/react'
 
 import { IntentLink } from '@/components/shared/intent-link'
 import { ThemeChoice } from '@/components/theme/theme-choice'
@@ -21,8 +18,10 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
+import { useSession } from '@/lib/auth/client'
 import { findShortcut, openFind } from '@/lib/client/find'
 import { hasPermission } from '@/lib/permissions/catalog'
+import { usePathname } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
 import { useHydrated } from '@/hooks/use-hydrated'

@@ -1,7 +1,7 @@
 import type { User } from '@prisma/client'
-import type { Session } from 'next-auth'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { Session } from '@/lib/auth/server'
 import {
   confirmEmailToken,
   enrollEmail,

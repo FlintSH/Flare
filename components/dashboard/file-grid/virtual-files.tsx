@@ -482,12 +482,16 @@ export function VirtualFiles({
     (row) => layout.row(row.index + windowStart).indices
   )
   const rangeKey = indices.join(',')
+  const hasEnsuredInitialRange = useRef(false)
   useEffect(() => {
+    const requested = rangeKey ? rangeKey.split(',').map(Number) : []
+    if (!hasEnsuredInitialRange.current && requested.length > 0) {
+      hasEnsuredInitialRange.current = true
+      ensureRange(requested)
+      return
+    }
     // Let fast scrubbing settle before asking the server for an intermediate date.
-    const timer = window.setTimeout(
-      () => ensureRange(rangeKey ? rangeKey.split(',').map(Number) : []),
-      60
-    )
+    const timer = window.setTimeout(() => ensureRange(requested), 60)
     return () => window.clearTimeout(timer)
   }, [rangeKey, ensureRange, revision])
 

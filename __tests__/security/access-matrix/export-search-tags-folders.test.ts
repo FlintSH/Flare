@@ -1,5 +1,3 @@
-import { NextRequest } from 'next/server'
-
 import type { PrismaClient } from '@prisma/client'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -31,8 +29,8 @@ const describeMatrix = matrixDbUrl ? describe : describe.skip
 
 let currentSession: ReturnType<typeof sessionFor> | null = null
 
-vi.mock('next-auth', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('next-auth')>()
+vi.mock('@/lib/auth/server', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth/server')>()
   return {
     ...actual,
     getServerSession: vi.fn(async () => currentSession),
@@ -158,14 +156,14 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await exportRoute.GET(
-          new NextRequest(`${MATRIX_ORIGIN}/api/profile/export`)
+          new Request(`${MATRIX_ORIGIN}/api/profile/export`)
         )
       ).status
     ).toBe(401)
     expect(
       (
         await exportRoute.GET(
-          new NextRequest(`${MATRIX_ORIGIN}/api/profile/export`, {
+          new Request(`${MATRIX_ORIGIN}/api/profile/export`, {
             headers: { authorization: `Bearer ${ownerToken}` },
           })
         )
@@ -189,13 +187,13 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
         DEFAULT_PERMISSIONS.filter((p) => p !== missingPerm)
       )
       const headRes = await exportRoute.GET(
-        new NextRequest(`${MATRIX_ORIGIN}/api/profile/export`, {
+        new Request(`${MATRIX_ORIGIN}/api/profile/export`, {
           method: 'HEAD',
         })
       )
       expect(headRes.status).toBe(403)
       const prepGet = await preparedRoute.GET(
-        new NextRequest(`${MATRIX_ORIGIN}/api/profile/export/prepared`)
+        new Request(`${MATRIX_ORIGIN}/api/profile/export/prepared`)
       )
       expect(prepGet.status).toBe(403)
     }
@@ -209,13 +207,13 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     // Owner HEAD and GET live export succeed and contain only owner data
     currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
     const headOk = await exportRoute.GET(
-      new NextRequest(`${MATRIX_ORIGIN}/api/profile/export`, { method: 'HEAD' })
+      new Request(`${MATRIX_ORIGIN}/api/profile/export`, { method: 'HEAD' })
     )
     expect(headOk.status).toBe(200)
     expect(headOk.headers.get('content-type')).toBe('application/zip')
 
     const zipRes = await exportRoute.GET(
-      new NextRequest(`${MATRIX_ORIGIN}/api/profile/export`)
+      new Request(`${MATRIX_ORIGIN}/api/profile/export`)
     )
     expect(zipRes.status).toBe(200)
     const zipBytes = Buffer.from(await zipRes.arrayBuffer()).toString('latin1')
@@ -226,13 +224,13 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
 
     // 2. Prepared export: refuses API credentials EVEN WITH a valid browser session
     const prepWithNamed = await preparedRoute.GET(
-      new NextRequest(`${MATRIX_ORIGIN}/api/profile/export/prepared`, {
+      new Request(`${MATRIX_ORIGIN}/api/profile/export/prepared`, {
         headers: { authorization: `Bearer ${ownerToken}` },
       })
     )
     expect(prepWithNamed.status).toBe(401)
     const prepWithLegacy = await preparedRoute.GET(
-      new NextRequest(`${MATRIX_ORIGIN}/api/profile/export/prepared`, {
+      new Request(`${MATRIX_ORIGIN}/api/profile/export/prepared`, {
         headers: {
           authorization: `Bearer ${world.users.owner.uploadToken}`,
         },
@@ -242,7 +240,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
 
     // Cross-origin POST rejected
     const evilPrepPost = await preparedRoute.POST(
-      new NextRequest(`${MATRIX_ORIGIN}/api/profile/export/prepared`, {
+      new Request(`${MATRIX_ORIGIN}/api/profile/export/prepared`, {
         method: 'POST',
         headers: {
           origin: EVIL_CORS_ORIGIN,
@@ -255,7 +253,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
 
     // Owner creates a prepared export, then mark it ready with a real file on disk
     const startRes = await preparedRoute.POST(
-      new NextRequest(`${MATRIX_ORIGIN}/api/profile/export/prepared`, {
+      new Request(`${MATRIX_ORIGIN}/api/profile/export/prepared`, {
         method: 'POST',
         headers: {
           origin: MATRIX_ORIGIN,
@@ -291,13 +289,13 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     // Other user cannot see, delete, or download owner's prepared export
     currentSession = sessionFor(world.users.other, DEFAULT_PERMISSIONS)
     const otherGet = await preparedRoute.GET(
-      new NextRequest(`${MATRIX_ORIGIN}/api/profile/export/prepared`)
+      new Request(`${MATRIX_ORIGIN}/api/profile/export/prepared`)
     )
     expect(otherGet.status).toBe(200)
     expect((await otherGet.json()).export).toBeNull()
 
     const otherDelete = await preparedRoute.DELETE(
-      new NextRequest(
+      new Request(
         `${MATRIX_ORIGIN}/api/profile/export/prepared?id=${ownerExportId}`,
         { method: 'DELETE', headers: { origin: MATRIX_ORIGIN } }
       )
@@ -308,7 +306,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     ).not.toBeNull()
 
     const otherDownload = await preparedDownloadRoute.GET(
-      new NextRequest(
+      new Request(
         `${MATRIX_ORIGIN}/api/profile/export/prepared/download?id=${ownerExportId}`
       )
     )
@@ -317,7 +315,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     // Owner CAN download with exact id, gets private no-store, and 404 with wrong id or API header
     currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
     const dlWithBearer = await preparedDownloadRoute.GET(
-      new NextRequest(
+      new Request(
         `${MATRIX_ORIGIN}/api/profile/export/prepared/download?id=${ownerExportId}`,
         { headers: { authorization: `Bearer ${ownerToken}` } }
       )
@@ -325,14 +323,14 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(dlWithBearer.status).toBe(401)
 
     const dlWrongId = await preparedDownloadRoute.GET(
-      new NextRequest(
+      new Request(
         `${MATRIX_ORIGIN}/api/profile/export/prepared/download?id=wrong-id`
       )
     )
     expect(dlWrongId.status).toBe(404)
 
     const dlOk = await preparedDownloadRoute.GET(
-      new NextRequest(
+      new Request(
         `${MATRIX_ORIGIN}/api/profile/export/prepared/download?id=${ownerExportId}`
       )
     )
@@ -340,7 +338,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(dlOk.headers.get('cache-control')).toBe('private, no-store')
 
     const dlHead = await preparedDownloadRoute.GET(
-      new NextRequest(
+      new Request(
         `${MATRIX_ORIGIN}/api/profile/export/prepared/download?id=${ownerExportId}`,
         { method: 'HEAD' }
       )
@@ -353,7 +351,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
       data: { expiresAt: new Date(Date.now() - 1000) },
     })
     const dlExpired = await preparedDownloadRoute.GET(
-      new NextRequest(
+      new Request(
         `${MATRIX_ORIGIN}/api/profile/export/prepared/download?id=${ownerExportId}`
       )
     )
@@ -433,7 +431,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await searchRoute.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/search`, {
+          new Request(`${MATRIX_ORIGIN}/api/search`, {
             method: 'POST',
             headers: {
               origin: MATRIX_ORIGIN,
@@ -447,7 +445,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await searchRoute.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/search`, {
+          new Request(`${MATRIX_ORIGIN}/api/search`, {
             method: 'POST',
             headers: {
               authorization: `Bearer ${ownerToken}`,
@@ -464,7 +462,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await searchRoute.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/search`, {
+          new Request(`${MATRIX_ORIGIN}/api/search`, {
             method: 'POST',
             headers: {
               origin: EVIL_CORS_ORIGIN,
@@ -478,7 +476,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
 
     // Owner finds own filename, OCR text, folder, and link
     const ownerOcrSearch = await searchRoute.POST(
-      new NextRequest(`${MATRIX_ORIGIN}/api/search`, {
+      new Request(`${MATRIX_ORIGIN}/api/search`, {
         method: 'POST',
         headers: {
           origin: MATRIX_ORIGIN,
@@ -500,7 +498,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
       'ownsec99',
     ]) {
       const res = await searchRoute.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/search`, {
+        new Request(`${MATRIX_ORIGIN}/api/search`, {
           method: 'POST',
           headers: {
             origin: MATRIX_ORIGIN,
@@ -518,7 +516,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
 
     // Other user searching via /api/files and /api/files/timeline with owner's OCR text -> zero leaks
     const filesSearch = await filesRoute.GET(
-      new NextRequest(
+      new Request(
         `${MATRIX_ORIGIN}/api/files?search=TOPSECRET_OCR_TOKEN_XYZ777`
       )
     )
@@ -526,7 +524,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect((await filesSearch.json()).data).toEqual([])
 
     const timelineSearch = await timelineRoute.GET(
-      new NextRequest(
+      new Request(
         `${MATRIX_ORIGIN}/api/files/timeline?search=TOPSECRET_OCR_TOKEN_XYZ777`
       )
     )
@@ -539,7 +537,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
       DEFAULT_PERMISSIONS.filter((p) => p !== 'files.read')
     )
     const noFilesRead = await searchRoute.POST(
-      new NextRequest(`${MATRIX_ORIGIN}/api/search`, {
+      new Request(`${MATRIX_ORIGIN}/api/search`, {
         method: 'POST',
         headers: {
           origin: MATRIX_ORIGIN,
@@ -573,7 +571,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await foldersRoute.GET(
-          new NextRequest(`${MATRIX_ORIGIN}/api/folders`, {
+          new Request(`${MATRIX_ORIGIN}/api/folders`, {
             headers: { authorization: `Bearer ${ownerToken}` },
           })
         )
@@ -582,7 +580,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await foldersRoute.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/folders`, {
+          new Request(`${MATRIX_ORIGIN}/api/folders`, {
             method: 'POST',
             headers: {
               authorization: `Bearer ${ownerToken}`,
@@ -596,7 +594,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await foldersEnsureRoute.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/folders/ensure`, {
+          new Request(`${MATRIX_ORIGIN}/api/folders/ensure`, {
             method: 'POST',
             headers: {
               authorization: `Bearer ${ownerToken}`,
@@ -613,7 +611,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await foldersRoute.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/folders`, {
+          new Request(`${MATRIX_ORIGIN}/api/folders`, {
             method: 'POST',
             headers: {
               origin: EVIL_CORS_ORIGIN,
@@ -626,7 +624,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     ).toBe(403)
 
     const parentRes = await foldersRoute.POST(
-      new NextRequest(`${MATRIX_ORIGIN}/api/folders`, {
+      new Request(`${MATRIX_ORIGIN}/api/folders`, {
         method: 'POST',
         headers: {
           origin: MATRIX_ORIGIN,
@@ -639,7 +637,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     const parentId = (await parentRes.json()).data.id as string
 
     const childRes = await foldersRoute.POST(
-      new NextRequest(`${MATRIX_ORIGIN}/api/folders`, {
+      new Request(`${MATRIX_ORIGIN}/api/folders`, {
         method: 'POST',
         headers: {
           origin: MATRIX_ORIGIN,
@@ -655,7 +653,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await folderIdRoute.PATCH(
-          new NextRequest(`${MATRIX_ORIGIN}/api/folders/${parentId}`, {
+          new Request(`${MATRIX_ORIGIN}/api/folders/${parentId}`, {
             method: 'PATCH',
             headers: {
               origin: MATRIX_ORIGIN,
@@ -670,7 +668,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
 
     // /api/folders/ensure sanitizes traversal segments
     const ensureRes = await foldersEnsureRoute.POST(
-      new NextRequest(`${MATRIX_ORIGIN}/api/folders/ensure`, {
+      new Request(`${MATRIX_ORIGIN}/api/folders/ensure`, {
         method: 'POST',
         headers: {
           origin: MATRIX_ORIGIN,
@@ -693,7 +691,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await folderIdRoute.PATCH(
-          new NextRequest(`${MATRIX_ORIGIN}/api/folders/${parentId}`, {
+          new Request(`${MATRIX_ORIGIN}/api/folders/${parentId}`, {
             method: 'PATCH',
             headers: {
               origin: MATRIX_ORIGIN,
@@ -715,7 +713,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await foldersRoute.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/folders`, {
+          new Request(`${MATRIX_ORIGIN}/api/folders`, {
             method: 'POST',
             headers: {
               origin: MATRIX_ORIGIN,
@@ -730,7 +728,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await foldersEnsureRoute.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/folders/ensure`, {
+          new Request(`${MATRIX_ORIGIN}/api/folders/ensure`, {
             method: 'POST',
             headers: {
               origin: MATRIX_ORIGIN,
@@ -745,7 +743,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await folderIdRoute.PATCH(
-          new NextRequest(`${MATRIX_ORIGIN}/api/folders/${parentId}`, {
+          new Request(`${MATRIX_ORIGIN}/api/folders/${parentId}`, {
             method: 'PATCH',
             headers: {
               origin: MATRIX_ORIGIN,
@@ -761,7 +759,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await folderIdRoute.DELETE(
-          new NextRequest(`${MATRIX_ORIGIN}/api/folders/${parentId}`, {
+          new Request(`${MATRIX_ORIGIN}/api/folders/${parentId}`, {
             method: 'DELETE',
             headers: { origin: MATRIX_ORIGIN },
           }),
@@ -774,7 +772,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await fileFoldersRoute.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/files/folders`, {
+          new Request(`${MATRIX_ORIGIN}/api/files/folders`, {
             method: 'POST',
             headers: {
               origin: MATRIX_ORIGIN,
@@ -788,7 +786,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await fileFoldersRoute.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/files/folders`, {
+          new Request(`${MATRIX_ORIGIN}/api/files/folders`, {
             method: 'POST',
             headers: {
               origin: MATRIX_ORIGIN,
@@ -823,7 +821,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await tagsRoute.GET(
-          new NextRequest(`${MATRIX_ORIGIN}/api/tags`, {
+          new Request(`${MATRIX_ORIGIN}/api/tags`, {
             headers: { authorization: `Bearer ${ownerToken}` },
           })
         )
@@ -832,7 +830,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await fileTagsRoute.GET(
-          new NextRequest(
+          new Request(
             `${MATRIX_ORIGIN}/api/files/tags?fileIds=${ownerFile.id}`,
             {
               headers: { authorization: `Bearer ${ownerToken}` },
@@ -845,7 +843,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     // Owner creates a tag with an OCR rule and applies it
     currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
     const tagRes = await tagsRoute.POST(
-      new NextRequest(`${MATRIX_ORIGIN}/api/tags`, {
+      new Request(`${MATRIX_ORIGIN}/api/tags`, {
         method: 'POST',
         headers: {
           origin: MATRIX_ORIGIN,
@@ -866,7 +864,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await tagIdRoute.PATCH(
-          new NextRequest(`${MATRIX_ORIGIN}/api/tags/${ownerTagId}`, {
+          new Request(`${MATRIX_ORIGIN}/api/tags/${ownerTagId}`, {
             method: 'PATCH',
             headers: {
               origin: MATRIX_ORIGIN,
@@ -882,7 +880,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await tagIdRoute.DELETE(
-          new NextRequest(`${MATRIX_ORIGIN}/api/tags/${ownerTagId}`, {
+          new Request(`${MATRIX_ORIGIN}/api/tags/${ownerTagId}`, {
             method: 'DELETE',
             headers: { origin: MATRIX_ORIGIN },
           }),
@@ -894,7 +892,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await tagApplyRoute.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/tags/${ownerTagId}/apply`, {
+          new Request(`${MATRIX_ORIGIN}/api/tags/${ownerTagId}/apply`, {
             method: 'POST',
             headers: { origin: MATRIX_ORIGIN },
           }),
@@ -905,7 +903,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
 
     // Other user creates their own tag matching owner's OCR text -> apply affects 0 files
     const otherTagRes = await tagsRoute.POST(
-      new NextRequest(`${MATRIX_ORIGIN}/api/tags`, {
+      new Request(`${MATRIX_ORIGIN}/api/tags`, {
         method: 'POST',
         headers: {
           origin: MATRIX_ORIGIN,
@@ -920,7 +918,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     )
     const otherTagId = (await otherTagRes.json()).data.id as string
     const otherApply = await tagApplyRoute.POST(
-      new NextRequest(`${MATRIX_ORIGIN}/api/tags/${otherTagId}/apply`, {
+      new Request(`${MATRIX_ORIGIN}/api/tags/${otherTagId}/apply`, {
         method: 'POST',
         headers: { origin: MATRIX_ORIGIN },
       }),
@@ -933,16 +931,14 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await fileTagsRoute.GET(
-          new NextRequest(
-            `${MATRIX_ORIGIN}/api/files/tags?fileIds=${ownerFile.id}`
-          )
+          new Request(`${MATRIX_ORIGIN}/api/files/tags?fileIds=${ownerFile.id}`)
         )
       ).status
     ).toBe(404)
     expect(
       (
         await fileTagsRoute.GET(
-          new NextRequest(
+          new Request(
             `${MATRIX_ORIGIN}/api/files/tags?fileIds=${otherFile.id},${ownerFile.id}`
           )
         )
@@ -953,7 +949,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await fileTagsRoute.PATCH(
-          new NextRequest(`${MATRIX_ORIGIN}/api/files/tags`, {
+          new Request(`${MATRIX_ORIGIN}/api/files/tags`, {
             method: 'PATCH',
             headers: {
               origin: MATRIX_ORIGIN,
@@ -971,7 +967,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await fileTagsRoute.PATCH(
-          new NextRequest(`${MATRIX_ORIGIN}/api/files/tags`, {
+          new Request(`${MATRIX_ORIGIN}/api/files/tags`, {
             method: 'PATCH',
             headers: {
               origin: MATRIX_ORIGIN,
@@ -998,7 +994,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(
       (
         await fileTagsRoute.PATCH(
-          new NextRequest(`${MATRIX_ORIGIN}/api/files/tags`, {
+          new Request(`${MATRIX_ORIGIN}/api/files/tags`, {
             method: 'PATCH',
             headers: {
               origin: MATRIX_ORIGIN,

@@ -3,8 +3,8 @@
 import { useSyncExternalStore } from 'react'
 
 import type { PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
-import { signIn } from 'next-auth/react'
 
+import { signIn } from '@/lib/auth/client'
 import { SignInError, TOO_MANY_SIGN_IN_ATTEMPTS } from '@/lib/auth/sign-in'
 import { apiRequest } from '@/lib/client/request'
 

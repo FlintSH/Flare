@@ -35,8 +35,9 @@ vi.mock('react', () => ({
     harness.effects.push(effect)
   },
 }))
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ refresh: harness.refresh }),
+  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: harness.toast }),

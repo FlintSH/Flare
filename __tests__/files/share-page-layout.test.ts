@@ -1,5 +1,4 @@
-import FilePage from '@/app/(main)/[userUrlId]/[filename]/page'
-import { renderToReadableStream } from 'react-dom/server'
+import { renderFileSharePage } from '@/server/html/share-file'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
@@ -19,10 +18,12 @@ const image = {
   mimeType: 'image/png',
   // Megabytes, as stored.
   size: 1.5,
+  views: 0,
+  uploadedAt: new Date('2026-10-01T00:00:00Z'),
   path: 'uploads/owner/lisbon-rooftops.png',
   uploadOptions: null as null | Record<string, unknown>,
   folderId: null,
-  user: { name: 'Alex Rivera', image: null },
+  user: { name: 'Alex Rivera', image: null, preferences: {} },
 }
 const audio = {
   ...image,
@@ -39,17 +40,6 @@ const binary = {
   mimeType: 'application/octet-stream',
 }
 
-vi.mock('next/headers', () => ({
-  headers: async () => new Headers({ 'x-real-ip': '203.0.113.94' }),
-}))
-vi.mock('next/navigation', () => ({
-  notFound: () => {
-    throw new Error('NOT_FOUND')
-  },
-}))
-vi.mock('next-auth/react', () => ({
-  useSession: () => ({ data: null, status: 'unauthenticated' }),
-}))
 vi.mock('@/lib/auth', () => ({ getAccessSession: async () => null }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -60,14 +50,23 @@ vi.mock('@/lib/database/prisma', () => ({
     user: { findUnique: async () => null },
   },
 }))
-vi.mock('@/lib/config', () => ({
-  getConfig: async () => ({
+vi.mock('@/lib/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/config')>()
+  const read = async () => ({
+    ...actual.DEFAULT_CONFIG,
     settings: {
+      ...actual.DEFAULT_CONFIG.settings,
       customization: {
+        ...actual.DEFAULT_CONFIG.settings.customization,
         published: {
-          brand: { name: 'Flare' },
+          ...actual.DEFAULT_CONFIG.settings.customization.published,
+          brand: {
+            ...actual.DEFAULT_CONFIG.settings.customization.published.brand,
+            name: 'Flare',
+          },
           sharing: {
-            defaultStyle: 'framed',
+            ...actual.DEFAULT_CONFIG.settings.customization.published.sharing,
+            defaultStyle: 'framed' as const,
             showFooter: false,
             showFilename: true,
             showSize: true,
@@ -76,34 +75,26 @@ vi.mock('@/lib/config', () => ({
           },
         },
       },
-      general: { credits: { showFooter: false } },
+      general: {
+        ...actual.DEFAULT_CONFIG.settings.general,
+        credits: { showFooter: false },
+      },
     },
-  }),
-}))
-vi.mock('@/components/customization/instance-brand', () => ({
-  InstanceBrand: () => null,
-}))
-vi.mock('@/components/layout/dynamic-background', () => ({
-  DynamicBackground: () => null,
-}))
+  })
+  return { ...actual, getConfig: read, getConfigOrDefaults: read }
+})
 
-/**
- * The page as the server sends it. Each viewer's code is loaded on demand, so
- * the render waits for it, as a streamed response does.
- */
 async function render(file: typeof image) {
   mocks.file = file
-  const stream = await renderToReadableStream(
-    await FilePage({
-      params: Promise.resolve({
-        userUrlId: 'owner',
-        filename: file.urlPath.split('/').pop()!,
-      }),
-      searchParams: Promise.resolve({}),
-    })
+  const filename = file.urlPath.split('/').pop()!
+  const response = await renderFileSharePage(
+    new Request(`http://share.example/owner/${encodeURIComponent(filename)}`, {
+      headers: { 'x-real-ip': '203.0.113.94' },
+    }),
+    { userUrlId: 'owner', filename }
   )
-  await stream.allReady
-  return new Response(stream).text()
+  expect(response.status).toBe(200)
+  return response.text()
 }
 
 /** The page's one heading, which holds text alone. */
@@ -125,7 +116,7 @@ describe('share page layout', () => {
     // The header comes before the preview, so the actions are in reach
     // however tall the file is.
     expect(html.indexOf('aria-label="File actions"')).toBeLessThan(
-      html.indexOf('Loading image…')
+      html.indexOf('<img src="/api/files/owner/lisbon-rooftops.png"')
     )
     for (const action of [
       'Download',
@@ -135,6 +126,14 @@ describe('share page layout', () => {
     ])
       expect(html).toContain(action)
     expect(html).not.toContain('Copy text')
+    // Native Download & Open original work with zero external JS.
+    expect(html).toContain(
+      'href="/api/files/share-page-layout-image/download" download="Lisbon rooftops.png"'
+    )
+    expect(html).toContain(
+      'href="/owner/lisbon-rooftops.png/raw" target="_blank" rel="noopener noreferrer"'
+    )
+    expect(html).not.toContain('<script type="module"')
   })
 
   it('titles a file by its type when filenames are hidden', async () => {
@@ -144,11 +143,18 @@ describe('share page layout', () => {
     expect(html).toContain('1.50 MB')
     expect(html).not.toContain('Lisbon')
     expect(html).toContain('alt="Shared file"')
+    expect(html).toContain('download="Shared file"')
     // The stored name is part of the file's address, as it is of the page's
-    // own. The picture loads from that address and the name is shown nowhere.
-    const address = '/api/files/owner/lisbon-rooftops.png'
-    expect(html).toContain(`src="${address}"`)
-    expect(html.replaceAll(address, '')).not.toContain('lisbon')
+    // own. The picture loads from that address and the display name is shown nowhere.
+    const contentAddress = '/api/files/owner/lisbon-rooftops.png'
+    expect(html).toContain(`src="${contentAddress}"`)
+    const strippedUrls = html
+      .replaceAll('http://share.example/owner/lisbon-rooftops.png/raw', '')
+      .replaceAll('http://share.example/owner/lisbon-rooftops.png', '')
+      .replaceAll('/owner/lisbon-rooftops.png/raw', '')
+      .replaceAll('/owner/lisbon-rooftops.png', '')
+      .replaceAll(contentAddress, '')
+    expect(strippedUrls).not.toContain('lisbon')
   })
 
   it('leaves out the details an instance hides', async () => {
@@ -171,7 +177,7 @@ describe('share page layout', () => {
       uploadOptions: { expiresAt: soon.toISOString() },
     })
     expect(html).toContain('Expires in 5 hours')
-    expect(html).toContain(`dateTime="${soon.toISOString()}"`)
+    expect(html).toContain(`datetime="${soon.toISOString()}"`)
 
     const past = await render({
       ...image,
@@ -201,6 +207,7 @@ describe('share page layout', () => {
     // Stacked under the name, where every action keeps its label.
     expect(html).not.toContain('sr-only lg:not-sr-only')
     expect(html).toContain('aria-label="File actions"')
+    expect(html).not.toContain('<script type="module"')
   })
 
   it('shows an audio player from the start, so loading never resizes it', async () => {
@@ -209,6 +216,7 @@ describe('share page layout', () => {
     expect(html).toContain('<audio')
     expect(html).toContain('aria-label="Chime.mp3 audio player"')
     expect(html).not.toContain('Loading')
+    expect(html).not.toContain('<script type="module"')
   })
 
   it('names an archive Flare can’t browse and still offers it', async () => {
@@ -221,6 +229,7 @@ describe('share page layout', () => {
     expect(html).toContain('RAR archive')
     expect(html).toContain('Download')
     expect(html).toContain('this one to open it on your device')
+    expect(html).not.toContain('<script type="module"')
   })
 
   it('opens text stored under a generic type, with its text to copy', async () => {
@@ -231,6 +240,7 @@ describe('share page layout', () => {
     })
     expect(html).toContain('Markdown')
     expect(html).toContain('Copy text')
+    expect(html).toContain('id="flare-share-island"')
     expect(html).not.toContain('can’t be previewed')
   })
 

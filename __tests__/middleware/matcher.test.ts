@@ -1,22 +1,5 @@
-import * as staticInfo from 'next/dist/build/analysis/get-page-static-info'
-
-import { config } from '@/proxy'
+import { shouldRunPageMiddleware } from '@/server/middleware'
 import { describe, expect, it } from 'vitest'
-
-// The function Next.js uses to compile the proxy matcher at build time. It is
-// internal, so its types aren't published.
-const { getMiddlewareMatchers } = staticInfo as unknown as {
-  getMiddlewareMatchers: (
-    matcher: string[],
-    nextConfig: object
-  ) => { regexp: string }[]
-}
-
-function runsFor(matcher: string[], path: string) {
-  return getMiddlewareMatchers(matcher, {}).some(({ regexp }) =>
-    new RegExp(regexp).test(path)
-  )
-}
 
 const apiPaths = [
   '/api/files',
@@ -26,10 +9,23 @@ const apiPaths = [
   '/api/auth/session',
 ]
 
-describe('proxy matcher', () => {
-  it('never runs for API routes, so Next.js passes request bodies through whole', () => {
+describe('Hono page middleware matcher', () => {
+  it('never runs for API routes, so handlers own auth and receive full request bodies', () => {
     for (const path of apiPaths)
-      expect(runsFor(config.matcher, path)).toBe(false)
+      expect(shouldRunPageMiddleware(path), path).toBe(false)
+  })
+
+  it('skips internal bootstrap, favicon, and static assets', () => {
+    for (const path of [
+      '/_flare/data',
+      '/favicon.ico',
+      '/assets/main-abc123.js',
+      '/fonts/inter/Inter-latin.woff2',
+      '/logos/custom.png',
+      '/icon.svg',
+      '/video-poster.png',
+    ])
+      expect(shouldRunPageMiddleware(path), path).toBe(false)
   })
 
   it('still runs for pages, share links, raw content, and short links', () => {
@@ -43,6 +39,6 @@ describe('proxy matcher', () => {
       '/u/abc123',
       '/apis-are-not-api/file.png',
     ])
-      expect(runsFor(config.matcher, path)).toBe(true)
+      expect(shouldRunPageMiddleware(path), path).toBe(true)
   })
 })

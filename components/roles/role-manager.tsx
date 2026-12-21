@@ -2,8 +2,6 @@
 
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 
-import { useRouter } from 'next/navigation'
-
 import {
   AlertCircle,
   ChevronRight,
@@ -15,7 +13,6 @@ import {
   Trash2,
   Users,
 } from 'lucide-react'
-import { useSession } from 'next-auth/react'
 
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
 import { destructiveActionClassName } from '@/components/shared/form-styles'
@@ -34,12 +31,14 @@ import {
 import { Button } from '@/components/ui/button'
 import { cardTitleClassName } from '@/components/ui/card'
 
+import { useSession } from '@/lib/auth/client'
 import { apiRequest } from '@/lib/client/request'
 import {
   canGrantPermissions,
   isEveryoneRole,
   roleCanHold,
 } from '@/lib/permissions/policy'
+import { useRouter } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
 import { useNewIntent } from '@/hooks/use-new-intent'

@@ -122,7 +122,12 @@ describe('stable updates', () => {
     })
     expect(fetchMock).toHaveBeenCalledWith(
       'https://api.github.com/repos/FlintSH/flare/releases?per_page=100',
-      expect.objectContaining({ next: { revalidate: 300 } })
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Accept: 'application/vnd.github+json',
+        }),
+        signal: expect.any(AbortSignal),
+      })
     )
   })
 
@@ -161,7 +166,12 @@ describe('rolling updates', () => {
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
       'https://api.github.com/repos/FlintSH/flare/releases/tags/rolling',
-      expect.objectContaining({ next: { revalidate: 300 } })
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Accept: 'application/vnd.github+json',
+        }),
+        signal: expect.any(AbortSignal),
+      })
     )
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,

@@ -69,13 +69,8 @@ jobs:
           key: ${{ steps.check-key.outputs.key }}-${{ github.sha }}
           restore-keys: ${{ steps.check-key.outputs.key }}-
 
-      # Next.js writes types for every page and route handler, which its own
-      # build checks. The builds in CI skip that pass, so generate them here
-      # and let this check cover them.
       - name: Type Check
-        run: |
-          pnpm exec next typegen
-          pnpm tsc --noEmit
+        run: pnpm tsc --noEmit
 
       - name: Test
         env:

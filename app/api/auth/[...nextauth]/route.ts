@@ -1,20 +1,19 @@
-import NextAuth from 'next-auth/next'
-
 import { auditRequest } from '@/lib/audit'
-import { getAuthOptions } from '@/lib/auth'
+import { handleAuthRequest } from '@/lib/auth/handler'
 
-type Handler = ReturnType<typeof NextAuth>
+type RouteContext = {
+  params?: Promise<{ nextauth?: string[] }> | { nextauth?: string[] }
+}
 
-// NextAuth answers its own errors, so only the request audit wraps it.
-async function handler(...args: Parameters<Handler>) {
-  return auditRequest(
-    args[0] as Request,
-    { route: '/api/auth/[...nextauth]' },
-    async () => NextAuth(await getAuthOptions())(...args)
+// The auth handler answers its own errors, so only the request audit wraps it.
+async function handler(request: Request, context?: RouteContext) {
+  const resolved = context?.params ? await context.params : undefined
+  return auditRequest(request, { route: '/api/auth/[...nextauth]' }, () =>
+    handleAuthRequest(request, resolved?.nextauth)
   )
 }
 
-// Password and passkey authorizers own durable authentication limits. NextAuth
-// also posts session maintenance, client logs, and sign-out here; counting those
-// as login attempts can lock a user out halfway through securing their account.
+// Password and passkey authorizers own durable authentication limits. The auth
+// handler also serves session maintenance and sign-out here; counting those as
+// login attempts can lock a user out halfway through securing their account.
 export { handler as GET, handler as POST }

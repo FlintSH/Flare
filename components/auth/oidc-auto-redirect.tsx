@@ -2,17 +2,16 @@
 
 import { useEffect } from 'react'
 
-import Link from 'next/link'
-
 import { AlertCircle } from 'lucide-react'
-import { signIn } from 'next-auth/react'
 
 import { AuthFooter, authLinkClassName } from '@/components/auth/auth-shell'
 import { Icons } from '@/components/shared/icons'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 
+import { signIn } from '@/lib/auth/client'
 import { LOCAL_SIGN_IN_PATH, getOidcErrorMessage } from '@/lib/auth/sign-in'
+import Link from '@/lib/router/link'
 
 interface OidcAutoRedirectProps {
   buttonText: string

@@ -2,8 +2,8 @@ name: Release
 
 on:
   push:
-    branches: [ main ]
-    paths: [ 'package.json' ]
+    branches: [main]
+    paths: ['package.json']
 
 env:
   DOCKERHUB_REGISTRY: docker.io
@@ -35,7 +35,7 @@ jobs:
         id: check_version
         run: |
           CURRENT_VERSION="${{ steps.get_version.outputs.version }}"
-          
+
           if git show-ref --tags --quiet --verify -- "refs/tags/v$CURRENT_VERSION"; then
             echo "Tag v$CURRENT_VERSION already exists. Skipping release."
             echo "should_release=false" >> $GITHUB_OUTPUT
@@ -186,15 +186,15 @@ jobs:
           docker buildx imagetools create -t ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }} \
             ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-amd64 \
             ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-arm64
-          
+
           docker buildx imagetools create -t ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:latest \
             ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:latest-amd64 \
             ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:latest-arm64
-          
+
           docker buildx imagetools create -t ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }} \
             ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-amd64 \
             ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-arm64
-          
+
           docker buildx imagetools create -t ${{ env.GHCR_REGISTRY }}/flintsh/flare:latest \
             ${{ env.GHCR_REGISTRY }}/flintsh/flare:latest-amd64 \
             ${{ env.GHCR_REGISTRY }}/flintsh/flare:latest-arm64
@@ -216,17 +216,17 @@ jobs:
         run: |
           # Start stable release notes at the previous version, not the rolling tag.
           PREV_TAG=$(git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null || echo "")
-          
+
           if [ -z "$PREV_TAG" ]; then
             COMMITS=$(git log --pretty=format:"- %s" --no-merges)
           else
             COMMITS=$(git log --pretty=format:"- %s" --no-merges ${PREV_TAG}..HEAD)
           fi
-          
+
           if [ -z "$COMMITS" ]; then
             COMMITS="- Version bump to ${{ needs.check-version.outputs.version }}"
           fi
-          
+
           echo "COMMITS<<EOF" >> $GITHUB_OUTPUT
           echo "$COMMITS" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT

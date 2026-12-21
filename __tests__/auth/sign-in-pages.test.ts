@@ -1,5 +1,9 @@
-import LoginPage from '@/app/(main)/auth/login/page'
-import RegisterPage from '@/app/(main)/auth/register/page'
+import { createElement } from 'react'
+
+import type { LoginPageData, RegisterPageData } from '@/client/bootstrap'
+import AuthLoginPage from '@/client/pages/auth-login'
+import AuthRegisterPage from '@/client/pages/auth-register'
+import { loadSpaBootstrap } from '@/server/spa-data'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -15,8 +19,18 @@ vi.mock('@/lib/config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/config')>()
   const config = structuredClone(actual.DEFAULT_CONFIG)
   config.settings.general.registrations.enabled = true
-  return { ...actual, getConfig: async () => config }
+  return {
+    ...actual,
+    getConfig: async () => config,
+    getConfigOrDefaults: async () => config,
+  }
 })
+vi.mock('@/lib/auth/server', () => ({
+  getRequestSession: async () => null,
+}))
+vi.mock('@/lib/customization/recovery', () => ({
+  isAppearanceRecovery: async () => false,
+}))
 vi.mock('@/lib/email/config', () => ({
   getEmailCapabilities: mocks.capabilities,
 }))
@@ -24,26 +38,11 @@ vi.mock('@/lib/invites/service', () => ({ inspectInvite: vi.fn() }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { user: { findFirst: mocks.findFirst } },
 }))
-// The login page reads one cookie; these tests render it outside a request.
-vi.mock('next/headers', () => ({
-  cookies: async () => ({
-    get: (name: string) =>
-      mocks.cookies.has(name)
-        ? { name, value: mocks.cookies.get(name) }
-        : undefined,
-  }),
-}))
-vi.mock('next/navigation', () => ({
-  notFound: () => {
-    throw new Error('NOT_FOUND')
-  },
-  redirect: (url: string) => {
-    throw new Error(`REDIRECT ${url}`)
-  },
+vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }))
-vi.mock('next-auth/react', () => ({ signIn: vi.fn() }))
+vi.mock('@/lib/auth/client', () => ({ signIn: vi.fn() }))
 vi.mock('@/components/customization/instance-brand', () => ({
   InstanceBrand: () => null,
 }))
@@ -62,12 +61,40 @@ const agentNotice = 'Sign in to connect an agent to this account.'
 const verificationNotice = 'confirm your email before using your account'
 const fetch = vi.fn()
 
-const login = async () =>
-  renderToStaticMarkup(await LoginPage({ searchParams: Promise.resolve({}) }))
-const register = async () =>
-  renderToStaticMarkup(
-    await RegisterPage({ searchParams: Promise.resolve({}) })
+function requestFor(path: string) {
+  const cookieHeader = Array.from(mocks.cookies.entries())
+    .map(([name, value]) => `${name}=${value}`)
+    .join('; ')
+  return new Request(`http://localhost:3000${path}`, {
+    headers: cookieHeader ? { cookie: cookieHeader } : {},
+  })
+}
+
+const login = async () => {
+  const bootstrap = await loadSpaBootstrap(
+    requestFor('/auth/login'),
+    '/auth/login',
+    ''
   )
+  if (bootstrap.redirectTo) throw new Error(`REDIRECT ${bootstrap.redirectTo}`)
+  return renderToStaticMarkup(
+    createElement(AuthLoginPage, { data: bootstrap.page as LoginPageData })
+  )
+}
+
+const register = async () => {
+  const bootstrap = await loadSpaBootstrap(
+    requestFor('/auth/register'),
+    '/auth/register',
+    ''
+  )
+  if (bootstrap.redirectTo) throw new Error(`REDIRECT ${bootstrap.redirectTo}`)
+  return renderToStaticMarkup(
+    createElement(AuthRegisterPage, {
+      data: bootstrap.page as RegisterPageData,
+    })
+  )
+}
 
 beforeEach(() => {
   vi.clearAllMocks()

@@ -2,8 +2,8 @@ name: Rolling Release
 
 on:
   push:
-    branches: [ main ]
-    paths-ignore: [ 'package.json' ]
+    branches: [main]
+    paths-ignore: ['package.json']
 
 # Publish each rolling image and its release metadata together before starting
 # another run, so overlapping builds cannot advertise different commits.
@@ -32,7 +32,7 @@ jobs:
           COMMIT_SHA=$(git rev-parse --short HEAD)
           COMMIT_MSG=$(git log -1 --pretty=%B)
           COMMIT_DATE=$(git log -1 --pretty=%cd --date=short)
-          
+
           echo "sha=$COMMIT_SHA" >> $GITHUB_OUTPUT
           echo "date=$COMMIT_DATE" >> $GITHUB_OUTPUT
           echo "COMMIT_MSG<<EOF" >> $GITHUB_OUTPUT
@@ -161,15 +161,15 @@ jobs:
           docker buildx imagetools create -t ghcr.io/flintsh/flare:rolling \
             ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-amd64 \
             ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-arm64
-          
+
           docker buildx imagetools create -t ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }} \
             ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-amd64 \
             ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-arm64
-          
+
           docker buildx imagetools create -t flintsh/flare:rolling \
             flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-amd64 \
             flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-arm64
-          
+
           docker buildx imagetools create -t flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }} \
             flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-amd64 \
             flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-arm64

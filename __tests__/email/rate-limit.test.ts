@@ -11,8 +11,11 @@ const database = vi.hoisted(() => ({
   buckets: new Map<string, Bucket>(),
   counted: [] as string[],
 }))
-vi.mock('next-auth', () => ({ getServerSession: async () => null }))
-vi.mock('@/lib/auth', () => ({ authOptions: {} }))
+vi.mock('@/lib/auth/server', () => ({ getServerSession: async () => null }))
+vi.mock('@/lib/auth', () => ({
+  authOptions: {},
+  getAccessSession: async () => null,
+}))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     $queryRaw: async (_sql: TemplateStringsArray, ...values: unknown[]) => {

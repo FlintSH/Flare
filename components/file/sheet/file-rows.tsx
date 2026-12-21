@@ -2,8 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import Link from 'next/link'
-
 import { FileType } from '@/types/components/file'
 
 import { ExpiryRow } from '@/components/file/sheet/expiry-row'
@@ -21,6 +19,7 @@ import {
 import { apiRequest } from '@/lib/client/request'
 import { folderPath } from '@/lib/folders/navigation'
 import { libraryHref } from '@/lib/library/contract'
+import Link from '@/lib/router/link'
 import { cn } from '@/lib/utils'
 
 import { useFolders } from '@/hooks/use-folders'

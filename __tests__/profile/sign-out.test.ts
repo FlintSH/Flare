@@ -1,6 +1,5 @@
 import type { ReactElement, ReactNode } from 'react'
 
-import { signOut } from 'next-auth/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AccountEmail } from '@/components/email/account-email'
@@ -8,6 +7,7 @@ import { ProfileDeleteAccount } from '@/components/profile/profile-delete-accoun
 import { AlertDialogAction } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 
+import { signOut } from '@/lib/auth/client'
 import type { AccountEmailStatus } from '@/lib/email/eligibility'
 
 import { useSignOut } from '@/hooks/use-sign-out'
@@ -34,9 +34,10 @@ vi.mock('react', async (importOriginal) => ({
   },
   useEffect: () => {},
 }))
-vi.mock('next-auth/react', () => ({ signOut: vi.fn() }))
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/auth/client', () => ({ signOut: vi.fn() }))
+vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-security-status', () => ({
   useSecurityStatus: () => ({ data: undefined, refetch: vi.fn() }),

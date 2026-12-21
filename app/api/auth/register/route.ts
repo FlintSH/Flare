@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import { z } from 'zod'
 
 import { recordAudit } from '@/lib/audit'
@@ -56,7 +54,7 @@ export const POST = api(async (request) => {
       : undefined
   // An invite is the only way to create an account while registration is closed.
   if (!config.settings.general.registrations.enabled && invite === undefined) {
-    return new NextResponse(null, { status: 404 })
+    return new Response(null, { status: 404 })
   }
   if (!json || typeof json !== 'object' || Array.isArray(json))
     throw new HttpError(400, 'Provide a JSON object')
@@ -94,7 +92,7 @@ export const POST = api(async (request) => {
     if (!created) throw new HttpError(400, 'User already exists')
     return { user: created, redeemed }
   })
-  if (!outcome) return new NextResponse(null, { status: 404 })
+  if (!outcome) return new Response(null, { status: 404 })
   const { user, redeemed } = outcome
   if (redeemed)
     await recordAudit({

@@ -77,7 +77,7 @@ Every previewable type uses the same card width, so pages keep their shape from 
 
 While a preview loads, a placeholder of its size holds its place, so the name and the actions don't move when the content arrives. An image wider or smaller than usual, or an archive's file list, eases to its final height instead of jumping. On a phone the card starts under the header and grows downward. Visitors who ask their system for reduced motion get the final size at once.
 
-A share page downloads the code for the kind of file it shows and no other, and a shared image starts downloading with the page. Earlier builds sent every viewer with every page, the code editor, media player and archive browser included, and asked for an image only after all of that had loaded, so a shared screenshot took about twice as long to appear on a phone connection.
+Public share pages are server-rendered HTML with the instance's theme, metadata, and link-preview tags already in place. Images, video, audio, PDFs, compact download cards, password forms, and shared folder listings render without loading the React application bundle at all, and shared images start downloading with the HTML document. Interactive viewer islands load only when a page shows syntax-highlighted text or code, a CSV/TSV table, an archive browser, or when a visitor chooses **Extract text** on an image. Earlier builds sent the full framework runtime with every share page and waited for JavaScript to hydrate before requesting the shared file.
 
 Earlier builds sized each card to its content, so every type had a different width, put the actions under the preview, where a long file pushed them off the screen, and replaced a small **Loading…** line with the content, which moved the page.
 

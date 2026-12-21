@@ -38,12 +38,12 @@ const auth = vi.hoisted(() => ({
     }
   } | null,
 }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => auth,
   signOut: vi.fn(),
 }))
 // The audit log reads its filters from the address.
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }))
 

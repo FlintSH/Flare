@@ -1,8 +1,7 @@
-import type { NextAuthOptions, Session } from 'next-auth'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { auditContext } from '@/lib/audit/context'
-import { authOptions } from '@/lib/auth'
+import { type Session, authOptions } from '@/lib/auth'
 import {
   accountPolicy,
   accountSelect,
@@ -28,20 +27,24 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/database/prisma', () => ({ prisma: db }))
 vi.mock('@/lib/email/config', () => ({ getEmailConfig: mocks.emailConfig }))
-// What next-auth does with a session cookie: the `jwt` callback checks its
-// token, then the `session` callback describes the session. Both are Flare's.
-vi.mock('next-auth', () => ({
-  getServerSession: async (options: NextAuthOptions) => {
-    if (!mocks.cookie) return null
-    const token = await options.callbacks!.jwt!({
-      token: { ...mocks.cookie },
-    } as never)
-    return options.callbacks!.session!({
-      session: { user: {}, expires: '' },
-      token,
-    } as never)
-  },
-}))
+// What the auth server does with a session cookie: the `jwt` callback checks
+// its token, then the `session` callback describes the session. Both are Flare's.
+vi.mock('@/lib/auth/server', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth/server')>()
+  return {
+    ...actual,
+    getServerSession: async () => {
+      if (!mocks.cookie) return null
+      const token = await authOptions.callbacks.jwt({
+        token: { ...mocks.cookie } as never,
+      })
+      return authOptions.callbacks.session({
+        session: { user: {} as Session['user'], expires: '' },
+        token,
+      })
+    },
+  }
+})
 
 const role = (
   id: string,

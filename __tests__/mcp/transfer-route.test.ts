@@ -68,8 +68,7 @@ vi.mock('@/lib/auth', () => ({
   authOptions: {},
   getAccessSession: mocks.session,
 }))
-vi.mock('next-auth', () => ({ getServerSession: mocks.serverSession }))
-vi.mock('next-auth/next', () => ({ getServerSession: mocks.serverSession }))
+vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.serverSession }))
 vi.mock('@/lib/database/prisma', () => {
   type Where = {
     id?: string
@@ -835,8 +834,6 @@ describe('downloading through a transfer URL', () => {
       'content-type': 'text/plain',
       'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',
-      // Sent as Content-Length: Next.js drops the handler's own.
-      'x-flare-content-length': '10',
     })
     expect(await response.text()).toBe('0123456789')
   })
@@ -1034,7 +1031,6 @@ describe('downloading one entry of an archive through a transfer URL', () => {
       'content-type': 'application/octet-stream',
       'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',
-      'x-flare-content-length': '10',
     })
     expect(await response.text()).toBe('0123456789')
   })

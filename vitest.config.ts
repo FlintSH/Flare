@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
@@ -7,16 +8,13 @@ export default defineConfig({
   resolve: {
     tsconfigPaths: true,
     alias: {
-      // The App Router's `next/dynamic`, which the build substitutes for
-      // files under app/. Node alone resolves the Pages Router's, which
-      // renders nothing on the server until its modules are preloaded.
-      'next/dynamic': 'next/dist/shared/lib/app-dynamic',
+      '@': path.resolve(__dirname, '.'),
     },
   },
   test: {
     environment: 'node',
     include: ['**/*.test.ts'],
-    exclude: ['node_modules', '.next', 'coverage'],
+    exclude: ['node_modules', 'dist', '.next', 'coverage'],
     pool: 'forks',
   },
 })

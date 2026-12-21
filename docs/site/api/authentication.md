@@ -94,7 +94,7 @@ On S3 storage, `/api/files/{id}/download` redirects to a signed storage URL, and
 
 ## Browser-session writes
 
-Flare's own pages call these routes with the browser's session cookie. A browser also attaches that cookie to requests other pages send, so a request the cookie authenticates that changes something, with any method except `GET`, `HEAD` and `OPTIONS`, must come from Flare's pages:
+Flare's own pages call these routes with the browser's session cookie (`next-auth.session-token`, or `__Secure-next-auth.session-token` when `NEXTAUTH_URL` uses HTTPS). Upgrading keeps the exact encrypted JWE cookie format, `NEXTAUTH_SECRET` key derivation, and `NEXTAUTH_URL` configuration, so already signed-in browsers stay authenticated across restarts and upgrades. A browser also attaches that cookie to requests other pages send, so a request the cookie authenticates that changes something, with any method except `GET`, `HEAD` and `OPTIONS`, must come from Flare's pages:
 
 - Its `Origin` header must be the origin of `NEXTAUTH_URL`, or the address the app itself serves, such as `http://localhost:3000` in development. A request without an `Origin` header, such as one a script sends, passes. A browser request marked `Sec-Fetch-Site: cross-site` doesn't. Otherwise the answer is `403` with `Cross-origin requests are not allowed.`
 - A JSON body must be sent as `Content-Type: application/json`, and an image upload as `multipart/form-data`. Another type answers `415`, such as `Use application/json.`

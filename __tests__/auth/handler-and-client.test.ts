@@ -1,0 +1,352 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { authOptions } from '@/lib/auth'
+import { handleAuthRequest } from '@/lib/auth/handler'
+import {
+  authCookieNames,
+  createCsrfToken,
+  decodeJwt,
+  encodeJwt,
+} from '@/lib/auth/jwt'
+import { getServerSession } from '@/lib/auth/server'
+import { DEFAULT_CONFIG } from '@/lib/config'
+import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
+import { withRequestContext } from '@/lib/runtime/request-scope'
+
+const SECRET = 'handler-and-client-test-secret-32-chars!!'
+const APP = 'http://localhost:3000'
+
+const db = vi.hoisted(() => ({
+  user: {
+    findUnique: vi.fn(),
+    updateMany: vi.fn(),
+  },
+  role: { findUnique: vi.fn() },
+  browserSession: {
+    create: vi.fn(),
+    findFirst: vi.fn(),
+    updateMany: vi.fn(),
+  },
+  loginAttempt: { create: vi.fn() },
+  $queryRaw: vi.fn(),
+  $transaction: vi.fn(),
+}))
+
+const mocks = vi.hoisted(() => ({
+  config: vi.fn(),
+  recordAudit: vi.fn(),
+}))
+
+vi.mock('@/lib/database/prisma', () => ({ prisma: db }))
+vi.mock('@/lib/config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/config')>()),
+  getConfig: mocks.config,
+}))
+vi.mock('@/lib/email/config', () => ({
+  getEmailConfig: async () => structuredClone(DEFAULT_EMAIL_CONFIG),
+}))
+vi.mock('@/lib/audit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/audit')>()),
+  recordAudit: mocks.recordAudit,
+}))
+
+const userRow = {
+  id: 'u-1',
+  name: 'Alex',
+  email: 'alex@example.test',
+  image: null,
+  sessionVersion: 2,
+  passkeyRequired: false,
+  emailVerified: null,
+  emailVerifiedFor: null,
+  emailVerificationSource: null,
+  emailExempt: false,
+  createdAt: new Date('2025-01-01T00:00:00.000Z'),
+  storageUsed: 0,
+  urlId: 'alex1',
+  vanityId: null,
+  randomizeFileUrls: false,
+  roles: [],
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.stubEnv('NEXTAUTH_URL', APP)
+  vi.stubEnv('NEXTAUTH_SECRET', SECRET)
+
+  mocks.config.mockImplementation(async () => structuredClone(DEFAULT_CONFIG))
+  db.user.findUnique.mockResolvedValue({ ...userRow })
+  db.role.findUnique.mockResolvedValue({
+    id: 'everyone',
+    name: 'Everyone',
+    description: '',
+    color: '#64748b',
+    position: 0,
+    systemKey: 'everyone',
+    permissions: ['files.read', 'files.upload'],
+  })
+  db.browserSession.findFirst.mockResolvedValue({
+    id: 'sess-1',
+    userId: 'u-1',
+    sessionVersion: 2,
+    revokedAt: null,
+    expiresAt: new Date(Date.now() + 3_600_000),
+    lastSeenAt: new Date(),
+  })
+  db.browserSession.updateMany.mockResolvedValue({ count: 1 })
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+describe('auth protocol handler (/api/auth/*)', () => {
+  it('issues and reuses signed CSRF cookies', async () => {
+    const first = await handleAuthRequest(new Request(`${APP}/api/auth/csrf`))
+    expect(first.status).toBe(200)
+    expect(first.headers.get('cache-control')).toBe('no-store')
+    const { csrfToken } = (await first.json()) as { csrfToken: string }
+    expect(csrfToken).toMatch(/^[0-9a-f]{64}$/)
+    const setCookie = first.headers.getSetCookie()[0]
+    expect(setCookie).toContain('next-auth.csrf-token=')
+
+    const cookiePair = setCookie.split(';')[0]
+    const second = await handleAuthRequest(
+      new Request(`${APP}/api/auth/csrf`, {
+        headers: { cookie: cookiePair },
+      })
+    )
+    expect(await second.json()).toEqual({ csrfToken })
+    expect(second.headers.getSetCookie()).toEqual([])
+  })
+
+  it('lists built-in providers and conditionally includes OIDC', async () => {
+    const withoutOidc = await handleAuthRequest(
+      new Request(`${APP}/api/auth/providers`)
+    )
+    const baseProviders = (await withoutOidc.json()) as Record<string, unknown>
+    expect(Object.keys(baseProviders)).toEqual([
+      'credentials',
+      'passkey',
+      'passkey-recovery',
+    ])
+
+    mocks.config.mockImplementation(async () => {
+      const cfg = structuredClone(DEFAULT_CONFIG)
+      cfg.settings.general.oidc = {
+        ...cfg.settings.general.oidc,
+        enabled: true,
+        issuer: 'https://idp.example.test',
+        clientId: 'client-id',
+        clientSecret: 'client-secret',
+      }
+      return cfg
+    })
+    const withOidc = await handleAuthRequest(
+      new Request(`${APP}/api/auth/providers`)
+    )
+    expect(
+      Object.keys((await withOidc.json()) as Record<string, unknown>)
+    ).toContain('oidc')
+  })
+
+  it('validates session cookies on GET /api/auth/session and clears invalid ones', async () => {
+    const empty = await handleAuthRequest(
+      new Request(`${APP}/api/auth/session`)
+    )
+    expect(await empty.json()).toEqual({})
+
+    const invalid = await handleAuthRequest(
+      new Request(`${APP}/api/auth/session`, {
+        headers: { cookie: 'next-auth.session-token=corrupted-jwe' },
+      })
+    )
+    expect(await invalid.json()).toEqual({})
+    expect(invalid.headers.getSetCookie()[0]).toContain('Max-Age=0')
+
+    const validJwe = await encodeJwt({
+      token: {
+        id: 'u-1',
+        sessionVersion: 2,
+        sessionId: 'sess-1',
+        authMethod: 'credentials',
+      },
+      secret: SECRET,
+    })
+    const ok = await handleAuthRequest(
+      new Request(`${APP}/api/auth/session`, {
+        headers: { cookie: `next-auth.session-token=${validJwe}` },
+      })
+    )
+    expect(ok.status).toBe(200)
+    const body = (await ok.json()) as {
+      user: { id: string; permissions: string[] }
+    }
+    expect(body.user).toMatchObject({
+      id: 'u-1',
+      email: 'alex@example.test',
+      permissions: expect.arrayContaining(['files.read', 'files.upload']),
+    })
+  })
+
+  it('enforces CSRF on POST /api/auth/session and POST /api/auth/signout', async () => {
+    const { csrfToken, cookieValue } = createCsrfToken(SECRET)
+    const names = authCookieNames(false)
+    const validJwe = await encodeJwt({
+      token: {
+        id: 'u-1',
+        sessionVersion: 2,
+        sessionId: 'sess-1',
+        authMethod: 'credentials',
+        name: 'Alex',
+      },
+      secret: SECRET,
+    })
+
+    const badUpdate = await handleAuthRequest(
+      new Request(`${APP}/api/auth/session`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: `${names.sessionToken}=${validJwe}; ${names.csrfToken}=${cookieValue}`,
+        },
+        body: JSON.stringify({ csrfToken: 'wrong' }),
+      })
+    )
+    expect(badUpdate.status).toBe(403)
+
+    const goodUpdate = await handleAuthRequest(
+      new Request(`${APP}/api/auth/session`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: `${names.sessionToken}=${validJwe}; ${names.csrfToken}=${cookieValue}`,
+        },
+        body: JSON.stringify({ csrfToken }),
+      })
+    )
+    expect(goodUpdate.status).toBe(200)
+    expect(
+      ((await goodUpdate.json()) as { user: { id: string } }).user.id
+    ).toBe('u-1')
+
+    const signout = await handleAuthRequest(
+      new Request(`${APP}/api/auth/signout`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          'x-auth-return-redirect': '1',
+          cookie: `${names.sessionToken}.0=${validJwe.slice(0, 20)}; ${names.sessionToken}.1=${validJwe.slice(20)}; ${names.csrfToken}=${cookieValue}`,
+        },
+        body: new URLSearchParams({
+          csrfToken,
+          callbackUrl: '/auth/login?local=1',
+        }).toString(),
+      })
+    )
+    expect(signout.status).toBe(200)
+    expect(await signout.json()).toEqual({
+      url: `${APP}/auth/login?local=1`,
+    })
+    expect(db.browserSession.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'sess-1', userId: 'u-1', revokedAt: null },
+      })
+    )
+    const cleared = signout.headers.getSetCookie()
+    expect(cleared.some((c) => c.startsWith(`${names.sessionToken}=;`))).toBe(
+      true
+    )
+    expect(cleared.some((c) => c.startsWith(`${names.sessionToken}.0=;`))).toBe(
+      true
+    )
+    expect(cleared.some((c) => c.startsWith(`${names.sessionToken}.1=;`))).toBe(
+      true
+    )
+  })
+
+  it('redirects /api/auth/error to /auth/login preserving query parameters', async () => {
+    const response = await handleAuthRequest(
+      new Request(`${APP}/api/auth/error?error=OidcNoEmail`)
+    )
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe(
+      '/auth/login?error=OidcNoEmail'
+    )
+  })
+
+  it('rejects credentials callback with 403 on missing CSRF and returns 401 on invalid credentials', async () => {
+    const { csrfToken, cookieValue } = createCsrfToken(SECRET)
+    const names = authCookieNames(false)
+
+    const noCsrf = await handleAuthRequest(
+      new Request(`${APP}/api/auth/callback/credentials`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          'x-auth-return-redirect': '1',
+        },
+        body: new URLSearchParams({
+          email: 'alex@example.test',
+          password: 'wrong',
+        }).toString(),
+      })
+    )
+    expect(noCsrf.status).toBe(403)
+
+    const credentialsProvider = authOptions.providers[0]
+    if (credentialsProvider.type !== 'credentials') {
+      throw new Error('Expected credentials provider')
+    }
+    const authorizeSpy = vi
+      .spyOn(credentialsProvider.options, 'authorize')
+      .mockResolvedValueOnce(null)
+
+    const invalid = await handleAuthRequest(
+      new Request(`${APP}/api/auth/callback/credentials`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          'x-auth-return-redirect': '1',
+          cookie: `${names.csrfToken}=${cookieValue}`,
+        },
+        body: new URLSearchParams({
+          csrfToken,
+          email: 'alex@example.test',
+          password: 'wrong',
+        }).toString(),
+      })
+    )
+    authorizeSpy.mockRestore()
+    expect(invalid.status).toBe(401)
+    expect(await invalid.json()).toEqual({
+      url: `${APP}/auth/login?error=CredentialsSignin`,
+    })
+  })
+
+  it('reads and memoizes session in getServerSession via RequestContext ALS', async () => {
+    const validJwe = await encodeJwt({
+      token: {
+        id: 'u-1',
+        sessionVersion: 2,
+        sessionId: 'sess-1',
+        authMethod: 'credentials',
+      },
+      secret: SECRET,
+    })
+    const decoded = await decodeJwt({ token: validJwe, secret: SECRET })
+    expect(decoded?.id).toBe('u-1')
+
+    const req = new Request(`${APP}/dashboard`, {
+      headers: { cookie: `next-auth.session-token=${validJwe}` },
+    })
+
+    const [first, second] = await withRequestContext(req, () =>
+      Promise.all([getServerSession(), getServerSession()])
+    )
+    expect(first).toBe(second)
+    expect(first?.user).toMatchObject({ id: 'u-1', email: 'alex@example.test' })
+    expect(db.user.findUnique).toHaveBeenCalledOnce()
+    expect(db.browserSession.findFirst).toHaveBeenCalledOnce()
+  })
+})

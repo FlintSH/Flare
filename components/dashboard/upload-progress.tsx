@@ -2,9 +2,6 @@
 
 import { useState, useSyncExternalStore } from 'react'
 
-import Link from 'next/link'
-import { usePathname } from 'next/navigation'
-
 import { Loader2, Pause, Play } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -16,6 +13,8 @@ import {
   ToastTitle,
 } from '@/components/ui/toast'
 
+import Link from '@/lib/router/link'
+import { usePathname } from '@/lib/router/navigation'
 import {
   folderScanActivity,
   getUploadActivityControls,

@@ -1,19 +1,14 @@
-import { cache } from 'react'
+import { type Session, getRequestSession } from './server'
 
-import { redirect } from 'next/navigation'
-
-import { getServerSession } from 'next-auth'
-
-import { authOptions } from '@/lib/auth'
+export { getRequestSession }
+export type { Session }
 
 /**
- * The browser session of the request being rendered, read once however many
- * layouts and pages ask for it.
+ * The browser session for a page render. Redirect handling (including pending
+ * email verification) is owned by the Hono route layer.
  */
-export const getRequestSession = cache(() => getServerSession(authOptions))
-
-export async function getPageSession() {
-  const session = await getRequestSession()
-  if (session?.user?.emailAccessRequired) redirect('/auth/verify-email')
-  return session
+export async function getPageSession(
+  request?: Request
+): Promise<Session | null> {
+  return getRequestSession(request)
 }

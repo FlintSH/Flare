@@ -1,7 +1,5 @@
 import type { ReactNode } from 'react'
 
-import Link from 'next/link'
-
 import { ChevronDown } from 'lucide-react'
 
 import { Button, type ButtonProps } from '@/components/ui/button'
@@ -13,6 +11,7 @@ import {
 
 import type { MaintenanceActionInput } from '@/lib/maintenance/schema'
 import type { CheckSeverity } from '@/lib/maintenance/types'
+import Link from '@/lib/router/link'
 import { cn } from '@/lib/utils'
 
 export type Controls = {
@@ -84,7 +83,16 @@ export function SearchLink() {
       <Link
         href={href}
         prefetch={false}
-        onNavigate={(event) => {
+        onClick={(event) => {
+          if (
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          ) {
+            return
+          }
           // Keep the form and unsaved edits mounted while usePreferenceSection reveals Search.
           event.preventDefault()
           window.history.pushState(null, '', href)

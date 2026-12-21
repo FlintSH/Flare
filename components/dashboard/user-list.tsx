@@ -2,8 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react'
 
-import { useRouter } from 'next/navigation'
-
 import {
   Activity,
   Edit2,
@@ -16,7 +14,6 @@ import {
   Trash2,
   UserX,
 } from 'lucide-react'
-import { useSession } from 'next-auth/react'
 
 import { activityHref } from '@/components/audit/audit-filters'
 import { PageControls } from '@/components/dashboard/page-controls'
@@ -84,6 +81,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 
+import { useSession } from '@/lib/auth/client'
 import { apiRequest } from '@/lib/client/request'
 import { type Permission, resolvePermissions } from '@/lib/permissions/catalog'
 import {
@@ -91,6 +89,7 @@ import {
   isEveryoneRole,
   userManagementRefusal,
 } from '@/lib/permissions/policy'
+import { useRouter } from '@/lib/router/navigation'
 import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-rules'
 import {
   URL_ID_LENGTH,

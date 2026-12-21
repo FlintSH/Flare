@@ -1,6 +1,21 @@
-import type { NextRequest } from 'next/server'
-
 import { CONSENT_PATH, REQUEST_COOKIE } from '@/lib/oauth/constants'
+
+function readCookie(header: string | null, name: string): string | undefined {
+  if (!header) return undefined
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=')
+    if (eq <= 0) continue
+    if (part.slice(0, eq).trim() !== name) continue
+    const raw = part.slice(eq + 1).trim()
+    if (!raw) return undefined
+    const unquoted =
+      raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')
+        ? raw.slice(1, -1)
+        : raw
+    return unquoted || undefined
+  }
+  return undefined
+}
 
 /**
  * Whether a request is a person's browser opening a page while a sign-in for
@@ -9,18 +24,23 @@ import { CONSENT_PATH, REQUEST_COOKIE } from '@/lib/oauth/constants'
  * cookie up, so a prefetch, a prerender or a data request that resumed would
  * spend it where nobody would see the consent screen.
  *
- * Next.js removes its own `RSC` and prefetch headers before the proxy runs,
- * so those are told apart by what the browser itself says: a data request is
- * not a navigation to a document. A client that says nothing about that must
- * at least be asking for HTML.
+ * A data request is not a navigation to a document. A client that says nothing
+ * about fetch metadata must at least be asking for HTML.
  */
-export function resumesAgentSignIn(request: NextRequest): boolean {
-  if (request.method !== 'GET' || !request.cookies.get(REQUEST_COOKIE)?.value)
+export function resumesAgentSignIn(request: Request): boolean {
+  if (
+    request.method !== 'GET' ||
+    !readCookie(request.headers.get('cookie'), REQUEST_COOKIE)
+  )
     return false
-  const { pathname } = request.nextUrl
+  const { pathname } = new URL(request.url)
   // The login and confirmation pages are where the person is still working,
   // and the consent screen is where a resumed sign-in ends up.
-  if (pathname.startsWith('/auth/') || pathname.startsWith('/api/'))
+  if (
+    pathname.startsWith('/auth/') ||
+    pathname.startsWith('/api/') ||
+    pathname.startsWith('/_flare/')
+  )
     return false
   const header = (name: string) =>
     request.headers.get(name)?.toLowerCase() ?? null

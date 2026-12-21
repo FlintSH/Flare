@@ -46,7 +46,7 @@ vi.mock('@/lib/auth', () => ({
   authOptions: {},
   getAccessSession: mocks.accessSession,
 }))
-vi.mock('next-auth', () => ({ getServerSession: mocks.serverSession }))
+vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.serverSession }))
 vi.mock('@/lib/database/prisma', () => {
   const tx = {
     // The settings lock, and the settings as saved, for an administration grant.

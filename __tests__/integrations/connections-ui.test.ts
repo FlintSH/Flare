@@ -21,7 +21,7 @@ import { saveBlobAsFile } from '@/lib/client/save-file'
 import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {
@@ -33,10 +33,14 @@ vi.mock('next-auth/react', () => ({
     },
   }),
 }))
-vi.mock('next/image', () => ({ default: () => null }))
+vi.mock('@/components/shared/image', () => ({
+  default: () => null,
+  Image: () => null,
+}))
 const address = vi.hoisted(() => ({ search: '' }))
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useSearchParams: () => new URLSearchParams(address.search),
+  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/lib/client/save-file', () => ({ saveBlobAsFile: vi.fn() }))
 

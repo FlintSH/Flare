@@ -14,7 +14,7 @@ const harness = vi.hoisted(() => ({
   search: '',
 }))
 
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () =>
     harness.permissions
       ? {
@@ -23,9 +23,10 @@ vi.mock('next-auth/react', () => ({
         }
       : { data: undefined, status: 'loading' },
 }))
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useSearchParams: () => new URLSearchParams(harness.search),
   useRouter: () => ({ refresh: vi.fn() }),
+  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-folders', () => ({
   useFolders: () => ({

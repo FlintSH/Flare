@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import { requireSession } from '@/lib/http/access'
 import { routes } from '@/lib/http/route'
 import { buildRedactedDiagnostics } from '@/lib/maintenance/diagnostics'
@@ -19,7 +17,7 @@ export const GET = api(async (request) => {
   const url = new URL(request.url)
   if (url.searchParams.get('download') === '1') {
     const date = new Date().toISOString().slice(0, 10)
-    return new NextResponse(JSON.stringify(report, null, 2), {
+    return new Response(JSON.stringify(report, null, 2), {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',

@@ -1,5 +1,3 @@
-import { headers } from 'next/headers'
-
 import type { Prisma } from '@prisma/client'
 import { once } from 'node:events'
 import { ReadStream } from 'node:fs'
@@ -7,10 +5,12 @@ import { Readable } from 'node:stream'
 
 import { setAuditOutcome, setAuditTarget } from '@/lib/audit'
 import { getAccessSession } from '@/lib/auth'
+import { pgQuery, shouldUsePgFastPath } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { parseByteRange } from '@/lib/http/byte-range'
 import { readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
+import { getRequestHeaders } from '@/lib/runtime/request-scope'
 import { clientIp } from '@/lib/security/client-ip'
 import { sanitizeDisplayName } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
@@ -50,6 +50,129 @@ function withDashes(name: string) {
   return name.includes(' ') ? [name, name.replace(/ /g, '-')] : [name]
 }
 
+const FILE_SCALAR_COLUMNS: Record<string, string> = {
+  id: 'f."id"',
+  name: 'f."name"',
+  urlPath: 'f."urlPath"',
+  mimeType: 'f."mimeType"',
+  size: 'f."size"',
+  visibility: 'f."visibility"',
+  uploadedAt: 'f."uploadedAt"',
+  userId: 'f."userId"',
+  path: 'f."path"',
+  storageTarget: 'f."storageTarget"',
+  isOcrProcessed: 'f."isOcrProcessed"',
+  ocrText: 'f."ocrText"',
+  password: 'f."password"',
+  isPaste: 'f."isPaste"',
+  ocrConfidence: 'f."ocrConfidence"',
+  ocrModel: 'f."ocrModel"',
+  ocrQueued: 'f."ocrQueued"',
+  ocrTagsPendingAt: 'f."ocrTagsPendingAt"',
+  searchIndexPendingAt: 'f."searchIndexPendingAt"',
+  searchIndexedAt: 'f."searchIndexedAt"',
+  views: 'f."views"',
+  downloads: 'f."downloads"',
+  uploadOptions: 'f."uploadOptions"',
+  folderId: 'f."vaultFolderId" AS "folderId"',
+}
+
+function buildScalarSelectSql(select: Prisma.FileSelect): string | null {
+  const columns: string[] = []
+  for (const [key, value] of Object.entries(select)) {
+    if (!value) continue
+    if (value !== true) return null
+    const column = FILE_SCALAR_COLUMNS[key]
+    if (!column) return null
+    columns.push(column)
+  }
+  return columns.length > 0 ? columns.join(', ') : null
+}
+
+async function findByPathPg<S extends Prisma.FileSelect>(
+  urlPaths: string[],
+  columns: string
+): Promise<Found<S> | null> {
+  if (urlPaths.length === 1) {
+    const { rows } = await pgQuery(
+      `SELECT ${columns} FROM "File" f WHERE f."urlPath" = $1 LIMIT 1`,
+      [urlPaths[0]]
+    )
+    return (rows[0] as Found<S> | undefined) ?? null
+  }
+  const { rows } = await pgQuery(
+    `SELECT ${columns}
+     FROM "File" f
+     WHERE f."urlPath" IN ($1, $2)
+     ORDER BY CASE WHEN f."urlPath" = $1 THEN 0 ELSE 1 END
+     LIMIT 1`,
+    [urlPaths[0], urlPaths[1]]
+  )
+  return (rows[0] as Found<S> | undefined) ?? null
+}
+
+async function findFilePg<S extends Prisma.FileSelect>(
+  locator: FileLocator,
+  columns: string
+): Promise<Found<S> | null> {
+  if ('sharedFolder' in locator) {
+    const { rows } = await pgQuery(
+      `SELECT ${columns}
+       FROM "File" f
+       INNER JOIN "VaultFolder" vf ON vf."id" = f."vaultFolderId"
+       WHERE f."id" = $1
+         AND f."visibility" = 'PUBLIC'
+         AND vf."shareToken" = $2
+       LIMIT 1`,
+      [locator.id, locator.sharedFolder]
+    )
+    return (rows[0] as Found<S> | undefined) ?? null
+  }
+  if ('id' in locator) {
+    const { rows } = await pgQuery(
+      `SELECT ${columns} FROM "File" f WHERE f."id" = $1 LIMIT 1`,
+      [locator.id]
+    )
+    return (rows[0] as Found<S> | undefined) ?? null
+  }
+  if ('urlPath' in locator) {
+    return findByPathPg<S>(withDashes(locator.urlPath), columns)
+  }
+  const { userUrlId, filename } = locator
+  const names = withDashes(filename)
+  const direct = await findByPathPg<S>(
+    names.map((name) => `/${userUrlId}/${name}`),
+    columns
+  )
+  if (direct) return direct
+
+  if (names.length === 1) {
+    const { rows } = await pgQuery(
+      `SELECT ${columns}
+       FROM "User" u
+       INNER JOIN "File" f ON f."urlPath" = '/' || u."urlId" || '/' || $2
+       WHERE u."vanityId" = $1
+       LIMIT 1`,
+      [userUrlId, names[0]]
+    )
+    return (rows[0] as Found<S> | undefined) ?? null
+  }
+  const { rows } = await pgQuery(
+    `SELECT ${columns}
+     FROM "User" u
+     INNER JOIN "File" f
+       ON f."urlPath" IN (
+         '/' || u."urlId" || '/' || $2,
+         '/' || u."urlId" || '/' || $3
+       )
+     WHERE u."vanityId" = $1
+     ORDER BY CASE WHEN f."urlPath" = '/' || u."urlId" || '/' || $2 THEN 0 ELSE 1 END
+     LIMIT 1`,
+    [userUrlId, names[0], names[1]]
+  )
+  return (rows[0] as Found<S> | undefined) ?? null
+}
+
 async function findByPath<S extends Prisma.FileSelect>(
   urlPaths: string[],
   select: S
@@ -65,6 +188,10 @@ export async function findFile<S extends Prisma.FileSelect>(
   locator: FileLocator,
   select: S
 ): Promise<Found<S> | null> {
+  if (shouldUsePgFastPath()) {
+    const columns = buildScalarSelectSql(select)
+    if (columns) return findFilePg<S>(locator, columns)
+  }
   if ('sharedFolder' in locator)
     // Only while the file is public and directly in the folder that link
     // shares: moving it, making it private or unsharing the folder hides it.
@@ -248,14 +375,13 @@ export async function authorizeFile<S extends Prisma.FileSelect = object>(
  */
 export async function checkPageAccess(
   file: FileAccessInfo,
-  password: string | undefined
+  password: string | undefined,
+  requestHeaders?: Headers
 ) {
-  const [session, requestHeaders] = await Promise.all([
-    getAccessSession(),
-    headers(),
-  ])
+  const session = await getAccessSession()
+  const resolvedHeaders = requestHeaders ?? getRequestHeaders() ?? new Headers()
   const access = await checkFileAccess(file, session, password, {
-    requester: clientIp(requestHeaders),
+    requester: clientIp(resolvedHeaders),
   })
   return { session, access }
 }

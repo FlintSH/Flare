@@ -28,12 +28,13 @@ const mocks = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ refresh: mocks.refresh, push: () => {} }),
   usePathname: () => '/dashboard/profile',
   useSearchParams: () => new URLSearchParams(),
+  useLinkStatus: () => ({ pending: false }),
 }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {

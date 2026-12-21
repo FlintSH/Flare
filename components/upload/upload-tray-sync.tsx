@@ -2,14 +2,13 @@
 
 import { useEffect } from 'react'
 
-import { usePathname, useRouter } from 'next/navigation'
-
 import { useQueryClient } from '@tanstack/react-query'
 
 import { ToastAction } from '@/components/ui/toast'
 
 import { libraryChanged } from '@/lib/library/changes'
 import { allows } from '@/lib/permissions/actions'
+import { usePathname, useRouter } from '@/lib/router/navigation'
 import {
   setUploadActivityControls,
   uploadDockState,

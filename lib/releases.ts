@@ -39,7 +39,6 @@ async function fetchGitHub<T>(
       'User-Agent': 'Flare-Update-Checker',
       'X-GitHub-Api-Version': '2022-11-28',
     },
-    next: { revalidate: 300 },
     signal: AbortSignal.timeout(10_000),
   })
 

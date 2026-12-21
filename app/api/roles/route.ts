@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import { requireSession } from '@/lib/http/access'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
@@ -26,7 +24,7 @@ export const POST = api(
       user.id,
       await readJson(request, { limit: 32 * 1024 })
     )
-    return NextResponse.json(role, { status: 201 })
+    return Response.json(role, { status: 201 })
   },
   { failure: { message: 'Failed to create role' } }
 )

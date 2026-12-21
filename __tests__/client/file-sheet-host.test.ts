@@ -15,10 +15,11 @@ const router = vi.hoisted(() => ({
   back: vi.fn(),
 }))
 
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => router,
   usePathname: () => window.location.pathname,
   useSearchParams: () => new URLSearchParams(window.location.search),
+  useLinkStatus: () => ({ pending: false }),
 }))
 
 // The sheets themselves are stand-ins: a button that asks to close.

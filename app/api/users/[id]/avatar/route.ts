@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import { requireSession } from '@/lib/http/access'
 import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
@@ -18,5 +16,5 @@ export const DELETE = api(async (request, { params }: Context) => {
 
   await removeAvatar(actor.id, id)
 
-  return new NextResponse(null, { status: 204 })
+  return new Response(null, { status: 204 })
 })

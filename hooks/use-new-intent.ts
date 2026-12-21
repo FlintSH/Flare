@@ -2,8 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 
-import { useSearchParams } from 'next/navigation'
-
+import { useSearchParams } from '@/lib/router/navigation'
 import type { UploaderClientId } from '@/lib/uploads/uploader-clients'
 
 /**

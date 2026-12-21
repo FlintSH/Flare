@@ -19,8 +19,10 @@ const mocks = vi.hoisted(() => ({
   signIn: vi.fn(),
   push: vi.fn(),
 }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push }) }))
-vi.mock('next-auth/react', () => ({ signIn: mocks.signIn }))
+vi.mock('@/lib/router/navigation', () => ({
+  useRouter: () => ({ push: mocks.push }),
+}))
+vi.mock('@/lib/auth/client', () => ({ signIn: mocks.signIn }))
 vi.mock('@/lib/client/request', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/client/request')>()),
   apiRequest: mocks.register,

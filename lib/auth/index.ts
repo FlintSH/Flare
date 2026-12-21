@@ -1,13 +1,6 @@
-import { headers } from 'next/headers'
-
 import { Prisma } from '@prisma/client'
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server'
-import { NextAuthOptions, Session, getServerSession } from 'next-auth'
-import { JWT } from 'next-auth/jwt'
-import CredentialsProvider from 'next-auth/providers/credentials'
-import type { OAuthConfig } from 'next-auth/providers/oauth'
 
-import { setAuditActor } from '@/lib/audit'
 import { auditContext } from '@/lib/audit/context'
 import { type FlareConfig, getConfig } from '@/lib/config'
 import {
@@ -17,7 +10,7 @@ import {
 } from '@/lib/config/oidc'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
-import type { Permission, RoleSummary } from '@/lib/permissions/catalog'
+import { getRequestHeaders } from '@/lib/runtime/request-scope'
 import { clientIp, headerRecord } from '@/lib/security/client-ip'
 import {
   hashPassword,
@@ -25,7 +18,7 @@ import {
   verifyPassword,
 } from '@/lib/security/password-hash'
 
-import { sessionAccount } from './account'
+import type { AuthJWT } from './jwt'
 import {
   OidcProfile,
   type OidcResolveResult,
@@ -44,13 +37,20 @@ import {
   securityLimit,
 } from './security/shared'
 import {
+  type Session,
+  type SessionUser,
+  buildSessionFromToken,
+  getRequestSession,
+  getServerSession,
+  validateExistingToken,
+} from './server'
+import {
   BROWSER_SESSION_SECONDS,
+  type LoginMetadata,
   createBrowserSession,
-  findBrowserSession,
   loginMetadata,
   recordFailedLogin,
   signOutBrowserSession,
-  validateBrowserSession,
 } from './sessions'
 import {
   type OidcError,
@@ -58,6 +58,9 @@ import {
   SignInError,
   oidcErrorPath,
 } from './sign-in'
+
+export { getRequestSession, getServerSession }
+export type { Session, SessionUser }
 
 const userSelect = {
   id: true,
@@ -76,6 +79,81 @@ const userSelect = {
 
 type UserWithSession = Prisma.UserGetPayload<{ select: typeof userSelect }>
 
+export interface AuthUser {
+  id: string
+  email?: string | null
+  name?: string | null
+  image?: string | null
+  sessionVersion?: number
+  /** Server-only evidence returned by the credentials authorizer. */
+  authenticationMethod?: 'recovery'
+}
+
+export interface AuthAccount {
+  provider: string
+  type?: string
+}
+
+export interface CredentialsProviderConfig {
+  id: string
+  name: string
+  type: 'credentials'
+  options: {
+    id: string
+    name: string
+    credentials: Record<string, { label: string; type: string }>
+    authorize: (
+      credentials: Record<string, string | undefined> | undefined,
+      req: { headers?: Record<string, string> }
+    ) => Promise<AuthUser | null>
+  }
+}
+
+export interface OidcProviderConfig {
+  id: 'oidc'
+  name: string
+  type: 'oauth'
+  wellKnown: string
+  clientId: string
+  clientSecret: string
+  authorization: { params: { scope: string } }
+  idToken: true
+  checks: readonly ['pkce', 'state']
+  profile: (profile: OidcRawProfile) => Promise<AuthUser>
+}
+
+export type AuthProviderConfig = CredentialsProviderConfig | OidcProviderConfig
+
+export interface AuthOptions {
+  providers: AuthProviderConfig[]
+  callbacks: {
+    signIn: (params: {
+      user: AuthUser
+      account?: AuthAccount | null
+      profile?: OidcProfile
+    }) => Promise<boolean | string>
+    jwt: (params: {
+      token: AuthJWT
+      user?: AuthUser
+      account?: AuthAccount | null
+      trigger?: string
+      session?: unknown
+    }) => Promise<AuthJWT>
+    session: (params: { session: Session; token: AuthJWT }) => Promise<Session>
+  }
+  events: {
+    signOut: (params: { token?: AuthJWT | null }) => Promise<void>
+  }
+  pages: {
+    signIn: string
+    newUser: string
+  }
+  session: {
+    strategy: 'jwt'
+    maxAge: number
+  }
+}
+
 const oidcErrorParams = {
   no_email: 'OidcNoEmail',
   account_exists: 'OidcAccountExists',
@@ -85,45 +163,6 @@ const oidcErrorParams = {
   Extract<OidcResolveResult, { ok: false }>['reason'],
   OidcError
 >
-
-declare module 'next-auth' {
-  interface Session {
-    user: {
-      id: string
-      name: string
-      email: string
-      image: string | null
-      roles: RoleSummary[]
-      permissions: Permission[]
-      emailAccessRequired?: boolean
-      authTime?: number
-      authMethod?: string
-      sessionVersion?: number
-      sessionId?: string
-    }
-  }
-
-  interface User {
-    sessionVersion?: number
-    /** Server-only evidence returned by the credentials authorizer. */
-    authenticationMethod?: 'recovery'
-  }
-}
-
-declare module 'next-auth/jwt' {
-  interface JWT {
-    id: string
-    sessionVersion: number
-    sessionId?: string
-    sessionExpiresAt?: string
-    name?: string | null
-    email?: string | null
-    image?: string | null
-    emailAccessRequired?: boolean
-    authTime?: number
-    authMethod?: string
-  }
-}
 
 function reports(error: unknown, ...codes: SignInError[]) {
   return error instanceof Error && (codes as string[]).includes(error.message)
@@ -137,6 +176,13 @@ function passkeyAttemptId(response?: string) {
   } catch {
     return undefined
   }
+}
+
+function currentLoginMetadata(): LoginMetadata {
+  const requestHeaders = getRequestHeaders()
+  return requestHeaders
+    ? loginMetadata(requestHeaders)
+    : { ipAddress: null, userAgent: null }
 }
 
 async function trackLoginAttempt<T>(
@@ -173,9 +219,21 @@ async function trackLoginAttempt<T>(
   }
 }
 
-export const authOptions: NextAuthOptions = {
+function createCredentialsProvider(
+  config: CredentialsProviderConfig['options']
+): CredentialsProviderConfig {
+  return {
+    id: config.id,
+    name: config.name,
+    type: 'credentials',
+    options: config,
+  }
+}
+
+export const authOptions: AuthOptions = {
   providers: [
-    CredentialsProvider({
+    createCredentialsProvider({
+      id: 'credentials',
       name: 'credentials',
       credentials: {
         email: { label: 'Email', type: 'email' },
@@ -202,7 +260,7 @@ export const authOptions: NextAuthOptions = {
               const ip = clientIp(headerRecord(req.headers)) ?? 'unknown'
               await securityLimit(`password-ip:${ip}`, 100)
               await securityLimit(
-                `password-account:${credentials.email.trim().toLowerCase()}`,
+                `password-account:${credentials.email!.trim().toLowerCase()}`,
                 30
               )
               const user = await prisma.user.findUnique({
@@ -211,7 +269,7 @@ export const authOptions: NextAuthOptions = {
               })
               if (
                 !user?.password ||
-                !(await verifyPassword(credentials.password, user.password))
+                !(await verifyPassword(credentials.password!, user.password))
               )
                 return null
               const verifiedHash = user.password
@@ -245,7 +303,7 @@ export const authOptions: NextAuthOptions = {
               })
               if (authenticated && needsPasswordRehash(verifiedHash)) {
                 try {
-                  const upgraded = await hashPassword(credentials.password)
+                  const upgraded = await hashPassword(credentials.password!)
                   await auditContext.run({ prismaAuditDisabled: true }, () =>
                     prisma.user.updateMany({
                       where: {
@@ -278,7 +336,7 @@ export const authOptions: NextAuthOptions = {
         )
       },
     }),
-    CredentialsProvider({
+    createCredentialsProvider({
       id: 'passkey',
       name: 'Passkey',
       credentials: {
@@ -305,8 +363,8 @@ export const authOptions: NextAuthOptions = {
               await securityLimit(`passkey-login:${ip}`, 100)
               const binding = readPasskeyChallengeCookie(req.headers?.cookie)
               const user = await authenticatePasskey(
-                credentials.challengeId,
-                JSON.parse(credentials.response) as AuthenticationResponseJSON,
+                credentials.challengeId!,
+                JSON.parse(credentials.response!) as AuthenticationResponseJSON,
                 binding,
                 credentials.expectedUserId
               )
@@ -326,7 +384,7 @@ export const authOptions: NextAuthOptions = {
         )
       },
     }),
-    CredentialsProvider({
+    createCredentialsProvider({
       id: 'passkey-recovery',
       name: 'Passkey recovery',
       credentials: {
@@ -350,12 +408,12 @@ export const authOptions: NextAuthOptions = {
               const ip = clientIp(headerRecord(req.headers)) ?? 'unknown'
               await securityLimit(`passkey-recovery-ip:${ip}`, 100)
               await securityLimit(
-                `passkey-recovery-account:${credentials.email.trim().toLowerCase()}`,
+                `passkey-recovery-account:${credentials.email!.trim().toLowerCase()}`,
                 30
               )
               const user = await authenticatePasskeyRecovery(
-                credentials.email.trim(),
-                credentials.code
+                credentials.email!.trim(),
+                credentials.code!
               )
               if (!user) return null
               return {
@@ -398,13 +456,7 @@ export const authOptions: NextAuthOptions = {
       })
 
       if (!result.ok) {
-        let metadata = { ipAddress: null, userAgent: null } as ReturnType<
-          typeof loginMetadata
-        >
-        try {
-          metadata = loginMetadata(await headers())
-        } catch {}
-        await recordFailedLogin('oidc', metadata, {
+        await recordFailedLogin('oidc', currentLoginMetadata(), {
           email: scopedProfile.email || undefined,
         })
         return oidcErrorPath(oidcErrorParams[result.reason])
@@ -415,13 +467,9 @@ export const authOptions: NextAuthOptions = {
         select: { totpSecret: true, passkeyRequired: true },
       })
       if (security?.passkeyRequired || security?.totpSecret) {
-        let metadata = { ipAddress: null, userAgent: null } as ReturnType<
-          typeof loginMetadata
-        >
-        try {
-          metadata = loginMetadata(await headers())
-        } catch {}
-        await recordFailedLogin('oidc', metadata, { userId: result.user.id })
+        await recordFailedLogin('oidc', currentLoginMetadata(), {
+          userId: result.user.id,
+        })
         return oidcErrorPath(
           security.passkeyRequired
             ? 'OidcPasskeyRequired'
@@ -433,7 +481,7 @@ export const authOptions: NextAuthOptions = {
       Object.assign(user, result.user)
       return true
     },
-    async jwt({ token, user, account }): Promise<JWT> {
+    async jwt({ token, user, account }): Promise<AuthJWT> {
       if (user) {
         const sessionUser = user as UserWithSession
         token.id = sessionUser.id
@@ -449,79 +497,22 @@ export const authOptions: NextAuthOptions = {
           user.authenticationMethod === 'recovery'
             ? 'recovery'
             : account?.provider || 'credentials'
-        let metadata = { ipAddress: null, userAgent: null } as ReturnType<
-          typeof loginMetadata
-        >
-        try {
-          metadata = loginMetadata(await headers())
-        } catch {
-          /* No HTTP request in service tests. */
-        }
         const browserSession = await createBrowserSession(
           token.id,
           token.sessionVersion,
           token.authMethod,
-          metadata
+          currentLoginMetadata()
         )
         token.sessionId = browserSession.id
       }
 
-      // The account and the browser session are independent reads, so one
-      // round trip answers both. Later checks of this request reuse the account.
-      const [freshUser, browserSession] = await Promise.all([
-        sessionAccount(token.id),
-        findBrowserSession(token.id, token.sessionId, token.sessionVersion),
-      ])
-
-      if (!freshUser) {
-        throw new Error('Session invalidated: User not found')
-      }
-
-      if (token.sessionVersion !== freshUser.sessionVersion) {
-        throw new Error('Session invalidated: Version mismatch')
-      }
-
-      if (
-        freshUser.passkeyRequired &&
-        !['passkey', 'passkey-recovery'].includes(token.authMethod || '')
-      ) {
-        throw new Error('Session invalidated: Passkey sign-in required')
-      }
-
-      const activeSession = await validateBrowserSession(
-        token.id,
-        token.sessionId,
-        token.sessionVersion,
-        browserSession
-      )
-      token.sessionExpiresAt = activeSession.expiresAt.toISOString()
-      setAuditActor({ id: freshUser.id, name: freshUser.name })
-
-      // Remove obsolete authority from cookies issued before the role migration.
-      delete token.role
-      token.image = freshUser.image
-      token.name = freshUser.name
-      token.email = freshUser.email
-      token.sessionVersion = freshUser.sessionVersion
-      token.emailAccessRequired = freshUser.emailAccessRequired
-
-      return token
+      return validateExistingToken(token)
     },
     async session({ session, token }): Promise<Session> {
       if (token) {
-        if (token.sessionExpiresAt) session.expires = token.sessionExpiresAt
-        session.user.id = token.id
-        const access = (await sessionAccount(token.id))?.access
-        session.user.roles = access?.roles ?? []
-        session.user.permissions = access?.permissions ?? []
-        session.user.image = token.image || null
-        session.user.name = token.name || ''
-        session.user.email = token.email || ''
-        session.user.emailAccessRequired = token.emailAccessRequired
-        session.user.authTime = token.authTime
-        session.user.authMethod = token.authMethod
-        session.user.sessionVersion = token.sessionVersion
-        session.user.sessionId = token.sessionId
+        const built = await buildSessionFromToken(token)
+        if (built.expires) session.expires = built.expires
+        session.user = { ...session.user, ...built.user }
       }
       return session
     },
@@ -543,8 +534,10 @@ export const authOptions: NextAuthOptions = {
 }
 
 /** Normal application access; email management uses the restricted session directly. */
-export async function getAccessSession() {
-  const session = await getServerSession(authOptions)
+export async function getAccessSession(
+  request?: Request
+): Promise<Session | null> {
+  const session = await getServerSession(request)
   return session?.user?.emailAccessRequired ? null : session
 }
 
@@ -558,7 +551,7 @@ interface OidcRawProfile extends Record<string, unknown> {
 
 function buildOidcProvider(
   oidc: FlareConfig['settings']['general']['oidc']
-): OAuthConfig<OidcRawProfile> {
+): OidcProviderConfig {
   return {
     id: 'oidc',
     name: oidc.buttonText || 'SSO',
@@ -580,7 +573,7 @@ function buildOidcProvider(
   }
 }
 
-export async function getAuthOptions(): Promise<NextAuthOptions> {
+export async function getAuthOptions(): Promise<AuthOptions> {
   const config = await getConfig()
   const oidc = config.settings.general.oidc
 

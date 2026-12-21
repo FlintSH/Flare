@@ -1,5 +1,3 @@
-import { NextRequest } from 'next/server'
-
 import { GET as rawGET } from '@/app/(raw)/[userUrlId]/[filename]/raw/route'
 import { GET as pathGET } from '@/app/api/files/[...path]/route'
 import { GET as downloadGET } from '@/app/api/files/[id]/download/route'
@@ -93,7 +91,7 @@ const routes = {
     ),
   path: (headers: HeadersInit) =>
     pathGET(
-      new NextRequest(`https://flare.test/api/files${fixture.urlPath}`, {
+      new Request(`https://flare.test/api/files${fixture.urlPath}`, {
         headers,
       }),
       {
@@ -102,7 +100,7 @@ const routes = {
     ),
   download: (headers: HeadersInit) =>
     downloadGET(
-      new NextRequest(`https://flare.test/api/files/${fixture.id}/download`, {
+      new Request(`https://flare.test/api/files/${fixture.id}/download`, {
         headers,
       }),
       { params: Promise.resolve({ id: fixture.id }) }

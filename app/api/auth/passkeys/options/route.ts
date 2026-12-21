@@ -1,5 +1,4 @@
-import { NextResponse } from 'next/server'
-
+import { serializeCookie } from '@/lib/auth/jwt'
 import { securityRoutes } from '@/lib/auth/security/http'
 import {
   authenticationOptions,
@@ -21,7 +20,11 @@ export const POST = api(async (request) => {
     100
   )
   const { binding, ...result } = await authenticationOptions()
-  const response = NextResponse.json(result)
-  response.cookies.set(passkeyChallengeCookie(binding))
+  const cookie = passkeyChallengeCookie(binding)
+  const response = Response.json(result)
+  response.headers.append(
+    'set-cookie',
+    serializeCookie(cookie.name, cookie.value, cookie)
+  )
   return response
 })

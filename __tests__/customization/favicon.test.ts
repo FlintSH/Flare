@@ -3,7 +3,7 @@ import {
   DELETE as remove,
   POST as save,
 } from '@/app/api/settings/favicon/route'
-import { generateMetadata } from '@/app/layout'
+import { renderSpaShell, resolveFaviconLink } from '@/server/html/shell'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,7 +22,6 @@ const state = vi.hoisted(() => ({
   provider: null as unknown,
   queued: [] as { ownerId: string; path: string; provider?: string }[],
 }))
-vi.mock('next/font/local', () => ({ default: () => ({ variable: 'inter' }) }))
 vi.mock('@/lib/auth', () => ({
   getAccessSession: async () => ({
     user: { id: 'manager', permissions: ['appearance.manage'] },
@@ -61,23 +60,31 @@ vi.mock('@/lib/audit', async (importOriginal) => ({
     handle: () => Promise<Response>
   ) => handle(),
 }))
-vi.mock('@/lib/config', () => ({
-  getConfig: async () => ({
-    settings: { appearance: { favicon: state.favicon } },
-  }),
-  getConfigOrDefaults: async () => ({
-    settings: { appearance: { favicon: state.favicon } },
-  }),
-  readConfig: async () => ({
-    settings: { appearance: { favicon: state.favicon } },
-  }),
-  applyConfigUpdate: async (
-    _tx: unknown,
-    update: { settings: { appearance: { favicon: string | null } } }
-  ) => {
-    state.favicon = update.settings.appearance.favicon
-  },
-}))
+vi.mock('@/lib/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/config')>()
+  const read = async () => ({
+    ...actual.DEFAULT_CONFIG,
+    settings: {
+      ...actual.DEFAULT_CONFIG.settings,
+      appearance: {
+        ...actual.DEFAULT_CONFIG.settings.appearance,
+        favicon: state.favicon,
+      },
+    },
+  })
+  return {
+    ...actual,
+    getConfig: read,
+    getConfigOrDefaults: read,
+    readConfig: read,
+    applyConfigUpdate: async (
+      _tx: unknown,
+      update: { settings: { appearance: { favicon: string | null } } }
+    ) => {
+      state.favicon = update.settings.appearance.favicon
+    },
+  }
+})
 vi.mock('@/lib/storage/deletion', () => ({
   queueStorageDeletion: async (
     _tx: unknown,
@@ -315,9 +322,11 @@ describe('favicon upload, serving and page links', () => {
     await runCleanup()
     expect(await storedObjects()).toEqual([])
     expect((await fetchIcon(url)).status).toBe(404)
-    expect((await generateMetadata()).icons).toEqual({
-      icon: { url: '/icon.svg', type: 'image/svg+xml' },
-    })
+    const shellHtml = await (await renderSpaShell({ bootstrap: {} })).text()
+    expect(shellHtml).toContain(
+      '<link rel="icon" href="/icon.svg" type="image/svg+xml">'
+    )
+    expect(shellHtml).not.toContain('/api/favicon')
 
     // Removing again, with nothing stored, still succeeds and queues nothing.
     expect((await removal()).status).toBe(200)
@@ -489,14 +498,33 @@ describe('favicon upload, serving and page links', () => {
   it("links pages only to the favicon saved now, never alongside Flare's icon", async () => {
     // Given both, browsers picked differently, so a custom favicon showed
     // in some browsers only.
-    const svg = { url: '/icon.svg', type: 'image/svg+xml' }
-    expect((await generateMetadata()).icons).toEqual({ icon: svg })
-    state.favicon = `/api/favicon?v=${version(png)}`
-    expect((await generateMetadata()).icons).toEqual({
-      icon: { url: state.favicon, type: 'image/png' },
+    const readIcons = async () => {
+      const html = await (await renderSpaShell({ bootstrap: {} })).text()
+      return [...html.matchAll(/<link rel="icon"[^>]+>/g)].map((m) => m[0])
+    }
+    const { getConfigOrDefaults } = await import('@/lib/config')
+
+    expect(resolveFaviconLink(await getConfigOrDefaults())).toEqual({
+      href: '/icon.svg',
+      type: 'image/svg+xml',
     })
+    expect(await readIcons()).toEqual([
+      '<link rel="icon" href="/icon.svg" type="image/svg+xml">',
+    ])
+
+    state.favicon = `/api/favicon?v=${version(png)}`
+    expect(resolveFaviconLink(await getConfigOrDefaults())).toEqual({
+      href: state.favicon,
+      type: 'image/png',
+    })
+    expect(await readIcons()).toEqual([
+      `<link rel="icon" href="${state.favicon}" type="image/png">`,
+    ])
+
     state.favicon = null
-    expect((await generateMetadata()).icons).toEqual({ icon: svg })
+    expect(await readIcons()).toEqual([
+      '<link rel="icon" href="/icon.svg" type="image/svg+xml">',
+    ])
   })
 
   it('answers HEAD for a versioned favicon without opening a storage stream', async () => {

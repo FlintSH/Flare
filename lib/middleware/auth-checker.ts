@@ -1,7 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
-
-import { getToken } from 'next-auth/jwt'
-
+import { getToken } from '@/lib/auth/jwt'
 import { loggers } from '@/lib/logger'
 import { RESUME_PATH } from '@/lib/oauth/constants'
 
@@ -10,10 +7,18 @@ import { isFileUrlPath } from './constants'
 
 const logger = loggers.middleware
 
+function redirect(target: string, requestUrl: string): Response {
+  return new Response(null, {
+    status: 307,
+    headers: { Location: new URL(target, requestUrl).toString() },
+  })
+}
+
 export async function checkAuthentication(
-  request: NextRequest
-): Promise<NextResponse | null> {
-  if (isFileUrlPath(request.nextUrl.pathname)) {
+  request: Request
+): Promise<Response | null> {
+  const { pathname } = new URL(request.url)
+  if (isFileUrlPath(pathname)) {
     return null
   }
 
@@ -22,23 +27,22 @@ export async function checkAuthentication(
 
     if (!token) {
       logger.debug('No authentication token found, redirecting to login', {
-        path: request.nextUrl.pathname,
+        path: pathname,
         method: request.method,
       })
-      return NextResponse.redirect(new URL(`/auth/login`, request.url))
+      return redirect('/auth/login', request.url)
     }
 
     // Signed in, with a sign-in for an agent waiting: continue it. The
     // endpoint clears the cookie, so this happens once.
-    if (resumesAgentSignIn(request))
-      return NextResponse.redirect(new URL(RESUME_PATH, request.url))
+    if (resumesAgentSignIn(request)) return redirect(RESUME_PATH, request.url)
 
     return null
   } catch (error) {
     logger.error('Authentication check failed', error as Error, {
-      path: request.nextUrl.pathname,
+      path: pathname,
       method: request.method,
     })
-    return NextResponse.redirect(new URL(`/auth/login`, request.url))
+    return redirect('/auth/login', request.url)
   }
 }

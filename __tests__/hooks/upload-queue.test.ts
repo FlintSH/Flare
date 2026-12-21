@@ -24,8 +24,9 @@ vi.mock('react', async (importOriginal) => ({
   useSyncExternalStore: (_subscribe: unknown, get: () => unknown) => get(),
   useEffect: vi.fn(),
 }))
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ refresh: harness.refresh }),
+  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries: harness.invalidate }),

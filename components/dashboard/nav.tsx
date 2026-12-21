@@ -2,10 +2,7 @@
 
 import { useId, useRef, useState } from 'react'
 
-import { usePathname } from 'next/navigation'
-
 import { ChevronDown, LogOut, Menu, Search, Wrench } from 'lucide-react'
-import { useSession } from 'next-auth/react'
 
 import { InstanceBrand } from '@/components/customization/instance-brand'
 import { IntentLink, PendingHint } from '@/components/shared/intent-link'
@@ -24,7 +21,9 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet'
 
+import { useSession } from '@/lib/auth/client'
 import { openFind } from '@/lib/client/find'
+import { usePathname } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
 import { useSignOut } from '@/hooks/use-sign-out'

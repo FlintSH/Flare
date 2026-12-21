@@ -2,11 +2,7 @@
 
 import { useState } from 'react'
 
-import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-
 import { AlertCircle, Info, MailCheck, TriangleAlert } from 'lucide-react'
-import { signIn } from 'next-auth/react'
 
 import { AuthFooter, authLinkClassName } from '@/components/auth/auth-shell'
 import { RoleBadges } from '@/components/roles/role-badges'
@@ -16,8 +12,11 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+import { signIn } from '@/lib/auth/client'
 import { LOCAL_SIGN_IN_PATH, SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
+import Link from '@/lib/router/link'
+import { useRouter } from '@/lib/router/navigation'
 import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-rules'
 
 /** Creates the account and signs in to it; returns what the server asks next. */

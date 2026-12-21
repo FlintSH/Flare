@@ -1,7 +1,7 @@
 import { Prisma, User } from '@prisma/client'
-import type { Session } from 'next-auth'
 import { randomBytes } from 'node:crypto'
 
+import type { Session } from '@/lib/auth/server'
 import { prisma } from '@/lib/database/prisma'
 import { revokeAccountConnections } from '@/lib/oauth/connections'
 import { verifyPassword } from '@/lib/security/password-hash'

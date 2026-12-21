@@ -1,5 +1,3 @@
-import { NextRequest } from 'next/server'
-
 import type { Prisma, PrismaClient } from '@prisma/client'
 import {
   afterAll,
@@ -33,8 +31,8 @@ const describeMatrix = matrixDbUrl ? describe : describe.skip
 
 let currentSession: ReturnType<typeof sessionFor> | null = null
 
-vi.mock('next-auth', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('next-auth')>()
+vi.mock('@/lib/auth/server', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth/server')>()
   return {
     ...actual,
     getServerSession: vi.fn(async () => currentSession),
@@ -91,7 +89,7 @@ describeMatrix(
       body: unknown,
       opts: { method?: string; origin?: string; bearer?: string } = {}
     ) =>
-      new NextRequest(`${MATRIX_ORIGIN}${path}`, {
+      new Request(`${MATRIX_ORIGIN}${path}`, {
         method: opts.method ?? 'POST',
         headers: {
           'content-type': 'application/json',
@@ -215,7 +213,7 @@ describeMatrix(
       expect(
         (
           await profileId.DELETE(
-            new NextRequest(`${MATRIX_ORIGIN}/api/upload-profiles/${prof.id}`, {
+            new Request(`${MATRIX_ORIGIN}/api/upload-profiles/${prof.id}`, {
               method: 'DELETE',
               headers: { origin: MATRIX_ORIGIN },
             }),
@@ -229,7 +227,7 @@ describeMatrix(
       expect(
         (
           await profileExport.GET(
-            new NextRequest(
+            new Request(
               `${MATRIX_ORIGIN}/api/upload-profiles/${prof.id}/export`
             ),
             { params: Promise.resolve({ id: prof.id }) }
@@ -254,7 +252,7 @@ describeMatrix(
           'sharex',
           () =>
             sharex.GET(
-              new NextRequest(
+              new Request(
                 `${MATRIX_ORIGIN}/api/profile/sharex?profileId=${prof.id}`
               )
             ),
@@ -263,7 +261,7 @@ describeMatrix(
           'itake',
           () =>
             itake.GET(
-              new NextRequest(
+              new Request(
                 `${MATRIX_ORIGIN}/api/profile/itake?profileId=${prof.id}`
               )
             ),
@@ -272,7 +270,7 @@ describeMatrix(
           'bash',
           () =>
             bash.GET(
-              new NextRequest(
+              new Request(
                 `${MATRIX_ORIGIN}/api/profile/bash?profileId=${prof.id}`
               )
             ),
@@ -313,14 +311,14 @@ describeMatrix(
       // Owner sharex succeeds with private, no-store
       currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
       const sharexOk = await sharex.GET(
-        new NextRequest(`${MATRIX_ORIGIN}/api/profile/sharex`)
+        new Request(`${MATRIX_ORIGIN}/api/profile/sharex`)
       )
       expect(sharexOk.status).toBe(200)
       expect(sharexOk.headers.get('cache-control')).toBe('private, no-store')
 
       // 3. Customization: regular user gets only published state and 403 on writes/assets
       const custGet = await customization.GET(
-        new NextRequest(`${MATRIX_ORIGIN}/api/customization`)
+        new Request(`${MATRIX_ORIGIN}/api/customization`)
       )
       expect(custGet.status).toBe(200)
       expect((await custGet.json()).data.draft).toBeUndefined()
@@ -334,7 +332,7 @@ describeMatrix(
       expect(
         (
           await customAssets.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/customization/assets`, {
+            new Request(`${MATRIX_ORIGIN}/api/customization/assets`, {
               method: 'POST',
               headers: { origin: MATRIX_ORIGIN },
             })
@@ -344,7 +342,7 @@ describeMatrix(
       expect(
         (
           await customPrefs.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/customization/preferences`)
+            new Request(`${MATRIX_ORIGIN}/api/customization/preferences`)
           )
         ).status
       ).toBe(200)
@@ -364,7 +362,7 @@ describeMatrix(
       expect(
         (
           await profileEmbed.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/profile/embed`)
+            new Request(`${MATRIX_ORIGIN}/api/profile/embed`)
           )
         ).status
       ).toBe(200)
@@ -393,7 +391,7 @@ describeMatrix(
       expect(
         (
           await profileToken.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/profile/upload-token`, {
+            new Request(`${MATRIX_ORIGIN}/api/profile/upload-token`, {
               headers: { authorization: `Bearer ${ownerToken}` },
             })
           )
@@ -402,7 +400,7 @@ describeMatrix(
       expect(
         (
           await profileToken.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/profile/upload-token`)
+            new Request(`${MATRIX_ORIGIN}/api/profile/upload-token`)
           )
         ).status
       ).toBe(200)
@@ -420,7 +418,7 @@ describeMatrix(
       expect(
         (
           await profile.DELETE(
-            new NextRequest(`${MATRIX_ORIGIN}/api/profile`, {
+            new Request(`${MATRIX_ORIGIN}/api/profile`, {
               method: 'DELETE',
               headers: { authorization: `Bearer ${ownerToken}` },
             })
@@ -430,7 +428,7 @@ describeMatrix(
       expect(
         (
           await profileAvatar.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/profile/avatar`, {
+            new Request(`${MATRIX_ORIGIN}/api/profile/avatar`, {
               method: 'POST',
               headers: { origin: EVIL_CORS_ORIGIN },
             })
@@ -475,13 +473,11 @@ describeMatrix(
 
       // Anonymous rejected on all authenticated security & email routes
       for (const res of await Promise.all([
-        sessions.GET(new NextRequest(`${MATRIX_ORIGIN}/api/profile/sessions`)),
+        sessions.GET(new Request(`${MATRIX_ORIGIN}/api/profile/sessions`)),
         loginHistory.GET(
-          new NextRequest(`${MATRIX_ORIGIN}/api/profile/login-history`)
+          new Request(`${MATRIX_ORIGIN}/api/profile/login-history`)
         ),
-        emailStatus.GET(
-          new NextRequest(`${MATRIX_ORIGIN}/api/auth/email/status`)
-        ),
+        emailStatus.GET(new Request(`${MATRIX_ORIGIN}/api/auth/email/status`)),
         emailEnroll.POST(
           jsonPost('/api/auth/email/enroll', {}, { origin: MATRIX_ORIGIN })
         ),
@@ -502,7 +498,7 @@ describeMatrix(
             { origin: MATRIX_ORIGIN }
           )
         ),
-        secGet.GET(new NextRequest(`${MATRIX_ORIGIN}/api/auth/security`)),
+        secGet.GET(new Request(`${MATRIX_ORIGIN}/api/auth/security`)),
         totpSetup.POST(
           jsonPost(
             '/api/auth/security/totp/setup',
@@ -568,7 +564,7 @@ describeMatrix(
       expect(
         (
           await secGet.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/auth/security`, {
+            new Request(`${MATRIX_ORIGIN}/api/auth/security`, {
               headers: { authorization: `Bearer ${ownerToken}` },
             })
           )
@@ -577,7 +573,7 @@ describeMatrix(
       expect(
         (
           await sessions.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/profile/sessions`, {
+            new Request(`${MATRIX_ORIGIN}/api/profile/sessions`, {
               headers: { authorization: `Bearer ${ownerToken}` },
             })
           )
@@ -586,7 +582,7 @@ describeMatrix(
       expect(
         (
           await pubPkOpts.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/auth/passkeys/options`, {
+            new Request(`${MATRIX_ORIGIN}/api/auth/passkeys/options`, {
               method: 'POST',
               headers: {
                 origin: MATRIX_ORIGIN,
@@ -599,7 +595,7 @@ describeMatrix(
       expect(
         (
           await pubPkOpts.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/auth/passkeys/options`, {
+            new Request(`${MATRIX_ORIGIN}/api/auth/passkeys/options`, {
               method: 'POST',
               headers: { origin: EVIL_CORS_ORIGIN },
             })
@@ -639,10 +635,10 @@ describeMatrix(
         sessionId: otherSess.id,
       })
       const delOtherSess = await sessionId.DELETE(
-        new NextRequest(
-          `${MATRIX_ORIGIN}/api/profile/sessions/${ownerSess.id}`,
-          { method: 'DELETE', headers: { origin: MATRIX_ORIGIN } }
-        ),
+        new Request(`${MATRIX_ORIGIN}/api/profile/sessions/${ownerSess.id}`, {
+          method: 'DELETE',
+          headers: { origin: MATRIX_ORIGIN },
+        }),
         { params: Promise.resolve({ id: ownerSess.id }) }
       )
       expect([200, 404]).toContain(delOtherSess.status)
@@ -672,7 +668,7 @@ describeMatrix(
       expect(
         (
           await emailCaps.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/auth/email/capabilities`)
+            new Request(`${MATRIX_ORIGIN}/api/auth/email/capabilities`)
           )
         ).status
       ).toBe(200)
@@ -726,33 +722,33 @@ describeMatrix(
       // Regular owner gets 403 on all admin/invite routes
       currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
       for (const res of await Promise.all([
-        invites.GET(new NextRequest(`${MATRIX_ORIGIN}/api/invites`)),
+        invites.GET(new Request(`${MATRIX_ORIGIN}/api/invites`)),
         settingsInvites.GET(
-          new NextRequest(`${MATRIX_ORIGIN}/api/settings/invites`)
+          new Request(`${MATRIX_ORIGIN}/api/settings/invites`)
         ),
-        audit.GET(new NextRequest(`${MATRIX_ORIGIN}/api/audit`)),
-        roles.GET(new NextRequest(`${MATRIX_ORIGIN}/api/roles`)),
-        users.GET(new NextRequest(`${MATRIX_ORIGIN}/api/users`)),
+        audit.GET(new Request(`${MATRIX_ORIGIN}/api/audit`)),
+        roles.GET(new Request(`${MATRIX_ORIGIN}/api/roles`)),
+        users.GET(new Request(`${MATRIX_ORIGIN}/api/users`)),
         userFiles.GET(
-          new NextRequest(
+          new Request(
             `${MATRIX_ORIGIN}/api/users/${world.users.other.id}/files`
           ),
           { params: Promise.resolve({ id: world.users.other.id }) }
         ),
         userUrls.GET(
-          new NextRequest(
+          new Request(
             `${MATRIX_ORIGIN}/api/users/${world.users.other.id}/urls`
           ),
           { params: Promise.resolve({ id: world.users.other.id }) }
         ),
         userEmail.GET(
-          new NextRequest(
+          new Request(
             `${MATRIX_ORIGIN}/api/users/${world.users.other.id}/email`
           ),
           { params: Promise.resolve({ id: world.users.other.id }) }
         ),
         userLogin.POST(
-          new NextRequest(
+          new Request(
             `${MATRIX_ORIGIN}/api/users/${world.users.other.id}/login`,
             { method: 'POST', headers: { origin: MATRIX_ORIGIN } }
           ),
@@ -781,10 +777,10 @@ describeMatrix(
       expect(
         (
           await userId.DELETE(
-            new NextRequest(
-              `${MATRIX_ORIGIN}/api/users/${world.users.admin.id}`,
-              { method: 'DELETE', headers: { origin: MATRIX_ORIGIN } }
-            ),
+            new Request(`${MATRIX_ORIGIN}/api/users/${world.users.admin.id}`, {
+              method: 'DELETE',
+              headers: { origin: MATRIX_ORIGIN },
+            }),
             { params: Promise.resolve({ id: world.users.admin.id }) }
           )
         ).status
@@ -792,7 +788,7 @@ describeMatrix(
       expect(
         (
           await userAvatar.DELETE(
-            new NextRequest(
+            new Request(
               `${MATRIX_ORIGIN}/api/users/${world.users.admin.id}/avatar`,
               { method: 'DELETE', headers: { origin: MATRIX_ORIGIN } }
             ),
@@ -803,7 +799,7 @@ describeMatrix(
       expect(
         (
           await userSessions.DELETE(
-            new NextRequest(
+            new Request(
               `${MATRIX_ORIGIN}/api/users/${world.users.admin.id}/sessions`,
               { method: 'DELETE', headers: { origin: MATRIX_ORIGIN } }
             ),
@@ -858,14 +854,14 @@ describeMatrix(
       expect(
         (
           await invites.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/invites?scope=all`)
+            new Request(`${MATRIX_ORIGIN}/api/invites?scope=all`)
           )
         ).status
       ).toBe(403)
       expect(
         (
           await inviteId.DELETE(
-            new NextRequest(`${MATRIX_ORIGIN}/api/invites/${invId}`, {
+            new Request(`${MATRIX_ORIGIN}/api/invites/${invId}`, {
               method: 'DELETE',
               headers: { origin: MATRIX_ORIGIN },
             }),
@@ -920,7 +916,7 @@ describeMatrix(
       expect(
         (
           await userUrlId.DELETE(
-            new NextRequest(
+            new Request(
               `${MATRIX_ORIGIN}/api/users/${world.users.other.id}/urls/${ownerUrl.id}`,
               { method: 'DELETE', headers: { origin: MATRIX_ORIGIN } }
             ),
@@ -1006,7 +1002,7 @@ describeMatrix(
       // Admin GET /api/settings redacts all saved secrets
       currentSession = sessionFor(world.users.admin, ALL_PERMISSIONS)
       const adminSettingsRes = await settings.GET(
-        new NextRequest(`${MATRIX_ORIGIN}/api/settings`)
+        new Request(`${MATRIX_ORIGIN}/api/settings`)
       )
       expect(adminSettingsRes.status).toBe(200)
       const adminSettingsText = await adminSettingsRes.text()
@@ -1126,16 +1122,14 @@ describeMatrix(
       currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
       for (const res of await Promise.all([
         settingsFavicon.DELETE(
-          new NextRequest(`${MATRIX_ORIGIN}/api/settings/favicon`, {
+          new Request(`${MATRIX_ORIGIN}/api/settings/favicon`, {
             method: 'DELETE',
             headers: { origin: MATRIX_ORIGIN },
           })
         ),
-        settingsEmail.GET(
-          new NextRequest(`${MATRIX_ORIGIN}/api/settings/email`)
-        ),
+        settingsEmail.GET(new Request(`${MATRIX_ORIGIN}/api/settings/email`)),
         settingsEmailImpact.GET(
-          new NextRequest(`${MATRIX_ORIGIN}/api/settings/email/impact`)
+          new Request(`${MATRIX_ORIGIN}/api/settings/email/impact`)
         ),
         settingsEmailRetry.POST(
           jsonPost(
@@ -1145,24 +1139,24 @@ describeMatrix(
           )
         ),
         searchIndex.GET(
-          new NextRequest(`${MATRIX_ORIGIN}/api/settings/search-index`)
+          new Request(`${MATRIX_ORIGIN}/api/settings/search-index`)
         ),
         searchIndex.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/settings/search-index`, {
+          new Request(`${MATRIX_ORIGIN}/api/settings/search-index`, {
             method: 'POST',
             headers: { origin: MATRIX_ORIGIN },
           })
         ),
         searchIndex.DELETE(
-          new NextRequest(`${MATRIX_ORIGIN}/api/settings/search-index`, {
+          new Request(`${MATRIX_ORIGIN}/api/settings/search-index`, {
             method: 'DELETE',
             headers: { origin: MATRIX_ORIGIN },
           })
         ),
         searchIndexLive.GET(
-          new NextRequest(`${MATRIX_ORIGIN}/api/settings/search-index/live`)
+          new Request(`${MATRIX_ORIGIN}/api/settings/search-index/live`)
         ),
-        updatesCheck.GET(new NextRequest(`${MATRIX_ORIGIN}/api/updates/check`)),
+        updatesCheck.GET(new Request(`${MATRIX_ORIGIN}/api/updates/check`)),
       ])) {
         expect(res.status).toBe(403)
       }
@@ -1185,7 +1179,7 @@ describeMatrix(
         'settings.read',
       ])
       const liveRedacted = await searchIndexLive.GET(
-        new NextRequest(`${MATRIX_ORIGIN}/api/settings/search-index/live`)
+        new Request(`${MATRIX_ORIGIN}/api/settings/search-index/live`)
       )
       expect(liveRedacted.status).toBe(200)
       const liveBody = await liveRedacted.json()
@@ -1197,11 +1191,8 @@ describeMatrix(
       // 4. Setup lockout, closed registration, public health/storage/favicon/avatar traversal
       currentSession = null
       expect(
-        (
-          await setupCheck.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/setup/check`)
-          )
-        ).status
+        (await setupCheck.GET(new Request(`${MATRIX_ORIGIN}/api/setup/check`)))
+          .status
       ).toBe(200)
       expect(
         (
@@ -1221,7 +1212,7 @@ describeMatrix(
       expect(
         (
           await regStatus.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/auth/registration-status`)
+            new Request(`${MATRIX_ORIGIN}/api/auth/registration-status`)
           )
         ).status
       ).toBe(200)
@@ -1240,18 +1231,17 @@ describeMatrix(
       expect(
         (
           await storageType.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/storage/type`)
+            new Request(`${MATRIX_ORIGIN}/api/storage/type`)
           )
         ).status
       ).toBe(200)
       expect(
-        (await favicon.GET(new NextRequest(`${MATRIX_ORIGIN}/api/favicon`)))
-          .status
+        (await favicon.GET(new Request(`${MATRIX_ORIGIN}/api/favicon`))).status
       ).toBe(404)
       expect(
         (
           await avatars.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/avatars/..%2Fetc%2Fpasswd`),
+            new Request(`${MATRIX_ORIGIN}/api/avatars/..%2Fetc%2Fpasswd`),
             { params: Promise.resolve({ filename: '../etc/passwd' }) }
           )
         ).status
@@ -1259,7 +1249,7 @@ describeMatrix(
       expect(
         (
           await avatars.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/avatars/nonexistent.jpg`),
+            new Request(`${MATRIX_ORIGIN}/api/avatars/nonexistent.jpg`),
             { params: Promise.resolve({ filename: 'nonexistent.jpg' }) }
           )
         ).status

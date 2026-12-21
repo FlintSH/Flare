@@ -1,5 +1,3 @@
-import type { Metadata } from 'next'
-
 import type { EmbedCard } from './card'
 
 export type EmbedMedia =
@@ -33,24 +31,36 @@ export interface EmbedDocument {
   locked?: boolean
 }
 
-type Tag =
+export type EmbedTag =
   | { tag: 'title'; text: string }
   | { tag: 'meta'; name: string; content: string }
   | { tag: 'property'; property: string; content: string }
   | { tag: 'link'; rel: string; href: string; type?: string; title?: string }
 
-function tags({ url, card, media, oembed, locked }: EmbedDocument): Tag[] {
-  const property = (name: string, content: string | number): Tag => ({
+export interface EmbedHeadOptions {
+  /**
+   * Include `<meta name="theme-color">`. Enabled for crawler documents;
+   * disabled on visitor share pages so the embed accent color does not tint
+   * the visitor's browser chrome.
+   */
+  includeThemeColor?: boolean
+}
+
+export function embedHeadTags(
+  { url, card, media, oembed, locked }: EmbedDocument,
+  { includeThemeColor = true }: EmbedHeadOptions = {}
+): EmbedTag[] {
+  const property = (name: string, content: string | number): EmbedTag => ({
     tag: 'property',
     property: name,
     content: String(content),
   })
-  const meta = (name: string, content: string): Tag => ({
+  const meta = (name: string, content: string): EmbedTag => ({
     tag: 'meta',
     name,
     content,
   })
-  const list: Tag[] = [{ tag: 'title', text: card.title }]
+  const list: EmbedTag[] = [{ tag: 'title', text: card.title }]
   if (card.description) list.push(meta('description', card.description))
   if (locked) list.push(meta('robots', 'noindex, nofollow'))
   list.push(
@@ -105,7 +115,8 @@ function tags({ url, card, media, oembed, locked }: EmbedDocument): Tag[] {
         meta('twitter:image:alt', media.alt)
       )
   }
-  if (card.color) list.push(meta('theme-color', card.color))
+  if (includeThemeColor && card.color)
+    list.push(meta('theme-color', card.color))
   if (oembed)
     list.push({
       tag: 'link',
@@ -127,7 +138,7 @@ const ESCAPES: Record<string, string> = {
 const escape = (text: string) =>
   text.replace(/[&<>"']/g, (character) => ESCAPES[character])
 
-function element(tag: Tag): string {
+function element(tag: EmbedTag): string {
   if (tag.tag === 'title') return `<title>${escape(tag.text)}</title>`
   if (tag.tag === 'meta')
     return `<meta name="${escape(tag.name)}" content="${escape(tag.content)}">`
@@ -143,6 +154,16 @@ function element(tag: Tag): string {
 }
 
 /**
+ * The `<head>` tags for one file embed, ready to splice into a document `<head>`.
+ */
+export function embedHeadHtml(
+  document: EmbedDocument,
+  options?: EmbedHeadOptions
+): string {
+  return embedHeadTags(document, options).map(element).join('\n')
+}
+
+/**
  * The page a crawler is sent: the preview's tags and a link, nothing to run
  * or style, so every tag sits at the top of a small document.
  */
@@ -151,7 +172,7 @@ export function embedHtml(document: EmbedDocument): string {
 <html lang="en">
 <head>
 <meta charset="utf-8">
-${tags(document).map(element).join('\n')}
+${embedHeadHtml(document)}
 </head>
 <body>
 <p><a href="${escape(document.url)}">${escape(document.card.title)}</a></p>
@@ -160,11 +181,47 @@ ${tags(document).map(element).join('\n')}
 `
 }
 
+export interface EmbedMetadata {
+  title: string
+  description: string | null
+  metadataBase: URL
+  robots?: { index: boolean; follow: boolean }
+  alternates: {
+    canonical: string
+    types?: {
+      'application/json+oembed': Array<{ url: string; title: string }>
+    }
+  }
+  openGraph: {
+    type: 'video.other' | 'website'
+    url: string
+    title: string
+    description?: string
+    siteName?: string
+    images?: Array<
+      | { url: string; type: string; alt: string }
+      | { url: string; width: number; height: number }
+    >
+    videos?: Array<{
+      url: string
+      secureUrl?: string
+      type: string
+      width: number
+      height: number
+    }>
+    audio?: Array<{ url: string; type: string }>
+  }
+  twitter?: {
+    card: 'summary_large_image' | 'summary'
+    title: string
+    description?: string
+    images?: Array<{ url: string; alt: string }>
+  }
+}
+
 /**
- * The same preview as the share page's metadata. It leaves out the accent
- * color, which would also tint a visitor's browser. For a video, Next.js adds
- * a Twitter card of the poster on its own, which a fetcher Flare doesn't know
- * can fall back on.
+ * Structured representation of the same preview as the share page's `<head>`.
+ * Leaves out the accent color, which would also tint a visitor's browser.
  */
 export function embedMetadata({
   url,
@@ -172,7 +229,7 @@ export function embedMetadata({
   media,
   oembed,
   locked,
-}: EmbedDocument): Metadata {
+}: EmbedDocument): EmbedMetadata {
   const description = card.description || undefined
   return {
     title: card.title,
@@ -220,7 +277,7 @@ export function embedMetadata({
       ...(media?.kind === 'audio'
         ? { audio: [{ url: media.url, type: media.type }] }
         : {}),
-    } as Metadata['openGraph'],
+    },
     ...(media?.kind === 'video'
       ? {}
       : {

@@ -2,8 +2,6 @@
 
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 
-import { useRouter } from 'next/navigation'
-
 import { AlertCircle, MoreHorizontal, Plus } from 'lucide-react'
 
 import { MetaLine } from '@/components/shared/meta-line'
@@ -48,6 +46,7 @@ import {
   saveDefaultUploadSettings,
   saveUploadProfile,
 } from '@/lib/client/upload-settings'
+import { useRouter } from '@/lib/router/navigation'
 import {
   type EffectiveUploadSettings,
   accountSettings,

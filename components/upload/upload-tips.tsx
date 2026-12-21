@@ -1,5 +1,3 @@
-import Link from 'next/link'
-
 import { CircleHelp, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -8,6 +6,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+
+import Link from '@/lib/router/link'
 
 /** Which tips the Upload page shows, before the account hides them. */
 export type UploadTipsShown = {

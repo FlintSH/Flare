@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import { POST as passkeyOptions } from '@/app/api/auth/passkeys/options/route'
 import { POST as enableTotp } from '@/app/api/auth/security/totp/enable/route'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -60,17 +58,11 @@ describe('passkey sign-in options', () => {
         options: { challenge: 'public-challenge' },
         challengeId: 'challenge-id',
       })
-      // What the route set before the cookie had one owner.
       const secure = origin.startsWith('https:')
-      const before = NextResponse.json({})
-      before.cookies.set(
-        secure ? '__Host-flare-passkey-challenge' : 'flare-passkey-challenge',
-        'browser-binding',
-        { httpOnly: true, sameSite: 'strict', secure, path: '/', maxAge: 300 }
-      )
-      expect(response.headers.get('set-cookie')).toBe(
-        before.headers.get('set-cookie')
-      )
+      const expectedCookie = secure
+        ? '__Host-flare-passkey-challenge=browser-binding; Max-Age=300; Path=/; HttpOnly; Secure; SameSite=Strict'
+        : 'flare-passkey-challenge=browser-binding; Max-Age=300; Path=/; HttpOnly; SameSite=Strict'
+      expect(response.headers.get('set-cookie')).toBe(expectedCookie)
     }
   )
 })

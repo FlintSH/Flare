@@ -45,7 +45,7 @@ const state = vi.hoisted(() => ({
   session: null as unknown,
   config: null as unknown,
 }))
-vi.mock('next-auth', async (original) => ({
+vi.mock('@/lib/auth/server', async (original) => ({
   ...(await original<object>()),
   getServerSession: async () => state.session,
 }))

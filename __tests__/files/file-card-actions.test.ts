@@ -8,16 +8,17 @@ import { FileCard } from '@/components/dashboard/file-card'
 import { FolderBrowser } from '@/components/folders/folder-browser'
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     data: { user: { id: 'owner', permissions: session.permissions } },
     status: 'authenticated',
   }),
 }))
 // Menus render their items as if open.
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ push: () => {} }),
   useSearchParams: () => new URLSearchParams(),
+  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/components/ui/dropdown-menu', () => {
   const part = ({ children }: { children?: React.ReactNode }) =>

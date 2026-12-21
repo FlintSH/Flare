@@ -3,11 +3,12 @@
 import { useState } from 'react'
 
 import { Fingerprint } from 'lucide-react'
-import { useSession } from 'next-auth/react'
 
 import { signInWithPasskey } from '@/components/auth/passkey-sign-in'
 import { passkeyError } from '@/components/auth/security-api'
 import { Button } from '@/components/ui/button'
+
+import { useSession } from '@/lib/auth/client'
 
 export function PasskeyConfirmation({
   busy,

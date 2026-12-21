@@ -1,0 +1,226 @@
+import { type Stats, createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import path from 'node:path'
+import { Readable } from 'node:stream'
+
+const MIME_TYPES: Record<string, string> = {
+  '.css': 'text/css; charset=utf-8',
+  '.gif': 'image/gif',
+  '.html': 'text/html; charset=utf-8',
+  '.ico': 'image/x-icon',
+  '.jpeg': 'image/jpeg',
+  '.jpg': 'image/jpeg',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.otf': 'font/otf',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+}
+
+export const DIST_CLIENT_DIR = path.resolve(process.cwd(), 'dist', 'client')
+export const DIST_ASSETS_DIR = path.join(DIST_CLIENT_DIR, 'assets')
+export const PUBLIC_DIR = path.resolve(process.cwd(), 'public')
+
+function contentTypeFor(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase()
+  return MIME_TYPES[ext] ?? 'application/octet-stream'
+}
+
+function resolveSafePath(rootDir: string, relativePath: string): string | null {
+  if (!relativePath || relativePath.includes('\0')) return null
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(relativePath)
+  } catch {
+    return null
+  }
+  if (decoded.includes('\0') || decoded.includes('\\')) return null
+
+  const normalized = path.posix.normalize(`/${decoded}`).replace(/^\/+/, '')
+  if (!normalized || normalized.startsWith('..')) return null
+
+  const fullPath = path.resolve(rootDir, normalized)
+  const rootPrefix = rootDir.endsWith(path.sep)
+    ? rootDir
+    : `${rootDir}${path.sep}`
+  if (fullPath !== rootDir && !fullPath.startsWith(rootPrefix)) return null
+  return fullPath
+}
+
+const PRECOMPRESSED_EXTENSIONS = new Set([
+  '.css',
+  '.js',
+  '.json',
+  '.mjs',
+  '.svg',
+  '.webmanifest',
+])
+
+function buildEtag(size: number, mtimeMs: number, encoding?: string): string {
+  const suffix = encoding ? `-${encoding}` : ''
+  return `W/"${size.toString(16)}-${Math.floor(mtimeMs).toString(16)}${suffix}"`
+}
+
+function acceptedEncodings(header: string | null): Set<string> {
+  const result = new Set<string>()
+  if (!header) return result
+  for (const part of header.split(',')) {
+    const [rawName, ...params] = part.trim().toLowerCase().split(';')
+    if (!rawName) continue
+    const qParam = params.find((p) => p.trim().startsWith('q='))
+    if (qParam && Number.parseFloat(qParam.trim().slice(2)) === 0) continue
+    result.add(rawName)
+  }
+  return result
+}
+
+async function resolvePrecompressedVariant(
+  fullPath: string,
+  acceptEncoding: string | null
+): Promise<{
+  filePath: string
+  fileStat: Stats
+  encoding: 'br' | 'gzip'
+} | null> {
+  const ext = path.extname(fullPath).toLowerCase()
+  if (!PRECOMPRESSED_EXTENSIONS.has(ext)) return null
+
+  const accepted = acceptedEncodings(acceptEncoding)
+  const candidates: Array<{ ext: string; encoding: 'br' | 'gzip' }> = []
+  if (accepted.has('br')) candidates.push({ ext: '.br', encoding: 'br' })
+  if (accepted.has('gzip')) candidates.push({ ext: '.gz', encoding: 'gzip' })
+
+  for (const candidate of candidates) {
+    const candidatePath = `${fullPath}${candidate.ext}`
+    try {
+      const candidateStat = await stat(candidatePath)
+      if (candidateStat.isFile()) {
+        return {
+          filePath: candidatePath,
+          fileStat: candidateStat,
+          encoding: candidate.encoding,
+        }
+      }
+    } catch {
+      // Fall back to next accepted encoding or raw asset.
+    }
+  }
+  return null
+}
+
+/**
+ * Serves a single static file from `rootDir` if it exists and is a regular
+ * file. Returns `null` when missing so callers can fall through to app routes.
+ */
+export async function serveStaticFile(
+  request: Request,
+  rootDir: string,
+  relativePath: string,
+  cacheControl: string
+): Promise<Response | null> {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return null
+
+  const fullPath = resolveSafePath(rootDir, relativePath)
+  if (!fullPath) return null
+
+  let fileStat
+  try {
+    fileStat = await stat(fullPath)
+  } catch {
+    return null
+  }
+  if (!fileStat.isFile()) return null
+
+  const variant = await resolvePrecompressedVariant(
+    fullPath,
+    request.headers.get('accept-encoding')
+  )
+  const servedPath = variant ? variant.filePath : fullPath
+  const servedStat = variant ? variant.fileStat : fileStat
+
+  const etag = buildEtag(servedStat.size, servedStat.mtimeMs, variant?.encoding)
+  const headers: Record<string, string> = {
+    'Content-Type': contentTypeFor(fullPath),
+    'Cache-Control': cacheControl,
+    ETag: etag,
+    'Last-Modified': fileStat.mtime.toUTCString(),
+    'X-Content-Type-Options': 'nosniff',
+  }
+  if (PRECOMPRESSED_EXTENSIONS.has(path.extname(fullPath).toLowerCase())) {
+    headers.Vary = 'Accept-Encoding'
+  }
+  if (variant) {
+    headers['Content-Encoding'] = variant.encoding
+  }
+
+  const ifNoneMatch = request.headers.get('if-none-match')
+  if (
+    ifNoneMatch &&
+    ifNoneMatch.split(',').some((tag) => tag.trim() === etag)
+  ) {
+    return new Response(null, { status: 304, headers })
+  }
+
+  headers['Content-Length'] = String(servedStat.size)
+  if (request.method === 'HEAD') {
+    return new Response(null, { status: 200, headers })
+  }
+
+  const stream = createReadStream(servedPath)
+  const webStream = Readable.toWeb(stream) as ReadableStream<Uint8Array>
+  return new Response(webStream, { status: 200, headers })
+}
+
+/**
+ * Attempts to serve built Vite client assets (`/assets/*`) or public static
+ * files (`/fonts/*`, `/logos/*`, `/icon.svg`, `/video-poster.png`).
+ */
+const PUBLIC_STATIC_FILES = new Set([
+  '/banner.png',
+  '/hyprland.svg',
+  '/icon.svg',
+  '/video-poster.png',
+  '/wayland.svg',
+])
+
+export async function serveStaticAsset(
+  request: Request,
+  pathname: string
+): Promise<Response | null> {
+  if (pathname.startsWith('/assets/')) {
+    return serveStaticFile(
+      request,
+      DIST_ASSETS_DIR,
+      pathname.slice('/assets/'.length),
+      'public, max-age=31536000, immutable'
+    )
+  }
+
+  if (pathname.startsWith('/fonts/')) {
+    return serveStaticFile(
+      request,
+      PUBLIC_DIR,
+      pathname.slice(1),
+      'public, max-age=31536000, immutable'
+    )
+  }
+
+  if (PUBLIC_STATIC_FILES.has(pathname) || pathname.startsWith('/logos/')) {
+    return serveStaticFile(
+      request,
+      PUBLIC_DIR,
+      pathname.slice(1),
+      'public, max-age=86400'
+    )
+  }
+
+  return null
+}

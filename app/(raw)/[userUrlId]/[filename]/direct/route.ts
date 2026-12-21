@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import { authorizeFile } from '@/lib/files/delivery'
 import { fileUrls } from '@/lib/files/urls'
 import { preflight } from '@/lib/http/cors'
@@ -35,10 +33,10 @@ export const GET = api(
       file.mimeType
     )
     if (directUrl) {
-      return NextResponse.json({ url: directUrl })
+      return Response.json({ url: directUrl })
     }
 
-    return NextResponse.json({ url: fileUrls(file, { password }).raw })
+    return Response.json({ url: fileUrls(file, { password }).raw })
   },
   { audit: { action: 'file.read', category: 'files' } }
 )

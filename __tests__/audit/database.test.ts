@@ -1,5 +1,3 @@
-import { NextRequest } from 'next/server'
-
 import { type Prisma, PrismaClient } from '@prisma/client'
 import { Readable } from 'node:stream'
 import {
@@ -874,7 +872,7 @@ suite.sequential('audit against disposable PostgreSQL', () => {
     ])
 
     const download = await files(
-      new NextRequest(
+      new Request(
         'https://flare.test/api/files/audit-actor/shared.txt?download=true'
       ),
       { params: Promise.resolve({ path: ['audit-actor', 'shared.txt'] }) }

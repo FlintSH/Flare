@@ -11,7 +11,7 @@ const { session, passThrough } = vi.hoisted(() => ({
   session: { permissions: [] as string[] },
   passThrough: ({ children }: { children?: ReactNode }) => children,
 }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     data: { user: { id: 'owner', permissions: session.permissions } },
     status: 'authenticated',

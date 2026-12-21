@@ -1,6 +1,4 @@
-import { NextRequest } from 'next/server'
-
-import { proxy } from '@/proxy'
+import { evaluatePageMiddleware } from '@/server/middleware'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { isFileUrlPath } from '@/lib/middleware/constants'
@@ -10,16 +8,16 @@ beforeAll(() => {
 })
 
 function request(path: string, userAgent = 'Mozilla/5.0 Firefox/131.0') {
-  return new NextRequest(new URL(path, 'http://localhost:3000'), {
+  return new Request(new URL(path, 'http://localhost:3000'), {
     headers: { 'user-agent': userAgent },
   })
 }
 
-// A signed-out request reaches Flare when the proxy passes it on rather
+// A signed-out request reaches Flare when page middleware passes it on rather
 // than redirecting it to the sign-in page.
 async function reachesFlare(path: string, userAgent?: string) {
-  const response = await proxy(request(path, userAgent))
-  return response.headers.get('x-middleware-next') === '1'
+  const decision = await evaluatePageMiddleware(request(path, userAgent))
+  return decision.kind === 'next'
 }
 
 describe('public file paths', () => {
@@ -73,7 +71,7 @@ describe('public file paths', () => {
   })
 })
 
-describe('signed-out proxy handling', () => {
+describe('signed-out middleware handling', () => {
   it('lets signed-out visitors open public files without an extension', async () => {
     for (const path of [
       '/abc12/readme',
@@ -88,11 +86,14 @@ describe('signed-out proxy handling', () => {
 
   it('still sends signed-out visitors from app pages to sign in', async () => {
     for (const path of ['/dashboard/files', '/dashboard/settings']) {
-      const response = await proxy(request(path))
-      expect(response.status, path).toBe(307)
-      expect(new URL(response.headers.get('location')!).pathname).toBe(
-        '/auth/login'
-      )
+      const decision = await evaluatePageMiddleware(request(path))
+      expect(decision.kind, path).toBe('response')
+      if (decision.kind === 'response') {
+        expect(decision.response.status, path).toBe(307)
+        expect(
+          new URL(decision.response.headers.get('location')!).pathname
+        ).toBe('/auth/login')
+      }
     }
   })
 
@@ -116,21 +117,27 @@ describe('signed-out proxy handling', () => {
   })
 
   it('sends a signed-out visitor from the consent screen to sign in', async () => {
-    const response = await proxy(request('/auth/connect?request=blob'))
-    expect(response.status).toBe(307)
-    expect(new URL(response.headers.get('location')!).pathname).toBe(
-      '/auth/login'
+    const decision = await evaluatePageMiddleware(
+      request('/auth/connect?request=blob')
     )
+    expect(decision.kind).toBe('response')
+    if (decision.kind === 'response') {
+      expect(decision.response.status).toBe(307)
+      expect(new URL(decision.response.headers.get('location')!).pathname).toBe(
+        '/auth/login'
+      )
+    }
   })
 })
 
 describe('link-preview fetchers', () => {
   const DISCORD = 'Mozilla/5.0 (compatible; Discordbot/2.0)'
-  // Where the proxy sends a request without telling the client.
+
+  // Where page middleware internally dispatches a request without telling the client.
   async function rewrittenTo(path: string, userAgent: string) {
-    const response = await proxy(request(path, userAgent))
-    const target = response.headers.get('x-middleware-rewrite')
-    return target && new URL(target).pathname + new URL(target).search
+    const decision = await evaluatePageMiddleware(request(path, userAgent))
+    if (decision.kind !== 'crawler-embed') return null
+    return `${decision.target.pathname}${decision.target.search}`
   }
 
   it("answers a share page request with the file's preview", async () => {
@@ -176,9 +183,13 @@ describe('link-preview fetchers', () => {
   })
 
   it('never previews an app page', async () => {
-    const response = await proxy(request('/dashboard/files', DISCORD))
-    expect(response.headers.get('x-middleware-rewrite')).toBeNull()
-    expect(response.status).toBe(307)
+    const decision = await evaluatePageMiddleware(
+      request('/dashboard/files', DISCORD)
+    )
+    expect(decision.kind).toBe('response')
+    if (decision.kind === 'response') {
+      expect(decision.response.status).toBe(307)
+    }
   })
 
   it('lets a fetcher read the video poster without a session', async () => {

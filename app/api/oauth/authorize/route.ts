@@ -1,7 +1,5 @@
-import { getServerSession } from 'next-auth'
-
 import { setAuditTarget } from '@/lib/audit'
-import { authOptions } from '@/lib/auth'
+import { getServerSession } from '@/lib/auth/server'
 import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { requireSession } from '@/lib/http/access'
 import { readJson } from '@/lib/http/request'
@@ -62,7 +60,7 @@ export const GET = whileOn(
       name: checked.client.name,
     })
     const secure = issuer(request).startsWith('https:')
-    const user = (await getServerSession(authOptions))?.user
+    const user = (await getServerSession(request))?.user
     if (user && !user.emailAccessRequired)
       return redirectTo(
         `${CONSENT_PATH}?request=${encodeURIComponent(signConsentRequest(checked, user.id))}`,

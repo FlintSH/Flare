@@ -13,18 +13,22 @@ import { DEFAULT_CONFIG, type FlareConfig } from '@/lib/config'
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
 const address = vi.hoisted(() => ({ section: 'access' }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: () => {} }) }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: { user: { id: 'operator', permissions: session.permissions } },
   }),
 }))
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ refresh: () => {}, replace: () => {}, push: () => {} }),
   usePathname: () => '/dashboard/settings',
   useSearchParams: () => new URLSearchParams(`section=${address.section}`),
+  useLinkStatus: () => ({ pending: false }),
 }))
-vi.mock('next/image', () => ({ default: () => null }))
+vi.mock('@/components/shared/image', () => ({
+  default: () => null,
+  Image: () => null,
+}))
 vi.mock('@/components/customization/customization-studio', () => ({
   CustomizationStudio: () => null,
 }))

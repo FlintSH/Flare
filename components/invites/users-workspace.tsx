@@ -2,13 +2,12 @@
 
 import { useEffect } from 'react'
 
-import { useSearchParams } from 'next/navigation'
-
 import { UserList } from '@/components/dashboard/user-list'
 import { InviteManager } from '@/components/invites/invite-manager'
 import { pagePanelClassName } from '@/components/layout/page-header'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
+import { useSearchParams } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
 import { NEW_INTENT_PARAM } from '@/hooks/use-new-intent'
