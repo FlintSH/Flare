@@ -6,11 +6,12 @@
  * Inter comes in two files made from the bundled TTF by
  * scripts/fonts/split-inter.py. Every page preloads the Latin file; the
  * browser fetches the other one only for a page showing a character in its
- * range, such as a Cyrillic or Greek file name.
+ * range, such as a Cyrillic or Greek file name. The build copies both under
+ * names with their content hash, so a browser never keeps an earlier split.
  */
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/Inter-latin.woff2') format('woff2');
+  src: url('./fonts/Inter-latin.woff2') format('woff2');
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -23,7 +24,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/Inter-other.woff2') format('woff2');
+  src: url('./fonts/Inter-other.woff2') format('woff2');
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -62,8 +63,24 @@
     U+1F850, U+1F852;
 }
 
+/*
+ * Arial resized to Inter's measurements, which text uses until Inter arrives,
+ * so lines don't move when it swaps in. The values are next/font's for Inter.
+ */
+@font-face {
+  font-family: 'Inter Fallback';
+  src: local('Arial');
+  ascent-override: 89.79%;
+  descent-override: 22.36%;
+  line-gap-override: 0%;
+  size-adjust: 107.89%;
+}
+
 :root {
-  --font-inter: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-inter: 'Inter', 'Inter Fallback', ui-sans-serif, system-ui, sans-serif;
+  /* Named in custom CSS written for Flare 3.1 and 3.2. */
+  --font-inter-latin: 'Inter', 'Inter Fallback';
+  --font-inter-other: 'Inter';
 }
 
 html {

@@ -1,5 +1,9 @@
+import {
+  resetAssetManifestCache,
+  setAssetManifestForTest,
+} from '@/server/html/manifest'
 import { renderSpaShell } from '@/server/html/shell'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { pageSetupStatus } from '@/lib/setup/status'
 
@@ -41,6 +45,16 @@ async function renderShell(sessionLoader: () => Promise<unknown>) {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.findFirst.mockResolvedValue({ id: 'admin' })
+  setAssetManifestForTest({
+    'app/fonts/Inter-latin.woff2': {
+      file: 'assets/Inter-latin-test.woff2',
+      src: 'app/fonts/Inter-latin.woff2',
+    },
+  })
+})
+
+afterEach(() => {
+  resetAssetManifestCache()
 })
 
 describe('SPA HTML shell', () => {
@@ -54,7 +68,7 @@ describe('SPA HTML shell', () => {
       expect(html).toContain('<!DOCTYPE html>')
       expect(html).toContain('<div id="root"></div>')
       expect(html).toContain(
-        '<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/inter/Inter-latin.woff2">'
+        '<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/Inter-latin-test.woff2">'
       )
       expect(html).toContain('<style id="theme-initializer">')
       expect(readBootstrap(html)).toEqual({

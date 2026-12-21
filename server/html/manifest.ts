@@ -213,6 +213,27 @@ export function getSharePageStylesheets(): string[] {
   return resolveProductionEntry(manifest, MAIN_ENTRY).stylesheets
 }
 
+const LATIN_FONT = 'app/fonts/Inter-latin.woff2'
+
+/**
+ * The Latin Inter file every page preloads, at the address the stylesheet
+ * loads it from: the build's hashed copy, or the source file in dev.
+ */
+export function getFontPreloadHref(): string | null {
+  if (isDevMode()) return `/${LATIN_FONT}`
+  const entry = loadManifest()?.[LATIN_FONT]
+  return entry ? withLeadingSlash(entry.file) : null
+}
+
+/**
+ * Where the build put a source file, such as `app/fonts/Inter-other.woff2`,
+ * relative to `dist/client`. Null in dev and when the build has no copy.
+ */
+export function getBuiltAssetFile(source: string): string | null {
+  if (isDevMode()) return null
+  return loadManifest()?.[source]?.file ?? null
+}
+
 /** Assets for the progressive share island (`client/share-island.tsx`). */
 export function getShareIslandAssets(): ResolvedEntryAssets {
   if (isDevMode()) {

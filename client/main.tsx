@@ -5,7 +5,10 @@ import { createRoot } from 'react-dom/client'
 
 import { App } from './App'
 import { captureEarlyLoginState, readInitialBootstrap } from './bootstrap'
+import { installChunkRecovery } from './chunk-recovery'
 import { preloadRouteChunk } from './pages/routes'
+
+installChunkRecovery()
 
 const container =
   document.getElementById('root') ?? document.getElementById('__flare_root__')

@@ -2,6 +2,7 @@
  * Upload profile constants, defaults and browser-safe helpers, apart from the
  * Zod schemas in `schema.ts`, so client routes don't bundle the validator.
  */
+import { characterCount } from '@/lib/utils/text'
 
 export const EXPIRATION_VALUES = [
   'DISABLED',
@@ -103,6 +104,11 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 
 const INVALID_RECIPE = 'Not a valid Flare upload profile file.'
 
+const hasLengthBetween = (value: string, min: number, max: number) => {
+  const length = characterCount(value)
+  return length >= min && length <= max
+}
+
 /** Browser-safe strict validation matching `uploadRecipeSchema`. */
 export function parseUploadRecipe(content: unknown): UploadRecipe {
   if (!isPlainObject(content)) throw new Error(INVALID_RECIPE)
@@ -126,7 +132,7 @@ export function parseUploadRecipe(content: unknown): UploadRecipe {
   }
 
   const name = content.profile.name.trim()
-  if (name.length < 1 || name.length > PROFILE_NAME_MAX_LENGTH)
+  if (!hasLengthBetween(name, 1, PROFILE_NAME_MAX_LENGTH))
     throw new Error(INVALID_RECIPE)
 
   const rawOptions = content.profile.options
@@ -178,7 +184,7 @@ export function parseUploadRecipe(content: unknown): UploadRecipe {
       !Array.isArray(rawOptions.tagIds) ||
       rawOptions.tagIds.length > PROFILE_TAG_LIMIT ||
       !rawOptions.tagIds.every(
-        (id) => typeof id === 'string' && id.length >= 1 && id.length <= 100
+        (id) => typeof id === 'string' && hasLengthBetween(id, 1, 100)
       )
     ) {
       throw new Error(INVALID_RECIPE)
@@ -189,8 +195,7 @@ export function parseUploadRecipe(content: unknown): UploadRecipe {
     if (
       rawOptions.folderId !== null &&
       (typeof rawOptions.folderId !== 'string' ||
-        rawOptions.folderId.length < 1 ||
-        rawOptions.folderId.length > 128)
+        !hasLengthBetween(rawOptions.folderId, 1, 128))
     ) {
       throw new Error(INVALID_RECIPE)
     }

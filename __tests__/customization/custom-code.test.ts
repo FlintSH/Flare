@@ -186,10 +186,10 @@ describe('custom code on the page', () => {
 
     // Inter @font-face and --font-inter remain defined in globals.css.
     const stylesheet = readFileSync('app/globals.css', 'utf8')
-    expect(stylesheet).toContain("src: url('/fonts/inter/Inter-latin.woff2')")
-    expect(stylesheet).toContain("src: url('/fonts/inter/Inter-other.woff2')")
+    expect(stylesheet).toContain("src: url('./fonts/Inter-latin.woff2')")
+    expect(stylesheet).toContain("src: url('./fonts/Inter-other.woff2')")
     expect(stylesheet).toMatch(
-      /:root \{[^}]*--font-inter: 'Inter', ui-sans-serif, system-ui, sans-serif;/
+      /:root \{[^}]*--font-inter: 'Inter', 'Inter Fallback', ui-sans-serif, system-ui, sans-serif;/
     )
   })
 })
