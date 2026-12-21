@@ -874,6 +874,83 @@ suite('account security against disposable PostgreSQL', () => {
     }
   })
 
+  it('upgrades a legacy bcrypt hash on sign-in without auditing it as a password change', async () => {
+    const { auditSettled } = await import('@/lib/audit')
+    const audited = () =>
+      prisma.auditEvent.count({ where: { targetId: 'security-owner' } })
+    const before = await audited()
+
+    expect(
+      await authorizeProvider()({
+        email: 'test@example.invalid',
+        password: 'correct test password',
+      })
+    ).toMatchObject({ id: 'security-owner', sessionVersion: 1 })
+    await auditSettled()
+
+    expect(
+      await prisma.user.findUniqueOrThrow({
+        where: { id: 'security-owner' },
+        select: { password: true, sessionVersion: true },
+      })
+    ).toEqual({
+      password: expect.stringMatching(/^\$argon2id\$/),
+      sessionVersion: 1,
+    })
+    expect(await audited()).toBe(before)
+  })
+
+  it.each([
+    { change: 'upgraded the same password', next: 'correct test password' },
+    { change: 'replaced the password', next: 'a different password' },
+  ])(
+    'rechecks the password when a concurrent request $change after it was read',
+    async ({ next }) => {
+      const { hashPassword } = await import('@/lib/security/password-hash')
+      const upgraded = await hashPassword(next)
+      const lookup = prisma.user.findUnique.bind(prisma.user)
+      // The other request's write lands between this one's read and its lock.
+      const spy = vi
+        .spyOn(prisma.user, 'findUnique')
+        .mockImplementationOnce((async (
+          args: Parameters<typeof prisma.user.findUnique>[0]
+        ) => {
+          const snapshot = await lookup(args)
+          await prisma.user.update({
+            where: { id: 'security-owner' },
+            data: { password: upgraded },
+          })
+          return snapshot
+        }) as unknown as typeof prisma.user.findUnique)
+      try {
+        const result = await authorizeProvider()({
+          email: 'test@example.invalid',
+          password: 'correct test password',
+        })
+        if (next === 'correct test password') {
+          expect(result).toMatchObject({ id: 'security-owner' })
+          // Nothing for the login history: the session records the success.
+          expect(await prisma.loginAttempt.count()).toBe(0)
+        } else {
+          expect(result).toBeNull()
+          expect(await prisma.loginAttempt.findFirstOrThrow()).toMatchObject({
+            outcome: 'failure',
+          })
+        }
+      } finally {
+        spy.mockRestore()
+      }
+      // The stored hash is the other request's, not rewritten again.
+      expect(
+        (
+          await prisma.user.findUniqueOrThrow({
+            where: { id: 'security-owner' },
+          })
+        ).password
+      ).toBe(upgraded)
+    }
+  )
+
   it('rejects stale JWT versions and ignores client attempts to refresh authentication proof', async () => {
     const jwt = auth.authOptions.callbacks!.jwt as unknown as (
       input: Record<string, unknown>

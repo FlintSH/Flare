@@ -160,6 +160,8 @@ A fresh request to `/api/avatars/{filename}` returns `404` for a key no longer r
 
 Use `/auth/login?local=1` to reach password sign-in as a local administrator. Check the configured issuer's discovery URL and the provider redirect URI, which must be `https://your-host/api/auth/callback/oidc`.
 
+For a generic SSO failure, search the server log for `SSO sign-in failed:`. The rest of the line is the reason, such as a token endpoint answer (`OIDC token exchange failed with status 400: invalid_client`) or an ID token check. [What Flare checks](/admin/sso#what-flare-checks) lists them.
+
 An **account already exists** error does not mean a user can link it by matching an email address. Local accounts remain local; existing OIDC accounts remain tied to the original issuer and subject. With auto-provisioning disabled, a manually created account with the same email is not a linked identity. [OIDC behavior and error guide](/admin/sso).
 
 ## Account email is not arriving
