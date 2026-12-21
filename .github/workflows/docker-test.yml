@@ -96,9 +96,11 @@ jobs:
 
           # The image's own startup applies the migrations. Checking health
           # every second while it starts shows a healthy container at once,
-          # rather than at the next of Docker's 5-second checks.
+          # rather than at the next of Docker's 5-second checks. The port is
+          # for the next step's download.
           docker run --name flare-test -d \
             --health-start-interval 1s \
+            -p 127.0.0.1:3000:3000 \
             -e DATABASE_URL=postgresql://postgres:postgres@postgres:5432/flare_test \
             -e NEXTAUTH_SECRET=flare-docker-test-disposable-session-secret \
             -e NEXTAUTH_URL=http://localhost:3000 \
@@ -122,6 +124,14 @@ jobs:
               # The app must be able to write where it keeps uploads and temporary files.
               docker exec --user nextjs flare-test sh -c 'touch /app/.write-test /app/uploads/.write-test /app/tmp/.write-test && rm /app/.write-test /app/uploads/.write-test /app/tmp/.write-test'
               echo "The app user can write its directories"
+              # docker stop signals only PID 1, so that must be Flare's Bun
+              # process itself, running as nextjs, with no su in between.
+              pid1=$(docker exec flare-test cat /proc/1/status | awk '/^(Name|Uid|Gid|Groups):/ { $1 = $1; print }' | paste -sd ' ' -)
+              echo "PID 1: $pid1"
+              if [ "$pid1" != 'Name: bun Uid: 1001 1001 1001 1001 Gid: 1001 1001 1001 1001 Groups: 1001' ]; then
+                echo "PID 1 must be bun running as 1001:1001"
+                exit 1
+              fi
               exit 0
             fi
             if [ "$state" != 'running starting' ] || [ $SECONDS -ge $deadline ]; then
@@ -133,3 +143,58 @@ jobs:
           docker inspect --format '{{json .State.Health}}' flare-test || true
           docker logs flare-test || true
           exit 1
+
+      # docker stop sends SIGTERM and kills the container once its timeout
+      # runs out. Flare must finish an upload it is receiving, answer it, and
+      # then exit with status 0. Under su the upload was cut 2 seconds after
+      # the signal and the container exited with status 143. A download
+      # would fail here even so: Flare exits once its last bytes are queued,
+      # and Docker drops what is still queued in the container's network.
+      - name: Test that docker stop lets an upload finish
+        run: |
+          url=http://localhost:3000
+          work=$RUNNER_TEMP/drain
+          mkdir -p "$work"
+          cookies=$work/cookies
+          fail() {
+            echo "$1"
+            docker logs flare-test 2>&1 | tail -n 40 || true
+            exit 1
+          }
+
+          # A disposable administrator, signed in.
+          out=$(curl --fail-with-body -sS -H 'Content-Type: application/json' \
+            -d '{"admin":{"name":"Docker Test","email":"admin@docker.test","password":"docker-test-disposable-password"},"storage":{"provider":"local","s3":{"bucket":"","region":"","accessKeyId":"","secretAccessKey":"","forcePathStyle":false}},"registrations":{"enabled":false}}' \
+            "$url/api/setup") || fail "Setup failed: $out"
+          csrf=$(curl -fsS -c "$cookies" "$url/api/auth/csrf" | jq -er .csrfToken) || fail 'No CSRF token'
+          out=$(curl --fail-with-body -sS -b "$cookies" -c "$cookies" \
+            --data-urlencode "csrfToken=$csrf" \
+            --data-urlencode email=admin@docker.test \
+            --data-urlencode password=docker-test-disposable-password \
+            --data-urlencode json=true \
+            "$url/api/auth/callback/credentials") || fail "Sign-in failed: $out"
+          head -c 64M /dev/urandom > "$work/upload.bin"
+          bytes=$(stat -c %s "$work/upload.bin")
+
+          # At 4 MiB/s the upload takes 16 seconds, so it is still arriving
+          # when docker stop starts, 3 seconds in.
+          curl --fail-with-body -sS -b "$cookies" --limit-rate 4M \
+            -F "file=@$work/upload.bin" -o "$work/answer.json" "$url/api/files" &
+          upload=$!
+          sleep 3
+          kill -0 "$upload" 2> /dev/null || fail 'The upload ended before docker stop'
+          started=$SECONDS
+          docker stop -t 30 flare-test
+          took=$((SECONDS - started))
+          curl_status=0
+          wait "$upload" || curl_status=$?
+          exit_status=$(docker inspect --format '{{.State.ExitCode}}' flare-test)
+          stored=$(jq -r '.data.size // 0' "$work/answer.json" 2> /dev/null || echo 0)
+          echo "docker stop took ${took}s; the container exited with status $exit_status; curl exited with status $curl_status; Flare stored $stored of $bytes bytes"
+
+          docker logs flare-test 2>&1 | grep -F 'Received SIGTERM' || fail 'Flare never got SIGTERM'
+          if [ "$curl_status" != 0 ] || [ "$stored" != "$bytes" ]; then
+            fail "The upload did not finish: $(head -c 300 "$work/answer.json" 2> /dev/null)"
+          fi
+          [ "$exit_status" = 0 ] || fail "The container exited with status $exit_status instead of 0"
+          echo "The upload finished and Flare exited cleanly"

@@ -4,6 +4,11 @@ PRISMA_CLI="/app/node_modules/prisma/build/index.js"
 export CHECKPOINT_DISABLE=1
 export PRISMA_HIDE_UPDATE_MESSAGE=1
 
+# In the image this script is PID 1 until it starts Flare, and PID 1 ignores
+# a signal it has no trap for. Stop once the current step ends.
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
 # Connect without migrating, so a failing migration stops the start with its
 # own error instead of being retried as an unreachable database. A missing
 # database counts as reachable: migrate deploy creates it.
