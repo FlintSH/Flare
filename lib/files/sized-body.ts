@@ -1,5 +1,8 @@
+import { open } from 'node:fs/promises'
+
 import type { ByteRange } from '@/lib/http/byte-range'
 import type { StorageProvider } from '@/lib/storage/types'
+import { untilAborted } from '@/lib/storage/unanswered'
 
 /**
  * Bun.serve (1.4.2) frames every `ReadableStream` body with chunked transfer
@@ -18,6 +21,18 @@ export function sendsStreamsWithoutLength(): boolean {
  */
 export const SIZED_BODY_BYTES = 512 * 1024
 
+/** A stored object on this machine's disk, for Bun to send. */
+export interface LocalFileBody {
+  /** The file, or the range of it, as a body Bun sends with its length. */
+  body: Blob
+  /**
+   * Open the file for reading and close it again. Bun opens `body` only after
+   * the handler returns and passes a file it can't open to the server's error
+   * handler, so a missing or unreadable file has to fail here instead.
+   */
+  check(signal?: AbortSignal): Promise<void>
+}
+
 /**
  * A stored object on this machine's disk as a body Bun sends with its length,
  * using `sendfile` for large files. `null` when the bytes have to stream: not
@@ -30,10 +45,19 @@ export function localFileBody(
   path: string,
   range: ByteRange | null,
   headers: Record<string, string>
-): Blob | null {
+): LocalFileBody | null {
   if (!sendsStreamsWithoutLength() || !storage.localPath) return null
   if (!Object.keys(headers).some((n) => /^content-disposition$/i.test(n)))
     return null
-  const file = Bun.file(storage.localPath(path))
-  return range ? file.slice(range.start, range.end + 1) : file
+  const fullPath = storage.localPath(path)
+  const file = Bun.file(fullPath)
+  return {
+    body: range ? file.slice(range.start, range.end + 1) : file,
+    // The handle is closed even when the wait for it is given up.
+    check: (signal) =>
+      untilAborted(
+        open(fullPath, 'r').then((handle) => handle.close()),
+        signal
+      ),
+  }
 }

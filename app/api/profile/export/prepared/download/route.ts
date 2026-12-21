@@ -130,16 +130,15 @@ export const GET = api((request) =>
       if (local) {
         try {
           // Bun opens the file once this returns: a ZIP deleted or expired
-          // meanwhile answers 404 rather than Bun's own error page.
-          await storage.getFileSize(
-            prepared.path,
+          // meanwhile answers 404 rather than Bun's error.
+          await local.check(
             AbortSignal.any([
               request.signal,
               AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
             ])
           )
           if (left() <= 0) throw gone()
-          return new Response(local, {
+          return new Response(local.body, {
             status: range ? 206 : 200,
             headers: responseHeaders,
           })

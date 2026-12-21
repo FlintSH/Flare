@@ -2,7 +2,7 @@ import { createApp } from '@/server/app'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream } from 'node:fs'
-import { mkdtemp, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -323,6 +323,30 @@ describe.skipIf(!onBun)('file bytes on the wire', () => {
     const response = await wire('/owner/going.bin/raw')
     expect(response.status).toBe(404)
   })
+
+  // Root opens a file whatever its mode.
+  it.skipIf(process.getuid?.() === 0)(
+    'counts nothing for a local file it cannot open',
+    async () => {
+      const locked = join(root, 'locked.bin')
+      await writeFile(locked, small)
+      await chmod(locked, 0o000)
+      mocks.file = fileRow('locked.bin')
+      let counted = 0
+      mocks.onCount = async () => {
+        counted++
+      }
+      try {
+        const response = await wire('/owner/locked.bin/raw')
+        expect(counted).toBe(0)
+        expect(response.status).toBe(500)
+        // Flare's own answer, not one from Bun's error handler.
+        expect(response.header('content-type')).toMatch(/^application\/json/)
+      } finally {
+        await chmod(locked, 0o600)
+      }
+    }
+  )
 
   it('never lets Bun name the stored object in Content-Disposition', async () => {
     mocks.file = fileRow('small.bin', 'image/png')

@@ -24,6 +24,7 @@ import {
 } from './access'
 import { contentDisposition } from './content-disposition'
 import {
+  type LocalFileBody,
   SIZED_BODY_BYTES,
   localFileBody,
   sendsStreamsWithoutLength,
@@ -743,10 +744,7 @@ export async function serveFile(
         delivery,
         local,
         init,
-        release,
-        // Bun opens the file only after this returns: a file deleted while
-        // the view was counted answers 404, not Bun's own error page.
-        () => storage.getFileSize(file.path, boundedSignal())
+        release
       )
     let body: Readable
     try {
@@ -810,19 +808,22 @@ async function respondWithFile(
   request: Request,
   file: DeliveredFile,
   delivery: Delivery,
-  body: Blob,
+  local: LocalFileBody,
   init: ResponseInit,
-  release: () => void,
-  recheck: () => Promise<unknown>
+  release: () => void
 ): Promise<Response> {
   try {
     // Invalid headers throw here, before a view or download is counted.
     const headers = new Headers(init.headers)
     const signal = prepareSignalFor(request, delivery)
+    // Bun opens the file only after this returns. One that can't be opened
+    // fails before its view or download is counted, and one deleted while it
+    // was counted answers 404 rather than Bun's error.
+    await local.check(signal)
     await countDelivery(request, file, delivery, signal)
-    await recheck()
+    await local.check(signal)
     if (request.signal.aborted) return new Response(null, { status: 204 })
-    return new Response(body, { ...init, headers })
+    return new Response(local.body, { ...init, headers })
   } finally {
     release()
   }
