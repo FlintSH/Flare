@@ -426,14 +426,20 @@ export function openDirectPool(): void {
 }
 
 /**
- * Runs a hot read through the direct `Bun.SQL` pool when it is connected,
+ * Runs a hot query through the direct `Bun.SQL` pool when it is connected,
  * and through Prisma otherwise. A query that fails there runs again through
  * Prisma, so the pool never answers worse than Prisma alone. Off in test runs
  * (and outside Bun) so mocked Prisma unit tests stay authoritative.
+ *
+ * An ordinary query error rolls its statement back, so `fallback` can redo a
+ * write. A lost connection can come after the write committed: a write passes
+ * `afterLostConnection` to run instead, such as the same lookup without the
+ * write.
  */
 export async function viaDirectPool<T>(
   fast: (query: DirectQuery) => Promise<T>,
-  fallback: () => Promise<T>
+  fallback: () => Promise<T>,
+  afterLostConnection: () => Promise<T> = fallback
 ): Promise<T> {
   const pool = readyPool()
   if (!pool) return fallback()
@@ -451,6 +457,7 @@ export async function viaDirectPool<T>(
       logger.warn(
         `Direct PostgreSQL pool failed: ${describe(error)}. File delivery and short links use Prisma's pool for 30 seconds.`
       )
+      return afterLostConnection()
     }
     return fallback()
   }

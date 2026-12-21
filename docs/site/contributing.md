@@ -370,7 +370,7 @@ DATABASE_URL="$FLARE_DIRECT_POOL_DATABASE_URL" bun x prisma migrate deploy
 bun x vitest run __tests__/database/direct-pool
 ```
 
-Without the variable the runtime cases are skipped. They cover `sslmode=prefer` against a server without TLS, as in CI, options Prisma ignores, an option that keeps the pool off with one warning, Prisma answering after a query error and after a lost connection, and connections opening under load and closing when idle.
+Without the variable the runtime cases are skipped. They cover `sslmode=prefer` against a server without TLS, as in CI, options Prisma ignores, an option that keeps the pool off with one warning, Prisma answering after a query error and after a lost connection, a click that isn't counted twice when the connection breaks after saving it, and connections opening under load and closing when idle.
 
 ## Archive browser checks and demos
 

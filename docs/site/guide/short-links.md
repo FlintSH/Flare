@@ -58,7 +58,7 @@ Changing a destination needs both `links.create` and `links.delete`, because it 
 
 ## Understand clicks
 
-The click count increments when the redirect route is requested. It is not a count of unique people. Opening your own link, repeated visits, and services that fetch links can contribute to activity.
+The click count increments when the redirect route is requested. If the database connection breaks during a redirect, that one click can go uncounted, but no click is counted twice. It is not a count of unique people. Opening your own link, repeated visits, and services that fetch links can contribute to activity.
 
 Use the count as an indication that a link is being followed. Flare does not show a per-person analytics report on this page.
 

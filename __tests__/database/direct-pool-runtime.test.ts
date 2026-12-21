@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import path from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // The direct pool runs only under Bun and outside test runs, so each case
 // starts __tests__/fixtures/direct-pool-child.ts in its own Bun process
@@ -9,6 +9,16 @@ const databaseUrl = process.env.FLARE_DIRECT_POOL_DATABASE_URL
 const suite = databaseUrl ? describe : describe.skip
 
 vi.setConfig({ testTimeout: 60_000 })
+
+// Each child gets a deadline inside the test timeout, and any child still
+// running after a test is killed, so a stalled query can't keep holding
+// connections.
+const CHILD_DEADLINE_MS = 45_000
+const children = new Set<ChildProcess>()
+afterEach(() => {
+  for (const child of children) child.kill('SIGKILL')
+  children.clear()
+})
 
 const repo = path.resolve(__dirname, '../..')
 const LOCATION = 'https://example.com/%F0%9F%98%80/%C3%BCn%C3%AF?q=a%20b'
@@ -62,13 +72,26 @@ async function run(
     ['__tests__/fixtures/direct-pool-child.ts', scenario],
     { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] }
   )
+  children.add(child)
   let stdout = ''
   let stderr = ''
   child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()))
   child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
-  const code = await new Promise<number | null>((resolve) =>
-    child.once('exit', resolve)
-  )
+  const code = await new Promise<number | null>((resolve, reject) => {
+    const deadline = setTimeout(() => {
+      child.kill('SIGKILL')
+      reject(
+        new Error(
+          `child ran past ${CHILD_DEADLINE_MS / 1000} s: ${stderr || stdout}`
+        )
+      )
+    }, CHILD_DEADLINE_MS)
+    child.once('exit', (exitCode) => {
+      clearTimeout(deadline)
+      children.delete(child)
+      resolve(exitCode)
+    })
+  })
   const line = stdout.split('\n').find((text) => text.startsWith('RESULT '))
   if (code !== 0 || !line)
     throw new Error(`child exited ${code}: ${stderr || stdout}`)
@@ -152,6 +175,15 @@ suite('direct PostgreSQL pool under Bun', () => {
     expect(
       logs.filter((msg) => msg.startsWith('Direct PostgreSQL pool failed'))
     ).toHaveLength(1)
+  })
+
+  it('does not run a write again after the connection breaks once the write may have committed', async () => {
+    const { result } = await run('lost-write', { connection_limit: '2' })
+    expect(result.error).toBeUndefined()
+    expect(result.readyAfterMs).toEqual(expect.any(Number))
+    expect(result.afterLostConnection).toBe('looked up')
+    expect(result.clicksAdded).toBe(1)
+    expect(result.poolAfterLostConnection).toBe(false)
   })
 
   it('opens connections as requests need them, up to FLARE_PG_POOL_MAX, and closes idle ones', async () => {

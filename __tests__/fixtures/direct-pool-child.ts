@@ -105,6 +105,33 @@ try {
     result.fileWhilePaused = await findFile({ id: `${tag}f` }, select)
   }
 
+  if (scenario === 'lost-write') {
+    // The pool saves a click, then its connection ends before the answer
+    // arrives: the write's own fallback runs, not the one that counts again.
+    const clicks = async () =>
+      (
+        await prisma.shortenedUrl.findUniqueOrThrow({
+          where: { shortCode: tag },
+        })
+      ).clicks
+    const before = await clicks()
+    result.afterLostConnection = await viaDirectPool(
+      async (query) => {
+        await query(
+          `UPDATE "ShortenedUrl" SET "clicks" = "clicks" + 1
+           WHERE "shortCode" = $1`,
+          [tag]
+        )
+        await query('SELECT pg_terminate_backend(pg_backend_pid())', [])
+        return 'pool'
+      },
+      async () => 'counted again',
+      async () => 'looked up'
+    )
+    result.clicksAdded = (await clicks()) - before
+    result.poolAfterLostConnection = await viaPool()
+  }
+
   if (scenario === 'lazy') {
     result.connectionsAfterReady = await connections()
     await Promise.all(

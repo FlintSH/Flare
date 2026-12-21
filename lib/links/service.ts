@@ -242,25 +242,30 @@ export async function deleteAccountShortLink(userId: string, id: string) {
   if (!count) throw new ShortLinkError('URL not found', 404)
 }
 
-/** The destination for a code, counting the click; null for an unknown code. */
+/**
+ * The destination for a code, counting the click unless `countClick` is
+ * false; null for an unknown code.
+ */
 export async function followShortLink(
-  shortCode: string
+  shortCode: string,
+  { countClick = true }: { countClick?: boolean } = {}
 ): Promise<string | null> {
   const link = await prisma.shortenedUrl.findUnique({
     where: { shortCode },
     select: { id: true, shortCode: true, targetUrl: true },
   })
   if (!link) return null
-  try {
-    await prisma.shortenedUrl.update({
-      where: { id: link.id },
-      data: { clicks: { increment: 1 } },
-    })
-  } catch (error) {
-    // Deleted between the read and the click update.
-    if (recordNotFound(error)) return null
-    throw error
-  }
+  if (countClick)
+    try {
+      await prisma.shortenedUrl.update({
+        where: { id: link.id },
+        data: { clicks: { increment: 1 } },
+      })
+    } catch (error) {
+      // Deleted between the read and the click update.
+      if (recordNotFound(error)) return null
+      throw error
+    }
   // The click counter is not a separate change event; the request's audit
   // event names the link instead.
   setAuditTarget({ type: 'link', id: link.id, name: link.shortCode })

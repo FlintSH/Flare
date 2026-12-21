@@ -33,7 +33,10 @@ export const GET = api(async (_request, { params }: Context) => {
   const { shortCode } = await params
   const target = await viaDirectPool(
     (query) => followShortLinkDirect(query, shortCode),
-    () => followShortLink(shortCode)
+    () => followShortLink(shortCode),
+    // The pool may have saved the click before its connection broke: look
+    // the link up without counting it again.
+    () => followShortLink(shortCode, { countClick: false })
   )
   // Links are stored as typed. A header holds bytes: Bun refuses characters
   // past U+00FF and sends Latin-1 ones as single bytes. `new URL`
