@@ -2,8 +2,48 @@ import pkg from '@/package.json'
 import type { BuildInfo, UpdateInfo } from '@/types/dto/updates'
 import { z } from 'zod'
 
+import { loggers } from '@/lib/logger'
+
 const REPOSITORY_URL = 'https://github.com/FlintSH/flare'
 const GITHUB_API_URL = 'https://api.github.com/repos/FlintSH/flare'
+/**
+ * How long a GitHub answer is used before it is asked for again. Next.js kept
+ * this checker's answers for the same time, and GitHub allows 60 requests an
+ * hour from an address without a token.
+ */
+const ANSWER_FRESH_MS = 5 * 60_000
+/**
+ * One check asks for at most two paths, but every new rolling release adds a
+ * comparison path, so the answers no check has used for longest make room.
+ */
+const KEPT_ANSWERS_MAX = 16
+
+type KeptAnswer = { data: unknown; fetchedAt: number }
+type AnswerCache = {
+  kept: Map<string, KeptAnswer>
+  /** The one request per path in progress, which checks meanwhile share. */
+  fetching: Map<string, Promise<unknown>>
+}
+
+// Kept on globalThis like Flare's other process caches, so every copy of this
+// module in a process shares it.
+const answerCacheKey = Symbol.for('flare.releases.github-answers')
+const processState = globalThis as typeof globalThis & {
+  [answerCacheKey]?: AnswerCache
+}
+const answers = (): AnswerCache =>
+  (processState[answerCacheKey] ??= { kept: new Map(), fetching: new Map() })
+
+/** Puts the answer last in the map, which keeps the least recently used first. */
+function keep(path: string, answer: KeptAnswer) {
+  const { kept } = answers()
+  kept.delete(path)
+  kept.set(path, answer)
+  for (const leastUsed of kept.keys()) {
+    if (kept.size <= KEPT_ANSWERS_MAX) break
+    kept.delete(leastUsed)
+  }
+}
 
 const releaseSchema = z.object({
   tag_name: z.string(),
@@ -29,10 +69,11 @@ export function getBuildInfo(): BuildInfo {
   }
 }
 
-async function fetchGitHub<T>(
-  path: string,
-  schema: z.ZodType<T>
-): Promise<T | null> {
+/**
+ * GitHub's JSON for `path`, or null for a 404. Only a 200 is kept, so a
+ * failure or a 404 is asked again by the next check.
+ */
+async function requestGitHub(path: string): Promise<unknown> {
   const response = await fetch(`${GITHUB_API_URL}${path}`, {
     headers: {
       Accept: 'application/vnd.github+json',
@@ -47,7 +88,40 @@ async function fetchGitHub<T>(
     throw new Error(`GitHub update check failed (${response.status})`)
   }
 
-  return schema.parse(await response.json())
+  const data: unknown = await response.json()
+  if (response.status === 200) keep(path, { data, fetchedAt: Date.now() })
+  return data
+}
+
+function requestOnce(path: string): Promise<unknown> {
+  const { fetching } = answers()
+  let request = fetching.get(path)
+  if (!request) {
+    request = requestGitHub(path).finally(() => fetching.delete(path))
+    fetching.set(path, request)
+  }
+  return request
+}
+
+async function fetchGitHub<T>(
+  path: string,
+  schema: z.ZodType<T>
+): Promise<T | null> {
+  const kept = answers().kept.get(path)
+  if (kept) {
+    keep(path, kept)
+    if (Date.now() - kept.fetchedAt > ANSWER_FRESH_MS) {
+      // An older answer is still used while one request replaces it in the
+      // background. If that fails, the answer stays until a later one works.
+      requestOnce(path).catch((error: unknown) => {
+        loggers.api.warn('Update check could not refresh a GitHub answer', {
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
+    }
+  }
+  const data = kept ? kept.data : await requestOnce(path)
+  return data === null ? null : schema.parse(data)
 }
 
 function parseStableVersion(version: string): number[] | null {

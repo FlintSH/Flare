@@ -14,7 +14,7 @@
   "scripts": {
     "dev": "NODE_ENV=development bun --watch server/index.ts",
     "postinstall": "bun --bun x prisma generate",
-    "build": "bun --bun x vite build && bun scripts/build-server.ts",
+    "build": "bun scripts/check-types.ts && bun --bun x vite build && bun scripts/build-server.ts",
     "start": "bun dist/server/index.mjs",
     "lint": "bun --bun x eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/ app client components hooks lib server",
     "test": "vitest run",

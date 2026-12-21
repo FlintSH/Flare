@@ -8,12 +8,12 @@ Flare runs as a long-lived web application with PostgreSQL and either local file
 
 ## Choose your deployment
 
-| Your situation                                           | Start here                                                                          | You manage                                                          |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| You have a VPS, home server, or NAS that runs containers | [Docker Compose](/hosting/docker)                                                   | Server, database, disk, backups, and HTTPS                          |
-| You prefer a managed application platform                | [Railway](/hosting/railway)                                                         | Service configuration, persistence, backups, and platform costs     |
-| You already operate PostgreSQL and object storage        | [Docker](/hosting/docker) with [S3 storage](/hosting/storage#s3-compatible-storage) | App deployment and connections to your existing services            |
-| You develop Flare or need a custom build                 | [Run from source](/hosting/docker#build-or-run-from-source)                         | Node, dependencies, migrations, process management, and persistence |
+| Your situation                                           | Start here                                                                          | You manage                                                         |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| You have a VPS, home server, or NAS that runs containers | [Docker Compose](/hosting/docker)                                                   | Server, database, disk, backups, and HTTPS                         |
+| You prefer a managed application platform                | [Railway](/hosting/railway)                                                         | Service configuration, persistence, backups, and platform costs    |
+| You already operate PostgreSQL and object storage        | [Docker](/hosting/docker) with [S3 storage](/hosting/storage#s3-compatible-storage) | App deployment and connections to your existing services           |
+| You develop Flare or need a custom build                 | [Run from source](/hosting/docker#build-or-run-from-source)                         | Bun, dependencies, migrations, process management, and persistence |
 
 ## What runs where
 

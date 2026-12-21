@@ -8,12 +8,25 @@ import { checkForUpdates, getBuildInfo } from '@/lib/releases'
 const mocks = vi.hoisted(() => ({
   getAccessSession: vi.fn(),
   loggerError: vi.fn(),
+  loggerWarn: vi.fn(),
 }))
 
 vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.getAccessSession }))
 vi.mock('@/lib/logger', () => ({
-  loggers: { api: { error: mocks.loggerError } },
+  loggers: { api: { error: mocks.loggerError, warn: mocks.loggerWarn } },
 }))
+
+type AnswerCache = {
+  kept: Map<string, unknown>
+  fetching: Map<string, Promise<unknown>>
+}
+const answerCache = () =>
+  (globalThis as unknown as Record<symbol, AnswerCache | undefined>)[
+    Symbol.for('flare.releases.github-answers')
+  ]
+/** Waits until no GitHub request is in progress, background refreshes too. */
+const requestsFinished = () =>
+  vi.waitFor(() => expect(answerCache()?.fetching.size ?? 0).toBe(0))
 
 const currentCommit = 'a'.repeat(40)
 const publishedCommit = 'b'.repeat(40)
@@ -69,9 +82,13 @@ beforeEach(() => {
   mocks.getAccessSession.mockResolvedValue({
     user: { permissions: ['administrator'] },
   })
+  answerCache()?.kept.clear()
 })
 
-afterEach(() => {
+afterEach(async () => {
+  await Promise.allSettled(answerCache()?.fetching.values() ?? [])
+  answerCache()?.kept.clear()
+  vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
@@ -317,5 +334,154 @@ describe('update API', () => {
       new Request('http://localhost/api/updates/check')
     )
     expect(response.status).toBe(500)
+  })
+
+  it('answers repeated checks without asking GitHub again', async () => {
+    respond([stableRelease('v2.1.0')])
+    for (let check = 0; check < 3; check++) {
+      const response = await GET(
+        new Request('http://localhost/api/updates/check')
+      )
+      expect(response.status).toBe(200)
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('GitHub answer cache', () => {
+  const start = Date.parse('2026-12-21T00:00:00Z')
+  const minutes = (count: number) => vi.setSystemTime(start + count * 60_000)
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: start })
+  })
+
+  it('uses one answer for five minutes', async () => {
+    respond([stableRelease('v2.1.0')])
+    for (const minute of [0, 4, 5]) {
+      minutes(minute)
+      expect(await checkForUpdates(stableBuild)).toMatchObject({
+        hasUpdate: true,
+        latestVersion: 'v2.1.0',
+      })
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps each rolling request on its own', async () => {
+    respond(release())
+    respond({ status: 'ahead' })
+    for (let check = 0; check < 2; check++) {
+      expect(await checkForUpdates(rollingBuild)).toMatchObject({
+        hasUpdate: true,
+        latestCommitSha: publishedCommit,
+      })
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a bounded number of answers, dropping the oldest', async () => {
+    const builds = Array.from({ length: 20 }, (_, index) => ({
+      ...rollingBuild,
+      commitSha: index.toString(16).padStart(40, 'c'),
+    }))
+    respond(release())
+    for (const build of builds) {
+      respond({ status: 'ahead' })
+      await checkForUpdates(build)
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(21)
+    expect(answerCache()?.kept.size).toBe(16)
+
+    await checkForUpdates(builds[19])
+    expect(fetchMock).toHaveBeenCalledTimes(21)
+  })
+
+  it('shares one request between checks that arrive together', async () => {
+    respond([stableRelease('v2.1.0')])
+    const results = await Promise.all(
+      [1, 2, 3].map(() => checkForUpdates(stableBuild))
+    )
+    expect(results.map((result) => result.latestVersion)).toEqual([
+      'v2.1.0',
+      'v2.1.0',
+      'v2.1.0',
+    ])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again after a failure or a 404, because only a 200 is kept', async () => {
+    respond({ message: 'API rate limit exceeded' }, 403)
+    await expect(checkForUpdates(stableBuild)).rejects.toThrow(
+      'GitHub update check failed (403)'
+    )
+    fetchMock.mockRejectedValueOnce(new Error('Network unavailable'))
+    await expect(checkForUpdates(stableBuild)).rejects.toThrow(
+      'Network unavailable'
+    )
+    respond([stableRelease('v2.1.0')])
+    expect(await checkForUpdates(stableBuild)).toMatchObject({
+      latestVersion: 'v2.1.0',
+    })
+
+    for (let check = 0; check < 2; check++) {
+      respond({ message: 'Not Found' }, 404)
+      expect(await checkForUpdates(rollingBuild)).toMatchObject({
+        message: 'No published rolling release found.',
+      })
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+  })
+
+  it('after five minutes, answers with the kept release while one request replaces it', async () => {
+    respond([stableRelease('v2.1.0')])
+    await checkForUpdates(stableBuild)
+
+    minutes(6)
+    let answer: (response: Response) => void = () => {}
+    fetchMock.mockImplementationOnce(
+      () => new Promise<Response>((resolve) => (answer = resolve))
+    )
+    for (let check = 0; check < 2; check++) {
+      expect(await checkForUpdates(stableBuild)).toMatchObject({
+        latestVersion: 'v2.1.0',
+      })
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    answer(Response.json([stableRelease('v2.2.0')]))
+    await requestsFinished()
+    expect(await checkForUpdates(stableBuild)).toMatchObject({
+      latestVersion: 'v2.2.0',
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the last answer when replacing it fails', async () => {
+    respond([stableRelease('v2.1.0')])
+    await checkForUpdates(stableBuild)
+
+    minutes(6)
+    respond({ message: 'API rate limit exceeded' }, 403)
+    expect(await checkForUpdates(stableBuild)).toMatchObject({
+      latestVersion: 'v2.1.0',
+    })
+    await requestsFinished()
+    await vi.waitFor(() =>
+      expect(mocks.loggerWarn).toHaveBeenCalledWith(
+        'Update check could not refresh a GitHub answer',
+        { error: 'GitHub update check failed (403)' }
+      )
+    )
+
+    respond([stableRelease('v2.2.0')])
+    expect(await checkForUpdates(stableBuild)).toMatchObject({
+      latestVersion: 'v2.1.0',
+    })
+    await requestsFinished()
+    expect(await checkForUpdates(stableBuild)).toMatchObject({
+      latestVersion: 'v2.2.0',
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 })

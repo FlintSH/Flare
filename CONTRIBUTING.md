@@ -32,13 +32,13 @@ Given that AI written code is such a contentious topic, I want to make it explic
 
 ## Setting up Local Dev
 
-Flare is (by design) pretty easy to develop for. Since the backend and frontend are bundled together as one Next.JS server, everything is pretty plug and play. To get going you just need a Postgres instance running, Docker and Node.js.
+Flare is (by design) pretty easy to develop for. Since the backend and frontend are bundled together as one Bun server, everything is pretty plug and play. To get going you just need a Postgres instance running, Docker and Bun.
 
-Flare uses [pnpm](https://pnpm.io) and Node.js 22.13 or newer. The exact pnpm version is pinned in `package.json`, and pnpm switches to it automatically, so any recent pnpm will do. If you don't have it yet, `corepack enable pnpm` is the quickest way to get started.
+Flare uses [Bun](https://bun.sh) 1.4 or newer to install packages and run everything. CI uses Bun 1.4.2. If you don't have it yet, [Bun's install guide](https://bun.sh/docs/installation) is the quickest way to get started.
 
 ```bash
 # intall deps
-pnpm install
+bun install
 
 # setup db (using docker, optional)
 docker run --name flare-db -e POSTGRES_PASSWORD=postgres -d -p 5432:5432 postgres:16
@@ -48,13 +48,11 @@ cp .env.example .env
 # edit .env with your connection string and a auth secret
 
 # run any db migrations
-pnpm prisma migrate dev
+bun x prisma migrate dev
 
 # start flare dev server
-pnpm dev
+bun run dev
 ```
-
-Note that pnpm only exposes packages you actually declare in `package.json`. If an import fails to resolve that worked under npm, the dependency is genuinely missing and should be added rather than worked around.
 
 ## Making Commits
 

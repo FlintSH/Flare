@@ -22,10 +22,10 @@ COPY prisma ./prisma
 # The postinstall script generates the Prisma client from prisma/.
 RUN bun install --frozen-lockfile
 
-# Transitional compatibility for the repository's default-branch
-# Dockerfile.preview wrapper, which copies /usr/local/corepack and runs
-# `pnpm prisma migrate deploy` under Node 24 until this PR's Bun preview
-# wrapper lands on main. Safe to remove once main uses the Bun preview wrapper.
+# pnpm for preview wrappers from before Flare ran on Bun, which copied
+# /usr/local/corepack and ran `pnpm prisma migrate deploy` under Node 24.
+# Dockerfile.preview on main runs Bun and reads neither, and the runner has no
+# Node.js to run pnpm, so this stage and its COPY below are safe to remove.
 FROM node:24-bookworm-slim AS preview-corepack
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     COREPACK_HOME=/usr/local/corepack
@@ -42,11 +42,12 @@ ENV NODE_ENV=production
 # Flare's CI checks types in a job of its own and sets this to 1, so its image
 # builds don't check them a second time. Leave it unset anywhere else.
 ARG FLARE_SKIP_BUILD_TYPECHECK=
-# Build the Vite frontend (dist/client/) and Hono server bundle
-# (dist/server/index.mjs), trace only the runtime packages actually imported by
-# the server bundle plus startup/worker scripts (leaving out dev dependencies
-# and client-only UI packages already bundled by Vite), and strip unused
-# binaries, WASM engines, type declarations, and duplicate Prisma query engines.
+# Check types unless FLARE_SKIP_BUILD_TYPECHECK=1, build the Vite frontend
+# (dist/client/) and Hono server bundle (dist/server/index.mjs), trace only the
+# runtime packages actually imported by the server bundle plus startup/worker
+# scripts (leaving out dev dependencies and client-only UI packages already
+# bundled by Vite), and strip unused binaries, WASM engines, type declarations,
+# and duplicate Prisma query engines.
 RUN FLARE_SKIP_BUILD_TYPECHECK=$FLARE_SKIP_BUILD_TYPECHECK bun run build && \
     bun -e ' \
       const fs = require("node:fs"); \
@@ -283,9 +284,9 @@ COPY --from=builder --chown=nextjs:nodejs /app/scripts/migrate-config.js /app/sc
 COPY --from=builder --chown=nextjs:nodejs /app/scripts/ocr ./scripts/ocr
 COPY --from=builder --chown=nextjs:nodejs /app/scripts/visual-search ./scripts/visual-search
 
-# Keep /app/server.js as a symlink to the server entrypoint so preview wrappers
-# or custom startup overrides invoking `bun /app/server.js` (or `node /app/server.js`
-# during the transition from main's Node preview wrapper) continue to work.
+# Keep /app/server.js as a symlink to the server entrypoint so custom startup
+# overrides invoking `bun /app/server.js`, or `node /app/server.js`, which the
+# base image's node shim runs with Bun, continue to work.
 COPY --from=preview-corepack /usr/local/corepack /usr/local/corepack
 RUN chmod +x /app/start.sh && ln -s /app/dist/server/index.mjs /app/server.js
 

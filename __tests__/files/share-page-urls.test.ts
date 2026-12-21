@@ -129,6 +129,24 @@ describe('share page addresses', () => {
     expect(html).toContain('src="/api/files/owner/clip%2050%25.webm"')
   })
 
+  it('gives a video page a Twitter card of its poster', async () => {
+    mocks.file = {
+      ...file,
+      name: 'clip.webm',
+      urlPath: '/owner/clip.webm',
+      mimeType: 'video/webm',
+    }
+    const html = await open('clip.webm')
+    expect(html.match(/<meta name="twitter:[^>]*>/g)).toEqual([
+      '<meta name="twitter:card" content="summary_large_image">',
+      '<meta name="twitter:title" content="clip.webm (1.00 MB)">',
+      '<meta name="twitter:description" content="Uploaded by Owner">',
+      '<meta name="twitter:image" content="http://share.example/video-poster.png">',
+      '<meta name="twitter:image:width" content="1920">',
+      '<meta name="twitter:image:height" content="1080">',
+    ])
+  })
+
   it('plays a video from its media address when storage signs its URLs', async () => {
     // A signed URL in a preview stops working when it expires.
     mocks.storage = 's3'
