@@ -2,6 +2,7 @@ import { fileTypeFromBuffer } from 'file-type'
 import { Readable } from 'node:stream'
 
 import { contentDisposition } from '@/lib/files/content-disposition'
+import { readSizedBody, reserveSizedBody } from '@/lib/files/sized-body'
 import { parseByteRange as parseSingleByteRange } from '@/lib/http/byte-range'
 
 import type { ArchiveIndex, IndexedEntry } from './archive-index'
@@ -9,7 +10,12 @@ import type { ByteSource } from './byte-source'
 import { discardedBefore, openEntryRange } from './entry-reader'
 import { ArchiveError } from './errors'
 import { ARCHIVE_BROWSE_LIMITS, ARCHIVE_ISSUE_MESSAGES } from './shared'
-import { ARCHIVE_IDLE_MS, SLICE_PROGRESS, readUpTo } from './stream-slice'
+import {
+  ARCHIVE_IDLE_MS,
+  SLICE_PROGRESS,
+  readUpTo,
+  storageStalled,
+} from './stream-slice'
 
 /** Media a browser may render inline from an archive; never active documents. */
 const INLINE_MEDIA: Record<string, string> = {
@@ -89,7 +95,6 @@ const streams = (processState[streamsKey] ??= {
   requesters: new Map<string, number>(),
 }) as { total: number; requesters: Map<string, number> }
 
-const BUFFERED_RESPONSE_BYTES = 512 * 1024
 /**
  * Release a streamed response whose body nobody reads. Media players that
  * pause simply request the next range when they resume.
@@ -193,17 +198,38 @@ export async function entryResponse(options: {
     }
     const stream = await openEntryRange(source, index, entry, start, end)
     activeStream = stream
-    if (end - start <= BUFFERED_RESPONSE_BYTES) {
-      // Small reads (text previews, icons) finish before any header is sent,
-      // so damage becomes a clear error instead of a cut-off body.
-      const body = await readUpTo(stream, end - start)
-      signal.throwIfAborted()
-      await options.prepared?.(start, end - start)
-      finish()
-      return new Response(new Uint8Array(body), {
-        status: range ? 206 : 200,
-        headers,
-      })
+    // Reads of up to 8 MiB finish before any header is sent, while the
+    // process has room for them, so damage becomes a clear error instead of
+    // a cut-off body, and Bun sends their length.
+    const room = reserveSizedBody(end - start)
+    if (room) {
+      let held = false
+      try {
+        const body = await readSizedBody(stream, end - start, {
+          idleMs: ARCHIVE_IDLE_MS,
+          signal,
+          stalled: storageStalled,
+          progress: SLICE_PROGRESS,
+        })
+        if (body) {
+          signal.throwIfAborted()
+          await options.prepared?.(start, end - start)
+          finish()
+          const response = new Response(body, {
+            status: range ? 206 : 200,
+            headers,
+          })
+          room.holdUntilSent()
+          held = true
+          return response
+        }
+        // Storage or decompression is slow: stream it instead, from the
+        // bytes already read, which keep the room until it has been sent.
+        room.holdUntilSent()
+        held = true
+      } finally {
+        if (!held) room.release()
+      }
     }
     signal.throwIfAborted()
     await options.prepared?.(start, end - start)

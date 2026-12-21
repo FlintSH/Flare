@@ -25,8 +25,10 @@ import {
 import { contentDisposition } from './content-disposition'
 import {
   type LocalFileBody,
-  SIZED_BODY_BYTES,
+  type SizedBodyReservation,
   localFileBody,
+  readSizedBody,
+  reserveSizedBody,
   sendsStreamsWithoutLength,
 } from './sized-body'
 import {
@@ -35,7 +37,6 @@ import {
   busyStreamResponse,
   fileRequester,
   isStreamAbort,
-  readBoundedStream,
   toGuardedWebStream,
 } from './stream-guard'
 
@@ -746,7 +747,8 @@ export async function serveFile(
     const init: ResponseInit = { status: range ? 206 : 200, headers }
 
     // Bun.serve sends a stream without its length, so a local file goes out
-    // as a file body and a small object from other storage as bytes.
+    // as a file body, and an object from other storage of up to 8 MiB as
+    // bytes while the process has room for it in memory.
     const local = localFileBody(storage, file.path, range, headers)
     if (local)
       return await respondWithFile(
@@ -768,7 +770,8 @@ export async function serveFile(
       release()
       throw error
     }
-    if (sendsStreamsWithoutLength() && length <= SIZED_BODY_BYTES)
+    const room = sendsStreamsWithoutLength() ? reserveSizedBody(length) : null
+    if (room)
       return await respondWithBytes(
         request,
         file,
@@ -776,7 +779,8 @@ export async function serveFile(
         body,
         init,
         length,
-        release
+        release,
+        room
       )
     return await respond(request, file, delivery, body, init, release)
   } catch (error) {
@@ -842,8 +846,10 @@ async function respondWithFile(
 
 /**
  * Answer with the `length` bytes of `body` read into memory, so the response
- * carries its length. A body that ends early or runs long is an error rather
- * than a response that breaks after its headers were sent.
+ * carries its length, and keep their `room` in the budget until the server
+ * has sent them. A body that ends early or runs long is an error rather than
+ * a response that breaks after its headers were sent. A body storage is slow
+ * to send is streamed instead, without a length, from the bytes already read.
  */
 async function respondWithBytes(
   request: Request,
@@ -852,26 +858,50 @@ async function respondWithBytes(
   body: Readable,
   init: ResponseInit,
   length: number,
-  release: () => void
+  release: () => void,
+  room: SizedBodyReservation
 ): Promise<Response> {
+  let streamed = false
+  let held = false
   try {
     const headers = new Headers(init.headers)
     const signal = prepareSignalFor(request, delivery)
-    const bytes = await readBoundedStream(body, {
-      idleMs: delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs,
-      maxBytes: length,
+    const prepareTimeoutMs =
+      delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
+    const started = performance.now()
+    const bytes = await readSizedBody(body, length, {
+      idleMs: prepareTimeoutMs,
       signal,
     })
-    if (!bytes || bytes.length !== length)
-      throw new Error(
-        `Storage sent ${bytes ? bytes.length : 'more than'} of ${length} expected bytes`
+    if (!bytes) {
+      // The bytes already read go out from memory first, so they keep the
+      // body's room until the response has been sent.
+      room.holdUntilSent()
+      held = true
+      streamed = true
+      // The wait counts toward the same preparation deadline.
+      const left = prepareTimeoutMs - (performance.now() - started)
+      return await respond(
+        request,
+        file,
+        { ...delivery, prepareTimeoutMs: Math.max(0, left) },
+        body,
+        init,
+        release
       )
+    }
     await countDelivery(request, file, delivery, signal)
     if (request.signal.aborted) return new Response(null, { status: 204 })
-    return new Response(new Uint8Array(bytes), { ...init, headers })
+    const response = new Response(bytes, { ...init, headers })
+    room.holdUntilSent()
+    held = true
+    return response
   } finally {
-    body.destroy()
-    release()
+    if (!held) room.release()
+    if (!streamed) {
+      body.destroy()
+      release()
+    }
   }
 }
 

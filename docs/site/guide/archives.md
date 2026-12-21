@@ -88,7 +88,7 @@ Flare lists every entry it can read and marks the ones it can't open, instead of
 
 Selecting a marked entry explains the problem. Other entries still open normally.
 
-ZIP entries carry a checksum. Flare checks it whenever it reads a whole entry, which includes downloads, image previews, and text previews of files up to 256 KiB. A damaged text file or small entry shows an integrity error, a damaged image doesn't display, and a damaged download stops before it completes; the rest of the archive is unaffected. Reads of part of an entry, such as seeking in a video or **Load more**, can't be checked until the whole entry is read.
+ZIP entries carry a checksum. Flare checks it whenever it reads a whole entry, which includes downloads, image previews, and text previews of files up to 256 KiB. A damaged text file or an entry of up to 8 MiB shows an integrity error, a damaged image doesn't display, and a larger damaged download stops before it completes; the rest of the archive is unaffected. Reads of part of an entry, such as seeking in a video or **Load more**, can't be checked until the whole entry is read.
 
 <Screenshot src="/screenshots/archives/damaged-entry.webp" alt="Damaged bundle.zip lists all four files; previewing guide/README.md shows Archive integrity verification failed" caption="One damaged entry fails on its own. The checklist beside it still opens." />
 

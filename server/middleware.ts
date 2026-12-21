@@ -18,6 +18,7 @@ import {
 import { withRequestContext } from '@/lib/runtime/request-scope'
 import { isSetupPath } from '@/lib/setup/navigation'
 
+import { responseSentCheck } from './connections'
 import { serveStaticAsset } from './static'
 
 const GLOBAL_SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
@@ -304,7 +305,9 @@ export function createServerMiddleware(): MiddlewareHandler {
       decision.forwardedHeaders
     )
 
-    await withRequestContext(contextRequest, async () => {
+    // `c.env` is the Bun server, which knows the request it was handed.
+    const responseSent = responseSentCheck(c.env, rawRequest)
+    await withRequestContext(contextRequest, responseSent, async () => {
       if (decision.kind === 'response') {
         c.res = decision.response
         return

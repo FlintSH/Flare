@@ -136,10 +136,10 @@ async function startServer() {
     const viteOrigin = `http://127.0.0.1:${vitePort}`
     closeVite = () => vite.close()
 
-    const handleDevRequest = createRequestHandler((request) =>
+    const handleDevRequest = createRequestHandler((request, server) =>
       isViteAssetPath(new URL(request.url).pathname)
         ? proxyViteHttpRequest(request, viteOrigin)
-        : app.fetch(request)
+        : app.fetch(request, server)
     )
 
     const devServer = listen((hostname) =>
