@@ -95,15 +95,15 @@ for (const [path, entry] of Object.entries(spec.paths || {})) {
       )
   }
 }
-const sourceFiles = [
-  ...(
-    await Promise.all(
-      ['lib', 'app', 'scripts'].map((dir) => walk(resolve(repo, dir)))
+const sourceFiles = (
+  await Promise.all(
+    ['lib', 'app', 'server', 'client', 'scripts'].map((dir) =>
+      walk(resolve(repo, dir))
     )
-  ).flat(),
-  resolve(repo, 'instrumentation.ts'),
-  resolve(repo, 'next.config.ts'),
-].filter((file) => /\.(ts|tsx|js|mjs|sh)$/.test(file))
+  )
+)
+  .flat()
+  .filter((file) => /\.(ts|tsx|js|mjs|sh)$/.test(file))
 const envNames = new Set(['DATABASE_URL', 'NEXTAUTH_URL', 'NEXTAUTH_SECRET'])
 for (const { name } of emailOverrides(
   JSON.parse(await read('lib/email/defaults.json'))

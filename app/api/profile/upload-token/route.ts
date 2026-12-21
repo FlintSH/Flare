@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import { prisma } from '@/lib/database/prisma'
 import { requireAccount } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
@@ -25,7 +23,7 @@ export const GET = api(async (request) => {
     throw new HttpError(404, 'User not found')
   }
 
-  return NextResponse.json({ uploadToken: userData.uploadToken })
+  return Response.json({ uploadToken: userData.uploadToken })
 })
 
 export const POST = api(async (request) => {
@@ -40,5 +38,5 @@ export const POST = api(async (request) => {
     select: { uploadToken: true },
   })
 
-  return NextResponse.json({ uploadToken: userData.uploadToken })
+  return Response.json({ uploadToken: userData.uploadToken })
 })

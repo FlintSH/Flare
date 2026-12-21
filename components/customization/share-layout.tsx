@@ -1,7 +1,5 @@
 import type { ReactNode } from 'react'
 
-import Link from 'next/link'
-
 import { ArrowLeft, Clock } from 'lucide-react'
 
 import { FileTypeIcon } from '@/components/file/file-type-icon'
@@ -13,6 +11,7 @@ import { Card } from '@/components/ui/card'
 import type { AppearanceDocument, ShareStyle } from '@/lib/customization/schema'
 import { expiresSoon, expiryNotice } from '@/lib/files/expiry-notice'
 import type { FileTypeInput } from '@/lib/files/file-kind'
+import Link from '@/lib/router/link'
 import { cn } from '@/lib/utils'
 
 import { InstanceBrand } from './instance-brand'

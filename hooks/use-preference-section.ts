@@ -8,6 +8,9 @@ import {
   resolvePreferenceUrl,
 } from '@/lib/preferences/navigation'
 
+/** Event dispatched by the SPA router after programmatic navigation. */
+const ROUTER_NAVIGATE_EVENT = 'flare:navigate'
+
 /** How long a card's address follows it while the page loads around it. */
 const SETTLE_MS = 3000
 /** What a reader does to move the page themselves. */
@@ -25,16 +28,19 @@ export function usePreferenceSection<T extends string>(
   })
 
   useEffect(() => {
+    const ownerPathname = new URL(window.location.href).pathname
     const sync = (event?: Event) => {
+      const current = new URL(window.location.href)
+      if (current.pathname !== ownerPathname) return
       const { section, url } = resolvePreferenceUrl(
-        new URL(window.location.href),
+        current,
         sections,
         sections[0] ?? initialSection,
         aliases,
         anchors
       )
-      // Native anchor links update the browser URL; also sync Next's router so
-      // a later save/refresh keeps that anchor instead of restoring its old URL.
+      // Native anchor links update the browser URL; also sync the router so a
+      // later save/refresh keeps that anchor instead of restoring its old URL.
       if (url.href !== window.location.href || event?.type === 'hashchange') {
         window.history.replaceState(
           null,
@@ -47,9 +53,11 @@ export function usePreferenceSection<T extends string>(
     sync()
     window.addEventListener('popstate', sync)
     window.addEventListener('hashchange', sync)
+    window.addEventListener(ROUTER_NAVIGATE_EVENT, sync)
     return () => {
       window.removeEventListener('popstate', sync)
       window.removeEventListener('hashchange', sync)
+      window.removeEventListener(ROUTER_NAVIGATE_EVENT, sync)
     }
   }, [aliases, anchors, initialSection, sections])
 

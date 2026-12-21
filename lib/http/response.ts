@@ -1,25 +1,25 @@
-import { NextResponse } from 'next/server'
-
 import type {
   ApiResponse,
   PaginatedApiResponse,
   PaginationMeta,
 } from '@/types/dto/api-responses'
 
-export function apiResponse<T>(data: T): NextResponse<ApiResponse<T>> {
-  return NextResponse.json({
+export function apiResponse<T>(data: T): Response {
+  const body: ApiResponse<T> = {
     data,
     success: true,
-  })
+  }
+  return Response.json(body)
 }
 
 export function paginatedResponse<T>(
   data: T,
   pagination: PaginationMeta
-): NextResponse<PaginatedApiResponse<T>> {
-  return NextResponse.json({
+): Response {
+  const body: PaginatedApiResponse<T> = {
     data,
     pagination,
     success: true,
-  })
+  }
+  return Response.json(body)
 }

@@ -1,11 +1,8 @@
-import { NextResponse } from 'next/server'
-
 import type { ZodError } from 'zod'
 
 import { auditRequest } from '@/lib/audit'
 import { type Logger, loggers } from '@/lib/logger'
 
-import { keepContentLength } from './content-length'
 import { type CorsKind, applyCors } from './cors'
 import { AccessError, HttpError, InvalidInput } from './errors'
 import { mediaType } from './request'
@@ -78,7 +75,7 @@ export function routes(template: string, contract: RouteContract) {
                 ? value
                 : settings.respond
                   ? settings.respond(value)
-                  : NextResponse.json(value)
+                  : Response.json(value)
           } catch (error) {
             response = errorResponse(
               error,
@@ -97,9 +94,7 @@ export function routes(template: string, contract: RouteContract) {
             mediaType(response) === 'application/json'
           )
             response.headers.set('Cache-Control', 'private, no-store')
-          return keepContentLength(
-            applyCors(request, response, settings.cors ?? 'token')
-          )
+          return applyCors(request, response, settings.cors ?? 'token')
         }
       )) as RouteHandler<Context>
   }
@@ -128,7 +123,7 @@ export function errorResponse(
     answer = new HttpError(500, contract.failure.message)
   } else if (answer.status >= 500 && answer.cause !== undefined)
     logger.error(`${label} failed`, answer.cause)
-  return NextResponse.json(
+  return Response.json(
     {
       ...(contract.envelope === 'api' && !(answer instanceof AccessError)
         ? { success: false }

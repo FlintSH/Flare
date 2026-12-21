@@ -1,6 +1,5 @@
-import FilePage from '@/app/(main)/[userUrlId]/[filename]/page'
+import { renderFileSharePage } from '@/server/html/share-file'
 import { hashSync } from 'bcryptjs'
-import { renderToReadableStream } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
@@ -10,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   session: null as null | {
     user: { id: string; name: string; permissions: string[] }
   },
-  browser: { data: null as unknown, status: 'unauthenticated' },
 }))
 
 const password = 'share-page-states-1'
@@ -23,24 +21,17 @@ const image = {
   userId: 'owner',
   mimeType: 'image/png',
   size: 1,
+  views: 0,
+  uploadedAt: new Date('2026-10-01T00:00:00Z'),
   path: 'uploads/owner/photo.png',
   uploadOptions: null,
   folderId: null,
-  user: { name: 'Owner', image: null },
+  user: { name: 'Owner', image: null, preferences: {} },
 }
 const owner = {
   user: { id: 'owner', name: 'Owner', permissions: ['files.read'] },
 }
 
-vi.mock('next/headers', () => ({
-  headers: async () => new Headers({ 'x-real-ip': '203.0.113.93' }),
-}))
-vi.mock('next/navigation', () => ({
-  notFound: () => {
-    throw new Error('NOT_FOUND')
-  },
-}))
-vi.mock('next-auth/react', () => ({ useSession: () => mocks.browser }))
 vi.mock('@/lib/auth', () => ({ getAccessSession: async () => mocks.session }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -51,105 +42,121 @@ vi.mock('@/lib/database/prisma', () => ({
     user: { findUnique: async () => null },
   },
 }))
-vi.mock('@/lib/config', () => ({
-  getConfig: async () => ({
+vi.mock('@/lib/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/config')>()
+  const read = async () => ({
+    ...actual.DEFAULT_CONFIG,
     settings: {
+      ...actual.DEFAULT_CONFIG.settings,
       customization: {
+        ...actual.DEFAULT_CONFIG.settings.customization,
         published: {
-          brand: { name: 'Flare' },
-          sharing: { showFooter: false, showFilename: true },
+          ...actual.DEFAULT_CONFIG.settings.customization.published,
+          brand: {
+            ...actual.DEFAULT_CONFIG.settings.customization.published.brand,
+            name: 'Flare',
+          },
+          sharing: {
+            ...actual.DEFAULT_CONFIG.settings.customization.published.sharing,
+            showFooter: false,
+            showFilename: true,
+          },
         },
       },
-      general: { credits: { showFooter: false } },
+      general: {
+        ...actual.DEFAULT_CONFIG.settings.general,
+        credits: { showFooter: false },
+      },
     },
-  }),
-}))
-vi.mock('@/components/customization/instance-brand', () => ({
-  InstanceBrand: () => null,
-}))
-vi.mock('@/components/layout/dynamic-background', () => ({
-  DynamicBackground: () => null,
-}))
+  })
+  return { ...actual, getConfig: read, getConfigOrDefaults: read }
+})
 
-/**
- * The page as the server sends it. Each viewer's code is loaded on demand, so
- * the render waits for it, as a streamed response does.
- */
-async function render(guess?: string) {
-  const stream = await renderToReadableStream(
-    await FilePage({
-      params: Promise.resolve({ userUrlId: 'owner', filename: 'photo.png' }),
-      searchParams: Promise.resolve(
-        guess === undefined ? {} : { password: guess }
-      ),
-    })
+async function open(guess?: string) {
+  const query =
+    guess === undefined ? '' : `?${new URLSearchParams({ password: guess })}`
+  const response = await renderFileSharePage(
+    new Request(`http://share.example/owner/photo.png${query}`, {
+      headers: { 'x-real-ip': '203.0.113.93' },
+    }),
+    { userUrlId: 'owner', filename: 'photo.png' }
   )
-  await stream.allReady
-  return new Response(stream).text()
+  return { response, html: await response.text() }
 }
 
-const viewer = (html: string) => html.includes('Loading image…')
+const hasImagePreview = (html: string) =>
+  html.includes('<img src="/api/files/owner/photo.png')
 
 beforeEach(() => {
   configureAuditWriter(async () => undefined)
   mocks.file = image
   mocks.session = null
-  mocks.browser = { data: null, status: 'unauthenticated' }
 })
 
 describe('share page states', () => {
-  it('shows a public file to anyone', async () => {
-    const html = await render()
-    expect(viewer(html)).toBe(true)
+  it('shows a public file to anyone with zero external JS', async () => {
+    const { response, html } = await open()
+    expect(response.status).toBe(200)
+    expect(hasImagePreview(html)).toBe(true)
     expect(html).toContain('aria-label="File actions"')
-    expect(html).not.toContain('Checking access…')
+    expect(html).not.toContain('<script type="module"')
     expect(html).not.toContain('This file is private')
   })
 
   it('answers not found for a private file the visitor may not see', async () => {
     mocks.file = { ...image, visibility: 'PRIVATE' }
-    await expect(render()).rejects.toThrow('NOT_FOUND')
+    const { response, html } = await open()
+    expect(response.status).toBe(404)
+    expect(html).toContain('Page not found')
+    expect(hasImagePreview(html)).toBe(false)
   })
 
   it('answers not found for a missing file', async () => {
     mocks.file = null
-    await expect(render()).rejects.toThrow('NOT_FOUND')
+    const { response, html } = await open()
+    expect(response.status).toBe(404)
+    expect(html).toContain('Page not found')
   })
 
-  it('waits for the session before showing a private file to its owner', async () => {
+  it('shows a private file directly to its verified owner with private no-store caching', async () => {
     mocks.file = { ...image, visibility: 'PRIVATE' }
     mocks.session = owner
-    mocks.browser = { data: null, status: 'loading' }
-    const html = await render()
-    expect(html).toContain('Checking access…')
-    expect(viewer(html)).toBe(false)
-
-    mocks.browser = { data: owner, status: 'authenticated' }
-    expect(viewer(await render())).toBe(true)
+    const { response, html } = await open()
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
+    expect(hasImagePreview(html)).toBe(true)
   })
 
   it('asks for the password, then shows the file without asking again', async () => {
     mocks.file = { ...image, password: hashSync(password, 4) }
-    const prompt = await render()
-    expect(prompt).toContain('Password-protected file')
-    expect(viewer(prompt)).toBe(false)
+    const prompt = await open()
+    expect(prompt.response.status).toBe(200)
+    expect(prompt.response.headers.get('cache-control')).toBe(
+      'private, no-store'
+    )
+    expect(prompt.html).toContain('Password-protected file')
+    expect(hasImagePreview(prompt.html)).toBe(false)
 
-    const wrong = await render('not-the-password')
-    expect(wrong).toContain('That password didn’t match.')
-    expect(viewer(wrong)).toBe(false)
+    const wrong = await open('not-the-password')
+    expect(wrong.html).toContain('That password didn’t match.')
+    expect(hasImagePreview(wrong.html)).toBe(false)
 
-    const html = await render(password)
-    expect(viewer(html)).toBe(true)
-    expect(html).not.toContain('Password-protected file')
-    expect(html).not.toContain('That password didn’t match.')
+    const unlocked = await open(password)
+    expect(unlocked.response.status).toBe(200)
+    expect(unlocked.response.headers.get('cache-control')).toBe(
+      'private, no-store'
+    )
+    expect(hasImagePreview(unlocked.html)).toBe(true)
+    expect(unlocked.html).not.toContain('Password-protected file')
+    expect(unlocked.html).not.toContain('That password didn’t match.')
   })
 
   it('shows a protected file to its owner without the password', async () => {
     mocks.file = { ...image, password: hashSync(password, 4) }
     mocks.session = owner
-    mocks.browser = { data: owner, status: 'authenticated' }
-    const html = await render()
-    expect(viewer(html)).toBe(true)
+    const { response, html } = await open()
+    expect(response.status).toBe(200)
+    expect(hasImagePreview(html)).toBe(true)
     expect(html).not.toContain('Password-protected file')
   })
 })

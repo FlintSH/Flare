@@ -7,7 +7,8 @@ export default {
   // doesn't leave a control looking hovered.
   future: { hoverOnlyWhenSupported: true },
   content: [
-    './pages/**/*.{js,ts,jsx,tsx,mdx}',
+    './client/**/*.{js,ts,jsx,tsx}',
+    './server/**/*.{js,ts,jsx,tsx}',
     './components/**/*.{js,ts,jsx,tsx,mdx}',
     './app/**/*.{js,ts,jsx,tsx,mdx}',
   ],

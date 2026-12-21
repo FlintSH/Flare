@@ -1,7 +1,5 @@
 import { type ComponentPropsWithoutRef, forwardRef, useState } from 'react'
 
-import Image from 'next/image'
-
 import {
   AlertCircle,
   ArrowUpRight,
@@ -22,6 +20,7 @@ import {
   X,
 } from 'lucide-react'
 
+import Image from '@/components/shared/image'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,

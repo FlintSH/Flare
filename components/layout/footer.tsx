@@ -1,13 +1,12 @@
 'use client'
 
-import Link from 'next/link'
-
 import { Github } from 'lucide-react'
 
 import { pagePanelClassName } from '@/components/layout/page-header'
 import { useAppearance } from '@/components/providers/appearance-context'
 import { Button } from '@/components/ui/button'
 
+import Link from '@/lib/router/link'
 import { cn } from '@/lib/utils'
 
 export function Footer({ compact = false }: { compact?: boolean }) {

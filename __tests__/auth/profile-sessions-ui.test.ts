@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProfileSessions } from '@/components/profile/security/profile-sessions'
 
 const mocks = vi.hoisted(() => ({ toast: vi.fn(), signOut: vi.fn() }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: { user: { id: 'u1', name: 'Ada', sessionId: 'here' } },

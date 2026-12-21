@@ -37,7 +37,7 @@ import { ADMIN_SCOPES, API_SCOPES } from '@/lib/integrations/bearer-routes'
 const session = vi.hoisted(() => ({
   permissions: ['administrator'] as string[],
 }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {
@@ -49,10 +49,14 @@ vi.mock('next-auth/react', () => ({
     },
   }),
 }))
-vi.mock('next/image', () => ({ default: () => null }))
+vi.mock('@/components/shared/image', () => ({
+  default: () => null,
+  Image: () => null,
+}))
 // The panel asks the address whether to open a form; no router runs here.
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
+  useLinkStatus: () => ({ pending: false }),
 }))
 
 const ADMIN_LABELS = [

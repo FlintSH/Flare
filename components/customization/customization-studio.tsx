@@ -9,8 +9,6 @@ import {
   useState,
 } from 'react'
 
-import { useRouter } from 'next/navigation'
-
 import {
   AlertCircle,
   Check,
@@ -85,6 +83,7 @@ import {
   instanceEmbedCard,
 } from '@/lib/embeds/defaults'
 import { CUSTOM_STYLES_PERMISSION } from '@/lib/permissions/settings'
+import { useRouter } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
 import { useHydrated } from '@/hooks/use-hydrated'

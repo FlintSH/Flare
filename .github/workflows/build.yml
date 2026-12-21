@@ -2,9 +2,9 @@ name: Build Checks
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
 
 # A newer push to a pull request replaces the run for the older one.
 concurrency:
@@ -38,18 +38,17 @@ jobs:
           max_attempts: 3
           command: pnpm install --frozen-lockfile
 
-      # Turbopack keeps its compiled output in .next/cache and reuses whatever
-      # still matches the source, so a build compiles only what changed since
-      # the cache was saved. Pull requests read the cache main saved.
+      # Vite keeps pre-bundled dependency metadata in node_modules/.vite so
+      # repeat runs can reuse it when dependencies haven't changed.
       - name: Restore the build cache
         id: build-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .next/cache
-          key: next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          path: node_modules/.vite
+          key: vite-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: |
-            next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
-            next-build-${{ runner.os }}-
+            vite-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            vite-build-${{ runner.os }}-
 
       # Like the Docker image build, this needs no database: the install's
       # postinstall script generates the Prisma client. Code Quality checks
@@ -64,8 +63,8 @@ jobs:
       # Main saves after every push. A pull request saves once, and only when
       # nothing was saved for its lockfile yet, so its later pushes have a cache.
       - name: Save the build cache
-        if: github.event_name == 'push' || !startsWith(steps.build-cache.outputs.cache-matched-key, format('next-build-{0}-{1}-', runner.os, hashFiles('pnpm-lock.yaml')))
+        if: github.event_name == 'push' || !startsWith(steps.build-cache.outputs.cache-matched-key, format('vite-build-{0}-{1}-', runner.os, hashFiles('pnpm-lock.yaml')))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .next/cache
-          key: next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          path: node_modules/.vite
+          key: vite-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}

@@ -12,7 +12,6 @@ WORKDIR /app
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 ENV COREPACK_HOME=/usr/local/corepack
 ENV HUSKY=0
-ENV NEXT_TELEMETRY_DISABLED=1
 
 # Prisma picks its engine by the OpenSSL it finds, when installing and when
 # running. The certificates are for TLS to a database, to S3 and from curl.
@@ -40,22 +39,47 @@ ENV NODE_ENV=production
 # Flare's CI checks types in a job of its own and sets this to 1, so its image
 # builds don't check them a second time. Leave it unset anywhere else.
 ARG FLARE_SKIP_BUILD_TYPECHECK=
-# Build the standalone server output, drop the build cache, overlay the small
-# set of runtime packages used by startup/model child scripts (which Next.js
-# output tracing does not see), and prune unused binaries, WASM engines, and
-# duplicate Prisma query engines.
+# Build the Vite frontend (dist/client/) and Hono server bundle
+# (dist/server/index.mjs), trace only the runtime packages actually imported by
+# the server bundle plus startup/worker scripts (leaving out dev dependencies
+# and client-only UI packages already bundled by Vite), and strip unused
+# binaries, WASM engines, type declarations, and duplicate Prisma query engines.
 RUN FLARE_SKIP_BUILD_TYPECHECK=$FLARE_SKIP_BUILD_TYPECHECK pnpm build && \
-    rm -rf .next/cache && \
     node -e ' \
       const fs = require("node:fs"); \
       const path = require("node:path"); \
-      const { createRequire } = require("node:module"); \
+      const { builtinModules, createRequire } = require("node:module"); \
       const srcNm = "/app/node_modules"; \
       const srcPnpm = path.join(srcNm, ".pnpm"); \
-      const dstRoot = "/app/.next/standalone"; \
+      const dstRoot = "/app/prod-runtime"; \
       const dstNm = path.join(dstRoot, "node_modules"); \
       const dstPnpm = path.join(dstNm, ".pnpm"); \
-      const extraRoots = ["bcryptjs", "@huggingface/tokenizers", "onnxruntime-node", "prisma"]; \
+      fs.rmSync(dstRoot, { recursive: true, force: true }); \
+      fs.mkdirSync(dstPnpm, { recursive: true }); \
+      fs.copyFileSync("/app/package.json", path.join(dstRoot, "package.json")); \
+      const builtins = new Set([...builtinModules, ...builtinModules.map((m) => "node:" + m)]); \
+      function collectServerModules(dir, out = []) { \
+        for (const ent of fs.readdirSync(dir, { withFileTypes: true })) { \
+          const full = path.join(dir, ent.name); \
+          if (ent.isDirectory()) collectServerModules(full, out); \
+          else if (ent.isFile() && ent.name.endsWith(".mjs")) out.push(full); \
+        } \
+        return out; \
+      } \
+      const serverFiles = collectServerModules("/app/dist/server"); \
+      if (serverFiles.length === 0) throw new Error("No server .mjs bundles found under /app/dist/server"); \
+      const roots = new Set(["prisma", "@prisma/client", "bcryptjs", "onnxruntime-node", "@huggingface/tokenizers", "sharp"]); \
+      for (const file of serverFiles) { \
+        const serverBundle = fs.readFileSync(file, "utf8"); \
+        for (const re of [/\bfrom\s+["\x27]([^"\x27]+)["\x27]/g, /\bimport\s+["\x27]([^"\x27]+)["\x27]/g, /\bimport\(\s*["\x27]([^"\x27]+)["\x27]\s*\)/g]) { \
+          for (const m of serverBundle.matchAll(re)) { \
+            const spec = m[1]; \
+            if (spec.startsWith(".") || spec.startsWith("/") || builtins.has(spec) || spec === "vite") continue; \
+            const pkg = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0]; \
+            roots.add(pkg); \
+          } \
+        } \
+      } \
       const visited = new Set(); \
       const entries = new Set(); \
       function walk(pkgPath) { \
@@ -76,15 +100,17 @@ RUN FLARE_SKIP_BUILD_TYPECHECK=$FLARE_SKIP_BUILD_TYPECHECK pnpm build && \
           if (fs.existsSync(cand)) walk(cand); \
         } \
       } \
-      for (const r of extraRoots) walk(path.join(srcNm, r)); \
+      for (const r of roots) walk(path.join(srcNm, r)); \
       for (const e of entries) { \
         const dst = path.join(dstPnpm, e); \
         if (!fs.existsSync(dst)) fs.cpSync(path.join(srcPnpm, e), dst, { recursive: true, verbatimSymlinks: true }); \
       } \
-      for (const r of extraRoots) { \
+      for (const r of roots) { \
+        const srcLink = path.join(srcNm, r); \
+        if (!fs.existsSync(srcLink)) throw new Error(`Missing traced root package in node_modules: ${r}`); \
         const dstLink = path.join(dstNm, r); \
         fs.mkdirSync(path.dirname(dstLink), { recursive: true }); \
-        if (!fs.existsSync(dstLink)) fs.symlinkSync(fs.readlinkSync(path.join(srcNm, r)), dstLink); \
+        if (!fs.existsSync(dstLink)) fs.symlinkSync(fs.readlinkSync(srcLink), dstLink); \
       } \
       fs.mkdirSync(path.join(dstNm, ".bin"), { recursive: true }); \
       const prismaBin = path.join(dstNm, ".bin/prisma"); \
@@ -136,9 +162,22 @@ RUN FLARE_SKIP_BUILD_TYPECHECK=$FLARE_SKIP_BUILD_TYPECHECK pnpm build && \
         } else if (e.startsWith("effect@")) { \
           const efDir = path.join(base, "effect"); \
           for (const sub of ["src", "dist/dts", "dist/esm"]) fs.rmSync(path.join(efDir, sub), { recursive: true, force: true }); \
+        } else if (e.startsWith("lucide-react@")) { \
+          fs.rmSync(path.join(base, "lucide-react/dist/umd"), { recursive: true, force: true }); \
         } \
       } \
-      if (!clientQueryEngine) throw new Error("Missing generated Prisma query engine in standalone output"); \
+      function stripNonRuntimeFiles(dir) { \
+        for (const ent of fs.readdirSync(dir, { withFileTypes: true })) { \
+          const full = path.join(dir, ent.name); \
+          if (ent.isSymbolicLink()) continue; \
+          if (ent.isDirectory()) stripNonRuntimeFiles(full); \
+          else if (ent.name.endsWith(".d.ts") || ent.name.endsWith(".d.mts") || ent.name.endsWith(".d.cts") || ent.name.endsWith(".map")) { \
+            fs.rmSync(full, { force: true }); \
+          } \
+        } \
+      } \
+      stripNonRuntimeFiles(dstPnpm); \
+      if (!clientQueryEngine) throw new Error("Missing generated Prisma query engine in runtime output"); \
       let schemaEngineFound = false; \
       for (const e of fs.readdirSync(dstPnpm)) { \
         if (!e.startsWith("@prisma+engines@")) continue; \
@@ -153,18 +192,24 @@ RUN FLARE_SKIP_BUILD_TYPECHECK=$FLARE_SKIP_BUILD_TYPECHECK pnpm build && \
           } \
         } \
       } \
-      if (!schemaEngineFound) throw new Error("Missing Prisma schema engine in standalone output"); \
+      if (!schemaEngineFound) throw new Error("Missing Prisma schema engine in runtime output"); \
+      for (const r of roots) { \
+        const resolvedDir = fs.realpathSync(path.join(dstNm, r)); \
+        if (!resolvedDir.startsWith(dstNm + path.sep)) throw new Error(`${r} resolved outside runtime node_modules: ${resolvedDir}`); \
+      } \
       const req = createRequire(path.join(dstRoot, "package.json")); \
-      for (const mod of ["next", "sharp", "@prisma/client", "bcryptjs", "onnxruntime-node", "@huggingface/tokenizers"]) { \
+      for (const mod of ["hono", "@hono/node-server", "pg", "sharp", "@prisma/client", "bcryptjs", "onnxruntime-node", "@huggingface/tokenizers"]) { \
         const resolved = req.resolve(mod); \
-        if (!resolved.startsWith(dstNm + path.sep)) throw new Error(`${mod} resolved outside standalone node_modules: ${resolved}`); \
+        if (!resolved.startsWith(dstNm + path.sep)) throw new Error(`${mod} resolved outside runtime node_modules: ${resolved}`); \
       } \
       for (const reqPath of [ \
+        "/app/dist/server/index.mjs", \
+        "/app/dist/client/.vite/manifest.json", \
         path.join(dstNm, "prisma/build/index.js"), \
         path.join(dstNm, ".bin/prisma"), \
         path.join(dstNm, "onnxruntime-node/bin/napi-v6/linux", process.arch, "onnxruntime_binding.node"), \
       ]) { \
-        if (!fs.existsSync(reqPath)) throw new Error(`Missing required standalone artifact: ${reqPath}`); \
+        if (!fs.existsSync(reqPath)) throw new Error(`Missing required runtime artifact: ${reqPath}`); \
       } \
     '
 
@@ -185,18 +230,23 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends curl ffmpeg && \
     rm -rf /var/lib/apt/lists/*
 
+# Keep the nextjs:nodejs (1001:1001) user/group for seamless ownership
+# compatibility with existing /app/uploads volumes.
 RUN groupadd --system --gid 1001 nodejs && \
     useradd --system --uid 1001 --gid nodejs nextjs && \
-    mkdir -p /app/uploads && \
-    chown nextjs:nodejs /app /app/uploads && \
-    chmod 775 /app/uploads
+    mkdir -p /app/uploads /app/tmp && \
+    chown nextjs:nodejs /app /app/uploads /app/tmp && \
+    chmod 775 /app/uploads /app/tmp
 
 RUN echo '#!/bin/bash' > /entrypoint.sh && \
-    echo 'mkdir -p /app/uploads' >> /entrypoint.sh && \
+    echo 'mkdir -p /app/uploads /app/tmp' >> /entrypoint.sh && \
     echo 'if [ "$(stat -c "%u:%g" /app/uploads)" != "$(id -u nextjs):$(id -g nextjs)" ]; then' >> /entrypoint.sh && \
     echo '  chown -R nextjs:nodejs /app/uploads' >> /entrypoint.sh && \
     echo 'fi' >> /entrypoint.sh && \
-    echo 'chmod 775 /app/uploads' >> /entrypoint.sh && \
+    echo 'if [ "$(stat -c "%u:%g" /app/tmp)" != "$(id -u nextjs):$(id -g nextjs)" ]; then' >> /entrypoint.sh && \
+    echo '  chown -R nextjs:nodejs /app/tmp' >> /entrypoint.sh && \
+    echo 'fi' >> /entrypoint.sh && \
+    echo 'chmod 775 /app/uploads /app/tmp' >> /entrypoint.sh && \
     echo 'exec su nextjs -s /bin/bash -c "$*"' >> /entrypoint.sh && \
     chmod +x /entrypoint.sh
 
@@ -206,11 +256,10 @@ COPY --from=deps /usr/local/corepack /usr/local/corepack
 
 # Each copy sets its owner. A chown over /app afterwards would store every
 # file a second time.
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone/node_modules ./node_modules
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone/package.json ./package.json
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone/server.js ./server.js
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone/.next ./.next
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/prod-runtime/node_modules ./node_modules
+COPY --from=builder --chown=nextjs:nodejs /app/package.json ./package.json
+COPY --from=builder --chown=nextjs:nodejs /app/dist/server ./dist/server
+COPY --from=builder --chown=nextjs:nodejs /app/dist/client ./dist/client
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
 COPY --from=builder --chown=nextjs:nodejs /app/lib/email/defaults.json ./lib/email/defaults.json
@@ -220,7 +269,10 @@ COPY --from=builder --chown=nextjs:nodejs /app/scripts/migrate-config.js /app/sc
 COPY --from=builder --chown=nextjs:nodejs /app/scripts/ocr ./scripts/ocr
 COPY --from=builder --chown=nextjs:nodejs /app/scripts/visual-search ./scripts/visual-search
 
-RUN chmod +x /app/start.sh
+# Keep /app/server.js as a symlink to the new server entrypoint so trusted
+# preview wrappers or custom startup overrides invoking `node /app/server.js`
+# continue to work seamlessly.
+RUN chmod +x /app/start.sh && ln -s /app/dist/server/index.mjs /app/server.js
 
 EXPOSE 3000
 

@@ -2,8 +2,6 @@
 
 import { Fragment, useEffect, useRef, useState } from 'react'
 
-import { useSearchParams } from 'next/navigation'
-
 import {
   Activity,
   AlertCircle,
@@ -17,7 +15,6 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { useSession } from 'next-auth/react'
 
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
 import { PersonSearch } from '@/components/roles/person-search'
@@ -40,8 +37,10 @@ import {
   type AuditOutcome,
   type AuditPage,
 } from '@/lib/audit/types'
+import { useSession } from '@/lib/auth/client'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import { hasPermission } from '@/lib/permissions/catalog'
+import { useSearchParams } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
 import { SessionScoped } from '@/hooks/use-account-query'

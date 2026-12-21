@@ -26,8 +26,7 @@ vi.mock('@/lib/auth', () => ({
   authOptions: {},
   getAccessSession: mocks.session,
 }))
-vi.mock('next-auth', () => ({ getServerSession: mocks.serverSession }))
-vi.mock('next-auth/next', () => ({ getServerSession: mocks.serverSession }))
+vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.serverSession }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     apiToken: { findUnique: mocks.token, update: mocks.update },

@@ -1,115 +1,103 @@
-import { type ReactNode, createElement } from 'react'
-
-import RootLayout from '@/app/layout'
-import type { Session } from 'next-auth'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { renderSpaShell } from '@/server/html/shell'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { mocks, passThrough, nothing } = vi.hoisted(() => ({
-  mocks: { findFirst: vi.fn(), session: vi.fn() },
-  passThrough: ({ children }: { children?: ReactNode }) => children,
-  nothing: () => null,
+import { pageSetupStatus } from '@/lib/setup/status'
+
+const mocks = vi.hoisted(() => ({
+  findFirst: vi.fn(),
 }))
 
-vi.mock('next/font/local', () => ({
-  default: () => ({ variable: 'inter-variable', className: 'inter' }),
-}))
 vi.mock('@/lib/config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/config')>()
   const read = async () => actual.DEFAULT_CONFIG
   return { ...actual, getConfig: read, getConfigOrDefaults: read }
 })
-vi.mock('@/lib/customization/recovery', () => ({
-  isAppearanceRecovery: async () => false,
-}))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { user: { findFirst: mocks.findFirst } },
 }))
-vi.mock('@/lib/auth/page-session', () => ({
-  getRequestSession: mocks.session,
-}))
-vi.mock('@/components/setup/setup-checker', () => ({
-  SetupChecker: ({ completed }: { completed?: boolean }) =>
-    createElement('output', { 'data-setup': String(completed) }),
-}))
-vi.mock('@/components/customization/appearance-provider', () => ({
-  AppearanceProvider: passThrough,
-}))
-vi.mock('@/components/providers/auth-provider', () => ({
-  AuthProvider: ({
-    session,
-    children,
-  }: {
-    session?: Session | null
-    children?: ReactNode
-  }) =>
-    createElement(
-      'section',
-      {
-        'data-session':
-          session === undefined ? 'unknown' : (session?.user.id ?? 'none'),
-      },
-      children
-    ),
-}))
-vi.mock('@/components/providers/query-provider', () => ({
-  QueryProvider: passThrough,
-}))
-vi.mock('@/components/theme/theme-provider', () => ({
-  ThemeProvider: passThrough,
-}))
-vi.mock('@/components/layout/custom-head', () => ({ CustomHead: nothing }))
-vi.mock('@/components/theme/theme-initializer', () => ({
-  ThemeInitializer: nothing,
-}))
-vi.mock('@/components/providers/input-modality', () => ({
-  InputModality: nothing,
-}))
-vi.mock('@/components/ui/toaster', () => ({ Toaster: nothing }))
 
-async function render() {
-  return renderToStaticMarkup(
-    await RootLayout({ children: createElement('main', null, 'Your files') })
-  )
+function readBootstrap(html: string): Record<string, unknown> {
+  const match =
+    /<script id="__FLARE_BOOTSTRAP__" type="application\/json">([\s\S]*?)<\/script>/.exec(
+      html
+    )
+  expect(match, 'expected __FLARE_BOOTSTRAP__ script').not.toBeNull()
+  return JSON.parse(match![1]) as Record<string, unknown>
+}
+
+async function renderShell(sessionLoader: () => Promise<unknown>) {
+  const [setupComplete, session] = await Promise.all([
+    pageSetupStatus(),
+    sessionLoader().catch(() => undefined),
+  ])
+  const response = await renderSpaShell({
+    bootstrap: { setupComplete, session },
+  })
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8')
+  return response.text()
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.findFirst.mockResolvedValue({ id: 'admin' })
-  mocks.session.mockResolvedValue(null)
 })
 
-describe('root layout', () => {
-  it('renders the page and hands the server’s setup answer to the browser', async () => {
+describe('SPA HTML shell', () => {
+  it('renders the shell with font preload, theme initializer, root mount, and setup state', async () => {
     for (const [account, completed] of [
       [{ id: 'admin' }, true],
       [null, false],
     ] as const) {
       mocks.findFirst.mockResolvedValue(account)
-      const html = await render()
-      expect(html).toContain('<main>Your files</main>')
-      expect(html).toContain(`data-setup="${completed}"`)
+      const html = await renderShell(async () => null)
+      expect(html).toContain('<!DOCTYPE html>')
+      expect(html).toContain('<div id="root"></div>')
+      expect(html).toContain(
+        '<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/inter/Inter-latin.woff2">'
+      )
+      expect(html).toContain('<style id="theme-initializer">')
+      expect(readBootstrap(html)).toEqual({
+        setupComplete: completed,
+        session: null,
+      })
     }
   })
 
-  it('leaves the answer unknown while the database cannot be read', async () => {
+  it('leaves setupComplete unknown while the database cannot be read', async () => {
     mocks.findFirst.mockRejectedValue(new Error("Can't reach database"))
-    const html = await render()
-    expect(html).toContain('<main>Your files</main>')
-    expect(html).toContain('data-setup="undefined"')
+    const html = await renderShell(async () => null)
+    expect(html).toContain('<div id="root"></div>')
+    expect(readBootstrap(html).setupComplete).toBeUndefined()
   })
 
   it('hands the request’s session to the browser, signed in or out', async () => {
-    mocks.session.mockResolvedValue({ user: { id: 'alice' } })
-    expect(await render()).toContain('data-session="alice"')
-    mocks.session.mockResolvedValue(null)
-    expect(await render()).toContain('data-session="none"')
+    const signedIn = await renderShell(async () => ({ user: { id: 'alice' } }))
+    expect(readBootstrap(signedIn).session).toEqual({ user: { id: 'alice' } })
+
+    const signedOut = await renderShell(async () => null)
+    expect(readBootstrap(signedOut).session).toBeNull()
   })
 
   it('lets the browser ask for the session when the server cannot read it', async () => {
-    mocks.session.mockRejectedValue(new Error('NEXTAUTH_SECRET is missing'))
-    const html = await render()
-    expect(html).toContain('<main>Your files</main>')
-    expect(html).toContain('data-session="unknown"')
+    const html = await renderShell(async () => {
+      throw new Error('NEXTAUTH_SECRET is missing')
+    })
+    expect(html).toContain('<div id="root"></div>')
+    expect(readBootstrap(html)).not.toHaveProperty('session')
+  })
+
+  it('safely escapes script-breaking characters and line separators in bootstrap JSON', async () => {
+    const payload = {
+      xss: '</script><script>alert(1)</script>&\u2028\u2029',
+    }
+    const response = await renderSpaShell({ bootstrap: payload })
+    const html = await response.text()
+    expect(html).not.toContain('</script><script>alert(1)')
+    expect(html).toContain('\\u003c/script\\u003e')
+    expect(html).toContain('\\u0026')
+    expect(html).toContain('\\u2028')
+    expect(html).toContain('\\u2029')
+    expect(readBootstrap(html)).toEqual(payload)
   })
 })

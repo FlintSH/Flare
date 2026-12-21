@@ -2,9 +2,8 @@
 
 import { type ReactNode, useState } from 'react'
 
-import Image from 'next/image'
-
 import { VideoBadge } from '@/components/file/video-badge'
+import Image from '@/components/shared/image'
 
 import { thumbnailLoader } from '@/lib/files/urls'
 

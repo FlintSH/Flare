@@ -1,5 +1,3 @@
-import { NextRequest } from 'next/server'
-
 import type { Readable } from 'node:stream'
 
 import {
@@ -11,7 +9,6 @@ import {
   openGuardedStreamResponse,
   withFileAdmission,
 } from '@/lib/files/stream-guard'
-import { keepContentLength } from '@/lib/http/content-length'
 import { loggers } from '@/lib/logger'
 import { sanitizeFilename } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
@@ -31,7 +28,7 @@ const avatarHeaders = {
 }
 
 export async function GET(
-  request: NextRequest,
+  request: Request,
   { params }: { params: Promise<{ filename: string }> }
 ) {
   return withFileAdmission(request, async () => {
@@ -63,11 +60,9 @@ export async function GET(
             AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
           ])
         )
-        return keepContentLength(
-          new Response(null, {
-            headers: { ...avatarHeaders, 'Content-Length': String(size) },
-          })
-        )
+        return new Response(null, {
+          headers: { ...avatarHeaders, 'Content-Length': String(size) },
+        })
       }
 
       const release = await acquireFileStreamSlot(
@@ -89,13 +84,11 @@ export async function GET(
         throw error
       }
 
-      return keepContentLength(
-        await openGuardedStreamResponse(
-          request,
-          stream,
-          { headers: avatarHeaders },
-          release
-        )
+      return await openGuardedStreamResponse(
+        request,
+        stream,
+        { headers: avatarHeaders },
+        release
       )
     } catch (error) {
       if (request.signal.aborted || isStreamAbort(error))

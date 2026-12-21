@@ -15,7 +15,7 @@ import { InviteManager } from '@/components/invites/invite-manager'
 
 import type { InvitePolicyView } from '@/lib/invites/policy'
 
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {
@@ -29,8 +29,9 @@ vi.mock('next-auth/react', () => ({
   }),
 }))
 // The router follows the address, as Next.js does after `replaceState`.
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
+  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: () => {} }) }))
 

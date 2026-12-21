@@ -34,7 +34,9 @@ export function isSharePagePath(pathname: string): boolean {
 }
 
 export const PUBLIC_PATHS = [
-  '/_next',
+  '/assets/',
+  '/fonts/',
+  '/logos/',
   '/icon.svg',
   '/video-poster.png',
   '/auth/login',

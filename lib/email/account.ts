@@ -1,7 +1,7 @@
 import { Prisma, type User } from '@prisma/client'
-import type { Session } from 'next-auth'
 
 import { assertFreshIdentity } from '@/lib/auth/security/service'
+import type { Session } from '@/lib/auth/server'
 import { getConfig, readConfig } from '@/lib/config'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'

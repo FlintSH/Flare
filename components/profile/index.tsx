@@ -1,9 +1,6 @@
 'use client'
 
-import { useCallback } from 'react'
-
-import dynamic from 'next/dynamic'
-import { useRouter } from 'next/navigation'
+import { Suspense, lazy, useCallback } from 'react'
 
 import { ProfileClientProps } from '@/types/components/profile'
 import {
@@ -39,6 +36,7 @@ import {
   PROFILE_SECTIONS,
   PROFILE_SECTION_ALIASES,
 } from '@/lib/preferences/navigation'
+import { useRouter } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
@@ -56,17 +54,16 @@ import { ProfileStorage } from './storage'
 
 const SectionFallback = () => <Skeleton className="h-48 w-full rounded-xl" />
 
-const IntegrationsPanel = dynamic(
-  () =>
-    import('@/components/integrations/integrations-panel').then(
-      (module) => module.IntegrationsPanel
-    ),
-  { loading: SectionFallback }
+const IntegrationsPanel = lazy(() =>
+  import('@/components/integrations/integrations-panel').then((module) => ({
+    default: module.IntegrationsPanel,
+  }))
 )
 
-const UploadsSection = dynamic(
-  () => import('./uploads-section').then((module) => module.UploadsSection),
-  { loading: SectionFallback }
+const UploadsSection = lazy(() =>
+  import('./uploads-section').then((module) => ({
+    default: module.UploadsSection,
+  }))
 )
 
 export function ProfileClient({
@@ -160,15 +157,19 @@ export function ProfileClient({
       </PreferencesPanel>
 
       <PreferencesPanel active={displayedSection === 'uploads'}>
-        <UploadsSection user={user} onUpdate={handleRefresh} />
+        <Suspense fallback={<SectionFallback />}>
+          <UploadsSection user={user} onUpdate={handleRefresh} />
+        </Suspense>
       </PreferencesPanel>
 
       <PreferencesPanel active={displayedSection === 'integrations'}>
-        <IntegrationsPanel
-          embedded
-          active={displayedSection === 'integrations'}
-          uploadBase={uploadBase}
-        />
+        <Suspense fallback={<SectionFallback />}>
+          <IntegrationsPanel
+            embedded
+            active={displayedSection === 'integrations'}
+            uploadBase={uploadBase}
+          />
+        </Suspense>
       </PreferencesPanel>
 
       <PreferencesPanel active={displayedSection === 'embeds'}>

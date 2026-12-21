@@ -2,8 +2,6 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
 
-import { useRouter } from 'next/navigation'
-
 import { useQueryClient } from '@tanstack/react-query'
 
 import { ToastAction } from '@/components/ui/toast'
@@ -11,6 +9,7 @@ import { ToastAction } from '@/components/ui/toast'
 import { openFileSheet } from '@/lib/client/file-sheet'
 import { libraryChanged } from '@/lib/library/changes'
 import { allows } from '@/lib/permissions/actions'
+import { useRouter } from '@/lib/router/navigation'
 import type { UploadOptions, UploadResponse } from '@/lib/uploads/client'
 import { type UploadBatch, createUploadQueue } from '@/lib/uploads/queue'
 

@@ -2,8 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react'
 
-import Link from 'next/link'
-
 import {
   ArrowLeft,
   CheckCircle2,
@@ -29,6 +27,7 @@ import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/constants'
 import { folderPath } from '@/lib/folders/navigation'
 import { libraryHref } from '@/lib/library/contract'
 import { allows } from '@/lib/permissions/actions'
+import Link from '@/lib/router/link'
 import { formatBytes } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 

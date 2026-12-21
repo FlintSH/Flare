@@ -32,7 +32,7 @@ vi.mock('@/lib/auth', () => ({
   authOptions: {},
   getAccessSession: vi.fn(async () => sessionMock.current),
 }))
-vi.mock('next-auth', () => ({
+vi.mock('@/lib/auth/server', () => ({
   getServerSession: vi.fn(async () => sessionMock.current),
 }))
 

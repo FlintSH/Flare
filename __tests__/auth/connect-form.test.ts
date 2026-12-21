@@ -10,8 +10,6 @@ import { ConnectForm } from '@/components/auth/connect-form'
 
 import { API_SCOPES } from '@/lib/integrations/bearer-routes'
 
-vi.mock('next/image', () => ({ default: () => null }))
-
 type Props = Parameters<typeof ConnectForm>[0]
 const available = API_SCOPES.filter((scope) => scope !== 'mcp')
 const props = (changes: Partial<Props> = {}): Props => ({

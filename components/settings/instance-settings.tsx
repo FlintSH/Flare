@@ -10,9 +10,6 @@ import {
   useSyncExternalStore,
 } from 'react'
 
-import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-
 import type { BuildInfo } from '@/types/dto/updates'
 import { css } from '@codemirror/lang-css'
 import { html } from '@codemirror/lang-html'
@@ -107,6 +104,8 @@ import {
   SETTINGS_SECTIONS,
   SETTINGS_SECTION_ALIASES,
 } from '@/lib/preferences/navigation'
+import Link from '@/lib/router/link'
+import { useRouter } from '@/lib/router/navigation'
 import { EXPORT_LIFETIME_CHOICES } from '@/lib/users/export-shared'
 import { cn } from '@/lib/utils'
 

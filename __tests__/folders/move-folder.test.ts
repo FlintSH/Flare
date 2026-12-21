@@ -23,7 +23,7 @@ const harness = vi.hoisted(() => ({
   toast: vi.fn(),
 }))
 
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {

@@ -21,7 +21,10 @@ import {
   uploaderClients,
 } from '@/lib/uploads/uploader-clients'
 
-vi.mock('next/image', () => ({ default: () => null }))
+vi.mock('@/components/shared/image', () => ({
+  default: () => null,
+  Image: () => null,
+}))
 
 describe('the screenshot tools a connection can be made for', () => {
   const recording: ToolSwitches = {

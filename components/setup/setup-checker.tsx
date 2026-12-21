@@ -2,8 +2,7 @@
 
 import { useEffect } from 'react'
 
-import { usePathname, useRouter } from 'next/navigation'
-
+import { usePathname, useRouter } from '@/lib/router/navigation'
 import { SETUP_PATH, isSetupPath } from '@/lib/setup/navigation'
 
 import { useSetupStatus } from '@/hooks/use-setup-status'

@@ -1,9 +1,6 @@
 import type { BrowserSession, User } from '@prisma/client'
-import type { NextAuthOptions } from 'next-auth'
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import { createServer } from 'node:http'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
 import {
   afterAll,
   beforeAll,
@@ -14,7 +11,7 @@ import {
   vi,
 } from 'vitest'
 
-import { getAuthOptions } from '@/lib/auth'
+import { handleAuthRequest } from '@/lib/auth/handler'
 import type { FlareConfig } from '@/lib/config'
 import { type RoleSummary } from '@/lib/permissions/catalog'
 
@@ -238,31 +235,6 @@ type AuthAction = 'csrf' | 'signin' | 'callback' | 'session'
 interface AuthResponse {
   body?: Record<string, unknown>
   redirect?: string
-  cookies?: {
-    name: string
-    value: string
-    options?: { maxAge?: number }
-  }[]
-}
-
-// NextAuth 4 does not export its core entry point. Keep the internal dependency
-// isolated here with the request/response subset this protocol harness uses.
-const require = createRequire(import.meta.url)
-const { AuthHandler } = require(
-  join(dirname(require.resolve('next-auth')), 'core/index.js')
-) as {
-  AuthHandler: (input: {
-    options: NextAuthOptions
-    req: {
-      action: AuthAction
-      method: 'GET' | 'POST'
-      providerId?: string
-      body: Record<string, string>
-      query: Record<string, string>
-      cookies: Record<string, string>
-      headers: Record<string, string>
-    }
-  }) => Promise<AuthResponse>
 }
 
 interface IdTokenClaims {
@@ -388,28 +360,46 @@ function browser() {
     providerId?: string,
     body: Record<string, string> = {},
     query: Record<string, string> = {}
-  ) {
-    const result = await AuthHandler({
-      options: {
-        ...(await getAuthOptions()),
-        secret: 'isolated-test-session-secret',
-        logger: { error() {}, warn() {}, debug() {} },
-      },
-      req: {
-        action,
-        method,
-        providerId,
-        body,
-        query,
-        cookies: { ...cookies },
-        headers: { host: 'localhost:3000' },
-      },
-    })
-    for (const cookie of result.cookies ?? []) {
-      if (cookie.options?.maxAge === 0) delete cookies[cookie.name]
-      else cookies[cookie.name] = cookie.value
+  ): Promise<AuthResponse> {
+    const url = new URL(
+      `http://localhost:3000/api/auth/${action}${providerId ? `/${providerId}` : ''}`
+    )
+    for (const [k, v] of Object.entries(query)) {
+      url.searchParams.set(k, v)
     }
-    return result
+    const headers = new Headers({ host: 'localhost:3000' })
+    const cookieHeader = Object.entries(cookies)
+      .map(([k, v]) => `${k}=${v}`)
+      .join('; ')
+    if (cookieHeader) headers.set('cookie', cookieHeader)
+    let reqBody: string | undefined
+    if (method === 'POST') {
+      headers.set('content-type', 'application/x-www-form-urlencoded')
+      reqBody = new URLSearchParams(body).toString()
+    }
+    const response = await handleAuthRequest(
+      new Request(url.toString(), { method, headers, body: reqBody }),
+      providerId ? [action, providerId] : [action],
+      { secret: 'isolated-test-session-secret' }
+    )
+    for (const header of response.headers.getSetCookie()) {
+      const [pair, ...attrs] = header.split(';').map((part) => part.trim())
+      const eqIndex = pair.indexOf('=')
+      if (eqIndex <= 0) continue
+      const name = pair.slice(0, eqIndex)
+      const value = pair.slice(eqIndex + 1)
+      if (attrs.some((attr) => attr.toLowerCase() === 'max-age=0')) {
+        delete cookies[name]
+      } else {
+        cookies[name] = value
+      }
+    }
+    const redirect = response.headers.get('location') ?? undefined
+    const contentType = response.headers.get('content-type') ?? ''
+    const parsedBody = contentType.includes('application/json')
+      ? ((await response.json()) as Record<string, unknown>)
+      : undefined
+    return { body: parsedBody, redirect }
   }
 
   async function login(tamperState = false) {

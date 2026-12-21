@@ -1,5 +1,3 @@
-import type { Metadata } from 'next'
-
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -7,7 +5,12 @@ import {
   DEFAULT_APPEARANCE,
 } from '@/lib/customization/schema'
 import { identifyCrawler } from '@/lib/embeds/crawlers'
-import { embedHtml, embedMetadata } from '@/lib/embeds/document'
+import {
+  type EmbedMetadata,
+  embedHeadHtml,
+  embedHtml,
+  embedMetadata,
+} from '@/lib/embeds/document'
 import {
   type EmbedFileRow,
   type FileEmbedRequest,
@@ -391,19 +394,25 @@ describe('app quirks', () => {
 })
 
 describe('the share page and the crawler page', () => {
-  const flat = (metadata: Metadata) => JSON.stringify(metadata)
+  const flat = (metadata: EmbedMetadata) => JSON.stringify(metadata)
 
   it('say the same thing', () => {
     for (const file of [image, video, archive]) {
       const document = page({
         file,
         crawler: null,
-        appearance: appearance({ authorTemplate: '{{uploader}}' }),
+        appearance: appearance({
+          authorTemplate: '{{uploader}}',
+          embedColor: '#5b8def',
+        }),
       })
       const html = embedHtml(document)
+      const headHtml = embedHeadHtml(document, { includeThemeColor: false })
       const metadata = embedMetadata(document)
       expect(metadata.title).toBe(document.card.title)
       expect(html).toContain(`<title>${document.card.title}</title>`)
+      expect(headHtml).toContain(`<title>${document.card.title}</title>`)
+      expect(headHtml).not.toContain('theme-color')
       for (const value of [
         document.url,
         document.card.title,
@@ -414,6 +423,7 @@ describe('the share page and the crawler page', () => {
       ].filter((value): value is string => Boolean(value))) {
         expect(flat(metadata), value).toContain(value)
         expect(html, value).toContain(value.replace(/&/g, '&amp;'))
+        expect(headHtml, value).toContain(value.replace(/&/g, '&amp;'))
       }
     }
   })

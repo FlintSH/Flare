@@ -33,7 +33,7 @@ vi.mock('@/lib/auth', () => ({
   authOptions: {},
   getAccessSession: mocks.session,
 }))
-vi.mock('next-auth', () => ({ getServerSession: mocks.session }))
+vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { oAuthClient: { create: mocks.create } },
 }))

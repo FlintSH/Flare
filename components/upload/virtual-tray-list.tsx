@@ -2,8 +2,6 @@
 
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import Image from 'next/image'
-
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import {
   AlertCircle,
@@ -21,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 
+import Image from '@/components/shared/image'
 import { Button } from '@/components/ui/button'
 
 import { LINK_FORMAT_NAMES } from '@/lib/uploads/link-formats'

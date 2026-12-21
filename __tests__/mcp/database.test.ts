@@ -4162,7 +4162,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       /** A session of the account as it stands, signed in a moment ago. */
       async function sessionOf(
         method = 'passkey'
-      ): Promise<import('next-auth').Session> {
+      ): Promise<import('@/lib/auth/server').Session> {
         const user = await prisma.user.findUniqueOrThrow({
           where: { id: 'mcp-alex' },
         })

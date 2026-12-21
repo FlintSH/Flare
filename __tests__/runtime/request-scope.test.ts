@@ -1,7 +1,15 @@
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 
-import { oncePerRequest, withRequestScope } from '@/lib/runtime/request-scope'
+import {
+  getRequestContext,
+  getRequestCookie,
+  getRequestHeaders,
+  oncePerRequest,
+  parseCookieHeader,
+  withRequestContext,
+  withRequestScope,
+} from '@/lib/runtime/request-scope'
 
 describe('values loaded once for a request', () => {
   it('loads a value once for every caller in the same request', async () => {
@@ -141,5 +149,63 @@ describe('values loaded once for a request', () => {
       )
     })
     expect(load).toHaveBeenCalledOnce()
+  })
+})
+
+describe('parseCookieHeader', () => {
+  it('returns an empty map for missing or blank headers', () => {
+    expect(parseCookieHeader(null).size).toBe(0)
+    expect(parseCookieHeader('').size).toBe(0)
+    expect(parseCookieHeader('   ;  ').size).toBe(0)
+  })
+
+  it('parses standard, quoted, percent-encoded, and duplicate cookies', () => {
+    const cookies = parseCookieHeader(
+      'session=abc%3D123; csrf="tok%7Chash"; dup=first; dup=second; malformed; =noname; bad=%E0%A4%A'
+    )
+    expect(cookies.get('session')).toBe('abc=123')
+    expect(cookies.get('csrf')).toBe('tok|hash')
+    expect(cookies.get('dup')).toBe('first')
+    expect(cookies.get('bad')).toBe('%E0%A4%A')
+    expect(cookies.has('malformed')).toBe(false)
+    expect(cookies.size).toBe(4)
+  })
+})
+
+describe('request context ALS', () => {
+  it('exposes request, headers, and cookies inside withRequestContext', async () => {
+    expect(getRequestContext()).toBeUndefined()
+    expect(getRequestHeaders()).toBeUndefined()
+    expect(getRequestCookie('sid')).toBeUndefined()
+
+    const request = new Request('https://flare.test/api/health', {
+      headers: {
+        'x-test': 'yes',
+        cookie: 'sid=hello%20world; theme=dark',
+      },
+    })
+
+    const result = await withRequestContext(request, async () => {
+      await nextTurn()
+      const ctx = getRequestContext()
+      expect(ctx?.request).toBe(request)
+      expect(getRequestHeaders()?.get('x-test')).toBe('yes')
+      expect(getRequestCookie('sid')).toBe('hello world')
+      expect(getRequestCookie('theme')).toBe('dark')
+      expect(getRequestCookie('missing')).toBeUndefined()
+
+      // Nested withRequestScope resets memoized values without clearing context.
+      const load = vi.fn(() => ({ id: Math.random() }))
+      const outer = oncePerRequest('k', load)
+      expect(oncePerRequest('k', load)).toBe(outer)
+      withRequestScope(() => {
+        expect(getRequestCookie('sid')).toBe('hello world')
+        expect(oncePerRequest('k', load)).not.toBe(outer)
+      })
+      return 'done'
+    })
+
+    expect(result).toBe('done')
+    expect(getRequestContext()).toBeUndefined()
   })
 })

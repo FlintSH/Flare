@@ -94,7 +94,7 @@ export async function getAuthenticatedUser(
       },
     }
   }
-  const session = await getAccessSession()
+  const session = await getAccessSession(req)
   if (session?.user)
     return accountUser(await sessionAccount(session.user.id), 'session')
   if (suppliedToken)

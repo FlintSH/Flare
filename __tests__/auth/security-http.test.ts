@@ -14,8 +14,16 @@ const state = vi.hoisted(() => ({
   findUnique: vi.fn(),
   raw: vi.fn(),
 }))
-vi.mock('next-auth', () => ({ getServerSession: () => state.session }))
-vi.mock('@/lib/auth', () => ({ authOptions: {} }))
+vi.mock('@/lib/auth/server', () => ({ getServerSession: () => state.session }))
+vi.mock('@/lib/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth')>()),
+  getAccessSession: () =>
+    state.session &&
+    !(state.session as { user?: { emailAccessRequired?: boolean } }).user
+      ?.emailAccessRequired
+      ? state.session
+      : null,
+}))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { user: { findUnique: state.findUnique }, $queryRaw: state.raw },
 }))

@@ -7,9 +7,8 @@ import {
   useState,
 } from 'react'
 
-import { useRouter } from 'next/navigation'
-
 import { apiRequest } from '@/lib/client/request'
+import { useRouter } from '@/lib/router/navigation'
 
 import { useToast } from './use-toast'
 

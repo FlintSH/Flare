@@ -15,7 +15,7 @@ import {
 
 const session = vi.hoisted(() => ({ permissions: ['uploadProfiles.manage'] }))
 
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {

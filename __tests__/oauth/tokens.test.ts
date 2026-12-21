@@ -33,7 +33,7 @@ vi.mock('@/lib/auth', () => ({
   authOptions: {},
   getAccessSession: mocks.session,
 }))
-vi.mock('next-auth', () => ({ getServerSession: mocks.session }))
+vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
 
 const APP = 'https://files.example.com'
 const RESOURCE = `${APP}/api/mcp`

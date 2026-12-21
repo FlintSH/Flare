@@ -2,9 +2,6 @@
 
 import { useEffect } from 'react'
 
-import { usePathname } from 'next/navigation'
-
-import { useSession } from 'next-auth/react'
 import { useTheme } from 'next-themes'
 
 import {
@@ -13,7 +10,9 @@ import {
 } from '@/components/customization/personal-appearance'
 import { AppearanceContext } from '@/components/providers/appearance-context'
 
+import { useSession } from '@/lib/auth/client'
 import type { AppearanceDocument } from '@/lib/customization/schema'
+import { usePathname } from '@/lib/router/navigation'
 
 import { useAccountQuery } from '@/hooks/use-account-query'
 

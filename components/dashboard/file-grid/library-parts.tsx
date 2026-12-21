@@ -9,8 +9,6 @@ import {
   useState,
 } from 'react'
 
-import Link from 'next/link'
-
 import type { FileType } from '@/types/components/file'
 import { format } from 'date-fns'
 import {
@@ -61,6 +59,7 @@ import {
 import type { FilterToken, Narrowing } from '@/lib/library/narrowing'
 import { allows } from '@/lib/permissions/actions'
 import type { PermissionSubject } from '@/lib/permissions/catalog'
+import Link from '@/lib/router/link'
 import { formatLink } from '@/lib/uploads/link-formats'
 
 import type { useImageGallery } from '@/hooks/use-image-gallery'

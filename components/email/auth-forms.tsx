@@ -2,8 +2,6 @@
 
 import { useEffect, useState } from 'react'
 
-import Link from 'next/link'
-
 import {
   AlertCircle,
   ArrowRight,
@@ -20,6 +18,7 @@ import { Label } from '@/components/ui/label'
 
 import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { apiRequest } from '@/lib/client/request'
+import Link from '@/lib/router/link'
 import {
   ACCOUNT_PASSWORD_MIN_LENGTH,
   PASSWORD_MAX_BYTES,

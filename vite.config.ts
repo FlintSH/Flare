@@ -1,0 +1,82 @@
+import babel from '@rolldown/plugin-babel'
+import react, { reactCompilerPreset } from '@vitejs/plugin-react'
+import path from 'node:path'
+import { defineConfig } from 'vite'
+
+const rootDir = import.meta.dirname
+
+export default defineConfig({
+  plugins: [react(), babel({ presets: [reactCompilerPreset()] })],
+  resolve: {
+    alias: {
+      '@': rootDir,
+    },
+  },
+  build: {
+    outDir: 'dist/client',
+    emptyOutDir: true,
+    manifest: true,
+    rolldownOptions: {
+      input: {
+        main: path.resolve(rootDir, 'client/main.tsx'),
+        shareIsland: path.resolve(rootDir, 'client/share-island.tsx'),
+      },
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+              priority: 50,
+            },
+            {
+              name: 'vendor-core',
+              test: (id: string) =>
+                id.includes('vite/preload-helper') ||
+                /node_modules[\\/](?:next-themes|@radix-ui[\\/]react-toast|lucide-react|clsx|tailwind-merge|class-variance-authority)[\\/]/.test(
+                  id
+                ) ||
+                /[\\/](?:components[\\/](?:ui[\\/]toast(?:er)?|theme[\\/]theme-provider|file[\\/]viewer[\\/]components[\\/]loading-state)|hooks[\\/](?:use-toast|use-ocr|use-request-lifetime)|lib[\\/](?:utils|client[\\/]request|files[\\/]urls))\.[tj]sx?$/.test(
+                  id
+                ),
+              priority: 45,
+            },
+            {
+              name: 'spa-core',
+              test: (id: string) =>
+                /node_modules[\\/](?:@tanstack[\\/]react-query|@radix-ui[\\/](?:react-slot|react-label|react-avatar))[\\/]/.test(
+                  id
+                ) ||
+                (!id.includes('node_modules') &&
+                  !/\.css(?:\?|$)/.test(id) &&
+                  /[\\/](?:components[\\/](?:ui[\\/](?:button|input|label|alert|skeleton|card|avatar)|shared[\\/]icons|providers[\\/]appearance-context|dashboard[\\/]navigation|auth[\\/](?:passkey-sign-in|security-api))|hooks[\\/]use-account-query|lib[\\/](?:library[\\/]timeline-memory|files[\\/](?:file-kind|expiry-notice)|customization[\\/](?:defaults|sharing)|auth[\\/](?:client|sign-in|security[\\/]policy)|router[\\/]|permissions[\\/](?:catalog|actions)|setup[\\/]navigation|navigation[\\/]|middleware[\\/]constants))/.test(
+                    id
+                  )),
+              priority: 40,
+            },
+            {
+              name: 'vendor-dashboard',
+              test: (id: string) =>
+                !/\.css(?:\?|$)/.test(id) &&
+                /node_modules[\\/](?:@radix-ui|@floating-ui|aria-hidden|react-remove-scroll|use-sidecar|use-callback-ref|react-style-singleton|get-nonce|detect-node-es|@tanstack[\\/]react-virtual|date-fns|cmdk)[\\/]/.test(
+                  id
+                ),
+              priority: 35,
+            },
+            {
+              name: 'dashboard-shared',
+              test: (id: string) =>
+                !id.includes('node_modules') &&
+                !/\.css(?:\?|$)/.test(id) &&
+                /[\\/](?:components[\\/](?:delete-files-option|ui[\\/](?:dialog|select|popover|dropdown-menu|tooltip|tabs|alert-dialog|checkbox|scroll-area|badge|command|separator|textarea|progress|table|sheet)|file[\\/](?:actions|sheet[\\/]file-sheet-code)|folders[\\/](?:folder-picker|folder-browser)|tags[\\/]tag-picker|archives[\\/]archive-utils|upload[\\/](?:profile-picker|tray\.|tray-display\.|give|handoff|upload-settings\.|upload-filename\.|profile\.|constants|use-lazy-preview)|intake|dashboard[\\/]file-card[\\/]actions|find[\\/]find-host|shared[\\/](?:scroll-fade|image|intent-link))|hooks[\\/](?:use-match-count|use-saved-uses|use-new-intent|use-remembered-expansion|use-folders|use-tags|use-library-list|use-permissions|use-hydrated|use-sign-out)|lib[\\/](?:library|folders|tags|uploads|clipboard|client[\\/](?:clipboard|give|paste-claim|file-sheet|handoff|upload-settings|profile)|files[\\/]detect-language|oauth[\\/]constants))/.test(
+                  id
+                ),
+              minShareCount: 2,
+              priority: 25,
+            },
+          ],
+        },
+      },
+    },
+  },
+})

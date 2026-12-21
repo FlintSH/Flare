@@ -1,9 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
-import { useRouter } from 'next/navigation'
-
 import { copyText } from '@/lib/client/clipboard'
 import { apiRequest } from '@/lib/client/request'
+import { useRouter } from '@/lib/router/navigation'
 import { expiryLabel, pinnedUploadOptions } from '@/lib/uploads/choices'
 import { namePastedFile, pasteBelongsElsewhere } from '@/lib/uploads/clipboard'
 import {

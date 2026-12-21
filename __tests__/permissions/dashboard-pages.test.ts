@@ -1,4 +1,4 @@
-import { requireDashboardPage } from '@/app/(main)/dashboard/page-access'
+import { loadSpaBootstrap } from '@/server/spa-data'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -9,16 +9,49 @@ import {
   dashboardNavigation,
 } from '@/components/dashboard/navigation'
 
-const session = vi.hoisted(() => vi.fn())
-vi.mock('next/navigation', () => ({
-  redirect: (path: string) => {
-    throw new Error(`redirect:${path}`)
-  },
+import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
+
+const mocks = vi.hoisted(() => ({
+  session: vi.fn(),
+  savedUploadSettings: vi.fn(),
 }))
-vi.mock('@/lib/auth/page-session', () => ({ getPageSession: session }))
+
+const baseConfig = {
+  settings: {
+    appearance: { theme: 'system' },
+    customization: { published: DEFAULT_APPEARANCE },
+    general: {
+      credits: { showFooter: true },
+      mcp: { enabled: false },
+      storage: {
+        maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
+        quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
+      },
+    },
+  },
+}
+
+vi.mock('@/lib/auth/server', () => ({ getRequestSession: mocks.session }))
+vi.mock('@/lib/config', () => ({
+  getConfig: async () => baseConfig,
+  getConfigOrDefaults: async () => baseConfig,
+}))
+vi.mock('@/lib/customization/recovery', () => ({
+  isAppearanceRecovery: async () => false,
+}))
+vi.mock('@/lib/setup/status', () => ({
+  isSetupComplete: async () => true,
+  pageSetupStatus: async () => true,
+}))
+vi.mock('@/lib/uploads/saved-settings', () => ({
+  ownFolder: async () => null,
+  savedUploadSettings: mocks.savedUploadSettings,
+}))
 
 const signedIn = (...permissions: string[]) =>
-  session.mockResolvedValue({ user: { id: 'member', permissions, roles: [] } })
+  mocks.session.mockResolvedValue({
+    user: { id: 'member', permissions, roles: [] },
+  })
 
 const everyPage = (): DashboardPage[] => {
   const { workspace, admin } = dashboardNavigation({
@@ -27,16 +60,26 @@ const everyPage = (): DashboardPage[] => {
   return [...workspace, ...admin].map((item) => item.href as DashboardPage)
 }
 
-beforeEach(() => session.mockReset())
+const openDashboardPage = (href: DashboardPage) =>
+  loadSpaBootstrap(new Request(`http://localhost${href}`), href, '')
+
+beforeEach(() => {
+  mocks.session.mockReset()
+  mocks.savedUploadSettings.mockReset()
+  mocks.savedUploadSettings.mockResolvedValue({
+    effective: {},
+    has: { profiles: false },
+  })
+})
 
 describe('dashboard page access', () => {
   it.each(everyPage())(
     'sends a signed-out visitor from %s to sign-in',
     async (href) => {
-      session.mockResolvedValue(null)
-      await expect(requireDashboardPage(href)).rejects.toThrow(
-        'redirect:/auth/login'
-      )
+      mocks.session.mockResolvedValue(null)
+      const bootstrap = await openDashboardPage(href)
+      expect(bootstrap.redirectTo).toBe('/auth/login')
+      expect(bootstrap.page).toBeUndefined()
     }
   )
 
@@ -44,27 +87,33 @@ describe('dashboard page access', () => {
     'sends someone whose roles do not allow %s to Profile',
     async (href) => {
       signedIn()
-      await expect(requireDashboardPage(href)).rejects.toThrow(
-        'redirect:/dashboard/profile'
-      )
+      const bootstrap = await openDashboardPage(href)
+      expect(bootstrap.redirectTo).toBe('/dashboard/profile')
+      expect(bootstrap.page).toBeUndefined()
     }
   )
 
   it('sends people without users.read from Users to Profile, like the other pages', async () => {
     signedIn('files.read')
-    await expect(requireDashboardPage('/dashboard/users')).rejects.toThrow(
-      'redirect:/dashboard/profile'
-    )
+    const bootstrap = await openDashboardPage('/dashboard/users')
+    expect(bootstrap.redirectTo).toBe('/dashboard/profile')
+    expect(bootstrap.page).toBeUndefined()
   })
 
   it('opens a page with exactly the permissions the navigation lists for it', async () => {
     signedIn('pastes.create')
-    await expect(requireDashboardPage('/dashboard/paste')).rejects.toThrow(
-      'redirect:/dashboard/profile'
-    )
+    const denied = await openDashboardPage('/dashboard/paste')
+    expect(denied.redirectTo).toBe('/dashboard/profile')
+    expect(denied.page).toBeUndefined()
+
     signedIn('pastes.create', 'files.upload')
-    const opened = await requireDashboardPage('/dashboard/paste')
-    expect(opened.user.id).toBe('member')
+    const opened = await openDashboardPage('/dashboard/paste')
+    expect(opened.redirectTo).toBeUndefined()
+    expect(opened.page?.kind).toBe('paste')
+    if (opened.page?.kind !== 'paste') {
+      throw new Error('Expected paste page payload')
+    }
+    expect(opened.page.owner).toBe('member')
     expect(canOpen({ permissions: [] }, '/dashboard/profile')).toBe(true)
   })
 

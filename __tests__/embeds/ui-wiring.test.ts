@@ -21,12 +21,13 @@ import { DEFAULT_PERSONAL_EMBED, EMBED_LIMITS } from '@/lib/embeds/schema'
 
 const session = vi.hoisted(() => ({ permissions: ['files.share'] as string[] }))
 
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ refresh: () => {}, push: () => {}, replace: () => {} }),
   usePathname: () => '/dashboard/profile',
   useSearchParams: () => new URLSearchParams(),
+  useLinkStatus: () => ({ pending: false }),
 }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {

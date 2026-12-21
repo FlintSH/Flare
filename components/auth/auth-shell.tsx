@@ -1,11 +1,10 @@
 import type { ReactNode } from 'react'
 
-import Link from 'next/link'
-
 import { InstanceBrand } from '@/components/customization/instance-brand'
 import { publicChipClassName } from '@/components/customization/share-layout'
 import { DynamicBackground } from '@/components/layout/dynamic-background'
 
+import Link from '@/lib/router/link'
 import { cn } from '@/lib/utils'
 
 /** The one link style on sign-in cards and public prompts. */

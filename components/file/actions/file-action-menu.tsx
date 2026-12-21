@@ -2,8 +2,6 @@
 
 import { Fragment } from 'react'
 
-import Link from 'next/link'
-
 import {
   CARD_MENU,
   FILE_ACTIONS,
@@ -13,6 +11,8 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
+
+import Link from '@/lib/router/link'
 
 import type { FileActionHandler } from './use-file-actions'
 

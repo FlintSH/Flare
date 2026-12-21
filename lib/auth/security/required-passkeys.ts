@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client'
-import type { Session } from 'next-auth'
 
+import type { Session } from '@/lib/auth/server'
 import { lockSettingsShared } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { findAccountByEmail } from '@/lib/users/email-claim'

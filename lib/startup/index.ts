@@ -1,15 +1,5 @@
-import { startAuditRetentionWorker } from '@/lib/audit/retention'
-import { startSecurityCleanupWorker } from '@/lib/auth/security/worker'
-import { startMailWorker } from '@/lib/email/worker'
-import { startFileExpiryWorker } from '@/lib/files/expiry-worker'
 import { CORS_ENV, corsWarnings } from '@/lib/http/cors'
-import { startWebhookWorker } from '@/lib/integrations/worker'
 import { loggers } from '@/lib/logger'
-import { startTransferCleanupWorker } from '@/lib/mcp/worker'
-import { startSearchIndexWorker } from '@/lib/search/visual/indexer'
-import { startStorageDeletionWorker } from '@/lib/storage/deletion-worker'
-import { startOcrTagWorker } from '@/lib/tags/worker'
-import { startDataExportWorker } from '@/lib/users/export-worker'
 
 import { startMemoryMonitor } from './memory-monitor'
 import { sessionSecretWarnings } from './secrets'
@@ -28,7 +18,9 @@ function warnAboutCorsOrigins() {
 
 /**
  * Starts each task on its own, so one that throws can't keep the others from
- * starting. Workers are process-wide singletons: a second call starts none twice.
+ * starting. Workers are loaded dynamically so heavy optional SDKs (S3,
+ * WebAuthn, nodemailer, archiver) do not delay HTTP server listen startup.
+ * Workers are process-wide singletons: a second call starts none twice.
  */
 export async function runStartupTasks() {
   const startTime = Date.now()
@@ -37,16 +29,58 @@ export async function runStartupTasks() {
   const tasks: [name: string, start: () => unknown][] = [
     ['session secret check', warnAboutSessionSecret],
     ['CORS origin check', warnAboutCorsOrigins],
-    ['security cleanup', startSecurityCleanupWorker],
-    ['audit retention', startAuditRetentionWorker],
-    ['storage deletion', startStorageDeletionWorker],
-    ['file expiry', startFileExpiryWorker],
-    ['email delivery', startMailWorker],
-    ['webhook delivery', startWebhookWorker],
-    ['OCR tag retries', startOcrTagWorker],
-    ['search indexing', startSearchIndexWorker],
-    ['transfer URL cleanup', startTransferCleanupWorker],
-    ['data exports', startDataExportWorker],
+    [
+      'security cleanup',
+      async () =>
+        (
+          await import('@/lib/auth/security/worker')
+        ).startSecurityCleanupWorker(),
+    ],
+    [
+      'audit retention',
+      async () =>
+        (await import('@/lib/audit/retention')).startAuditRetentionWorker(),
+    ],
+    [
+      'storage deletion',
+      async () =>
+        (
+          await import('@/lib/storage/deletion-worker')
+        ).startStorageDeletionWorker(),
+    ],
+    [
+      'file expiry',
+      async () =>
+        (await import('@/lib/files/expiry-worker')).startFileExpiryWorker(),
+    ],
+    [
+      'email delivery',
+      async () => (await import('@/lib/email/worker')).startMailWorker(),
+    ],
+    [
+      'webhook delivery',
+      async () =>
+        (await import('@/lib/integrations/worker')).startWebhookWorker(),
+    ],
+    [
+      'OCR tag retries',
+      async () => (await import('@/lib/tags/worker')).startOcrTagWorker(),
+    ],
+    [
+      'search indexing',
+      async () =>
+        (await import('@/lib/search/visual/indexer')).startSearchIndexWorker(),
+    ],
+    [
+      'transfer URL cleanup',
+      async () =>
+        (await import('@/lib/mcp/worker')).startTransferCleanupWorker(),
+    ],
+    [
+      'data exports',
+      async () =>
+        (await import('@/lib/users/export-worker')).startDataExportWorker(),
+    ],
   ]
   if (process.env.NODE_ENV === 'production')
     tasks.push(['memory monitor', startMemoryMonitor])
@@ -54,7 +88,7 @@ export async function runStartupTasks() {
   let failed = false
   for (const [task, start] of tasks) {
     try {
-      start()
+      await start()
     } catch (error) {
       failed = true
       logger.error('Startup tasks failed', error, { task })

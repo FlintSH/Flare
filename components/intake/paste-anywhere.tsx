@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { usePathname, useRouter } from 'next/navigation'
-
 import { FileText, Files, ShieldAlert, X } from 'lucide-react'
 
 import { dropFolder } from '@/components/dashboard/drop-folder'
@@ -15,6 +13,7 @@ import { handOff } from '@/lib/client/handoff'
 import { isEditable, pasteClaimed } from '@/lib/client/paste-claim'
 import { detectLanguage, suggestPasteName } from '@/lib/files/detect-language'
 import { allows } from '@/lib/permissions/actions'
+import { usePathname, useRouter } from '@/lib/router/navigation'
 import { quickUploadOptions } from '@/lib/uploads/choices'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import { uploadTray } from '@/lib/uploads/tray'

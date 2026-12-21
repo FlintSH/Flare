@@ -1,9 +1,8 @@
-import SharedFolderFilePage, {
-  metadata,
-} from '@/app/(main)/s/folders/[token]/files/[fileId]/page'
-import SharedFolderPage from '@/app/(main)/s/folders/[token]/page'
+import {
+  renderSharedFolderFilePage,
+  renderSharedFolderPage,
+} from '@/server/html/share-folder'
 import { hashSync } from 'bcryptjs'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FILE_PASSWORD_ATTEMPTS } from '@/lib/files/password-attempts'
@@ -13,12 +12,6 @@ const mocks = vi.hoisted(() => ({
   folder: vi.fn(),
   file: vi.fn(),
   session: vi.fn(),
-  redirect: vi.fn((url: string): never => {
-    throw new Error(`REDIRECT:${url}`)
-  }),
-  notFound: vi.fn((): never => {
-    throw new Error('NOT_FOUND')
-  }),
 }))
 
 vi.mock('@/lib/database/prisma', () => ({
@@ -28,32 +21,32 @@ vi.mock('@/lib/database/prisma', () => ({
   },
 }))
 vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))
-vi.mock('next/navigation', () => ({
-  redirect: mocks.redirect,
-  notFound: mocks.notFound,
-}))
-vi.mock('next/headers', () => ({
-  headers: async () => new Headers({ 'x-real-ip': '198.51.100.20' }),
-}))
-vi.mock('@/lib/config', () => ({
-  getConfig: async () => ({
+vi.mock('@/lib/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/config')>()
+  const read = async () => ({
+    ...actual.DEFAULT_CONFIG,
     settings: {
+      ...actual.DEFAULT_CONFIG.settings,
       customization: {
+        ...actual.DEFAULT_CONFIG.settings.customization,
         published: {
-          sharing: { showFilename: true, showSize: true, showFooter: false },
+          ...actual.DEFAULT_CONFIG.settings.customization.published,
+          sharing: {
+            ...actual.DEFAULT_CONFIG.settings.customization.published.sharing,
+            showFilename: true,
+            showSize: true,
+            showFooter: false,
+          },
         },
       },
-      general: { credits: { showFooter: false } },
+      general: {
+        ...actual.DEFAULT_CONFIG.settings.general,
+        credits: { showFooter: false },
+      },
     },
-  }),
-}))
-vi.mock('@/components/customization/instance-brand', () => ({
-  InstanceBrand: () => null,
-}))
-vi.mock('@/components/layout/dynamic-background', () => ({
-  DynamicBackground: () => null,
-}))
-vi.mock('@/components/layout/footer', () => ({ Footer: () => null }))
+  })
+  return { ...actual, getConfig: read, getConfigOrDefaults: read }
+})
 
 const token = 'unguessable-folder-share-token'
 const fileId = 'opaque-file-id'
@@ -83,13 +76,31 @@ beforeEach(() => {
   })
 })
 
+function openFolder(shareToken = token, page?: string) {
+  const query = page ? `?page=${encodeURIComponent(page)}` : ''
+  return renderSharedFolderPage(
+    new Request(`http://share.example/s/folders/${shareToken}${query}`, {
+      headers: { 'x-real-ip': '198.51.100.20' },
+    }),
+    { token: shareToken }
+  )
+}
+
 function openFile(providedPassword?: string | string[], shareToken = token) {
-  return SharedFolderFilePage({
-    params: Promise.resolve({ token: shareToken, fileId }),
-    searchParams: Promise.resolve(
-      providedPassword === undefined ? {} : { password: providedPassword }
+  const query = new URLSearchParams()
+  if (Array.isArray(providedPassword)) {
+    for (const value of providedPassword) query.append('password', value)
+  } else if (providedPassword !== undefined) {
+    query.set('password', providedPassword)
+  }
+  const qs = query.toString()
+  return renderSharedFolderFilePage(
+    new Request(
+      `http://share.example/s/folders/${shareToken}/files/${fileId}${qs ? `?${qs}` : ''}`,
+      { headers: { 'x-real-ip': '198.51.100.20' } }
     ),
-  })
+    { token: shareToken, fileId }
+  )
 }
 
 function expectNoProtectedMetadata(serialized: string) {
@@ -119,29 +130,35 @@ describe('protected shared-folder links', () => {
       hasPassword: true,
     })
     expectNoProtectedMetadata(JSON.stringify(data))
-    const html = renderToStaticMarkup(
-      await SharedFolderPage({
-        params: Promise.resolve({ token }),
-        searchParams: Promise.resolve({}),
-      })
-    )
+
+    const response = await openFolder()
+    expect(response.status).toBe(200)
+    const html = await response.text()
+    expect(html).toContain('<meta name="robots" content="noindex, nofollow">')
+    expect(html).toContain('<meta name="referrer" content="same-origin">')
     expect(html).toContain(`href="${opaquePath}"`)
     expect(html).toContain('Password-protected file')
-    expect(html).not.toContain('<img')
+    expect(html).not.toContain('<script type="module"')
+    // Only the brand logo uses <img>; no file tile thumbnails are emitted.
+    expect(html).not.toContain('/thumbnail')
     expectNoProtectedMetadata(html)
   })
 
   it.each([undefined, 'wrong-password'])(
     'keeps the prompt and form action opaque before verification (%s)',
     async (provided) => {
-      const html = renderToStaticMarkup(await openFile(provided))
+      const response = await openFile(provided)
+      expect(response.status).toBe(200)
+      expect(response.headers.get('location')).toBeNull()
+      const html = await response.text()
+      expect(html).toContain('<meta name="robots" content="noindex, nofollow">')
+      expect(html).toContain('<meta name="referrer" content="same-origin">')
       expect(html).toContain(`action="${opaquePath}"`)
       expect(html).toContain('Password-protected file')
       if (provided) expect(html).toContain('That password didn’t match.')
       expect(html).toContain('type="password"')
+      expect(html).not.toContain('<script type="module"')
       expectNoProtectedMetadata(html)
-      expectNoProtectedMetadata(JSON.stringify(metadata))
-      expect(mocks.redirect).not.toHaveBeenCalled()
     }
   )
 
@@ -159,16 +176,17 @@ describe('protected shared-folder links', () => {
     mocks.file.mockResolvedValueOnce(null)
     // Even a correct password is insufficient if the file has moved, become
     // private, or the folder's link was disabled or replaced.
-    await expect(openFile(password)).rejects.toThrow('NOT_FOUND')
-    expect(mocks.redirect).not.toHaveBeenCalled()
+    const missing = await openFile(password)
+    expect(missing.status).toBe(404)
+    expect(missing.headers.get('location')).toBeNull()
   })
 
   it('reveals an encoded canonical URL only after the real password check succeeds', async () => {
-    await expect(openFile(password)).rejects.toThrow('REDIRECT:')
-    const destination = new URL(
-      mocks.redirect.mock.calls[0][0],
-      'https://flare.test'
-    )
+    const response = await openFile(password)
+    expect(response.status).toBe(307)
+    const location = response.headers.get('location')
+    expect(location).not.toBeNull()
+    const destination = new URL(location!, 'https://flare.test')
     expect(destination.pathname).toBe(
       '/recipient-slug/Quarterly%20Budget%20FY26.pdf'
     )
@@ -182,19 +200,22 @@ describe('protected shared-folder links', () => {
       let attempt = 1;
       attempt <= FILE_PASSWORD_ATTEMPTS.perRequester;
       attempt++
-    )
-      expect(
-        renderToStaticMarkup(await openFile(`wrong-${attempt}`))
-      ).toContain('That password didn’t match.')
+    ) {
+      const attemptRes = await openFile(`wrong-${attempt}`)
+      expect(attemptRes.status).toBe(200)
+      expect(await attemptRes.text()).toContain('That password didn’t match.')
+    }
 
-    const html = renderToStaticMarkup(await openFile(password))
+    const paused = await openFile(password)
+    expect(paused.status).toBe(200)
+    expect(paused.headers.get('location')).toBeNull()
+    const html = await paused.text()
     expect(html).toContain(
       'Too many incorrect passwords were entered for this file.'
     )
     expect(html).toContain('Wait 15 min, then try again.')
     expect(html).toContain(`action="${opaquePath}"`)
     expectNoProtectedMetadata(html)
-    expect(mocks.redirect).not.toHaveBeenCalled()
   })
 
   it('lets the existing owner access rule bypass the password', async () => {
@@ -204,17 +225,17 @@ describe('protected shared-folder links', () => {
         permissions: ['files.read', 'appearance.personal'],
       },
     })
-    await expect(openFile()).rejects.toThrow('REDIRECT:')
-    expect(mocks.redirect).toHaveBeenCalledWith(
+    const response = await openFile()
+    expect(response.status).toBe(307)
+    expect(response.headers.get('location')).toBe(
       '/recipient-slug/Quarterly%20Budget%20FY26.pdf'
     )
   })
 
   it('rejects malformed share tokens and non-scalar password submissions without a lookup', async () => {
-    await expect(openFile(password, 'bad-token')).rejects.toThrow('NOT_FOUND')
-    await expect(openFile([password, password])).rejects.toThrow('NOT_FOUND')
+    expect((await openFile(password, 'bad-token')).status).toBe(404)
+    expect((await openFile([password, password])).status).toBe(404)
     expect(mocks.file).not.toHaveBeenCalled()
-    expect(mocks.redirect).not.toHaveBeenCalled()
   })
 
   it('preserves canonical links for files deliberately published without a password', async () => {
@@ -269,22 +290,20 @@ describe('protected shared-folder links', () => {
       files: [{ ...file, urlPath, mimeType: 'image/png', password: null }],
       _count: { files: 1 },
     })
-    const html = renderToStaticMarkup(
-      await SharedFolderPage({
-        params: Promise.resolve({ token }),
-        searchParams: Promise.resolve({}),
-      })
-    )
-    // The rendered attributes, where React writes & as &amp;.
+    const response = await openFolder()
+    expect(response.status).toBe(200)
+    const html = await response.text()
+    // The rendered attributes escape & as &amp;.
     expect(html).toContain('href="/recipient-slug/Q&amp;A%20notes%20%232.png"')
     // The tile's picture is named by the file's ID, never by its name.
     expect(html).toContain(`src="/api/files/${fileId}/thumbnail?w=`)
     expect(html).not.toContain('/raw"')
 
     mocks.file.mockResolvedValueOnce({ ...file, urlPath })
-    await expect(openFile(password)).rejects.toThrow('REDIRECT:')
+    const redirectRes = await openFile(password)
+    expect(redirectRes.status).toBe(307)
     const destination = new URL(
-      mocks.redirect.mock.calls[0][0],
+      redirectRes.headers.get('location')!,
       'https://flare.test'
     )
     expect(destination.pathname).toBe(page)

@@ -9,9 +9,6 @@ import {
   useSyncExternalStore,
 } from 'react'
 
-import Link from 'next/link'
-import { usePathname } from 'next/navigation'
-
 import {
   AlertTriangle,
   Check,
@@ -34,6 +31,8 @@ import { Progress } from '@/components/ui/progress'
 import { copyText } from '@/lib/client/clipboard'
 import { libraryHref } from '@/lib/library/contract'
 import { allows } from '@/lib/permissions/actions'
+import Link from '@/lib/router/link'
+import { usePathname } from '@/lib/router/navigation'
 import {
   type FolderScanActivity,
   folderScanActivity,

@@ -1,7 +1,7 @@
-import type { Session } from 'next-auth'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { securityHash } from '@/lib/auth/security/crypto'
+import type { Session } from '@/lib/auth/server'
 
 const mocks = vi.hoisted(() => ({
   lockSettingsShared: vi.fn(),

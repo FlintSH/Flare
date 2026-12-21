@@ -55,10 +55,11 @@ vi.mock('react', () => ({
     })
   },
 }))
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   usePathname: vi.fn(),
   useRouter: vi.fn(),
   useSearchParams: vi.fn(),
+  useLinkStatus: () => ({ pending: false }),
 }))
 
 const filters = readLibraryFilters(new URLSearchParams())

@@ -2,9 +2,6 @@
 
 import { type MouseEvent, useState } from 'react'
 
-import Image from 'next/image'
-import Link from 'next/link'
-
 import { FileType } from '@/types/components/file'
 import { format, formatDistanceToNow } from 'date-fns'
 import {
@@ -25,6 +22,7 @@ import { useFileActions } from '@/components/file/actions/use-file-actions'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
 import { preloadFileSheet } from '@/components/file/sheet/file-sheet-code'
 import { VideoBadge } from '@/components/file/video-badge'
+import Image from '@/components/shared/image'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
@@ -37,6 +35,7 @@ import { openFileSheet } from '@/lib/client/file-sheet'
 import { fileKind, fileTypeLabel, hasThumbnail } from '@/lib/files/file-kind'
 import { thumbnailLoader } from '@/lib/files/urls'
 import type { FolderView } from '@/lib/folders/schema'
+import Link from '@/lib/router/link'
 import { cn, formatFileSize, getRelativeTime } from '@/lib/utils'
 
 // Folder and tag labels share one fixed-height line with the activity counts,

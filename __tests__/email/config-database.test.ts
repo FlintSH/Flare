@@ -10,7 +10,7 @@ import {
 } from 'vitest'
 
 const authentication = vi.hoisted(() => ({ id: '' }))
-vi.mock('next-auth', async (original) => ({
+vi.mock('@/lib/auth/server', async (original) => ({
   ...(await original<object>()),
   getServerSession: async () => ({
     user: {

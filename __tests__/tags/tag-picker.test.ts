@@ -22,7 +22,7 @@ import { useTags } from '@/hooks/use-tags'
 
 const harness = vi.hoisted(() => ({ permissions: [] as string[] }))
 
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {

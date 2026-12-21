@@ -1,14 +1,12 @@
-import type { ReactElement } from 'react'
-
-import HomePage from '@/app/(main)/page'
-import SetupPage from '@/app/(main)/setup/page'
 import { GET } from '@/app/api/setup/check/route'
+import { registerRoutes } from '@/server/routes'
+import { loadSpaBootstrap } from '@/server/spa-data'
 import { Prisma } from '@prisma/client'
+import { Hono } from 'hono'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { SetupWizard } from '@/components/setup/setup-wizard'
-
 import { configureAuditWriter } from '@/lib/audit'
+import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 import { loggers } from '@/lib/logger'
 import { isSetupComplete } from '@/lib/setup/status'
 
@@ -17,22 +15,44 @@ const mocks = vi.hoisted(() => ({
   session: vi.fn(),
 }))
 
+const shellConfig = {
+  settings: {
+    appearance: { theme: 'system' },
+    customization: { published: DEFAULT_APPEARANCE },
+    general: {
+      credits: { showFooter: true },
+      mcp: { enabled: false },
+      storage: {
+        maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
+        quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
+      },
+    },
+  },
+}
+
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { user: { findFirst: mocks.findFirst } },
 }))
-vi.mock('@/lib/auth', () => ({
+vi.mock('@/lib/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth')>()),
   authOptions: {},
   getAuthOptions: async () => ({}),
 }))
-vi.mock('next-auth', () => ({ getServerSession: mocks.session }))
-vi.mock('next-auth/next', () => ({ getServerSession: mocks.session }))
-vi.mock('next/navigation', () => ({
-  redirect: (url: string) => {
-    throw new Error(`redirect ${url}`)
-  },
+vi.mock('@/lib/auth/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/server')>()),
+  getServerSession: mocks.session,
+  getRequestSession: mocks.session,
 }))
-vi.mock('@/components/setup/setup-wizard', () => ({ SetupWizard: () => null }))
-vi.mock('@/lib/email/config', () => ({
+vi.mock('@/lib/config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/config')>()),
+  getConfig: async () => shellConfig,
+  getConfigOrDefaults: async () => shellConfig,
+}))
+vi.mock('@/lib/customization/recovery', () => ({
+  isAppearanceRecovery: async () => false,
+}))
+vi.mock('@/lib/email/config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/email/config')>()),
   getEmailConfig: async () => ({ enabled: true, recovery: { enabled: false } }),
 }))
 
@@ -43,6 +63,15 @@ const outage = new Prisma.PrismaClientInitializationError(
 )
 const admin = { user: { id: 'admin', permissions: ['administrator'] } }
 const check = () => GET(new Request('http://localhost/api/setup/check'))
+
+function createHomeApp() {
+  const app = new Hono()
+  app.onError((error) => {
+    throw error
+  })
+  registerRoutes(app)
+  return app
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -99,31 +128,60 @@ describe('GET /api/setup/check', () => {
 
 describe('pages while the database is unreachable', () => {
   it('sends a new instance from / to setup, and an outage to the error page', async () => {
+    const app = createHomeApp()
     mocks.findFirst.mockResolvedValue(null)
-    await expect(HomePage()).rejects.toThrow('redirect /setup')
+    const toSetup = await app.request('http://localhost/')
+    expect(toSetup.status).toBe(302)
+    expect(toSetup.headers.get('location')).toBe('/setup')
+
     mocks.findFirst.mockResolvedValue({ id: 'admin' })
-    await expect(HomePage()).rejects.toThrow('redirect /auth/login')
+    const toLogin = await app.request('http://localhost/')
+    expect(toLogin.status).toBe(302)
+    expect(toLogin.headers.get('location')).toBe('/auth/login')
+
     mocks.findFirst.mockRejectedValue(outage)
-    await expect(HomePage()).rejects.toBe(outage)
+    await expect(app.request('http://localhost/')).rejects.toBe(outage)
   })
 
   it('shows the wizard only for a new instance, never during an outage', async () => {
-    const page = (step?: string) =>
-      SetupPage({ searchParams: Promise.resolve({ step }) }) as Promise<
-        ReactElement<Record<string, unknown>>
-      >
+    const page = (step?: string) => {
+      const search = step ? `?step=${encodeURIComponent(step)}` : ''
+      return loadSpaBootstrap(
+        new Request(`http://localhost/setup${search}`),
+        '/setup',
+        search
+      )
+    }
+
     mocks.findFirst.mockResolvedValue(null)
     const wizard = await page('ready')
-    expect(wizard.type).toBe(SetupWizard)
-    expect(wizard.props.resumeStep).toBeUndefined()
+    expect(wizard.redirectTo).toBeUndefined()
+    expect(wizard.page?.kind).toBe('setup')
+    if (wizard.page?.kind !== 'setup') {
+      throw new Error('Expected setup page payload')
+    }
+    expect(wizard.page.resumeStep).toBeUndefined()
 
     mocks.findFirst.mockResolvedValue({ id: 'admin' })
-    await expect(page('ready')).rejects.toThrow(
-      'redirect /auth/login?local=1&setupEmail=1&setupStep=ready'
+    const toSignIn = await page('ready')
+    expect(toSignIn.redirectTo).toBe(
+      '/auth/login?local=1&setupEmail=1&setupStep=ready'
     )
+
     mocks.session.mockResolvedValue(admin)
-    expect((await page('ready')).props.resumeStep).toBe('ready')
-    expect((await page('account')).props.resumeStep).toBe('appearance')
+    const resumeReady = await page('ready')
+    expect(resumeReady.page?.kind).toBe('setup')
+    if (resumeReady.page?.kind !== 'setup') {
+      throw new Error('Expected setup page payload')
+    }
+    expect(resumeReady.page.resumeStep).toBe('ready')
+
+    const resumeAccount = await page('account')
+    expect(resumeAccount.page?.kind).toBe('setup')
+    if (resumeAccount.page?.kind !== 'setup') {
+      throw new Error('Expected setup page payload')
+    }
+    expect(resumeAccount.page.resumeStep).toBe('appearance')
 
     mocks.findFirst.mockRejectedValue(outage)
     await expect(page()).rejects.toBe(outage)

@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => ({
   permissions: ['appearance.personal'] as string[],
   toast: vi.fn(),
 }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {
@@ -44,9 +44,10 @@ vi.mock('next-auth/react', () => ({
   }),
   signOut: async () => {},
 }))
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   usePathname: () => '/dashboard',
   useRouter: () => ({ push: () => {}, prefetch: () => {} }),
+  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: mocks.toast }),

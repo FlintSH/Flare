@@ -2,7 +2,7 @@
 
 import { type ComponentProps, useState } from 'react'
 
-import Link, { useLinkStatus } from 'next/link'
+import Link, { useLinkStatus } from '@/lib/router/link'
 
 /**
  * A link to a place in the app that fetches the whole page as soon as someone

@@ -2,8 +2,6 @@
 
 import { type RefObject, useId, useRef, useState } from 'react'
 
-import Link from 'next/link'
-
 import {
   ChevronDown,
   ChevronRight,
@@ -35,6 +33,7 @@ import { folderTrail } from '@/lib/folders/navigation'
 import type { FolderView } from '@/lib/folders/schema'
 import { UNFILED, uploadHref } from '@/lib/library/contract'
 import { allows } from '@/lib/permissions/actions'
+import Link from '@/lib/router/link'
 import { cn } from '@/lib/utils'
 
 import { useNewIntent } from '@/hooks/use-new-intent'

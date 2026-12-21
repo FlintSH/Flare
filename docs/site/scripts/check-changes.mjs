@@ -19,7 +19,7 @@ const commits = git(['rev-list', '--reverse', '--no-merges', `${base}..HEAD`])
 const rules = [
   {
     name: 'user guidance',
-    code: /^(components\/(dashboard|file|profile|tags|folders)|lib\/(files|folders|tags|uploads)|app\/\(.*\)\/dashboard)/,
+    code: /^(components\/(dashboard|file|profile|tags|folders)|lib\/(files|folders|tags|uploads)|app\/\(.*\)\/dashboard|client\/|server\/html\/)/,
     docs: /^docs\/site\/guide\/.*\.md$/,
   },
   {
@@ -29,12 +29,12 @@ const rules = [
   },
   {
     name: 'hosting/configuration',
-    code: /^(Dockerfile$|docker-compose\.yml$|\.env\.example$|lib\/(config|storage|startup)|prisma\/|scripts\/(start|entrypoint|migrate)|instrumentation\.ts$)/,
+    code: /^(Dockerfile$|docker-compose\.yml$|\.env\.example$|lib\/(config|storage|startup)|prisma\/|scripts\/(start|entrypoint|migrate)|server\/(index|app|middleware|static)\.ts$)/,
     docs: /^docs\/site\/hosting\/.*\.md$/,
   },
   {
     name: 'API/integration reference',
-    code: /^(app\/api\/|lib\/integrations\/|types\/dto\/)/,
+    code: /^(app\/api\/|lib\/integrations\/|types\/dto\/|server\/routes\.ts$)/,
     docs: /^docs\/site\/api\/.*\.md$/,
   },
 ]
@@ -68,7 +68,7 @@ for (const commit of commits) {
       )
   }
   const implementation = changed.some((path) =>
-    /^(app\/|components\/|lib\/|hooks\/|types\/|prisma\/|Dockerfile|docker-compose|\.env\.example)/.test(
+    /^(app\/|server\/|client\/|components\/|lib\/|hooks\/|types\/|prisma\/|Dockerfile|docker-compose|\.env\.example)/.test(
       path
     )
   )

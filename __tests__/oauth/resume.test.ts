@@ -1,8 +1,8 @@
-import { NextRequest } from 'next/server'
-
 import { GET as resume } from '@/app/api/oauth/authorize/resume/route'
-import { proxy } from '@/proxy'
-import { encode } from 'next-auth/jwt'
+import {
+  applySecurityHeaders,
+  evaluatePageMiddleware,
+} from '@/server/middleware'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -10,6 +10,7 @@ import {
   auditSettled,
   configureAuditWriter,
 } from '@/lib/audit'
+import { encodeJwt } from '@/lib/auth/jwt'
 import { DEFAULT_CONFIG } from '@/lib/config'
 import { resumesAgentSignIn } from '@/lib/middleware/agent-sign-in'
 import {
@@ -34,7 +35,7 @@ vi.mock('@/lib/auth', () => ({
   authOptions: {},
   getAccessSession: mocks.session,
 }))
-vi.mock('next-auth', () => ({ getServerSession: mocks.session }))
+vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
 
 const APP = 'http://localhost:3000'
 const SECRET = 'a-session-secret-for-tests-of-at-least-32-characters'
@@ -59,7 +60,7 @@ beforeEach(async () => {
     config.settings.general.mcp.enabled = enabled
     return config
   })
-  sessionCookie = `next-auth.session-token=${await encode({
+  sessionCookie = `next-auth.session-token=${await encodeJwt({
     token: { id: 'user-alex', sessionVersion: 1 },
     secret: SECRET,
   })}`
@@ -304,6 +305,21 @@ describe('the proxy', () => {
     'user-agent': 'Mozilla/5.0 Firefox/131.0',
   }
   const waiting = `${REQUEST_COOKIE}=${STORED}; ${PENDING_COOKIE}=1`
+  async function proxy(request: Request): Promise<Response> {
+    const decision = await evaluatePageMiddleware(request)
+    const pathname = new URL(request.url).pathname
+    if (decision.kind === 'response') {
+      return applySecurityHeaders(pathname, decision.response)
+    }
+    return applySecurityHeaders(
+      pathname,
+      new Response(null, {
+        status: 200,
+        headers: { 'x-middleware-next': '1' },
+      })
+    )
+  }
+
   function page(
     path: string,
     {
@@ -316,7 +332,7 @@ describe('the proxy', () => {
       method?: string
     } = {}
   ) {
-    return new NextRequest(new URL(path, APP), {
+    return new Request(new URL(path, APP), {
       method,
       headers: { ...headers, cookie: cookies.join('; ') },
     })
@@ -480,7 +496,7 @@ describe('the proxy', () => {
       '/.well-known/oauth-authorization-server',
     ])('lets a signed-out client read %s', async (path) => {
       const response = await proxy(
-        new NextRequest(new URL(path, APP), {
+        new Request(new URL(path, APP), {
           headers: { accept: 'application/json' },
         })
       )
@@ -493,7 +509,7 @@ describe('the proxy', () => {
         '/.well-knownx',
         '/dashboard/.well-known/oauth-authorization-server',
       ]) {
-        const response = await proxy(new NextRequest(new URL(path, APP)))
+        const response = await proxy(new Request(new URL(path, APP)))
         expect(response.headers.get('location'), path).toBe(`${APP}/auth/login`)
       }
     })
@@ -521,7 +537,7 @@ describe('the proxy', () => {
     it('leaves the framing of other pages as it was', async () => {
       for (const path of ['/dashboard', '/auth/connect/more', '/auth/login']) {
         const response = await proxy(page(path, { cookies: [sessionCookie] }))
-        expect(response.headers.has('x-frame-options'), path).toBe(false)
+        expect(response.headers.get('x-frame-options'), path).toBe('SAMEORIGIN')
         expect(response.headers.has('content-security-policy'), path).toBe(
           false
         )

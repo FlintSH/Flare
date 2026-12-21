@@ -2,8 +2,6 @@
 
 import { useRef, useState } from 'react'
 
-import Link from 'next/link'
-
 import type { FileType } from '@/types/components/file'
 import {
   Archive,
@@ -46,6 +44,7 @@ import { apiRequest } from '@/lib/client/request'
 import type { FolderView } from '@/lib/folders/schema'
 import { UNFILED, libraryHref } from '@/lib/library/contract'
 import { allows } from '@/lib/permissions/actions'
+import Link from '@/lib/router/link'
 import { formatBytes, formatFileSize } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 

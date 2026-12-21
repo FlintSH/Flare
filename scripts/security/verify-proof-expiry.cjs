@@ -2,10 +2,35 @@
 // Controlled-time regression against the real disposable demonstration server.
 // Only the public fixture JWT's authTime is changed; HTTP responses are real.
 const assert = require('node:assert/strict')
+const { hkdfSync, randomUUID } = require('node:crypto')
 const { mkdir } = require('node:fs/promises')
 const path = require('node:path')
-const { encode, decode } = require('next-auth/jwt')
 const { TOTP } = require('otpauth')
+
+function deriveNextAuthKey(secret, salt = '') {
+  const info = `NextAuth.js Generated Encryption Key${salt ? ` (${salt})` : ''}`
+  return new Uint8Array(hkdfSync('sha256', secret, salt, info, 32))
+}
+
+async function encode({ token, secret, maxAge = 30 * 24 * 60 * 60 }) {
+  const { EncryptJWT } = await import('jose')
+  const now = Math.floor(Date.now() / 1000)
+  return new EncryptJWT({ ...token })
+    .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
+    .setIssuedAt(now)
+    .setExpirationTime(now + maxAge)
+    .setJti(randomUUID())
+    .encrypt(deriveNextAuthKey(secret))
+}
+
+async function decode({ token, secret }) {
+  if (!token) return null
+  const { jwtDecrypt } = await import('jose')
+  const { payload } = await jwtDecrypt(token, deriveNextAuthKey(secret), {
+    clockTolerance: 15,
+  })
+  return payload
+}
 const {
   chromium,
   expect: baseExpect,

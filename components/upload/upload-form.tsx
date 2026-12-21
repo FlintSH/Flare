@@ -2,11 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { useRouter, useSearchParams } from 'next/navigation'
-
 import { onHandoff, takeHandoff } from '@/lib/client/handoff'
 import { apiRequest } from '@/lib/client/request'
 import { folderDestination } from '@/lib/library/contract'
+import { useRouter, useSearchParams } from '@/lib/router/navigation'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import type { TrayFile } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'

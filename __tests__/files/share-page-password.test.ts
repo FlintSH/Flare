@@ -1,6 +1,5 @@
-import FilePage from '@/app/(main)/[userUrlId]/[filename]/page'
+import { renderFileSharePage } from '@/server/html/share-file'
 import { hashSync } from 'bcryptjs'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
@@ -8,9 +7,6 @@ import { FILE_PASSWORD_ATTEMPTS } from '@/lib/files/password-attempts'
 
 const mocks = vi.hoisted(() => ({
   update: vi.fn(),
-  notFound: vi.fn((): never => {
-    throw new Error('NOT_FOUND')
-  }),
   file: undefined as unknown,
 }))
 
@@ -24,47 +20,63 @@ const file = {
   userId: 'owner',
   mimeType: 'application/pdf',
   size: 1,
+  views: 0,
   uploadedAt: new Date('2026-10-01T00:00:00Z'),
   path: 'uploads/owner/contract.pdf',
   uploadOptions: null,
-  user: { name: 'Owner', image: null, urlId: 'owner' },
+  folderId: null,
+  user: { name: 'Owner', image: null, preferences: {} },
 }
 
-vi.mock('next/headers', () => ({
-  headers: async () => new Headers({ 'x-real-ip': '203.0.113.90' }),
-}))
-vi.mock('next/navigation', () => ({ notFound: mocks.notFound }))
 vi.mock('@/lib/auth', () => ({ getAccessSession: async () => null }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     file: { findUnique: async () => mocks.file, update: mocks.update },
   },
 }))
-vi.mock('@/lib/config', () => ({
-  getConfig: async () => ({
+vi.mock('@/lib/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/config')>()
+  const read = async () => ({
+    ...actual.DEFAULT_CONFIG,
     settings: {
+      ...actual.DEFAULT_CONFIG.settings,
       customization: {
+        ...actual.DEFAULT_CONFIG.settings.customization,
         published: {
-          brand: { name: 'Flare' },
-          sharing: { showFooter: false, showFilename: true },
+          ...actual.DEFAULT_CONFIG.settings.customization.published,
+          brand: {
+            ...actual.DEFAULT_CONFIG.settings.customization.published.brand,
+            name: 'Flare',
+          },
+          sharing: {
+            ...actual.DEFAULT_CONFIG.settings.customization.published.sharing,
+            showFooter: false,
+            showFilename: true,
+          },
         },
       },
-      general: { credits: { showFooter: false } },
+      general: {
+        ...actual.DEFAULT_CONFIG.settings.general,
+        credits: { showFooter: false },
+      },
     },
-  }),
-}))
-vi.mock('@/components/customization/instance-brand', () => ({
-  InstanceBrand: () => null,
-}))
-vi.mock('@/components/layout/dynamic-background', () => ({
-  DynamicBackground: () => null,
-}))
+  })
+  return { ...actual, getConfig: read, getConfigOrDefaults: read }
+})
 
 function open(guess: string | string[]) {
-  return FilePage({
-    params: Promise.resolve({ userUrlId: 'owner', filename: 'contract.pdf' }),
-    searchParams: Promise.resolve({ password: guess }),
-  })
+  const query = new URLSearchParams()
+  if (Array.isArray(guess)) {
+    for (const value of guess) query.append('password', value)
+  } else {
+    query.set('password', guess)
+  }
+  return renderFileSharePage(
+    new Request(`http://share.example/owner/contract.pdf?${query}`, {
+      headers: { 'x-real-ip': '203.0.113.90' },
+    }),
+    { userUrlId: 'owner', filename: 'contract.pdf' }
+  )
 }
 
 beforeEach(() => {
@@ -80,17 +92,22 @@ describe('share page password pause', () => {
       attempt <= FILE_PASSWORD_ATTEMPTS.perRequester;
       attempt++
     ) {
-      const html = renderToStaticMarkup(await open(`wrong-${attempt}`))
+      const response = await open(`wrong-${attempt}`)
+      expect(response.status).toBe(200)
+      const html = await response.text()
       expect(html).toContain('That password didn’t match.')
     }
 
-    const html = renderToStaticMarkup(await open(password))
+    const response = await open(password)
+    expect(response.status).toBe(200)
+    const html = await response.text()
     expect(html).toContain('Password-protected file')
     expect(html).toContain(
       'Too many incorrect passwords were entered for this file. Wait 15 min, then try again.'
     )
     expect(html).not.toContain('That password didn’t match.')
     expect(html).not.toContain(file.password)
+    expect(html).not.toContain('<script type="module"')
   })
 })
 
@@ -102,19 +119,21 @@ describe('share page views', () => {
   })
 
   it('counts no view for the password form or a wrong password', async () => {
-    renderToStaticMarkup(await open(''))
-    renderToStaticMarkup(await open('not-the-password'))
+    await (await open('')).text()
+    await (await open('not-the-password')).text()
     expect(mocks.update).not.toHaveBeenCalled()
   })
 
   it('counts no view for a private file hidden from the visitor', async () => {
     mocks.file = { ...viewed, visibility: 'PRIVATE', password: null }
-    await expect(open('')).rejects.toThrow('NOT_FOUND')
+    const response = await open('')
+    expect(response.status).toBe(404)
     expect(mocks.update).not.toHaveBeenCalled()
   })
 
   it('counts one view once the visitor may see the file', async () => {
-    await open(password)
+    const response = await open(password)
+    expect(response.status).toBe(200)
     expect(mocks.update).toHaveBeenCalledOnce()
     expect(mocks.update).toHaveBeenCalledWith({
       where: { id: viewed.id },
@@ -126,7 +145,7 @@ describe('share page views', () => {
     await open([password, 'not-the-password'])
     expect(mocks.update).toHaveBeenCalledOnce()
     mocks.update.mockReset()
-    renderToStaticMarkup(await open(['not-the-password', password]))
+    await open(['not-the-password', password])
     expect(mocks.update).not.toHaveBeenCalled()
   })
 })

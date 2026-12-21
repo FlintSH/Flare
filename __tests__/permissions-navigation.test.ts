@@ -18,17 +18,18 @@ const mocks = vi.hoisted(() => ({
   pathname: '/dashboard',
   loading: false,
 }))
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () =>
     mocks.loading
       ? { data: undefined, status: 'loading' }
       : { data: { user: mocks.user }, status: 'authenticated' },
   signOut: vi.fn(),
 }))
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   usePathname: () => mocks.pathname,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
+  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/components/customization/instance-brand', () => ({
   InstanceBrand: () => React.createElement('span', null, 'Flare'),

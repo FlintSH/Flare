@@ -2,8 +2,6 @@
 
 import { useState } from 'react'
 
-import { signIn } from 'next-auth/react'
-
 import {
   type SecurityStatus,
   hasRecentSecurityProof,
@@ -13,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+import { signIn } from '@/lib/auth/client'
 import {
   RECOVERY_CODE_INPUT_LENGTH,
   TOTP_CODE_PATTERN,

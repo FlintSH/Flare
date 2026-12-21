@@ -1,21 +1,44 @@
-import type { ReactElement } from 'react'
-
-import AuditPage from '@/app/(main)/dashboard/audit/page'
+import { loadSpaBootstrap } from '@/server/spa-data'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { AuditPerson } from '@/components/audit/audit-log'
+import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),
   findUserSummary: vi.fn(),
 }))
-vi.mock('next/navigation', () => ({
-  redirect: (path: string) => {
-    throw new Error(`redirect:${path}`)
+
+const baseConfig = {
+  settings: {
+    appearance: { theme: 'system' },
+    customization: { published: DEFAULT_APPEARANCE },
+    general: {
+      credits: { showFooter: true },
+      mcp: { enabled: false },
+      storage: {
+        maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
+        quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
+      },
+    },
   },
-  useSearchParams: () => new URLSearchParams(),
+}
+
+vi.mock('@/lib/auth/server', () => ({ getRequestSession: mocks.session }))
+vi.mock('@/lib/config', () => ({
+  getConfig: async () => baseConfig,
+  getConfigOrDefaults: async () => baseConfig,
 }))
-vi.mock('@/lib/auth/page-session', () => ({ getPageSession: mocks.session }))
+vi.mock('@/lib/customization/recovery', () => ({
+  isAppearanceRecovery: async () => false,
+}))
+vi.mock('@/lib/setup/status', () => ({
+  isSetupComplete: async () => true,
+  pageSetupStatus: async () => true,
+}))
+vi.mock('@/lib/uploads/saved-settings', () => ({
+  ownFolder: async () => null,
+  savedUploadSettings: async () => null,
+}))
 vi.mock('@/lib/users/admin', () => ({
   findUserSummary: mocks.findUserSummary,
 }))
@@ -27,12 +50,17 @@ const signedIn = (...permissions: string[]) =>
 
 /** The person the page names for the address, as it hands it to the log. */
 async function named(address: Record<string, string>) {
-  const page = (await AuditPage({
-    searchParams: Promise.resolve(address),
-  })) as ReactElement<{
-    children: ReactElement<{ initialPerson: AuditPerson | null }>
-  }>
-  return page.props.children.props.initialPerson
+  const search = new URLSearchParams(address).toString()
+  const bootstrap = await loadSpaBootstrap(
+    new Request(
+      `http://localhost/dashboard/audit${search ? `?${search}` : ''}`
+    ),
+    '/dashboard/audit',
+    search
+  )
+  expect(bootstrap.redirectTo).toBeUndefined()
+  expect(bootstrap.page?.kind).toBe('audit')
+  return bootstrap.page?.kind === 'audit' ? bootstrap.page.initialPerson : null
 }
 
 beforeEach(() => {

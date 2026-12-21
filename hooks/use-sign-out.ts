@@ -1,7 +1,6 @@
 'use client'
 
-import { signOut } from 'next-auth/react'
-
+import { signOut } from '@/lib/auth/client'
 import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
 
 import { useToast } from '@/hooks/use-toast'

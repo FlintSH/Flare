@@ -1,5 +1,4 @@
 import type { Prisma } from '@prisma/client'
-import type { Session } from 'next-auth'
 
 import { recordAudit } from '@/lib/audit'
 import { prisma } from '@/lib/database/prisma'
@@ -9,6 +8,7 @@ import { findAccountByEmail } from '@/lib/users/email-claim'
 import { BROWSER_SESSION_DAYS, LOGIN_HISTORY_DAYS } from './security/policy'
 import { revokeSecuritySessions } from './security/service'
 import { SecurityError, lockSecurityUser } from './security/shared'
+import type { Session } from './server'
 
 export const BROWSER_SESSION_SECONDS = BROWSER_SESSION_DAYS * 24 * 60 * 60
 export type LoginMetadata = {

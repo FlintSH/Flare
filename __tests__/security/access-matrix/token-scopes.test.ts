@@ -1,5 +1,3 @@
-import { NextRequest } from 'next/server'
-
 import type { PrismaClient } from '@prisma/client'
 import { readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
@@ -33,8 +31,8 @@ const describeMatrix = matrixDbUrl ? describe : describe.skip
 
 let currentSession: ReturnType<typeof sessionFor> | null = null
 
-vi.mock('next-auth', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('next-auth')>()
+vi.mock('@/lib/auth/server', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth/server')>()
   return {
     ...actual,
     getServerSession: vi.fn(async () => currentSession),
@@ -208,7 +206,7 @@ describeMatrix(
           'GET /api/files',
           (tok: string) =>
             filesRoute.GET(
-              new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+              new Request(`${MATRIX_ORIGIN}/api/files`, {
                 headers: bearer(tok),
               })
             ),
@@ -217,7 +215,7 @@ describeMatrix(
           'GET /api/files/timeline',
           (tok: string) =>
             timelineRoute.GET(
-              new NextRequest(`${MATRIX_ORIGIN}/api/files/timeline`, {
+              new Request(`${MATRIX_ORIGIN}/api/files/timeline`, {
                 headers: bearer(tok),
               })
             ),
@@ -226,7 +224,7 @@ describeMatrix(
           'GET /api/files/types',
           (tok: string) =>
             typesRoute.GET(
-              new NextRequest(`${MATRIX_ORIGIN}/api/files/types`, {
+              new Request(`${MATRIX_ORIGIN}/api/files/types`, {
                 headers: bearer(tok),
               })
             ),
@@ -254,7 +252,7 @@ describeMatrix(
       expect(
         (
           await filesRoute.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+            new Request(`${MATRIX_ORIGIN}/api/files`, {
               method: 'POST',
               headers: bearer(tokRead),
               body: uploadForm(),
@@ -265,7 +263,7 @@ describeMatrix(
       expect(
         (
           await filesRoute.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+            new Request(`${MATRIX_ORIGIN}/api/files`, {
               method: 'POST',
               headers: bearer(tokUpload),
               body: uploadForm(),
@@ -278,7 +276,7 @@ describeMatrix(
       expect(
         (
           await chunksRoute.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files/chunks`, {
+            new Request(`${MATRIX_ORIGIN}/api/files/chunks`, {
               method: 'POST',
               headers: {
                 ...bearer(tokRead),
@@ -295,7 +293,7 @@ describeMatrix(
       ).toBe(401)
 
       const initRes = await chunksRoute.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/files/chunks`, {
+        new Request(`${MATRIX_ORIGIN}/api/files/chunks`, {
           method: 'POST',
           headers: {
             ...bearer(tokUpload),
@@ -315,7 +313,7 @@ describeMatrix(
       expect(
         (
           await chunkIdRoute.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
+            new Request(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
               headers: bearer(tokRead),
             }),
             { params: Promise.resolve({ uploadId }) }
@@ -325,7 +323,7 @@ describeMatrix(
       expect(
         (
           await chunkIdRoute.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
+            new Request(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
               headers: bearer(tokOtherUpload),
             }),
             { params: Promise.resolve({ uploadId }) }
@@ -335,7 +333,7 @@ describeMatrix(
       expect(
         (
           await chunksRoute.GET(
-            new NextRequest(
+            new Request(
               `${MATRIX_ORIGIN}/api/files/chunks?uploadId=${uploadId}&partNumber=1`,
               { headers: bearer(tokOtherUpload) }
             )
@@ -345,7 +343,7 @@ describeMatrix(
       expect(
         (
           await chunkPartRoute.GET(
-            new NextRequest(
+            new Request(
               `${MATRIX_ORIGIN}/api/files/chunks/${uploadId}/part/1`,
               { headers: bearer(tokOtherUpload) }
             ),
@@ -356,7 +354,7 @@ describeMatrix(
       expect(
         (
           await chunkPartRoute.PUT(
-            new NextRequest(
+            new Request(
               `${MATRIX_ORIGIN}/api/files/chunks/${uploadId}/part/1`,
               {
                 method: 'PUT',
@@ -371,7 +369,7 @@ describeMatrix(
       expect(
         (
           await chunkCompleteRoute.POST(
-            new NextRequest(
+            new Request(
               `${MATRIX_ORIGIN}/api/files/chunks/${uploadId}/complete`,
               {
                 method: 'POST',
@@ -391,7 +389,7 @@ describeMatrix(
       expect(
         (
           await chunksRoute.PUT(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files/chunks`, {
+            new Request(`${MATRIX_ORIGIN}/api/files/chunks`, {
               method: 'PUT',
               headers: {
                 ...bearer(tokOtherUpload),
@@ -408,7 +406,7 @@ describeMatrix(
       expect(
         (
           await chunkIdRoute.DELETE(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
+            new Request(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
               method: 'DELETE',
               headers: bearer(tokOtherUpload),
             }),
@@ -421,7 +419,7 @@ describeMatrix(
       expect(
         (
           await chunkIdRoute.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
+            new Request(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
               headers: bearer(tokUpload),
             }),
             { params: Promise.resolve({ uploadId }) }
@@ -431,7 +429,7 @@ describeMatrix(
       expect(
         (
           await chunkPartRoute.PUT(
-            new NextRequest(
+            new Request(
               `${MATRIX_ORIGIN}/api/files/chunks/${uploadId}/part/1`,
               {
                 method: 'PUT',
@@ -446,7 +444,7 @@ describeMatrix(
       expect(
         (
           await chunkIdRoute.DELETE(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
+            new Request(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
               method: 'DELETE',
               headers: bearer(tokUpload),
             }),
@@ -459,7 +457,7 @@ describeMatrix(
       expect(
         (
           await urlsRoute.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/urls`, {
+            new Request(`${MATRIX_ORIGIN}/api/urls`, {
               headers: bearer(tokUrlsRead),
             })
           )
@@ -468,14 +466,14 @@ describeMatrix(
       expect(
         (
           await urlsRoute.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/urls`, {
+            new Request(`${MATRIX_ORIGIN}/api/urls`, {
               headers: bearer(tokUrlsWrite),
             })
           )
         ).status
       ).toBe(401)
       const createdUrl = await urlsRoute.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/urls`, {
+        new Request(`${MATRIX_ORIGIN}/api/urls`, {
           method: 'POST',
           headers: {
             ...bearer(tokUrlsWrite),
@@ -489,7 +487,7 @@ describeMatrix(
       expect(
         (
           await urlIdRoute.PATCH(
-            new NextRequest(`${MATRIX_ORIGIN}/api/urls/${urlId}`, {
+            new Request(`${MATRIX_ORIGIN}/api/urls/${urlId}`, {
               method: 'PATCH',
               headers: {
                 ...bearer(tokUrlsRead),
@@ -504,7 +502,7 @@ describeMatrix(
       expect(
         (
           await urlIdRoute.DELETE(
-            new NextRequest(`${MATRIX_ORIGIN}/api/urls/${urlId}`, {
+            new Request(`${MATRIX_ORIGIN}/api/urls/${urlId}`, {
               method: 'DELETE',
               headers: bearer(tokUrlsWrite),
             }),
@@ -523,7 +521,7 @@ describeMatrix(
       expect(
         (
           await filesRoute.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+            new Request(`${MATRIX_ORIGIN}/api/files`, {
               headers: bearer(tokRead),
             })
           )
@@ -567,7 +565,7 @@ describeMatrix(
         expect(
           (
             await integrationsRoute.GET(
-              new NextRequest(`${MATRIX_ORIGIN}/api/integrations`, { headers })
+              new Request(`${MATRIX_ORIGIN}/api/integrations`, { headers })
             )
           ).status,
           `${label} /api/integrations`
@@ -575,7 +573,7 @@ describeMatrix(
         expect(
           (
             await usersRoute.GET(
-              new NextRequest(`${MATRIX_ORIGIN}/api/users`, { headers })
+              new Request(`${MATRIX_ORIGIN}/api/users`, { headers })
             )
           ).status,
           `${label} /api/users`
@@ -583,7 +581,7 @@ describeMatrix(
         expect(
           (
             await rolesRoute.GET(
-              new NextRequest(`${MATRIX_ORIGIN}/api/roles`, { headers })
+              new Request(`${MATRIX_ORIGIN}/api/roles`, { headers })
             )
           ).status,
           `${label} /api/roles`
@@ -591,7 +589,7 @@ describeMatrix(
         expect(
           (
             await auditRoute.GET(
-              new NextRequest(`${MATRIX_ORIGIN}/api/audit`, { headers })
+              new Request(`${MATRIX_ORIGIN}/api/audit`, { headers })
             )
           ).status,
           `${label} /api/audit`
@@ -599,7 +597,7 @@ describeMatrix(
         expect(
           (
             await invitesRoute.GET(
-              new NextRequest(`${MATRIX_ORIGIN}/api/invites`, { headers })
+              new Request(`${MATRIX_ORIGIN}/api/invites`, { headers })
             )
           ).status,
           `${label} /api/invites`
@@ -607,7 +605,7 @@ describeMatrix(
         expect(
           (
             await sessionsRoute.GET(
-              new NextRequest(`${MATRIX_ORIGIN}/api/profile/sessions`, {
+              new Request(`${MATRIX_ORIGIN}/api/profile/sessions`, {
                 headers,
               })
             )
@@ -617,7 +615,7 @@ describeMatrix(
         expect(
           (
             await settingsRoute.PATCH(
-              new NextRequest(`${MATRIX_ORIGIN}/api/settings`, {
+              new Request(`${MATRIX_ORIGIN}/api/settings`, {
                 method: 'PATCH',
                 headers: { ...headers, 'content-type': 'application/json' },
                 body: JSON.stringify({
@@ -631,7 +629,7 @@ describeMatrix(
 
         // GET /api/settings with bearer token returns public projection ONLY (never full admin settings)
         const settingsGet = await settingsRoute.GET(
-          new NextRequest(`${MATRIX_ORIGIN}/api/settings`, { headers })
+          new Request(`${MATRIX_ORIGIN}/api/settings`, { headers })
         )
         expect(settingsGet.status).toBe(200)
         const settingsBody = await settingsGet.json()
@@ -643,8 +641,7 @@ describeMatrix(
       // Sanity check: admin browser session DOES get 200 on admin routes
       currentSession = sessionFor(world.users.admin, ALL_PERMISSIONS)
       expect(
-        (await usersRoute.GET(new NextRequest(`${MATRIX_ORIGIN}/api/users`)))
-          .status
+        (await usersRoute.GET(new Request(`${MATRIX_ORIGIN}/api/users`))).status
       ).toBe(200)
     })
   }

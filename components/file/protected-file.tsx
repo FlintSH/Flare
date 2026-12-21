@@ -1,13 +1,13 @@
 'use client'
 
-import { useSession } from 'next-auth/react'
-
 import { LoadingState } from '@/components/file/viewer/components/loading-state'
 import { FileViewer } from '@/components/file/viewer/file-viewer'
 import {
   type FileViewerFile,
   isCompactKind,
 } from '@/components/file/viewer/types'
+
+import { useSession } from '@/lib/auth/client'
 
 interface ProtectedFileProps {
   file: FileViewerFile

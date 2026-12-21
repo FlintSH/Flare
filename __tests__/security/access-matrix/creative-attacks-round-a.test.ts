@@ -1,5 +1,3 @@
-import { NextRequest } from 'next/server'
-
 import type { Prisma, PrismaClient } from '@prisma/client'
 import archiver from 'archiver'
 import { createHash, randomBytes } from 'node:crypto'
@@ -36,8 +34,8 @@ const describeMatrix = matrixDbUrl ? describe : describe.skip
 
 let currentSession: ReturnType<typeof sessionFor> | null = null
 
-vi.mock('next-auth', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('next-auth')>()
+vi.mock('@/lib/auth/server', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth/server')>()
   return {
     ...actual,
     getServerSession: vi.fn(async () => currentSession),
@@ -133,7 +131,7 @@ describeMatrix(
       // 1. Parallel single-use invite redemption: 8 concurrent signups -> strictly 1 succeeds
       currentSession = sessionFor(world.users.admin, ALL_PERMISSIONS)
       const invRes = await invites.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/invites`, {
+        new Request(`${MATRIX_ORIGIN}/api/invites`, {
           method: 'POST',
           headers: {
             origin: MATRIX_ORIGIN,
@@ -151,7 +149,7 @@ describeMatrix(
       const regResults = await Promise.all(
         Array.from({ length: 8 }, (_, i) =>
           register.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/auth/register`, {
+            new Request(`${MATRIX_ORIGIN}/api/auth/register`, {
               method: 'POST',
               headers: {
                 'content-type': 'application/json',
@@ -206,7 +204,7 @@ describeMatrix(
             new File([`payload-${i}`], 'single.txt', { type: 'text/plain' })
           )
           return transfer.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/mcp/transfer/${ticket}`, {
+            new Request(`${MATRIX_ORIGIN}/api/mcp/transfer/${ticket}`, {
               method: 'POST',
               body: fd,
             }),
@@ -254,7 +252,7 @@ describeMatrix(
             new File([chunk7k], `quota-${i}.txt`, { type: 'text/plain' })
           )
           return filesRoute.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+            new Request(`${MATRIX_ORIGIN}/api/files`, {
               method: 'POST',
               headers: { authorization: `Bearer ${uploadTok}` },
               body: fd,
@@ -294,7 +292,7 @@ describeMatrix(
       const guesses = await Promise.all(
         Array.from({ length: 15 }, (_, i) =>
           rawRoute.GET(
-            new NextRequest(
+            new Request(
               `${MATRIX_ORIGIN}/${world.users.owner.urlId}/pw-race.txt/raw?password=wrong-guess-${i}`,
               { headers: { 'x-forwarded-for': '203.0.113.55' } }
             ),
@@ -309,7 +307,7 @@ describeMatrix(
       )
       expect(guesses.some((r) => r.status === 429)).toBe(true)
       const afterLockout = await rawRoute.GET(
-        new NextRequest(
+        new Request(
           `${MATRIX_ORIGIN}/${world.users.owner.urlId}/pw-race.txt/raw?password=CorrectPass99!`,
           { headers: { 'x-forwarded-for': '203.0.113.55' } }
         ),
@@ -352,7 +350,7 @@ describeMatrix(
 
       currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
       const extractRes = await extractRoute.POST(
-        new NextRequest(
+        new Request(
           `${MATRIX_ORIGIN}/api/files/${zipFile.id}/archive/extract`,
           {
             method: 'POST',
@@ -379,7 +377,7 @@ describeMatrix(
         new File(['safe-bytes'], '../../../etc/passwd', { type: 'text/plain' })
       )
       const upRes = await filesRoute.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+        new Request(`${MATRIX_ORIGIN}/api/files`, {
           method: 'POST',
           headers: { origin: MATRIX_ORIGIN },
           body: fd,
@@ -442,17 +440,14 @@ describeMatrix(
 
       // Anonymous visitor unlocks with OldArchivePass1! and captures unlock cookie
       const unlockRes = await shareArchive.POST(
-        new NextRequest(
-          `${MATRIX_ORIGIN}/api/files/${archFile.id}/archive/share`,
-          {
-            method: 'POST',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ password: 'OldArchivePass1!' }),
-          }
-        ),
+        new Request(`${MATRIX_ORIGIN}/api/files/${archFile.id}/archive/share`, {
+          method: 'POST',
+          headers: {
+            origin: MATRIX_ORIGIN,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ password: 'OldArchivePass1!' }),
+        }),
         { params: Promise.resolve({ id: archFile.id }) }
       )
       expect(unlockRes.status).toBe(200)
@@ -464,7 +459,7 @@ describeMatrix(
 
       // Cookie works before password change
       const entryBefore = await shareEntry.GET(
-        new NextRequest(
+        new Request(
           `${MATRIX_ORIGIN}/api/files/${archFile.id}/archive/share/entry?path=note.txt`,
           { headers: { cookie: cookieHeader } }
         ),
@@ -475,7 +470,7 @@ describeMatrix(
       // Owner changes file password -> old unlock cookie MUST immediately fail!
       currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
       const changePw = await fileIdRoute.PATCH(
-        new NextRequest(`${MATRIX_ORIGIN}/api/files/${archFile.id}`, {
+        new Request(`${MATRIX_ORIGIN}/api/files/${archFile.id}`, {
           method: 'PATCH',
           headers: {
             origin: MATRIX_ORIGIN,
@@ -489,7 +484,7 @@ describeMatrix(
 
       currentSession = null
       const entryAfter = await shareEntry.GET(
-        new NextRequest(
+        new Request(
           `${MATRIX_ORIGIN}/api/files/${archFile.id}/archive/share/entry?path=note.txt`,
           { headers: { cookie: cookieHeader } }
         ),
@@ -507,7 +502,7 @@ describeMatrix(
       })
       currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
       const shareOn = await folderIdRoute.PATCH(
-        new NextRequest(`${MATRIX_ORIGIN}/api/folders/${folder.id}`, {
+        new Request(`${MATRIX_ORIGIN}/api/folders/${folder.id}`, {
           method: 'PATCH',
           headers: {
             origin: MATRIX_ORIGIN,
@@ -523,7 +518,7 @@ describeMatrix(
       expect(
         (
           await folderIdRoute.PATCH(
-            new NextRequest(`${MATRIX_ORIGIN}/api/folders/${folder.id}`, {
+            new Request(`${MATRIX_ORIGIN}/api/folders/${folder.id}`, {
               method: 'PATCH',
               headers: {
                 origin: MATRIX_ORIGIN,
@@ -542,7 +537,7 @@ describeMatrix(
       expect(
         (
           await userSessions.DELETE(
-            new NextRequest(
+            new Request(
               `${MATRIX_ORIGIN}/api/users/${world.users.owner.id}/sessions`,
               { method: 'DELETE', headers: { origin: MATRIX_ORIGIN } }
             ),
@@ -555,11 +550,8 @@ describeMatrix(
         sessionVersion: 1,
       })
       expect(
-        (
-          await secGet.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/auth/security`)
-          )
-        ).status
+        (await secGet.GET(new Request(`${MATRIX_ORIGIN}/api/auth/security`)))
+          .status
       ).toBe(401)
 
       // 4. File deletion immediately blocks /raw
@@ -569,7 +561,7 @@ describeMatrix(
       expect(
         (
           await fileIdRoute.DELETE(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files/${archFile.id}`, {
+            new Request(`${MATRIX_ORIGIN}/api/files/${archFile.id}`, {
               method: 'DELETE',
               headers: { origin: MATRIX_ORIGIN },
             }),
@@ -582,7 +574,7 @@ describeMatrix(
       expect(
         (
           await rawRoute.GET(
-            new NextRequest(
+            new Request(
               `${MATRIX_ORIGIN}/${world.users.owner.urlId}/locked-arch.zip/raw`
             ),
             {
@@ -644,7 +636,7 @@ describeMatrix(
       ])
 
       const allowedApi = await filesRoute.GET(
-        new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+        new Request(`${MATRIX_ORIGIN}/api/files`, {
           headers: {
             origin: ALLOWED_CORS_ORIGIN,
             authorization: `Bearer ${tokRead}`,
@@ -661,7 +653,7 @@ describeMatrix(
       expect(allowedApi.headers.get('vary')?.toLowerCase()).toContain('origin')
 
       const evilApi = await filesRoute.GET(
-        new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+        new Request(`${MATRIX_ORIGIN}/api/files`, {
           headers: {
             origin: EVIL_CORS_ORIGIN,
             authorization: `Bearer ${tokRead}`,
@@ -673,7 +665,7 @@ describeMatrix(
 
       // Preflight on /api/files allows only GET, POST (not DELETE)
       const preflightOk = await filesRoute.OPTIONS(
-        new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+        new Request(`${MATRIX_ORIGIN}/api/files`, {
           method: 'OPTIONS',
           headers: {
             origin: ALLOWED_CORS_ORIGIN,
@@ -692,7 +684,7 @@ describeMatrix(
       )
 
       const preflightDisallowedMethod = await filesRoute.OPTIONS(
-        new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+        new Request(`${MATRIX_ORIGIN}/api/files`, {
           method: 'OPTIONS',
           headers: {
             origin: ALLOWED_CORS_ORIGIN,
@@ -707,7 +699,7 @@ describeMatrix(
       // Non-CORS admin route NEVER receives ACAO even for an allowed origin
       currentSession = sessionFor(world.users.admin, ALL_PERMISSIONS)
       const adminCors = await usersRoute.GET(
-        new NextRequest(`${MATRIX_ORIGIN}/api/users`, {
+        new Request(`${MATRIX_ORIGIN}/api/users`, {
           headers: { origin: ALLOWED_CORS_ORIGIN },
         })
       )
@@ -717,7 +709,7 @@ describeMatrix(
       // Private file served to owner NEVER receives public Cache-Control and NEVER receives ACAC
       currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
       const ownerPriv = await rawRoute.GET(
-        new NextRequest(
+        new Request(
           `${MATRIX_ORIGIN}/${world.users.owner.urlId}/priv-cache.txt/raw`,
           { headers: { origin: ALLOWED_CORS_ORIGIN } }
         ),
@@ -737,9 +729,7 @@ describeMatrix(
       // 2. Resized thumbnail (?w=64) strips EXIF/GPS metadata; /raw preserves original bytes verbatim by design
       currentSession = null
       const thumbRes = await thumbRoute.GET(
-        new NextRequest(
-          `${MATRIX_ORIGIN}/api/files/${pubImg.id}/thumbnail?w=64`
-        ),
+        new Request(`${MATRIX_ORIGIN}/api/files/${pubImg.id}/thumbnail?w=64`),
         { params: Promise.resolve({ id: pubImg.id }) }
       )
       expect(thumbRes.status).toBe(200)
@@ -749,7 +739,7 @@ describeMatrix(
       expect(thumbBytes).not.toContain(exifCanary)
 
       const rawRes = await rawRoute.GET(
-        new NextRequest(
+        new Request(
           `${MATRIX_ORIGIN}/${world.users.owner.urlId}/photo.jpg/raw`
         ),
         {

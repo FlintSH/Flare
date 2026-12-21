@@ -6,7 +6,6 @@ FROM flare-preview-app AS application
 FROM node:24-bookworm-slim AS preview
 
 ENV NODE_ENV=production \
-    NEXT_TELEMETRY_DISABLED=1 \
     COREPACK_ENABLE_NETWORK=0 \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     COREPACK_HOME=/usr/local/corepack \
@@ -29,8 +28,8 @@ COPY --from=application /usr/local/corepack /usr/local/corepack
 COPY scripts/preview/start.sh scripts/preview/seed.cjs scripts/preview/boot.sh /preview/
 RUN chmod 0555 /preview/start.sh /preview/boot.sh \
     && chmod -R a+rX /usr/local/corepack \
-    && mkdir -p /app/uploads /app/tmp /app/public/avatars /app/.next/cache \
-    && chown -R nextjs:nodejs /app/uploads /app/tmp /app/public/avatars /app/.next/cache
+    && mkdir -p /app/uploads /app/tmp /app/public/avatars \
+    && chown -R nextjs:nodejs /app/uploads /app/tmp /app/public/avatars
 
 USER 1001:1001
 EXPOSE 3000

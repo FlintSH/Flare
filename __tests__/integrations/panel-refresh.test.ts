@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { IntegrationsPanel } from '@/components/integrations/integrations-panel'
 
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {
@@ -24,8 +24,9 @@ vi.mock('next-auth/react', () => ({
 }))
 
 // The panel asks the address whether to open a form; no router runs here.
-vi.mock('next/navigation', () => ({
+vi.mock('@/lib/router/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
+  useLinkStatus: () => ({ pending: false }),
 }))
 
 const fetchMock = vi.fn<typeof fetch>()

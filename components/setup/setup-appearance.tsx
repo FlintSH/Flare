@@ -9,8 +9,6 @@ import {
   useState,
 } from 'react'
 
-import Link from 'next/link'
-
 import { ArrowRight, Check, ImageIcon, InfoIcon, Loader2 } from 'lucide-react'
 
 import { Icons } from '@/components/shared/icons'
@@ -36,6 +34,7 @@ import {
   customizationSchema,
 } from '@/lib/customization/schema'
 import { paletteVariables } from '@/lib/customization/theme'
+import Link from '@/lib/router/link'
 import {
   SETUP_APPEARANCE_PRESETS,
   type SetupAppearancePreset,

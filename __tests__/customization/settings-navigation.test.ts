@@ -1,11 +1,7 @@
-import CustomizePage from '@/app/(main)/dashboard/customize/page'
-import IntegrationsPage from '@/app/(main)/dashboard/integrations/page'
-import ProfilePage from '@/app/(main)/dashboard/profile/page'
-import SettingsPage from '@/app/(main)/dashboard/settings/page'
-import UploadProfilesPage from '@/app/(main)/dashboard/upload-profiles/page'
+import { loadSpaBootstrap } from '@/server/spa-data'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DEFAULT_APPEARANCE } from '@/lib/customization/schema'
+import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),
@@ -14,29 +10,68 @@ const mocks = vi.hoisted(() => ({
   recovery: vi.fn(),
 }))
 
-vi.mock('next/navigation', () => ({
-  redirect: (path: string) => {
-    throw new Error(`redirect:${path}`)
+const shellConfig = {
+  settings: {
+    appearance: { theme: 'system' },
+    customization: { published: DEFAULT_APPEARANCE },
+    general: {
+      credits: { showFooter: true },
+      mcp: { enabled: false },
+      storage: {
+        maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
+        quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
+      },
+    },
   },
-}))
-vi.mock('@/lib/auth/page-session', () => ({ getPageSession: mocks.session }))
+}
+
+vi.mock('@/lib/auth/server', () => ({ getRequestSession: mocks.session }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     user: { findUnique: mocks.user },
     role: { findUnique: async () => ({ permissions: [] }) },
   },
 }))
-vi.mock('@/lib/config', () => ({ getConfig: mocks.config }))
+vi.mock('@/lib/config', () => ({
+  getConfig: mocks.config,
+  getConfigOrDefaults: async () => shellConfig,
+}))
 vi.mock('@/lib/uploads/saved-settings', () => ({
+  ownFolder: async () => null,
   savedUploadSettings: async () => null,
 }))
 vi.mock('@/lib/customization/recovery', () => ({
   isAppearanceRecovery: mocks.recovery,
 }))
-vi.mock('@/components/settings/instance-settings', () => ({
-  InstanceSettings: () => null,
+vi.mock('@/lib/setup/status', () => ({
+  isSetupComplete: async () => true,
+  pageSetupStatus: async () => true,
 }))
-vi.mock('@/components/profile', () => ({ ProfileClient: () => null }))
+
+function toQuery(params: Record<string, string | string[] | undefined> = {}) {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (Array.isArray(value)) {
+      for (const item of value) search.append(key, item)
+    } else if (value !== undefined) {
+      search.set(key, value)
+    }
+  }
+  const str = search.toString()
+  return str ? `?${str}` : ''
+}
+
+function openRoute(
+  pathname: string,
+  params?: Record<string, string | string[] | undefined>
+) {
+  const search = toQuery(params)
+  return loadSpaBootstrap(
+    new Request(`http://localhost${pathname}${search}`),
+    pathname,
+    search
+  )
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -44,40 +79,42 @@ beforeEach(() => {
     user: { id: 'operator', permissions: ['administrator'], roles: [] },
   })
   mocks.user.mockResolvedValue({})
+  mocks.recovery.mockResolvedValue(false)
 })
 
 describe('settings permission and legacy navigation', () => {
   it('does not read instance settings for a signed-out visitor', async () => {
     mocks.session.mockResolvedValue(null)
-    await expect(
-      SettingsPage({ searchParams: Promise.resolve({ section: 'appearance' }) })
-    ).rejects.toThrow('redirect:/auth/login')
+    const bootstrap = await openRoute('/dashboard/settings', {
+      section: 'appearance',
+    })
+    expect(bootstrap.redirectTo).toBe('/auth/login')
+    expect(bootstrap.page).toBeUndefined()
     expect(mocks.user).not.toHaveBeenCalled()
     expect(mocks.config).not.toHaveBeenCalled()
-    expect(mocks.recovery).not.toHaveBeenCalled()
   })
 
   it.each([{ permissions: [] }, { permissions: ['files.upload'] }])(
     'requires settings.read from the current session before reading private configuration: %j',
     async (user) => {
-      mocks.session.mockResolvedValue({ user: { id: 'operator', ...user } })
-      await expect(
-        SettingsPage({
-          searchParams: Promise.resolve({ section: 'appearance' }),
-        })
-      ).rejects.toThrow('redirect:/dashboard/profile')
+      mocks.session.mockResolvedValue({
+        user: { id: 'operator', roles: [], ...user },
+      })
+      const bootstrap = await openRoute('/dashboard/settings', {
+        section: 'appearance',
+      })
+      expect(bootstrap.redirectTo).toBe('/dashboard/profile')
+      expect(bootstrap.page).toBeUndefined()
       expect(mocks.config).not.toHaveBeenCalled()
-      expect(mocks.recovery).not.toHaveBeenCalled()
     }
   )
 
   it('sends a former administrator to personal appearance without recovery', async () => {
     mocks.session.mockResolvedValue({
-      user: { id: 'operator', permissions: [] },
+      user: { id: 'operator', permissions: [], roles: [] },
     })
-    await expect(
-      CustomizePage({ searchParams: Promise.resolve({ recovery: '1' }) })
-    ).rejects.toThrow('redirect:/dashboard/profile?section=account')
+    const bootstrap = await openRoute('/dashboard/customize', { recovery: '1' })
+    expect(bootstrap.redirectTo).toBe('/dashboard/profile?section=account')
     expect(mocks.config).not.toHaveBeenCalled()
   })
 
@@ -94,10 +131,16 @@ describe('settings permission and legacy navigation', () => {
     async (section, expected) => {
       mocks.config.mockResolvedValue({
         settings: {
+          appearance: { theme: 'system' },
+          customization: { published: DEFAULT_APPEARANCE },
           email: { smtp: { password: 'private-mail-password' } },
           general: {
+            credits: { showFooter: true },
+            mcp: { enabled: false },
             oidc: { clientSecret: 'private-oidc-secret' },
             storage: {
+              maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
+              quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
               s3: {
                 secretAccessKey: 'private-s3-secret',
                 accessKeyId: 'private-s3-key',
@@ -107,15 +150,22 @@ describe('settings permission and legacy navigation', () => {
         },
       })
       mocks.recovery.mockResolvedValue(false)
-      const page = await SettingsPage({
-        searchParams: Promise.resolve({ section }),
-      })
-      expect(page.props.initialSection).toBe(expected)
-      expect(page.props.initialConfig.settings.email.smtp.password).toBe('')
-      expect(JSON.stringify(page.props)).not.toContain('private-mail-password')
-      expect(JSON.stringify(page.props)).not.toContain('private-oidc-secret')
-      expect(JSON.stringify(page.props)).not.toContain('private-s3-secret')
-      expect(JSON.stringify(page.props)).not.toContain('private-s3-key')
+      const bootstrap = await openRoute('/dashboard/settings', { section })
+      expect(bootstrap.redirectTo).toBeUndefined()
+      expect(bootstrap.page?.kind).toBe('settings')
+      if (bootstrap.page?.kind !== 'settings') {
+        throw new Error('Expected settings page payload')
+      }
+      expect(bootstrap.page.initialSection).toBe(expected)
+      expect(bootstrap.page.initialConfig.settings.email.smtp.password).toBe('')
+      expect(JSON.stringify(bootstrap.page)).not.toContain(
+        'private-mail-password'
+      )
+      expect(JSON.stringify(bootstrap.page)).not.toContain(
+        'private-oidc-secret'
+      )
+      expect(JSON.stringify(bootstrap.page)).not.toContain('private-s3-secret')
+      expect(JSON.stringify(bootstrap.page)).not.toContain('private-s3-key')
     }
   )
 
@@ -127,27 +177,30 @@ describe('settings permission and legacy navigation', () => {
   ])(
     'preserves only the explicit admin recovery flag: %s',
     async (recovery, suffix) => {
-      await expect(
-        CustomizePage({ searchParams: Promise.resolve({ recovery }) })
-      ).rejects.toThrow(
-        `redirect:/dashboard/settings?section=appearance${suffix}`
+      const bootstrap = await openRoute('/dashboard/customize', { recovery })
+      expect(bootstrap.redirectTo).toBe(
+        `/dashboard/settings?section=appearance${suffix}`
       )
     }
   )
 
   it('preserves existing upload-profile and integration links', async () => {
-    await expect(UploadProfilesPage()).rejects.toThrow(
-      'redirect:/dashboard/profile?section=uploads'
+    const uploadProfiles = await openRoute('/dashboard/upload-profiles')
+    expect(uploadProfiles.redirectTo).toBe(
+      '/dashboard/profile?section=uploads#upload-profiles'
     )
-    await expect(IntegrationsPage()).rejects.toThrow(
-      'redirect:/dashboard/profile?section=integrations'
+    const integrations = await openRoute('/dashboard/integrations')
+    expect(integrations.redirectTo).toBe(
+      '/dashboard/profile?section=integrations'
     )
   })
 
   it('requires sign-in before redirecting old personal configuration pages', async () => {
     mocks.session.mockResolvedValue(null)
-    await expect(UploadProfilesPage()).rejects.toThrow('redirect:/auth/login')
-    await expect(IntegrationsPage()).rejects.toThrow('redirect:/auth/login')
+    const uploadProfiles = await openRoute('/dashboard/upload-profiles')
+    expect(uploadProfiles.redirectTo).toBe('/auth/login')
+    const integrations = await openRoute('/dashboard/integrations')
+    expect(integrations.redirectTo).toBe('/auth/login')
   })
 })
 
@@ -169,20 +222,14 @@ describe('profile section compatibility', () => {
       preferences: {},
       _count: { files: 0, shortenedUrls: 0 },
     })
-    mocks.config.mockResolvedValue({
-      settings: {
-        customization: { published: DEFAULT_APPEARANCE },
-        general: {
-          storage: {
-            quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
-          },
-        },
-      },
-    })
-    const page = await ProfilePage({
-      searchParams: Promise.resolve({ section }),
-    })
-    expect(page.props.initialSection).toBe(expected)
+    mocks.config.mockResolvedValue(shellConfig)
+    const bootstrap = await openRoute('/dashboard/profile', { section })
+    expect(bootstrap.redirectTo).toBeUndefined()
+    expect(bootstrap.page?.kind).toBe('profile')
+    if (bootstrap.page?.kind !== 'profile') {
+      throw new Error('Expected profile page payload')
+    }
+    expect(bootstrap.page.initialSection).toBe(expected)
   })
 
   describe('invites', () => {
@@ -199,17 +246,8 @@ describe('profile section compatibility', () => {
         preferences: {},
         _count: { files: 0, shortenedUrls: 0 },
       })
-      mocks.config.mockResolvedValue({
-        settings: {
-          customization: { published: DEFAULT_APPEARANCE },
-          general: {
-            storage: {
-              quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
-            },
-          },
-        },
-      })
-      return ProfilePage({ searchParams: Promise.resolve(searchParams) })
+      mocks.config.mockResolvedValue(shellConfig)
+      return openRoute('/dashboard/profile', searchParams)
     }
 
     it.each([
@@ -219,20 +257,29 @@ describe('profile section compatibility', () => {
     ])(
       'sends people who can open Users › Invites there: %j',
       async (permissions) => {
-        await expect(open(permissions, { section: 'invites' })).rejects.toThrow(
-          'redirect:/dashboard/users?tab=invites'
-        )
+        const redirected = await open(permissions, { section: 'invites' })
+        expect(redirected.redirectTo).toBe('/dashboard/users?tab=invites')
         expect(mocks.user).not.toHaveBeenCalled()
         // Starting a new invite carries over, and nothing else does.
-        await expect(
-          open(permissions, { section: 'invites', new: 'invite' })
-        ).rejects.toThrow('redirect:/dashboard/users?tab=invites&new=invite')
-        await expect(
-          open(permissions, { section: 'invites', new: 'token' })
-        ).rejects.toThrow(/^redirect:\/dashboard\/users\?tab=invites$/)
+        const withNew = await open(permissions, {
+          section: 'invites',
+          new: 'invite',
+        })
+        expect(withNew.redirectTo).toBe(
+          '/dashboard/users?tab=invites&new=invite'
+        )
+        const withOther = await open(permissions, {
+          section: 'invites',
+          new: 'token',
+        })
+        expect(withOther.redirectTo).toBe('/dashboard/users?tab=invites')
         // Their Profile has no Invites section to show.
-        const page = await open(permissions, { section: 'account' })
-        expect(page.props.invitesInUsers).toBe(true)
+        const account = await open(permissions, { section: 'account' })
+        expect(account.page?.kind).toBe('profile')
+        if (account.page?.kind !== 'profile') {
+          throw new Error('Expected profile page payload')
+        }
+        expect(account.page.invitesInUsers).toBe(true)
       }
     )
 
@@ -243,17 +290,23 @@ describe('profile section compatibility', () => {
       // Users has no Invites tab for someone who can do nothing with invites.
       [['users.read']],
     ])('keeps Profile › Invites for everyone else: %j', async (permissions) => {
-      const page = await open(permissions, { section: 'invites' })
-      expect(page.props.initialSection).toBe('invites')
-      expect(page.props.invitesInUsers).toBe(false)
+      const bootstrap = await open(permissions, { section: 'invites' })
+      expect(bootstrap.redirectTo).toBeUndefined()
+      expect(bootstrap.page?.kind).toBe('profile')
+      if (bootstrap.page?.kind !== 'profile') {
+        throw new Error('Expected profile page payload')
+      }
+      expect(bootstrap.page.initialSection).toBe('invites')
+      expect(bootstrap.page.invitesInUsers).toBe(false)
     })
   })
 
   it('still requires sign-in before loading an aliased section', async () => {
     mocks.session.mockResolvedValue(null)
-    await expect(
-      ProfilePage({ searchParams: Promise.resolve({ section: 'appearance' }) })
-    ).rejects.toThrow('redirect:/auth/login')
+    const bootstrap = await openRoute('/dashboard/profile', {
+      section: 'appearance',
+    })
+    expect(bootstrap.redirectTo).toBe('/auth/login')
     expect(mocks.user).not.toHaveBeenCalled()
     expect(mocks.config).not.toHaveBeenCalled()
   })

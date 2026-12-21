@@ -1,5 +1,3 @@
-import { NextRequest } from 'next/server'
-
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
@@ -33,8 +31,8 @@ const describeMatrix = matrixDbUrl ? describe : describe.skip
 
 let currentSession: ReturnType<typeof sessionFor> | null = null
 
-vi.mock('next-auth', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('next-auth')>()
+vi.mock('@/lib/auth/server', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth/server')>()
   return {
     ...actual,
     getServerSession: vi.fn(async () => currentSession),
@@ -110,7 +108,7 @@ describeMatrix(
         'https://evil.example.test/cb#frag',
       ]) {
         const res = await oauthRegister.POST(
-          new NextRequest(`${MATRIX_ORIGIN}/api/oauth/register`, {
+          new Request(`${MATRIX_ORIGIN}/api/oauth/register`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
@@ -124,7 +122,7 @@ describeMatrix(
 
       // 2. Register a valid loopback client, seed a real PKCE authorization code, test PKCE mismatch + code replay
       const regRes = await oauthRegister.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/oauth/register`, {
+        new Request(`${MATRIX_ORIGIN}/api/oauth/register`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -159,7 +157,7 @@ describeMatrix(
 
       // Wrong PKCE verifier rejected
       const badPkce = await oauthToken.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/oauth/token`, {
+        new Request(`${MATRIX_ORIGIN}/api/oauth/token`, {
           method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
@@ -175,7 +173,7 @@ describeMatrix(
 
       // Mismatched redirect_uri rejected
       const badRedir = await oauthToken.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/oauth/token`, {
+        new Request(`${MATRIX_ORIGIN}/api/oauth/token`, {
           method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
@@ -205,7 +203,7 @@ describeMatrix(
         },
       })
       const goodExch = await oauthToken.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/oauth/token`, {
+        new Request(`${MATRIX_ORIGIN}/api/oauth/token`, {
           method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
@@ -226,7 +224,7 @@ describeMatrix(
 
       // Replaying the same authorization code MUST fail AND revoke the connection (RFC 6749 §4.1.2)
       const replayCode = await oauthToken.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/oauth/token`, {
+        new Request(`${MATRIX_ORIGIN}/api/oauth/token`, {
           method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
@@ -243,7 +241,7 @@ describeMatrix(
 
       // Previously issued access token MUST now be dead on /api/mcp!
       const deadMcp = await mcpRoute.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/mcp`, {
+        new Request(`${MATRIX_ORIGIN}/api/mcp`, {
           method: 'POST',
           headers: {
             authorization: `Bearer ${tokens.access_token}`,
@@ -303,7 +301,7 @@ describeMatrix(
         new File(['a'], 'foreign-prof.txt', { type: 'text/plain' })
       )
       const foreignProfRes = await filesRoute.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+        new Request(`${MATRIX_ORIGIN}/api/files`, {
           method: 'POST',
           headers: {
             authorization: `Bearer ${boundTok}`,
@@ -325,7 +323,7 @@ describeMatrix(
         new File(['b'], 'foreign-folder.txt', { type: 'text/plain' })
       )
       const foreignFolderRes = await filesRoute.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+        new Request(`${MATRIX_ORIGIN}/api/files`, {
           method: 'POST',
           headers: {
             authorization: `Bearer ${unboundTok}`,
@@ -344,7 +342,7 @@ describeMatrix(
       )
       fdEscalation.append('visibility', 'PUBLIC')
       const boundRes = await filesRoute.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+        new Request(`${MATRIX_ORIGIN}/api/files`, {
           method: 'POST',
           headers: { authorization: `Bearer ${boundTok}` },
           body: fdEscalation,
@@ -373,7 +371,7 @@ describeMatrix(
       )
       fdNoShare.append('visibility', 'PUBLIC')
       const noShareRes = await filesRoute.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+        new Request(`${MATRIX_ORIGIN}/api/files`, {
           method: 'POST',
           headers: { authorization: `Bearer ${unboundTok}` },
           body: fdNoShare,
@@ -398,7 +396,7 @@ describeMatrix(
       expect(
         (
           await foldersRoute.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/folders`, {
+            new Request(`${MATRIX_ORIGIN}/api/folders`, {
               method: 'POST',
               headers: {
                 origin: `${MATRIX_ORIGIN}.evil.test`,
@@ -412,7 +410,7 @@ describeMatrix(
       expect(
         (
           await foldersRoute.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/folders`, {
+            new Request(`${MATRIX_ORIGIN}/api/folders`, {
               method: 'POST',
               headers: {
                 'sec-fetch-site': 'cross-site',
@@ -426,7 +424,7 @@ describeMatrix(
       expect(
         (
           await foldersRoute.POST(
-            new NextRequest(`${MATRIX_ORIGIN}/api/folders`, {
+            new Request(`${MATRIX_ORIGIN}/api/folders`, {
               method: 'POST',
               headers: {
                 origin: MATRIX_ORIGIN,
@@ -455,7 +453,7 @@ describeMatrix(
 
       currentSession = null
       const longPwRes = await register.POST(
-        new NextRequest(`${MATRIX_ORIGIN}/api/auth/register`, {
+        new Request(`${MATRIX_ORIGIN}/api/auth/register`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -508,7 +506,7 @@ describeMatrix(
       expect(
         (
           await filesRoute.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/files`, {
+            new Request(`${MATRIX_ORIGIN}/api/files`, {
               headers: { authorization: `Bearer ${tokRead}` },
             })
           )
@@ -517,7 +515,7 @@ describeMatrix(
       expect(
         (
           await urlsRoute.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/urls`, {
+            new Request(`${MATRIX_ORIGIN}/api/urls`, {
               headers: {
                 authorization: `Bearer ${world.users.owner.uploadToken}`,
               },
@@ -531,13 +529,12 @@ describeMatrix(
         emailAccessRequired: true,
       })
       expect(
-        (await filesRoute.GET(new NextRequest(`${MATRIX_ORIGIN}/api/files`)))
-          .status
+        (await filesRoute.GET(new Request(`${MATRIX_ORIGIN}/api/files`))).status
       ).toBe(401)
       expect(
         (
           await emailStatus.GET(
-            new NextRequest(`${MATRIX_ORIGIN}/api/auth/email/status`)
+            new Request(`${MATRIX_ORIGIN}/api/auth/email/status`)
           )
         ).status
       ).toBe(200)
@@ -572,7 +569,7 @@ describeMatrix(
 
       // Extraction MUST refuse hostile TAR (400)
       const extractRes = await archiveExtract.POST(
-        new NextRequest(
+        new Request(
           `${MATRIX_ORIGIN}/api/files/${tarFile.id}/archive/extract`,
           {
             method: 'POST',
@@ -589,7 +586,7 @@ describeMatrix(
 
       // Browsing flags symlink as `link` and traversal as `unsafe-path`, and streaming either is refused (400/404)
       const listRes = await archiveList.GET(
-        new NextRequest(`${MATRIX_ORIGIN}/api/files/${tarFile.id}/archive`),
+        new Request(`${MATRIX_ORIGIN}/api/files/${tarFile.id}/archive`),
         { params: Promise.resolve({ id: tarFile.id }) }
       )
       expect(listRes.status).toBe(200)
@@ -604,7 +601,7 @@ describeMatrix(
       expect(slipEntry?.issue).toBe('unsafe-path')
 
       const readLink = await archiveEntry.GET(
-        new NextRequest(
+        new Request(
           `${MATRIX_ORIGIN}/api/files/${tarFile.id}/archive/entry?path=evil-link`
         ),
         { params: Promise.resolve({ id: tarFile.id }) }
@@ -613,7 +610,7 @@ describeMatrix(
       expect(await readLink.text()).not.toContain('root:')
 
       const readSlip = await archiveEntry.GET(
-        new NextRequest(
+        new Request(
           `${MATRIX_ORIGIN}/api/files/${tarFile.id}/archive/entry?path=../escape.txt`
         ),
         { params: Promise.resolve({ id: tarFile.id }) }

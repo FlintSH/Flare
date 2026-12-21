@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
@@ -49,7 +47,7 @@ export const POST = api(
         { body: { details: parsed.error.flatten() } }
       )
     const invite = await createInvite(user.id, parsed.data)
-    return NextResponse.json({ invite }, { status: 201 })
+    return Response.json({ invite }, { status: 201 })
   },
   { failure: { message: 'Could not create the invite' } }
 )

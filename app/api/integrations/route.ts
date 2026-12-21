@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import { requireSession } from '@/lib/http/access'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
@@ -22,7 +20,7 @@ export const GET = api(
       'tokens.manage',
       'webhooks.manage',
     ])
-    return NextResponse.json(await listIntegrations(user), {
+    return Response.json(await listIntegrations(user), {
       headers: noStore,
     })
   },
@@ -33,7 +31,7 @@ export const POST = api(
   async (request) => {
     const { user } = await requireSession(request)
     const body = await readJson(request, { limit: 16_384 })
-    return NextResponse.json(await runIntegrationCommand(user, body), {
+    return Response.json(await runIntegrationCommand(user, body), {
       headers: noStore,
     })
   },

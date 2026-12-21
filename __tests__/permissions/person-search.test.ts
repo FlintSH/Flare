@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PersonSearch } from '@/components/roles/person-search'
 
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: { user: { id: 'admin', name: 'Admin', sessionId: 'admin-browser' } },

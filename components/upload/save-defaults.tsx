@@ -1,7 +1,5 @@
 'use client'
 
-import { useRouter } from 'next/navigation'
-
 import { ToastAction } from '@/components/ui/toast'
 import { UPLOAD_PROFILES } from '@/components/upload-profiles/profile-picker'
 
@@ -11,6 +9,7 @@ import {
   type SavedProfiles,
   saveDefaultUploadSettings,
 } from '@/lib/client/upload-settings'
+import { useRouter } from '@/lib/router/navigation'
 import type { ExpiryAction, UploadSettingsOptions } from '@/lib/uploads/choices'
 import type { UploadProfileOptions } from '@/lib/uploads/schema'
 

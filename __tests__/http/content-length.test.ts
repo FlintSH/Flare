@@ -1,186 +1,136 @@
-import {
-  NodeNextRequest,
-  NodeNextResponse,
-} from 'next/dist/server/base-http/node'
-import { patchSetHeaderWithCookieSupport } from 'next/dist/server/lib/patch-set-header'
-import { sendResponse } from 'next/dist/server/send-response'
+import { createAdaptorServer } from '@hono/node-server'
+import { Hono } from 'hono'
+import type { AddressInfo } from 'node:net'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import {
-  type IncomingMessage,
-  type ServerResponse,
-  createServer,
-  request,
-} from 'node:http'
-import { type AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { parseByteRange } from '@/lib/http/byte-range'
 
-import { DECLARED_LENGTH, keepContentLength } from '@/lib/http/content-length'
-import { routes } from '@/lib/http/route'
+const PAYLOAD = Buffer.from('0123456789abcdef', 'utf8')
 
-vi.mock('@/lib/audit', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/audit')>()),
-  auditRequest: (
-    _request: Request,
-    _options: unknown,
-    handle: () => Promise<Response>
-  ) => handle(),
-}))
-
-const servers: ReturnType<typeof createServer>[] = []
-afterEach(async () => {
-  for (const server of servers.splice(0))
-    await new Promise((done) => server.close(done))
-})
-
-/** What a client receives from a server that answers with `send`. */
-async function served(
-  send: (response: ServerResponse, request: IncomingMessage) => void,
-  method = 'GET'
-) {
-  const server = createServer((request, response) => send(response, request))
-  servers.push(server)
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
-  const { port } = server.address() as AddressInfo
-  return new Promise<{ headers: Record<string, unknown>; body: string }>(
-    (resolve, reject) => {
-      const call = request(
-        { host: '127.0.0.1', port, method, agent: false },
-        (response) => {
-          const chunks: Buffer[] = []
-          response.on('data', (chunk: Buffer) => chunks.push(chunk))
-          response.on('end', () =>
-            resolve({
-              headers: response.headers,
-              body: Buffer.concat(chunks).toString(),
-            })
-          )
-        }
-      )
-      call.on('error', reject)
-      call.end()
-    }
-  )
+function createStream(slice: Buffer): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(slice))
+      controller.close()
+    },
+  })
 }
 
-/** Send `answer` the way Next.js sends what a route handler returned. */
-const sentByNext = (answer: () => Response, method = 'GET') =>
-  served((response, request) => {
-    const incoming = new NodeNextRequest(request)
-    // Next.js binds setHeader like this as each request starts.
-    patchSetHeaderWithCookieSupport(incoming, response)
-    void sendResponse(incoming, new NodeNextResponse(response), answer())
-  }, method)
+describe('Hono + @hono/node-server Content-Length preservation', () => {
+  const app = new Hono()
 
-const file = () =>
-  new Response('hello', {
-    headers: { 'Content-Length': '5', 'Content-Type': 'text/plain' },
-  })
+  app.get('/file', (c) => {
+    const req = c.req.raw
+    const baseHeaders = {
+      'Content-Type': 'application/octet-stream',
+      'Accept-Ranges': 'bytes',
+    }
 
-describe('a declared content length', () => {
-  it('is copied from the length a handler set', () => {
-    const response = keepContentLength(
-      new Response('hello', { headers: { 'Content-Length': '5' } })
-    )
-    expect(response.headers.get(DECLARED_LENGTH)).toBe('5')
-    expect(response.headers.get('content-length')).toBe('5')
-  })
-
-  it('is not invented for a response without one', () => {
-    const response = keepContentLength(new Response('hello'))
-    expect(response.headers.has(DECLARED_LENGTH)).toBe(false)
-  })
-
-  it('leaves a response with immutable headers as it is', () => {
-    const response = Response.redirect('https://flare.test/elsewhere')
-    expect(keepContentLength(response)).toBe(response)
-  })
-
-  it('is carried on every response a route gives', async () => {
-    const handler = routes('/api/example', { failure: { message: 'Failed.' } })
-    const response = await handler(
-      async () =>
-        new Response(new Uint8Array(12), {
-          status: 206,
+    if (req.method === 'HEAD') {
+      const range = parseByteRange(req.headers.get('range'), PAYLOAD.length)
+      if (range === 'unsatisfiable') {
+        return new Response(null, {
+          status: 416,
           headers: {
-            'Content-Length': '12',
-            'Content-Range': 'bytes 0-11/40',
+            ...baseHeaders,
+            'Content-Range': `bytes */${PAYLOAD.length}`,
           },
         })
-    )(new Request('https://flare.test/api/example'))
-    expect(response.headers.get(DECLARED_LENGTH)).toBe('12')
-    const json = await handler(async () => ({ ok: true }))(
-      new Request('https://flare.test/api/example')
-    )
-    expect(json.headers.has(DECLARED_LENGTH)).toBe(false)
-  })
+      }
+      if (range) {
+        return new Response(null, {
+          status: 206,
+          headers: {
+            ...baseHeaders,
+            'Content-Range': `bytes ${range.start}-${range.end}/${PAYLOAD.length}`,
+            'Content-Length': String(range.end - range.start + 1),
+          },
+        })
+      }
+      return new Response(null, {
+        status: 200,
+        headers: { ...baseHeaders, 'Content-Length': String(PAYLOAD.length) },
+      })
+    }
 
-  it('reaches the client as Content-Length, the way Next.js 16.4.5 sets it', async () => {
-    const { headers, body } = await served((response) => {
-      response.setHeader('X-Flare-Content-Length', ['5'])
-      response.setHeader('Content-Type', ['text/plain'])
-      response.write('he')
-      response.end('llo')
+    const range = parseByteRange(req.headers.get('range'), PAYLOAD.length)
+    if (range === 'unsatisfiable') {
+      return new Response(null, {
+        status: 416,
+        headers: {
+          ...baseHeaders,
+          'Content-Range': `bytes */${PAYLOAD.length}`,
+        },
+      })
+    }
+    if (range) {
+      const slice = PAYLOAD.subarray(range.start, range.end + 1)
+      return new Response(createStream(slice), {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          'Content-Range': `bytes ${range.start}-${range.end}/${PAYLOAD.length}`,
+          'Content-Length': String(slice.length),
+        },
+      })
+    }
+
+    return new Response(createStream(PAYLOAD), {
+      status: 200,
+      headers: { ...baseHeaders, 'Content-Length': String(PAYLOAD.length) },
     })
-    expect(headers['content-length']).toBe('5')
-    expect(headers).not.toHaveProperty(DECLARED_LENGTH)
-    expect(headers).not.toHaveProperty('transfer-encoding')
-    expect(headers['content-type']).toBe('text/plain')
-    expect(body).toBe('hello')
   })
 
-  it('reaches the client as Content-Length from a plain string', async () => {
-    const { headers } = await served((response) => {
-      response.setHeader(DECLARED_LENGTH, '5')
-      response.end('hello')
+  const server = createAdaptorServer({ fetch: app.fetch })
+  let baseUrl = ''
+
+  beforeAll(async () => {
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve())
     })
-    expect(headers['content-length']).toBe('5')
-    expect(headers).not.toHaveProperty(DECLARED_LENGTH)
+    const { port } = server.address() as AddressInfo
+    baseUrl = `http://127.0.0.1:${port}`
   })
 
-  it('gives HEAD the size without a body', async () => {
-    const { headers, body } = await served((response) => {
-      response.setHeader(DECLARED_LENGTH, ['4096'])
-      response.end()
-    }, 'HEAD')
-    expect(headers['content-length']).toBe('4096')
-    expect(body).toBe('')
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
   })
 
-  it('survives Next.js sending a route response', async () => {
-    const { headers, body } = await sentByNext(() => keepContentLength(file()))
-    expect(headers['content-length']).toBe('5')
-    expect(headers).not.toHaveProperty(DECLARED_LENGTH)
-    expect(headers).not.toHaveProperty('transfer-encoding')
-    expect(headers['content-type']).toBe('text/plain')
-    expect(body).toBe('hello')
+  it('preserves Content-Length on streamed GET responses', async () => {
+    const res = await fetch(`${baseUrl}/file`)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-length')).toBe(String(PAYLOAD.length))
+    expect(res.headers.has('x-flare-content-length')).toBe(false)
+    expect(await res.text()).toBe(PAYLOAD.toString('utf8'))
   })
 
-  it('survives Next.js answering HEAD', async () => {
-    const { headers, body } = await sentByNext(
-      () => keepContentLength(file()),
-      'HEAD'
-    )
-    expect(headers['content-length']).toBe('5')
-    expect(headers).not.toHaveProperty(DECLARED_LENGTH)
-    expect(body).toBe('')
+  it('preserves Content-Length on HEAD responses without sending a body', async () => {
+    const res = await fetch(`${baseUrl}/file`, { method: 'HEAD' })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-length')).toBe(String(PAYLOAD.length))
+    expect(res.headers.has('x-flare-content-length')).toBe(false)
+    expect(await res.text()).toBe('')
   })
 
-  // When this fails, Next.js sends a handler's own length again:
-  // delete lib/http/content-length.ts and what uses it.
-  it('is still dropped by Next.js on its own', async () => {
-    const { headers, body } = await sentByNext(file)
-    expect(headers).not.toHaveProperty('content-length')
-    expect(headers['transfer-encoding']).toBe('chunked')
-    expect(body).toBe('hello')
-  })
-
-  it('leaves a response that declares nothing chunked', async () => {
-    const { headers, body } = await served((response) => {
-      response.write('he')
-      response.end('llo')
+  it('preserves Content-Length and Content-Range on 206 partial responses', async () => {
+    const res = await fetch(`${baseUrl}/file`, {
+      headers: { Range: 'bytes=4-9' },
     })
-    expect(headers).not.toHaveProperty('content-length')
-    expect(headers['transfer-encoding']).toBe('chunked')
-    expect(body).toBe('hello')
+    expect(res.status).toBe(206)
+    expect(res.headers.get('content-range')).toBe(`bytes 4-9/${PAYLOAD.length}`)
+    expect(res.headers.get('content-length')).toBe('6')
+    expect(res.headers.has('x-flare-content-length')).toBe(false)
+    expect(await res.text()).toBe('456789')
+  })
+
+  it('preserves Content-Length on HEAD range requests', async () => {
+    const res = await fetch(`${baseUrl}/file`, {
+      method: 'HEAD',
+      headers: { Range: 'bytes=0-3' },
+    })
+    expect(res.status).toBe(206)
+    expect(res.headers.get('content-range')).toBe(`bytes 0-3/${PAYLOAD.length}`)
+    expect(res.headers.get('content-length')).toBe('4')
+    expect(await res.text()).toBe('')
   })
 })

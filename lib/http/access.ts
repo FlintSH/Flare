@@ -1,11 +1,11 @@
 import type { User } from '@prisma/client'
-import { type Session, getServerSession } from 'next-auth'
 
-import { authOptions, getAccessSession } from '@/lib/auth'
+import { getAccessSession } from '@/lib/auth'
 import {
   type AuthenticatedUser,
   getAuthenticatedUser,
 } from '@/lib/auth/api-auth'
+import { type Session, getServerSession } from '@/lib/auth/server'
 import { prisma } from '@/lib/database/prisma'
 import { requestPermissions } from '@/lib/integrations/bearer-routes'
 import {
@@ -80,8 +80,8 @@ export async function requireSession(
 ): Promise<SessionAccess & { account?: User }> {
   if (options.refuseApiCredentials) refuseApiCredentials(request)
   const session = options.pendingEmail
-    ? await getServerSession(authOptions)
-    : await getAccessSession()
+    ? await getServerSession(request)
+    : await getAccessSession(request)
   if (!session?.user) throw new AccessError(401, 'Authentication required')
   let account: User | undefined
   if (options.fresh) {

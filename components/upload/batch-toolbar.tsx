@@ -1,7 +1,5 @@
 'use client'
 
-import Link from 'next/link'
-
 import {
   Ban,
   Copy,
@@ -28,6 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 
 import { libraryHref } from '@/lib/library/contract'
+import Link from '@/lib/router/link'
 import type { IngestSettings } from '@/lib/uploads/ingest'
 import { type LinkFormat } from '@/lib/uploads/link-formats'
 import type { PauseState, UploadTray } from '@/lib/uploads/tray'

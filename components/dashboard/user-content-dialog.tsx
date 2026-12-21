@@ -2,8 +2,6 @@
 
 import { useState } from 'react'
 
-import Image from 'next/image'
-
 import {
   Globe,
   KeyRound,
@@ -27,6 +25,7 @@ import {
   formDialogBodyClassName,
   formDialogClassName,
 } from '@/components/shared/form-styles'
+import Image from '@/components/shared/image'
 import {
   AlertDialog,
   AlertDialogAction,

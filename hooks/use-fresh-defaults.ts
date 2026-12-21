@@ -1,6 +1,6 @@
 import { useCallback, useRef, useTransition } from 'react'
 
-import { useRouter } from 'next/navigation'
+import { useRouter } from '@/lib/router/navigation'
 
 /**
  * Reads the account's upload defaults again, for a card about to say what a

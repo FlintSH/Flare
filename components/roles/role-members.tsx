@@ -2,10 +2,7 @@
 
 import { useState } from 'react'
 
-import { useRouter } from 'next/navigation'
-
 import { Loader2, Plus } from 'lucide-react'
-import { useSession } from 'next-auth/react'
 
 import { pagePanelClassName } from '@/components/layout/page-header'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -17,8 +14,10 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 
+import { useSession } from '@/lib/auth/client'
 import { resolvePermissions } from '@/lib/permissions/catalog'
 import { userManagementRefusal } from '@/lib/permissions/policy'
+import { useRouter } from '@/lib/router/navigation'
 
 import { useAccountQuery, useAccountRefresh } from '@/hooks/use-account-query'
 import { usePermissions } from '@/hooks/use-permissions'

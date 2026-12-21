@@ -17,7 +17,7 @@ import {
 } from '@/components/upload/upload-settings-editor'
 import { UploadTips } from '@/components/upload/upload-tips'
 
-vi.mock('next-auth/react', () => ({
+vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
     data: {

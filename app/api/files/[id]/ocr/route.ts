@@ -1,5 +1,3 @@
-import { NextResponse } from 'next/server'
-
 import { markAuditOverload } from '@/lib/audit'
 import { authorizeFile } from '@/lib/files/delivery'
 import { preflight } from '@/lib/http/cors'
@@ -21,7 +19,7 @@ function retryLater(
   retryAfter: number,
   body: Record<string, unknown>
 ) {
-  return NextResponse.json(
+  return Response.json(
     { success: false, retryAfter, ...body },
     { status, headers: { 'Retry-After': String(retryAfter) } }
   )
@@ -41,13 +39,13 @@ async function recognize(
   )
   switch (outcome.status) {
     case 'done':
-      if (outcome.result.success) return NextResponse.json(outcome.result)
+      if (outcome.result.success) return Response.json(outcome.result)
       if (outcome.result.waiting)
         return retryLater(503, 60, {
           error:
             'Flare is getting ready to read images. Try again in a minute.',
         })
-      return NextResponse.json({ success: false, error: RECOGNITION_FAILED })
+      return Response.json({ success: false, error: RECOGNITION_FAILED })
     case 'pending':
       return retryLater(202, 30, {
         status: 'processing',
@@ -65,7 +63,7 @@ async function recognize(
       })
     case 'failed-recently': {
       const retryAfter = Math.ceil(outcome.retryAfterMs / 1000)
-      return NextResponse.json({
+      return Response.json({
         success: false,
         retryAfter,
         error: `${RECOGNITION_FAILED} Try again in ${waitText(retryAfter)}.`,
@@ -100,7 +98,7 @@ export const GET = api(async (request, { params }: Context) => {
 
   // Checked after access, so a file the requester can't read stays hidden.
   if (!file.mimeType.startsWith('image/')) {
-    return NextResponse.json(
+    return Response.json(
       {
         success: false,
         error: 'File is not an image',
@@ -112,7 +110,7 @@ export const GET = api(async (request, { params }: Context) => {
   if (!file.isOcrProcessed || file.ocrText === null) {
     // SVG is never rasterized; text read from one earlier still answers.
     if (!textReadable(file.mimeType))
-      return NextResponse.json(
+      return Response.json(
         { success: false, error: 'Text is not read from SVG images' },
         { status: 400 }
       )
@@ -121,7 +119,7 @@ export const GET = api(async (request, { params }: Context) => {
 
   if (file.ocrTagsPendingAt) await applyPendingOcrTags(id)
 
-  return NextResponse.json({
+  return Response.json({
     success: true,
     text: file.ocrText,
     confidence: file.ocrConfidence,

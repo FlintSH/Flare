@@ -11,8 +11,6 @@ import {
   useSyncExternalStore,
 } from 'react'
 
-import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-
 import { FileType } from '@/types/components/file'
 import { useTheme } from 'next-themes'
 
@@ -32,6 +30,11 @@ import {
 import { type InstanceFeatures, placesFor } from '@/lib/navigation/places'
 import { startsFor } from '@/lib/navigation/starts'
 import { allows } from '@/lib/permissions/actions'
+import {
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from '@/lib/router/navigation'
 import { type FindResults } from '@/lib/search/contract'
 import type { TagView } from '@/lib/tags/schema'
 
