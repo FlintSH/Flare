@@ -433,6 +433,29 @@ describe('public redirect', () => {
     ])
   })
 
+  it('percent-encodes a destination stored with spaces or non-ASCII text', async () => {
+    for (const [targetUrl, location] of [
+      ['https://example.com/😀', 'https://example.com/%F0%9F%98%80'],
+      [
+        'https://example.com/ünï/päth?q=a b',
+        'https://example.com/%C3%BCn%C3%AF/p%C3%A4th?q=a%20b',
+      ],
+      [
+        'https://пример.рф/путь',
+        'https://xn--e1afmkfd.xn--p1ai/%D0%BF%D1%83%D1%82%D1%8C',
+      ],
+      [
+        'https://example.com/日本#章',
+        'https://example.com/%E6%97%A5%E6%9C%AC#%E7%AB%A0',
+      ],
+    ]) {
+      links.findUnique.mockResolvedValue({ ...stored, targetUrl })
+      const response = await open('aB3_dE')
+      expect(response.status).toBe(307)
+      expect(response.headers.get('location')).toBe(location)
+    }
+  })
+
   it('answers an unknown code with an empty 404', async () => {
     links.findUnique.mockResolvedValue(null)
     const response = await open('nope00')

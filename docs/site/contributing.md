@@ -360,6 +360,18 @@ bun run test __tests__/search/visual-index-database.test.ts
 
 The indexer runs with one connection. A separate client holds the settings lock in a transaction and checks that the file row remains available. Committing or rolling back releases the lock before the test waits for indexing to finish.
 
+## Direct PostgreSQL pool checks
+
+`__tests__/database/direct-pool.test.ts` checks how every `DATABASE_URL` option reaches the [direct pool](./hosting/configuration#database-connections) and needs no database. The pool itself runs only under Bun and outside test runs, so `__tests__/database/direct-pool-runtime.test.ts` starts one Bun process per case against a **disposable local database named exactly `flare_direct_pool_test`**. The guard accepts only `localhost` or `127.0.0.1`, with `schema` omitted or set to `public` and no other URL option. Each case adds its own account, file, and short link and removes them afterwards.
+
+```sh
+export FLARE_DIRECT_POOL_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_direct_pool_test'
+DATABASE_URL="$FLARE_DIRECT_POOL_DATABASE_URL" bun x prisma migrate deploy
+bun x vitest run __tests__/database/direct-pool
+```
+
+Without the variable the runtime cases are skipped. They cover `sslmode=prefer` against a server without TLS, as in CI, options Prisma ignores, an option that keeps the pool off with one warning, Prisma answering after a query error and after a lost connection, and connections opening under load and closing when idle.
+
 ## Archive browser checks and demos
 
 The [archive workspace](/guide/archives) uses real uploads, sessions, storage, and database publication. Its local browser script creates ZIP, TAR.GZ, and GZIP fixtures, exercises owner-library browsing and extraction, packages selected files, and checks both private defaults and an explicitly selected public upload profile. It also tests anonymous share-page browsing, file-password protection with the unlock cookie, and individual entry downloads without offering extraction to recipients. A cut-off ZIP and a ZIP with one damaged member check the archive-level and per-entry errors.

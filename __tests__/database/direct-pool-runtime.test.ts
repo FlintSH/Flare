@@ -1,0 +1,170 @@
+import { spawn } from 'node:child_process'
+import path from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+
+// The direct pool runs only under Bun and outside test runs, so each case
+// starts __tests__/fixtures/direct-pool-child.ts in its own Bun process
+// against a disposable, migrated database.
+const databaseUrl = process.env.FLARE_DIRECT_POOL_DATABASE_URL
+const suite = databaseUrl ? describe : describe.skip
+
+vi.setConfig({ testTimeout: 60_000 })
+
+const repo = path.resolve(__dirname, '../..')
+const LOCATION = 'https://example.com/%F0%9F%98%80/%C3%BCn%C3%AF?q=a%20b'
+
+function checkedUrl(raw: string): URL {
+  const url = new URL(raw)
+  if (
+    !['postgres:', 'postgresql:'].includes(url.protocol) ||
+    !['localhost', '127.0.0.1'].includes(url.hostname) ||
+    url.pathname !== '/flare_direct_pool_test' ||
+    !!url.hash ||
+    [...url.searchParams].some(
+      ([key, value]) => key !== 'schema' || value !== 'public'
+    )
+  )
+    throw new Error(
+      'Use a local database named flare_direct_pool_test with the public schema; never an application database'
+    )
+  return url
+}
+
+interface Run {
+  result: Record<string, unknown>
+  logs: string[]
+}
+
+async function run(
+  scenario: string,
+  params: Record<string, string>,
+  extraEnv: Record<string, string> = {}
+): Promise<Run> {
+  const url = checkedUrl(databaseUrl!)
+  url.searchParams.set('schema', 'public')
+  url.searchParams.set('application_name', `flare-direct-pool-${scenario}`)
+  for (const [key, value] of Object.entries(params))
+    url.searchParams.set(key, value)
+
+  const env: Record<string, string> = {}
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined && !key.startsWith('VITEST')) env[key] = value
+  delete env.FLARE_PG_POOL_MAX
+  Object.assign(env, {
+    NODE_ENV: 'production',
+    LOG_LEVEL: 'info',
+    DATABASE_URL: url.toString(),
+    ...extraEnv,
+  })
+
+  const child = spawn(
+    'bun',
+    ['__tests__/fixtures/direct-pool-child.ts', scenario],
+    { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] }
+  )
+  let stdout = ''
+  let stderr = ''
+  child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()))
+  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
+  const code = await new Promise<number | null>((resolve) =>
+    child.once('exit', resolve)
+  )
+  const line = stdout.split('\n').find((text) => text.startsWith('RESULT '))
+  if (code !== 0 || !line)
+    throw new Error(`child exited ${code}: ${stderr || stdout}`)
+  const logs = stdout
+    .split('\n')
+    .filter((text) => text.startsWith('{'))
+    .map((text) => (JSON.parse(text) as { msg?: string }).msg ?? '')
+  return { result: JSON.parse(line.slice('RESULT '.length)), logs }
+}
+
+const file = { name: 'hello.txt' }
+
+suite('direct PostgreSQL pool under Bun', () => {
+  it('connects with sslmode=prefer to a server without TLS, and redirects with an encoded Location', async () => {
+    const { result, logs } = await run('prefer', {
+      sslmode: 'prefer',
+      connection_limit: '2',
+    })
+    expect(result.error).toBeUndefined()
+    // Prisma answered while the pool connected; Bun's own prefer would wait
+    // 10 seconds and fail.
+    expect(result.firstRedirect).toMatchObject({
+      status: 307,
+      location: LOCATION,
+    })
+    // Both stay well under the 10-second connection timeout.
+    expect((result.firstRedirect as { ms: number }).ms).toBeLessThan(5000)
+    expect(result.readyAfterMs).toEqual(expect.any(Number))
+    expect(result.readyAfterMs as number).toBeLessThan(8000)
+    expect(result.redirect).toMatchObject({ status: 307, location: LOCATION })
+    expect(result.file).toMatchObject(file)
+    expect(result.clicks).toBe(2)
+    expect(logs).toContain('Direct PostgreSQL pool connected')
+  })
+
+  it('connects when the URL carries parameters Prisma ignores or maps', async () => {
+    const { result, logs } = await run('ignored', {
+      sslrootcert: '/nonexistent/root.pem',
+      channel_binding: 'prefer',
+      sslpassword: 'unused',
+      max_connection_lifetime: '600',
+      max_idle_connection_lifetime: '60',
+      connection_limit: '2',
+    })
+    expect(result.error).toBeUndefined()
+    expect(result.readyAfterMs).toEqual(expect.any(Number))
+    expect(result.redirect).toMatchObject({ status: 307, location: LOCATION })
+    expect(result.file).toMatchObject(file)
+    expect(result.clicks).toBe(2)
+    expect(logs).toContain('Direct PostgreSQL pool connected')
+  })
+
+  it('stays off with one warning for a parameter it cannot read, and Prisma serves', async () => {
+    const { result, logs } = await run('unsupported', {
+      target_session_attrs: 'read-write',
+      connection_limit: '2',
+    })
+    expect(result.error).toBeUndefined()
+    expect(result.readyAfterMs).toBeNull()
+    expect(result.firstRedirect).toMatchObject({
+      status: 307,
+      location: LOCATION,
+    })
+    expect(result.redirect).toMatchObject({ status: 307, location: LOCATION })
+    expect(result.file).toMatchObject(file)
+    expect(result.clicks).toBe(2)
+    expect(logs.filter((msg) => msg.startsWith('Direct PostgreSQL'))).toEqual([
+      "Direct PostgreSQL pool is off: it does not read the DATABASE_URL parameter target_session_attrs. File delivery and short links use Prisma's pool instead.",
+    ])
+  })
+
+  it('answers through Prisma when a query on the pool fails, and pauses the pool after a lost connection', async () => {
+    const { result, logs } = await run('fallback', { connection_limit: '2' })
+    expect(result.error).toBeUndefined()
+    expect(result.readyAfterMs).toEqual(expect.any(Number))
+    expect(result.afterQueryError).toBe('prisma')
+    expect(result.poolAfterQueryError).toBe(true)
+    expect(result.afterLostConnection).toBe('prisma')
+    expect(result.poolAfterLostConnection).toBe(false)
+    expect(result.fileWhilePaused).toMatchObject(file)
+    expect(
+      logs.filter((msg) => msg.startsWith('Direct PostgreSQL pool failed'))
+    ).toHaveLength(1)
+  })
+
+  it('opens connections as requests need them, up to FLARE_PG_POOL_MAX, and closes idle ones', async () => {
+    const { result } = await run(
+      'lazy',
+      { connection_limit: '1', max_idle_connection_lifetime: '1' },
+      { FLARE_PG_POOL_MAX: '3' }
+    )
+    expect(result.error).toBeUndefined()
+    expect(result.readyAfterMs).toEqual(expect.any(Number))
+    // Prisma's one connection, and the pool's first.
+    expect(result.connectionsAfterReady).toBe(2)
+    expect(result.connectionsAfterBurst).toBe(4)
+    expect(result.connectionsAfterIdle).toBe(1)
+  })
+})

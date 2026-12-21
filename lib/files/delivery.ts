@@ -5,7 +5,7 @@ import { Readable } from 'node:stream'
 
 import { setAuditOutcome, setAuditTarget } from '@/lib/audit'
 import { getAccessSession } from '@/lib/auth'
-import { pgQuery, shouldUsePgFastPath } from '@/lib/database/pg'
+import { type DirectQuery, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { parseByteRange } from '@/lib/http/byte-range'
 import { readJson } from '@/lib/http/request'
@@ -97,17 +97,18 @@ function buildScalarSelectSql(select: Prisma.FileSelect): string | null {
 }
 
 async function findByPathPg<S extends Prisma.FileSelect>(
+  query: DirectQuery,
   urlPaths: string[],
   columns: string
 ): Promise<Found<S> | null> {
   if (urlPaths.length === 1) {
-    const { rows } = await pgQuery(
+    const rows = await query(
       `SELECT ${columns} FROM "File" f WHERE f."urlPath" = $1 LIMIT 1`,
       [urlPaths[0]]
     )
     return (rows[0] as Found<S> | undefined) ?? null
   }
-  const { rows } = await pgQuery(
+  const rows = await query(
     `SELECT ${columns}
      FROM "File" f
      WHERE f."urlPath" IN ($1, $2)
@@ -119,11 +120,12 @@ async function findByPathPg<S extends Prisma.FileSelect>(
 }
 
 async function findFilePg<S extends Prisma.FileSelect>(
+  query: DirectQuery,
   locator: FileLocator,
   columns: string
 ): Promise<Found<S> | null> {
   if ('sharedFolder' in locator) {
-    const { rows } = await pgQuery(
+    const rows = await query(
       `SELECT ${columns}
        FROM "File" f
        INNER JOIN "VaultFolder" vf ON vf."id" = f."vaultFolderId"
@@ -136,25 +138,26 @@ async function findFilePg<S extends Prisma.FileSelect>(
     return (rows[0] as Found<S> | undefined) ?? null
   }
   if ('id' in locator) {
-    const { rows } = await pgQuery(
+    const rows = await query(
       `SELECT ${columns} FROM "File" f WHERE f."id" = $1 LIMIT 1`,
       [locator.id]
     )
     return (rows[0] as Found<S> | undefined) ?? null
   }
   if ('urlPath' in locator) {
-    return findByPathPg<S>(withDashes(locator.urlPath), columns)
+    return findByPathPg<S>(query, withDashes(locator.urlPath), columns)
   }
   const { userUrlId, filename } = locator
   const names = withDashes(filename)
   const direct = await findByPathPg<S>(
+    query,
     names.map((name) => `/${userUrlId}/${name}`),
     columns
   )
   if (direct) return direct
 
   if (names.length === 1) {
-    const { rows } = await pgQuery(
+    const rows = await query(
       `SELECT ${columns}
        FROM "User" u
        INNER JOIN "File" f ON f."urlPath" = '/' || u."urlId" || '/' || $2
@@ -164,7 +167,7 @@ async function findFilePg<S extends Prisma.FileSelect>(
     )
     return (rows[0] as Found<S> | undefined) ?? null
   }
-  const { rows } = await pgQuery(
+  const rows = await query(
     `SELECT ${columns}
      FROM "User" u
      INNER JOIN "File" f
@@ -195,10 +198,18 @@ export async function findFile<S extends Prisma.FileSelect>(
   locator: FileLocator,
   select: S
 ): Promise<Found<S> | null> {
-  if (shouldUsePgFastPath()) {
-    const columns = buildScalarSelectSql(select)
-    if (columns) return findFilePg<S>(locator, columns)
-  }
+  const columns = buildScalarSelectSql(select)
+  if (!columns) return findFileWithPrisma(locator, select)
+  return viaDirectPool(
+    (query) => findFilePg<S>(query, locator, columns),
+    () => findFileWithPrisma(locator, select)
+  )
+}
+
+async function findFileWithPrisma<S extends Prisma.FileSelect>(
+  locator: FileLocator,
+  select: S
+): Promise<Found<S> | null> {
   if ('sharedFolder' in locator)
     // Only while the file is public and directly in the folder that link
     // shares: moving it, making it private or unsharing the folder hides it.

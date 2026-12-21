@@ -2,7 +2,7 @@ import type { ServerWebSocket } from 'bun'
 import { type AddressInfo, isIP } from 'node:net'
 
 import { auditSettled } from '@/lib/audit'
-import { closePgPool } from '@/lib/database/pg'
+import { closePgPool, openDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import {
   listenHost,
@@ -286,6 +286,7 @@ async function startServer() {
   void runStartupTasks().catch((error) => {
     logger.error('Startup tasks failed', error as Error)
   })
+  openDirectPool()
 
   let shuttingDown = false
   const shutdown = async (signal: NodeJS.Signals) => {
