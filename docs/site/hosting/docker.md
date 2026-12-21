@@ -159,7 +159,7 @@ cd Flare
 docker build -t flare:local .
 ```
 
-Use `flare:local` as `FLARE_IMAGE` in your deployment. The Dockerfile builds on `oven/bun:1.4.2-slim`, compiles the Vite React SPA (`dist/client/`) and `Bun.build` Hono server bundle (`dist/server/index.mjs`), and copies only the `node_modules` actually imported by the server bundle alongside the extra packages required by startup migrations (`prisma`, `@prisma/client`) and OCR/visual-search child processes (`onnxruntime-node`, `@huggingface/tokenizers`, `sharp`). Client-only UI packages already bundled by Vite, unused Prisma WASM engines, duplicate query engine binaries, type declarations, source maps, and non-target-architecture ONNX libraries are stripped during the build while keeping `curl`, `openssl`, `ffmpeg`, writable `/app/uploads` and `/app/tmp` directories owned by `1001:1001`, and offline `bun x prisma` support. The image has no Node.js, `corepack`, or `pnpm` command, and its `node` command runs Bun; see [what the image contains](./maintenance#upgrading-from-3-2-to-the-next-release). The handbook, screenshots, CI files, and tests are left out of the build context, so a build needs none of them. To identify a custom rolling build in Settings:
+Use `flare:local` as `FLARE_IMAGE` in your deployment. The Dockerfile builds on `oven/bun:1.5.0-slim`, compiles the Vite React SPA (`dist/client/`) and `Bun.build` Hono server bundle (`dist/server/index.mjs`), and copies only the `node_modules` actually imported by the server bundle alongside the extra packages required by startup migrations (`prisma`, `@prisma/client`) and OCR/visual-search child processes (`onnxruntime-node`, `@huggingface/tokenizers`, `sharp`). Client-only UI packages already bundled by Vite, unused Prisma WASM engines, duplicate query engine binaries, type declarations, source maps, and non-target-architecture ONNX libraries are stripped during the build while keeping `curl`, `openssl`, `ffmpeg`, writable `/app/uploads` and `/app/tmp` directories owned by `1001:1001`, and offline `bun x prisma` support. The image has no Node.js, `corepack`, or `pnpm` command, and its `node` command runs Bun; see [what the image contains](./maintenance#upgrading-from-3-2-to-the-next-release). The handbook, screenshots, CI files, and tests are left out of the build context, so a build needs none of them. To identify a custom rolling build in Settings:
 
 ```sh
 docker build \
@@ -168,7 +168,7 @@ docker build \
   -t flare:local .
 ```
 
-For a source checkout outside Docker, use Bun 1.4 or later (CI and the official image use Bun `1.4.2` on `oven/bun:1.4.2-slim`). Supply `DATABASE_URL`, `NEXTAUTH_URL`, and `NEXTAUTH_SECRET` to the shell/process manager, then:
+For a source checkout outside Docker, use Bun 1.5 or later (CI and the official image use Bun `1.5.0` on `oven/bun:1.5.0-slim`). Supply `DATABASE_URL`, `NEXTAUTH_URL`, and `NEXTAUTH_SECRET` to the shell/process manager, then:
 
 ```sh
 bun install --frozen-lockfile

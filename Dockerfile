@@ -1,7 +1,7 @@
-# Stay on Bun 1.4.2 slim, the version CI uses, rather than the moving
+# Stay on Bun 1.5.0 slim, the version CI uses, rather than the moving
 # oven/bun:1-slim. The slim image has no compilers: every native dependency
 # ships a prebuilt binary for linux/amd64 and linux/arm64.
-FROM oven/bun:1.4.2-slim AS base
+FROM oven/bun:1.5.0-slim AS base
 WORKDIR /app
 
 # HUSKY=0 stops the prepare script from trying to install git hooks, since .git
