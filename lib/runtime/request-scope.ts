@@ -6,6 +6,11 @@ export interface RequestContext {
   request: Request
   headers: Headers
   cookies: Map<string, string>
+  /**
+   * Whether the server has finished sending this request's response, or the
+   * client has gone. Absent when the server can't tell.
+   */
+  responseSent?: () => boolean
 }
 
 // Bundles or hot-reloaded modules share the same process-wide ALS instances.
@@ -64,13 +69,25 @@ export function parseCookieHeader(header: string | null): Map<string, string> {
 
 /**
  * Runs a handler with both an active `RequestContext` (request, headers,
- * parsed cookies) and a fresh per-request `oncePerRequest` scope.
+ * parsed cookies, and the server's `responseSent` check when it has one) and
+ * a fresh per-request `oncePerRequest` scope.
  */
-export function withRequestContext<T>(request: Request, run: () => T): T {
+export function withRequestContext<T>(request: Request, run: () => T): T
+export function withRequestContext<T>(
+  request: Request,
+  responseSent: (() => boolean) | undefined,
+  run: () => T
+): T
+export function withRequestContext<T>(
+  request: Request,
+  ...args: [() => T] | [(() => boolean) | undefined, () => T]
+): T {
+  const [responseSent, run] = args.length === 1 ? [undefined, ...args] : args
   const context: RequestContext = {
     request,
     headers: request.headers,
     cookies: parseCookieHeader(request.headers.get('cookie')),
+    responseSent,
   }
   return requestContextStore.run(context, () =>
     handlerScope.run(new Map(), run)

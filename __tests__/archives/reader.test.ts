@@ -45,6 +45,13 @@ import {
   readUpTo,
 } from '@/lib/archives/stream-slice'
 import { createArchiveUnlock, verifyArchiveUnlock } from '@/lib/archives/unlock'
+import {
+  SIZED_BODY_BUDGET,
+  SIZED_BODY_BYTES,
+  type SizedBodyReservation,
+  reserveSizedBody,
+  sizedBodyBytesHeld,
+} from '@/lib/files/sized-body'
 import type { StorageProvider } from '@/lib/storage'
 
 /** Object storage double: ranged streams only, counting each request. */
@@ -1046,7 +1053,8 @@ describe('browse helpers', () => {
   })
 
   it('answers HEAD without opening the entry, and releases unread bodies', async () => {
-    const big = randomBytes(2 * 1024 * 1024)
+    // Larger than the entries read into memory, so its body streams.
+    const big = randomBytes(SIZED_BODY_BYTES + 1)
     const bytes = await tarBytes([{ name: 'big.bin', data: big }])
     const { index, source } = await indexOf(bytes, 'tar')
     const entry = index.find('big.bin')!
@@ -1084,6 +1092,107 @@ describe('browse helpers', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('reads entries of up to 8 MiB before answering, and streams larger ones', async () => {
+    const fits = randomBytes(SIZED_BODY_BYTES)
+    const longer = randomBytes(SIZED_BODY_BYTES + 1)
+    const bytes = rawZip([
+      { name: Buffer.from('fits.bin'), data: fits },
+      { name: Buffer.from('fits-damaged.bin'), data: fits, crc: 1234 },
+      { name: Buffer.from('longer-damaged.bin'), data: longer, crc: 1234 },
+    ])
+    const { index, source } = await indexOf(bytes, 'zip')
+    const respond = (path: string) =>
+      entryResponse({
+        source,
+        index,
+        entry: index.find(path)!,
+        range: null,
+        inline: false,
+        release: () => {},
+        signal: new AbortController().signal,
+      })
+
+    const whole = await respond('fits.bin')
+    expect(whole.headers.get('content-length')).toBe(String(fits.length))
+    expect(Buffer.from(await whole.arrayBuffer()).equals(fits)).toBe(true)
+    // Damage in an entry read whole is an error before any header is sent.
+    await expect(respond('fits-damaged.bin')).rejects.toThrow(/integrity/)
+    // A longer entry starts streaming and fails part way.
+    const streamed = await respond('longer-damaged.bin')
+    expect(streamed.status).toBe(200)
+    await expect(streamed.arrayBuffer()).rejects.toThrow()
+
+    // Without room for it in memory, an entry that fits streams too.
+    const rooms: SizedBodyReservation[] = []
+    while (sizedBodyBytesHeld() + SIZED_BODY_BYTES <= SIZED_BODY_BUDGET)
+      rooms.push(reserveSizedBody(SIZED_BODY_BYTES)!)
+    try {
+      const crowded = await respond('fits-damaged.bin')
+      expect(crowded.status).toBe(200)
+      await expect(crowded.arrayBuffer()).rejects.toThrow()
+    } finally {
+      for (const room of rooms) room.release()
+    }
+    expect(sizedBodyBytesHeld()).toBe(0)
+  })
+
+  it('streams an entry storage is slow to send, with every byte in order', async () => {
+    const data = randomBytes(1024 * 1024)
+    const bytes = rawZip([
+      { name: Buffer.from('slow.bin'), data },
+      { name: Buffer.from('slow-damaged.bin'), data, crc: 1234 },
+    ])
+    const { index } = await indexOf(bytes, 'zip')
+    // Entry data comes 16 KiB every 20 ms: a megabyte takes 1.3 s, past the
+    // wait for a body.
+    const slow = remoteStorage(bytes)
+    const open = slow.getFileStream.bind(slow)
+    slow.getFileStream = async (...args: Parameters<typeof open>) => {
+      const stream = await open(...args)
+      const range = args[1]!
+      if (range.end! - range.start! + 1 !== data.length) return stream
+      return Readable.from(
+        (async function* () {
+          for await (const chunk of stream) {
+            await new Promise((resolve) => setTimeout(resolve, 20))
+            yield chunk
+          }
+        })(),
+        { objectMode: false }
+      )
+    }
+    const respond = async (path: string) =>
+      entryResponse({
+        source: await openByteSource(slow, 'fixture'),
+        index,
+        entry: index.find(path)!,
+        range: null,
+        inline: false,
+        release: () => {},
+        signal: new AbortController().signal,
+      })
+
+    const [good, damaged] = await Promise.all([
+      respond('slow.bin'),
+      respond('slow-damaged.bin'),
+    ])
+    expect(good.headers.get('content-length')).toBe(String(data.length))
+    // Answered before its end was checked, so damage cuts the body short.
+    expect(damaged.status).toBe(200)
+    expect(sizedBodyBytesHeld()).toBe(0)
+    const [goodBytes, damagedBytes] = await Promise.allSettled([
+      good.arrayBuffer(),
+      damaged.arrayBuffer(),
+    ])
+    expect(goodBytes.status).toBe('fulfilled')
+    expect(
+      Buffer.from(
+        (goodBytes as PromiseFulfilledResult<ArrayBuffer>).value
+      ).equals(data)
+    ).toBe(true)
+    expect(damagedBytes.status).toBe('rejected')
   })
 
   it('parses single byte ranges', () => {

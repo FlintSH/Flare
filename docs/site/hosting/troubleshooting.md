@@ -99,8 +99,8 @@ An unknown file URL or a private file requested by an unauthorized visitor retur
 
 Flare sends `Content-Length` with raw files, `/api/files/{path}`, downloads, thumbnails, prepared data exports, and archive entries, for whole files, ranges, and `HEAD` requests. Two kinds of answer arrive in chunks without it:
 
-- **Large S3 bodies read through Flare.** On S3, a body over 512 KiB that Flare streams from the bucket, at `/raw` or `/api/files/{path}`, has no `Content-Length`, because Bun sends a stream without its length and Flare doesn't hold a large file in memory to measure it. Downloads from `/api/files/{id}/download` and prepared exports redirect to a signed S3 URL, and S3 sends the length. On local storage every file has it.
-- **Large archive entries.** An entry over 512 KiB is decompressed while it is sent.
+- **Large S3 bodies read through Flare.** On S3, a body over 8 MiB that Flare streams from the bucket, at `/raw` or `/api/files/{path}`, has no `Content-Length`, because Bun sends a stream without its length and Flare doesn't hold a large file in memory to measure it. A smaller body streams the same way while the process already holds 64 MiB of bodies in memory, or when the bucket takes more than a second to send it; see [bodies read into memory](./storage#connection-pools-and-stream-limits). Downloads from `/api/files/{id}/download` and prepared exports redirect to a signed S3 URL, and S3 sends the length. On local storage every file has it.
+- **Large archive entries.** An entry over 8 MiB is decompressed while it is sent, and so is a smaller one in the same two cases.
 
 Check what a client receives:
 

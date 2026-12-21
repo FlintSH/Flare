@@ -53,6 +53,21 @@ export interface ConnectionControl {
 }
 
 /**
+ * Whether the server has sent its response to `request`, or the client has
+ * gone: Bun's `requestIP` answers null from then on, even while the
+ * connection stays open for the next request. Undefined for a server
+ * without it.
+ */
+export function responseSentCheck(
+  server: unknown,
+  request: Request
+): (() => boolean) | undefined {
+  const control = server as Partial<ConnectionControl> | undefined
+  if (typeof control?.requestIP !== 'function') return undefined
+  return () => control.requestIP!(request) === null
+}
+
+/**
  * Gives a request without `X-Forwarded-For` the address of the socket it
  * came from, as Next.js did, so rate limits, sessions and login history count
  * each client that connects directly as itself. A header the request carries
