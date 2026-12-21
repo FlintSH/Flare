@@ -1,6 +1,12 @@
+import { STALL_MS } from '@/server/delivery'
 import { type ChildProcess, spawn } from 'node:child_process'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { type IncomingHttpHeaders, request } from 'node:http'
+import { randomBytes } from 'node:crypto'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import {
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  request,
+} from 'node:http'
 import { type AddressInfo, createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -287,6 +293,114 @@ suite('Flare server entry on SIGTERM', () => {
 
     expect(await reply).toBe(400)
     expect(await flare.exited).toBe(0)
+  }, 60_000)
+})
+
+const MiB = 1024 * 1024
+
+/**
+ * A file of `size` random bytes that Flare serves at `/assets/{name}` with
+ * `Bun.file`, as it sends stored files.
+ */
+async function servedAsset(flare: Flare, name: string, size: number) {
+  const assets = path.join(flare.directory, 'dist', 'client', 'assets')
+  await mkdir(assets, { recursive: true })
+  await writeFile(path.join(assets, name), randomBytes(size))
+  return `/assets/${name}`
+}
+
+/**
+ * Downloads `pathname` on a connection of its own, reading `rate` bytes a
+ * second, and stops reading for good once `stopAt` bytes have arrived.
+ */
+function slowDownload(
+  port: number,
+  pathname: string,
+  { rate, stopAt = Number.POSITIVE_INFINITY }: { rate: number; stopAt?: number }
+) {
+  let received = 0
+  let incoming: IncomingMessage | undefined
+  let reachedStop: () => void = () => {}
+  const stopped = new Promise<void>((resolve) => (reachedStop = resolve))
+  const finished = new Promise<{ bytes: number; at: number }>(
+    (resolve, reject) => {
+      const outgoing = request(
+        { host: '127.0.0.1', port, path: pathname, agent: false },
+        (response) => {
+          incoming = response
+          response.on('data', (chunk: Buffer) => {
+            received += chunk.length
+            response.pause()
+            if (received >= stopAt) return reachedStop()
+            setTimeout(() => response.resume(), (chunk.length / rate) * 1000)
+          })
+          response.on('end', () => resolve({ bytes: received, at: Date.now() }))
+          response.on('error', reject)
+        }
+      )
+      outgoing.on('error', reject)
+      outgoing.end()
+    }
+  )
+  return {
+    finished,
+    stopped,
+    received: () => received,
+    close: () => incoming?.destroy(),
+  }
+}
+
+suite('Flare server entry on SIGTERM during a download', () => {
+  const started: Flare[] = []
+
+  afterAll(() => Promise.all(started.map(stopFlare)))
+
+  it('exits only after the client has the whole download', async () => {
+    const flare = await startFlare()
+    started.push(flare)
+    const size = 16 * MiB
+    const asset = await servedAsset(flare, 'delivery.bin', size)
+    const exited = flare.exited.then((code) => ({ code, at: Date.now() }))
+    // At 4 MiB/s the client is still reading 4 seconds in, while the last
+    // megabytes wait in the kernel's buffers once Flare has sent them.
+    const download = slowDownload(flare.port, asset, { rate: 4 * MiB })
+    while (download.received() < MiB) await sleep(20)
+    flare.child.kill('SIGTERM')
+
+    const received = await download.finished
+    const exit = await exited
+    expect(received.bytes).toBe(size)
+    expect(exit.code).toBe(0)
+    // Before, Flare exited once the last bytes were queued, about a second
+    // before this client had read them.
+    expect(exit.at).toBeGreaterThanOrEqual(received.at)
+    expect(flare.output()).toMatch(/Waiting for 1 connection to finish/)
+  }, 60_000)
+
+  it('stops waiting for a client that stops reading', async () => {
+    const flare = await startFlare()
+    started.push(flare)
+    const size = 8 * MiB
+    const asset = await servedAsset(flare, 'stalled.bin', size)
+    // The last 2 MiB fit in the kernel's buffers, so Flare's stop finishes
+    // sending and then waits on a client that never reads them.
+    const download = slowDownload(flare.port, asset, {
+      rate: 64 * MiB,
+      stopAt: size - 2 * MiB,
+    })
+    await download.stopped
+    await sleep(200)
+    const signalled = Date.now()
+    flare.child.kill('SIGTERM')
+
+    expect(await flare.exited).toBe(0)
+    const waited = Date.now() - signalled
+    download.close()
+    expect(waited).toBeGreaterThanOrEqual(STALL_MS - 500)
+    expect(waited).toBeLessThan(STALL_MS + 3000)
+    expect(flare.output()).toMatch(
+      /Stopped waiting after 5 seconds without progress: 1 connection still open/
+    )
   }, 60_000)
 })
 

@@ -14,6 +14,7 @@ import { runStartupTasks } from '@/lib/startup'
 
 import { createApp } from './app'
 import { CONNECTION_LIMITS, createRequestHandler, listen } from './connections'
+import { STALL_MS, untilDelivered } from './delivery'
 import { type StoppableServer, startNodeFallbackServer } from './node-fallback'
 
 const logger = loggers.startup
@@ -28,7 +29,10 @@ process.on('unhandledRejection', (reason) => {
   logger.error('Unhandled promise rejection', reason)
 })
 
-/** Records the port a server took, for the same-origin check, and logs it. */
+/**
+ * Records the port a server took, for the same-origin check, logs it and
+ * returns it.
+ */
 function announce(
   label: string,
   listening: { hostname?: string; port?: number }
@@ -38,6 +42,29 @@ function announce(
   recordListenPort(port)
   logger.info(
     `${label} listening on http://${isIP(host) === 6 ? `[${host}]` : host}:${port}`
+  )
+  return port
+}
+
+const connectionCount = (count: number) =>
+  `${count} ${count === 1 ? 'connection' : 'connections'}`
+
+/**
+ * Waits until the clients on `port` have what Flare sent them; see
+ * `untilDelivered`.
+ */
+async function finishDeliveries(port: number) {
+  const { verdict, connections } = await untilDelivered(port, {
+    onWaiting: (open) =>
+      logger.info(`Waiting for ${connectionCount(open.length)} to finish`),
+  })
+  if (verdict !== 'stalled') return
+  const unacknowledged = connections.reduce(
+    (total, connection) => total + connection.unacknowledged,
+    0
+  )
+  logger.warn(
+    `Stopped waiting after ${STALL_MS / 1000} seconds without progress: ${connectionCount(connections.length)} still open, ${(unacknowledged / 1048576).toFixed(1)} MiB unacknowledged`
   )
 }
 
@@ -99,6 +126,7 @@ async function startServer() {
   const { idleSeconds } = CONNECTION_LIMITS
 
   let server: StoppableServer
+  let boundPort: number
   let closeVite: (() => Promise<void>) | undefined
   // The dev server keeps Vite's HMR WebSocket open for as long as a tab is,
   // and Bun's stop waits for WebSockets too, so it closes them at once.
@@ -256,7 +284,7 @@ async function startServer() {
 
     server = devServer
     closeActiveConnections = true
-    announce('Flare dev server', devServer)
+    boundPort = announce('Flare dev server', devServer)
   } else if (typeof Bun !== 'undefined') {
     const handleRequest = createRequestHandler(app.fetch)
     const prodServer = listen((hostname) =>
@@ -270,7 +298,7 @@ async function startServer() {
     )
 
     server = prodServer
-    announce('Flare server', prodServer)
+    boundPort = announce('Flare server', prodServer)
   } else {
     // Transitional fallback when invoked under Node.js (e.g. default-branch
     // preview wrapper before main switches to Bun). Production runs on Bun.
@@ -280,7 +308,7 @@ async function startServer() {
       listenHost()
     )
     server = fallback
-    announce('Flare server (Node fallback)', fallback)
+    boundPort = announce('Flare server (Node fallback)', fallback)
   }
 
   void runStartupTasks().catch((error) => {
@@ -308,6 +336,10 @@ async function startServer() {
       await auditSettled()
       await closePgPool()
       await prisma.$disconnect()
+      // The stop can end once the last bytes are handed to the kernel.
+      // Exiting then would lose what is still on its way when Flare is a
+      // container's PID 1. The dev server has cut its connections instead.
+      if (!closeActiveConnections) await finishDeliveries(boundPort)
       process.exit(0)
     } catch (error) {
       logger.error('Error during graceful shutdown', error as Error)
