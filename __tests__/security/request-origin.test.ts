@@ -47,10 +47,31 @@ describe('proxied browser request origins', () => {
 
   it('keeps direct and non-browser requests working', () => {
     vi.stubEnv('NEXTAUTH_URL', publicOrigin)
+    vi.stubEnv('PORT', '3000')
+    // Opened on the machine itself, at the port Flare listens on.
     expect(
-      isSameOriginRequest(request({ Origin: new URL(internalUrl).origin }))
+      isSameOriginRequest(request({ Origin: 'http://localhost:3000' }))
     ).toBe(true)
     expect(isSameOriginRequest(request())).toBe(true)
+  })
+
+  it("never takes Flare's origin from the request's URL or Host", () => {
+    vi.stubEnv('NEXTAUTH_URL', publicOrigin)
+    vi.stubEnv('PORT', '3000')
+    expect(
+      isSameOriginRequest(request({ Origin: new URL(internalUrl).origin }))
+    ).toBe(false)
+    expect(
+      isSameOriginRequest(
+        new Request('http://attacker.example/api/tags', {
+          method: 'POST',
+          headers: {
+            Origin: 'http://attacker.example',
+            Host: 'attacker.example',
+          },
+        })
+      )
+    ).toBe(false)
   })
 
   it.each([
@@ -103,9 +124,10 @@ describe('proxied browser request origins', () => {
     'https://user:secret@preview-flare.up.railway.app',
   ])('fails closed for an invalid configured public URL: %s', (configured) => {
     vi.stubEnv('NEXTAUTH_URL', configured)
+    vi.stubEnv('PORT', '3000')
     expect(isSameOriginRequest(request({ Origin: publicOrigin }))).toBe(false)
     expect(
-      isSameOriginRequest(request({ Origin: new URL(internalUrl).origin }))
+      isSameOriginRequest(request({ Origin: 'http://localhost:3000' }))
     ).toBe(true)
   })
 
@@ -174,6 +196,151 @@ describe('proxied browser request origins', () => {
       body: '{"url":"https://example.com"}',
     })
     expect(await readJson(tokenRequest)).toEqual({ url: 'https://example.com' })
+  })
+})
+
+// Cookie-authenticated writes in the red-team matrix, with Flare on port
+// 3000 and NEXTAUTH_URL http://localhost:3000. Next.js decided each of them
+// this way; requests reach Flare as http://<Host>/... as they do under Bun.
+describe('origins of direct requests, as Next.js judged them', () => {
+  const own = 'localhost:3000'
+  const write = (headers: Record<string, string>) =>
+    new Request(`http://${headers.Host}/api/tags`, {
+      method: 'POST',
+      headers,
+    })
+
+  it.each<[string, Record<string, string>, boolean]>([
+    ['default', { Host: own, Origin: `http://${own}` }, true],
+    [
+      'TLS proxy',
+      { Host: own, 'X-Forwarded-Proto': 'https', Origin: `https://${own}` },
+      true,
+    ],
+    [
+      'TLS proxy, public origin',
+      { Host: own, 'X-Forwarded-Proto': 'https', Origin: `http://${own}` },
+      true,
+    ],
+    [
+      'proto list',
+      {
+        Host: own,
+        'X-Forwarded-Proto': 'https, http',
+        Origin: `https://${own}`,
+      },
+      true,
+    ],
+    [
+      'explicit http',
+      { Host: own, 'X-Forwarded-Proto': 'http', Origin: `http://${own}` },
+      true,
+    ],
+    ['no Origin', { Host: own }, true],
+    [
+      'foreign Host',
+      { Host: 'files.example.com', Origin: 'http://files.example.com' },
+      false,
+    ],
+    [
+      'foreign Host over TLS',
+      {
+        Host: 'files.example.com',
+        'X-Forwarded-Proto': 'https',
+        Origin: 'https://files.example.com',
+      },
+      false,
+    ],
+    [
+      'loopback IP Host',
+      { Host: '127.0.0.1:3000', Origin: 'http://127.0.0.1:3000' },
+      false,
+    ],
+    [
+      'loopback IP Origin',
+      { Host: own, Origin: 'http://127.0.0.1:3000' },
+      false,
+    ],
+    [
+      'loopback IP over TLS',
+      {
+        Host: '127.0.0.1:3000',
+        'X-Forwarded-Proto': 'https',
+        Origin: 'https://127.0.0.1:3000',
+      },
+      false,
+    ],
+    [
+      'X-Forwarded-Host',
+      {
+        Host: own,
+        'X-Forwarded-Host': 'evil.example',
+        Origin: 'http://evil.example',
+      },
+      false,
+    ],
+    [
+      'proto in capitals',
+      { Host: own, 'X-Forwarded-Proto': 'HTTPS', Origin: `https://${own}` },
+      false,
+    ],
+    ['https without a proxy', { Host: own, Origin: `https://${own}` }, false],
+    ['null Origin', { Host: own, Origin: 'null' }, false],
+    [
+      'unspecified address',
+      { Host: own, Origin: 'http://0.0.0.0:3000' },
+      false,
+    ],
+    ['no port', { Host: 'localhost', Origin: 'http://localhost' }, false],
+    [
+      'forwarded port',
+      {
+        Host: own,
+        'X-Forwarded-Proto': 'https',
+        'X-Forwarded-Port': '443',
+        Origin: 'https://localhost',
+      },
+      false,
+    ],
+  ])('%s', (_case, headers, allowed) => {
+    vi.stubEnv('NEXTAUTH_URL', 'http://localhost:3000')
+    vi.stubEnv('PORT', '3000')
+    expect(isSameOriginRequest(write(headers))).toBe(allowed)
+  })
+
+  it('takes the public origin whatever Host the proxy passes', () => {
+    vi.stubEnv('NEXTAUTH_URL', 'https://files.example.test')
+    vi.stubEnv('PORT', '3000')
+    const tls = 'https://files.example.test'
+    expect(
+      isSameOriginRequest(write({ Host: 'files.example.test', Origin: tls }))
+    ).toBe(true)
+    expect(
+      isSameOriginRequest(
+        write({
+          Host: 'files.example.test',
+          Origin: 'http://files.example.test',
+        })
+      )
+    ).toBe(false)
+  })
+
+  it('uses the address FLARE_LISTEN_HOST names, unless it is a loopback one', () => {
+    vi.stubEnv('NEXTAUTH_URL', 'https://files.example.test')
+    vi.stubEnv('PORT', '3000')
+    vi.stubEnv('FLARE_LISTEN_HOST', '10.0.0.5')
+    expect(
+      isSameOriginRequest(
+        write({ Host: 'evil.example', Origin: 'http://10.0.0.5:3000' })
+      )
+    ).toBe(true)
+    vi.stubEnv('FLARE_LISTEN_HOST', '127.0.0.1')
+    expect(
+      isSameOriginRequest(write({ Host: own, Origin: 'http://localhost:3000' }))
+    ).toBe(true)
+    expect(
+      isSameOriginRequest(write({ Host: own, Origin: 'http://127.0.0.1:3000' }))
+    ).toBe(false)
   })
 })
 

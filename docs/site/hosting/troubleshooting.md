@@ -65,7 +65,7 @@ Generate a value with `openssl rand -hex 32`, set it, and recreate the container
 | Upload breaks after a storage change or provenance upgrade | Start a new upload. Part/completion requests reject `409` for a changed actual provider or old session metadata without a recorded target. |
 | Small uploads work, large ones fail                        | Proxy timeouts, host request limits, temp disk, memory, and S3 multipart permissions                                                       |
 
-Flare has process-local request throttles as well as persistent email throttles. If unrelated users appear to share a rate limit, inspect your proxy's forwarding headers. The app should receive a trusted client IP, not a spoofed header or the same proxy IP for everyone. Behind a CDN, restore the client address at your proxy or set `FLARE_CLIENT_IP_HEADER`; requests whose headers carry no valid address all share one limit. [Client addresses and rate limits](/hosting/reverse-proxy#client-addresses-and-rate-limits) lists the headers Flare reads and in which order.
+Flare has process-local request throttles as well as persistent email throttles. If unrelated users appear to share a rate limit, inspect your proxy's forwarding headers. A client that connects to the app port directly counts by its own connection's address. The app should receive a trusted client IP, not a spoofed header or the same proxy IP for everyone. Behind a CDN, restore the client address at your proxy or set `FLARE_CLIENT_IP_HEADER`; requests whose headers carry no valid address all share one limit. [Client addresses and rate limits](/hosting/reverse-proxy#client-addresses-and-rate-limits) lists the headers Flare reads and in which order.
 
 ## Files disappear after redeploying
 
@@ -231,7 +231,7 @@ If previews of a protected shared archive start returning `401` across replicas 
 
 ## Collect a useful support report
 
-Include the installed release/channel and commit when shown, deployment method, storage backend, a brief reproduction, HTTP status, and relevant sanitized logs with timestamps. State whether the problem began after an upgrade or configuration change.
+Include the installed release/channel and commit when shown, deployment method, storage backend, a brief reproduction, HTTP status, and relevant sanitized logs with timestamps. An error no request caught is logged as `Uncaught exception` or `Unhandled promise rejection`; Flare keeps serving, but include the entry, since it is a bug. State whether the problem began after an upgrade or configuration change.
 
 Remove passwords, database URLs containing credentials, API/upload tokens, webhook secrets, private file links, and recovery links before posting. Report reproducible issues through the [Flare issue tracker](https://github.com/FlintSH/Flare/issues) or ask the community in [Discord](https://discord.gg/mwVAjKwPus).
 

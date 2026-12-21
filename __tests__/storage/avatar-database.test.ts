@@ -93,6 +93,9 @@ suite.sequential(
     }, 120000)
 
     beforeEach(async () => {
+      // The browser is on Flare's public address.
+
+      vi.stubEnv('NEXTAUTH_URL', 'http://localhost')
       s3.reset()
       await prisma.storageDeletion.deleteMany()
       await prisma.user.deleteMany()

@@ -38,6 +38,8 @@ const find = (q: unknown, headers: Record<string, string> = {}) =>
 
 let account = 0
 beforeEach(() => {
+  // The browser is on Flare's public address.
+  vi.stubEnv('NEXTAUTH_URL', 'https://flare.test')
   vi.resetAllMocks()
   // A new account each test, so the per-account limit doesn't carry over.
   account += 1

@@ -187,15 +187,15 @@ The result shows the target's `sha` and `type`. Pin a `commit` SHA directly. If 
 
 A push to a pull request starts every workflow at once, so the slowest job decides when the last check finishes. A newer push to the same pull request cancels the runs of the older one; runs on `main` are never cancelled. These are the jobs and what keeps each one short:
 
-| Workflow                   | Job                                 | What keeps it short                                                                                                                                                                              |
-| -------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Build Checks**           | Build Check                         | Restores Vite's cache in `node_modules/.vite` and Bun's install cache (keyed on `bun.lock`), so `bun run build` compiles quickly, and skips the type check that Code Quality runs                |
-| **Code Quality**           | Code Quality Checks                 | Starts PostgreSQL while dependencies install, applies the migrations to one database and copies it for each of the 15 suites, and keeps type check, lint, and format results for unchanged files |
-| **Code Quality**           | Formal Verification (TLA-ts)        | Runs `bun run verify:tla` in parallel with `Code Quality Checks`, batching deadlock-checked models, standard models, and direct pure-module checks so `JS.tla` compiles only once per batch      |
-| **Docker Test**            | Docker Build Test, one per platform | Builds from scratch with Docker's own builder and keeps no layer cache; the test database starts while the image builds                                                                          |
-| **Documentation**          | check, browser (two groups)         | Runs the browser tests in two jobs beside the source checks, with one worker per core, and installs the browser while the site builds                                                            |
-| **Documentation Releases** | releases                            | Builds one release per core, and is skipped when a pull request cannot change the release site                                                                                                   |
-| **PR Preview Image**       | image                               | Starts beside the preview tooling tests instead of after them, skips the repeated type check, and compresses its one-day artifact quickly rather than tightly                                    |
+| Workflow                   | Job                                 | What keeps it short                                                                                                                                                                           |
+| -------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Build Checks**           | Build Check                         | Restores Vite's cache in `node_modules/.vite` and Bun's install cache (keyed on `bun.lock`), so `bun run build` compiles quickly, and skips the type check that Code Quality runs             |
+| **Code Quality**           | Code Quality Checks                 | Starts PostgreSQL while dependencies install, applies the migrations to one database and copies it for each test database, and keeps type check, lint, and format results for unchanged files |
+| **Code Quality**           | Formal Verification (TLA-ts)        | Runs `bun run verify:tla` in parallel with `Code Quality Checks`, batching deadlock-checked models, standard models, and direct pure-module checks so `JS.tla` compiles only once per batch   |
+| **Docker Test**            | Docker Build Test, one per platform | Builds from scratch with Docker's own builder and keeps no layer cache; the test database starts while the image builds                                                                       |
+| **Documentation**          | check, browser (two groups)         | Runs the browser tests in two jobs beside the source checks, with one worker per core, and installs the browser while the site builds                                                         |
+| **Documentation Releases** | releases                            | Builds one release per core, and is skipped when a pull request cannot change the release site                                                                                                |
+| **PR Preview Image**       | image                               | Starts beside the preview tooling tests instead of after them, skips the repeated type check, and compresses its one-day artifact quickly rather than tightly                                 |
 
 Keep these properties when you change a workflow:
 
@@ -238,6 +238,18 @@ Apply migrations to both databases before running the suites. Missing either env
 
 The [browser/API role recipes](/admin/roles#reproduce-the-permission-checks-locally) cover the rendered controls and real session behavior separately.
 
+## Server entry checks
+
+`__tests__/server/entry.test.ts` starts Flare's real server entry under Bun, as production runs it, and checks the listen address, client addresses of direct and proxied clients, the relative sign-in redirect, the same-origin write check, the drain on `SIGTERM`, and the logging of stray errors. It needs a migrated disposable database. `__tests__/server/connections.test.ts` checks the [time limits](/hosting/reverse-proxy#time-limits) against a small Bun server in about 25 seconds and needs no database. Both start `bun`, so it must be on `PATH`.
+
+```sh
+export FLARE_SERVER_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_server_test_local?schema=public'
+DATABASE_URL="$FLARE_SERVER_DATABASE_URL" bun x prisma migrate deploy
+bun x vitest run __tests__/server/entry.test.ts __tests__/server/connections.test.ts
+```
+
+Without `FLARE_SERVER_DATABASE_URL` the entry suite is skipped. The client-address checks connect from `127.0.0.2` to `127.0.0.4`, which Linux routes to loopback; where those addresses are missing, the checks are skipped.
+
 ## Continuous library browser checks and demos
 
 The [library guide](/guide/library#scroll-through-your-library) and [recorded walkthrough](/demos#browse-a-large-library) use a disposable account with 12,000 files dated from July 2018 to October 2026. The uploaded landscape illustrations and dates are demonstration fixtures. Captures render the actual application and use its real database and file requests.
@@ -253,7 +265,7 @@ export NEXTAUTH_SECRET='public-disposable-timeline-demo-secret-2026-only'
 bun x prisma migrate deploy
 bun scripts/migrate-config.js
 node scripts/timeline/seed.cjs
-HOSTNAME=127.0.0.1 PORT=3064 bun run dev
+FLARE_LISTEN_HOST=127.0.0.1 PORT=3064 bun run dev
 ```
 
 In another terminal, run the real browser checks:
@@ -359,7 +371,7 @@ export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/archive_demo'
 export NEXTAUTH_URL='http://localhost:3062'
 export NEXTAUTH_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")"
 bun x prisma migrate deploy
-HOSTNAME=127.0.0.1 PORT=3062 bun run dev
+FLARE_LISTEN_HOST=127.0.0.1 PORT=3062 bun run dev
 ```
 
 Match the role, port, and database authentication to your disposable PostgreSQL server. In another terminal with the same `DATABASE_URL`, open `http://localhost:3062/auth/login` once to initialize configuration, then run:
@@ -419,7 +431,7 @@ export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_auth_demo'
 export NEXTAUTH_URL='http://localhost:3061'
 export NEXTAUTH_SECRET='public-disposable-security-demo-secret-2026-only'
 bun x prisma migrate deploy
-HOSTNAME=127.0.0.1 PORT=3061 bun run dev
+FLARE_LISTEN_HOST=127.0.0.1 PORT=3061 bun run dev
 ```
 
 The database role, port, and authentication must match your disposable server. In another terminal with the same `DATABASE_URL`, initialize the app configuration by opening `http://localhost:3061/auth/login`, then run:
@@ -684,7 +696,7 @@ Seed the "before" database with the schema of the commit you compare against, an
 
 ```sh
 bun run build
-PORT=3311 HOSTNAME=127.0.0.1 NEXTAUTH_URL=http://localhost:3311 \
+PORT=3311 FLARE_LISTEN_HOST=127.0.0.1 NEXTAUTH_URL=http://localhost:3311 \
   NEXTAUTH_SECRET="$NEXTAUTH_SECRET" FLARE_CLIENT_IP_HEADER=x-bench-ip bun run start
 ```
 

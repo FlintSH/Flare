@@ -76,6 +76,9 @@ function sharedRequest(
 }
 
 beforeEach(() => {
+  // The browser is on Flare's public address.
+
+  vi.stubEnv('NEXTAUTH_URL', 'http://localhost')
   events.length = 0
   state.session = null
   state.file.visibility = 'PRIVATE'

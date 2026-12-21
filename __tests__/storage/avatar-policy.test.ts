@@ -1,6 +1,6 @@
 import { POST as uploadRoute } from '@/app/api/profile/avatar/route'
 import { UpdateProfileSchema } from '@/types/dto/profile'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   AVATAR_ACCEPT,
@@ -64,6 +64,8 @@ function upload(body: FormData | Omit<RequestInit, 'method'>) {
   )
 }
 
+// The browser is on Flare's public address.
+beforeEach(() => vi.stubEnv('NEXTAUTH_URL', 'http://localhost'))
 afterEach(() => avatars.uploadAvatar.mockClear())
 
 describe('avatar policy shared by the profile control and the upload route', () => {

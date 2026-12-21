@@ -90,9 +90,9 @@ describe('signed-out middleware handling', () => {
       expect(decision.kind, path).toBe('response')
       if (decision.kind === 'response') {
         expect(decision.response.status, path).toBe(307)
-        expect(
-          new URL(decision.response.headers.get('location')!).pathname
-        ).toBe('/auth/login')
+        // Relative, as Next.js sent it: the browser keeps its own scheme
+        // and host.
+        expect(decision.response.headers.get('location')).toBe('/auth/login')
       }
     }
   })
@@ -123,9 +123,7 @@ describe('signed-out middleware handling', () => {
     expect(decision.kind).toBe('response')
     if (decision.kind === 'response') {
       expect(decision.response.status).toBe(307)
-      expect(new URL(decision.response.headers.get('location')!).pathname).toBe(
-        '/auth/login'
-      )
+      expect(decision.response.headers.get('location')).toBe('/auth/login')
     }
   })
 })

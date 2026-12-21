@@ -152,6 +152,9 @@ describe('favicon upload, serving and page links', () => {
   let provider: LocalStorageProvider
 
   beforeEach(async () => {
+    // The browser is on Flare's public address.
+
+    vi.stubEnv('NEXTAUTH_URL', 'http://localhost')
     directory = await mkdtemp(join(tmpdir(), 'flare-favicon-'))
     process.chdir(directory)
     provider = new LocalStorageProvider()

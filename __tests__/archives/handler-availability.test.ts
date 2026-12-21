@@ -79,6 +79,8 @@ function unfinishedPost(path: string) {
 
 describe('shared archive handler admission does not starve owner work', () => {
   beforeEach(() => {
+    // The browser is on Flare's public address.
+    vi.stubEnv('NEXTAUTH_URL', origin)
     vi.clearAllMocks()
     configureAuditWriter(async () => {})
     findSource.mockResolvedValue(null)

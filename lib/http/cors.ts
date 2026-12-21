@@ -1,5 +1,7 @@
 import { requiredApiScope } from '@/lib/integrations/bearer-routes'
 
+import { listenOrigin } from './listen-address'
+
 /**
  * Cross-origin access for web apps on other sites, which FLARE_CORS_ORIGINS
  * turns on. Two kinds of route take part:
@@ -138,12 +140,13 @@ function eligibleMethod(
 
 /**
  * Whether a request's `Origin` may use an endpoint that only non-browser
- * clients and allowed sites call: no origin at all, Flare's own, or one
+ * clients and allowed sites call: no origin at all, Flare's own (`own`, or
+ * the address Flare listens on, never the request's `Host`), or one
  * FLARE_CORS_ORIGINS allows.
  */
 export function originAllowed(request: Request, own: string | null): boolean {
   const origin = request.headers.get('origin')
-  if (!origin || origin === own || origin === new URL(request.url).origin)
+  if (!origin || origin === own || origin === listenOrigin(request.headers))
     return true
   const policy = currentPolicy()
   return Boolean(policy && (policy.any || policy.origins.has(origin)))

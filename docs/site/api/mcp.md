@@ -1067,7 +1067,7 @@ No event holds a token, a code, or a PKCE verifier. Token pairs, codes, and regi
 
 ## Browser clients and CORS
 
-A request without an `Origin` header passes, which covers every command-line and desktop client. A request with one must come from the instance's own origin or from an origin the operator listed in [`FLARE_CORS_ORIGINS`](/hosting/configuration#cross-origin-browser-access); any other answers `403` with `{ "error": "This origin may not use the MCP server." }`.
+A request without an `Origin` header passes, which covers every command-line and desktop client. A request with one must come from the instance's own origin, which is the origin of `NEXTAUTH_URL` or the [address Flare listens on](/hosting/reverse-proxy#browser-origin-checks) and never the request's `Host`, or from an origin the operator listed in [`FLARE_CORS_ORIGINS`](/hosting/configuration#cross-origin-browser-access); any other answers `403` with `{ "error": "This origin may not use the MCP server." }`.
 
 For an allowed origin, Flare answers the `OPTIONS` preflight before authentication, allows `POST` with the headers `Authorization`, `Content-Type`, `Accept`, `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, and `Mcp-Session-Id`, and exposes `WWW-Authenticate` and `Retry-After`. It never sends `Access-Control-Allow-Credentials`: a browser-based client authenticates with a token it sends itself, as on the [REST API](./authentication#call-flare-from-a-web-app). Transfer URLs get no CORS headers under any setting.
 

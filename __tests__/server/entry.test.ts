@@ -1,0 +1,320 @@
+import { type ChildProcess, spawn } from 'node:child_process'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { type IncomingHttpHeaders, request } from 'node:http'
+import { type AddressInfo, createServer } from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+// Runs Flare's real server entry under Bun, as production does, against a
+// migrated database.
+const databaseUrl = process.env.FLARE_SERVER_DATABASE_URL
+const suite = databaseUrl ? describe : describe.skip
+
+const ENTRY = path.resolve('server/index.ts')
+const STRAY_ERRORS = path.resolve('__tests__/fixtures/stray-errors.ts')
+
+interface Flare {
+  port: number
+  child: ChildProcess
+  output: () => string
+  exited: Promise<number | null>
+  directory: string
+}
+
+async function freePort() {
+  const probe = createServer()
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const { port } = probe.address() as AddressInfo
+  await new Promise((resolve) => probe.close(resolve))
+  return port
+}
+
+async function canListenOn(address: string) {
+  const probe = createServer()
+  return new Promise<boolean>((resolve) => {
+    probe.once('error', () => resolve(false))
+    probe.listen(0, address, () => probe.close(() => resolve(true)))
+  })
+}
+
+async function startFlare(
+  env: Record<string, string> = {},
+  preload?: string
+): Promise<Flare> {
+  const port = await freePort()
+  // Uploads and temporary files go to a folder of the test's own, and
+  // empty model folders keep OCR and visual search from downloading.
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'flare-entry-'))
+  const models = path.join(directory, 'models')
+  await mkdir(models)
+  const child = spawn(
+    'bun',
+    [...(preload ? ['--preload', preload] : []), ENTRY],
+    {
+      cwd: directory,
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        NODE_ENV: 'production',
+        PORT: String(port),
+        DATABASE_URL: databaseUrl,
+        NEXTAUTH_URL: `http://localhost:${port}`,
+        NEXTAUTH_SECRET: 'server-entry-test-secret-for-a-disposable-database',
+        FLARE_OCR_MODEL_DIR: models,
+        FLARE_VISUAL_SEARCH_MODEL_DIR: models,
+        // No address of this machine: Flare must not try to listen on it.
+        HOSTNAME: '203.0.113.7',
+        ...env,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  )
+  let output = ''
+  child.stdout?.on('data', (chunk: Buffer) => (output += chunk.toString()))
+  child.stderr?.on('data', (chunk: Buffer) => (output += chunk.toString()))
+  const exited = new Promise<number | null>((resolve) =>
+    child.once('exit', (code) => resolve(code))
+  )
+  const flare = { port, child, output: () => output, exited, directory }
+
+  let running = true
+  void exited.then(() => (running = false))
+  for (const started = Date.now(); Date.now() - started < 30_000;) {
+    if (!running) break
+    const reply = await send(port, { path: '/api/health' }).catch(() => null)
+    if (reply?.status === 200) return flare
+    await sleep(100)
+  }
+  await stopFlare(flare)
+  throw new Error(`Flare did not start:\n${output}`)
+}
+
+async function stopFlare(flare: Flare | undefined) {
+  if (!flare) return
+  if (flare.child.exitCode === null && flare.child.signalCode === null) {
+    flare.child.kill('SIGKILL')
+    await flare.exited
+  }
+  await rm(flare.directory, { recursive: true, force: true })
+}
+
+interface Reply {
+  status: number
+  headers: IncomingHttpHeaders
+  body: string
+}
+
+/** One request on its own connection, with any Host and source address. */
+function send(
+  port: number,
+  options: {
+    path: string
+    method?: string
+    headers?: Record<string, string>
+    body?: string
+    host?: string
+    localAddress?: string
+  }
+): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const outgoing = request(
+      {
+        host: options.host ?? '127.0.0.1',
+        port,
+        path: options.path,
+        method: options.method ?? 'GET',
+        headers: options.headers,
+        localAddress: options.localAddress,
+        agent: false,
+      },
+      (response) => {
+        let body = ''
+        response.setEncoding('utf8')
+        response.on('data', (chunk: string) => (body += chunk))
+        response.on('end', () =>
+          resolve({
+            status: response.statusCode ?? 0,
+            headers: response.headers,
+            body,
+          })
+        )
+      }
+    )
+    outgoing.on('error', reject)
+    outgoing.end(options.body)
+  })
+}
+
+// Setup allows three attempts a minute from each client address. An empty
+// form fails validation, so nothing is set up.
+function attemptSetup(
+  port: number,
+  options: { localAddress?: string; headers?: Record<string, string> } = {}
+) {
+  return send(port, {
+    path: '/api/setup',
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...options.headers },
+    body: '{}',
+    localAddress: options.localAddress,
+  }).then((reply) => reply.status)
+}
+
+function passkeyOptions(port: number, headers: Record<string, string>) {
+  return send(port, {
+    path: '/api/auth/passkeys/options',
+    method: 'POST',
+    headers,
+  }).then((reply) => reply.status)
+}
+
+suite('Flare server entry under Bun', () => {
+  let flare: Flare
+
+  beforeAll(async () => {
+    flare = await startFlare()
+  }, 40_000)
+
+  afterAll(() => stopFlare(flare))
+
+  it('listens on every IPv4 and IPv6 address, whatever HOSTNAME holds', async () => {
+    expect((await send(flare.port, { path: '/api/health' })).status).toBe(200)
+    if (await canListenOn('::1')) {
+      const reply = await send(flare.port, { path: '/api/health', host: '::1' })
+      expect(reply.status).toBe(200)
+    }
+  })
+
+  it('counts each client that connects directly as itself', async (context) => {
+    if (!(await canListenOn('127.0.0.2'))) context.skip()
+    const first = []
+    for (let attempt = 0; attempt < 4; attempt++)
+      first.push(await attemptSetup(flare.port, { localAddress: '127.0.0.2' }))
+    expect(first).toEqual([400, 400, 400, 429])
+    expect(await attemptSetup(flare.port, { localAddress: '127.0.0.3' })).toBe(
+      400
+    )
+  })
+
+  it('counts a client behind a proxy by the X-Forwarded-For it sends', async (context) => {
+    if (!(await canListenOn('127.0.0.4'))) context.skip()
+    const proxied = {
+      localAddress: '127.0.0.4',
+      headers: { 'x-forwarded-for': '198.51.100.9' },
+    }
+    for (let attempt = 0; attempt < 3; attempt++)
+      expect(await attemptSetup(flare.port, proxied)).toBe(400)
+    expect(await attemptSetup(flare.port, proxied)).toBe(429)
+    expect(await attemptSetup(flare.port, { localAddress: '127.0.0.4' })).toBe(
+      400
+    )
+  })
+
+  it('sends a signed-out visitor to sign-in with a relative Location', async () => {
+    const reply = await send(flare.port, {
+      path: '/dashboard',
+      headers: { host: 'files.example.test', 'x-forwarded-proto': 'https' },
+    })
+    expect(reply.status).toBe(307)
+    expect(reply.headers.location).toBe('/auth/login')
+  })
+
+  it('takes writes from the address it listens on and never from Host', async () => {
+    const own = `localhost:${flare.port}`
+    expect(await passkeyOptions(flare.port, { origin: `http://${own}` })).toBe(
+      200
+    )
+    expect(
+      await passkeyOptions(flare.port, {
+        origin: `https://${own}`,
+        'x-forwarded-proto': 'https',
+      })
+    ).toBe(200)
+    expect(
+      await passkeyOptions(flare.port, {
+        host: 'evil.example',
+        origin: 'http://evil.example',
+      })
+    ).toBe(403)
+    expect(
+      await passkeyOptions(flare.port, {
+        host: `127.0.0.1:${flare.port}`,
+        origin: `http://127.0.0.1:${flare.port}`,
+      })
+    ).toBe(403)
+  })
+})
+
+suite('Flare server entry on SIGTERM', () => {
+  let flare: Flare | undefined
+
+  afterAll(() => stopFlare(flare))
+
+  it('finishes the requests in flight, however long they take, then exits', async () => {
+    flare = await startFlare()
+    const { port } = flare
+    const body = '{"admin":{}}'
+    const reply = new Promise<number>((resolve, reject) => {
+      const outgoing = request(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/api/setup',
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'content-length': String(body.length),
+          },
+          agent: false,
+        },
+        (response) => {
+          response.resume()
+          response.on('end', () => resolve(response.statusCode ?? 0))
+        }
+      )
+      outgoing.on('error', reject)
+      outgoing.write(body.slice(0, 1))
+      // The rest of the body comes 12 seconds later: longer than the
+      // 10 seconds the server used to allow after SIGTERM.
+      setTimeout(() => outgoing.end(body.slice(1)), 12_000)
+    })
+    await sleep(500)
+    flare.child.kill('SIGTERM')
+    await sleep(500)
+    await expect(send(port, { path: '/api/health' })).rejects.toThrow()
+
+    expect(await reply).toBe(400)
+    expect(await flare.exited).toBe(0)
+  }, 60_000)
+})
+
+suite('Flare server entry with FLARE_LISTEN_HOST', () => {
+  let flare: Flare
+
+  beforeAll(async () => {
+    flare = await startFlare({ FLARE_LISTEN_HOST: '127.0.0.1' }, STRAY_ERRORS)
+  }, 40_000)
+
+  afterAll(() => stopFlare(flare))
+
+  it('listens on that address only', async (context) => {
+    expect((await send(flare.port, { path: '/api/health' })).status).toBe(200)
+    if (!(await canListenOn('::1'))) context.skip()
+    await expect(
+      send(flare.port, { path: '/api/health', host: '::1' })
+    ).rejects.toThrow()
+  })
+
+  it('logs a stray error or rejection and keeps serving', async () => {
+    flare.child.kill('SIGUSR2')
+    for (let tries = 0; tries < 50; tries++) {
+      if (/Unhandled promise rejection/.test(flare.output())) break
+      await sleep(100)
+    }
+    expect(flare.output()).toMatch(/Uncaught exception/)
+    expect(flare.output()).toMatch(/Unhandled promise rejection/)
+    expect((await send(flare.port, { path: '/api/health' })).status).toBe(200)
+  })
+})
