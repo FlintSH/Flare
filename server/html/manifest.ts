@@ -19,8 +19,18 @@ export interface ResolvedEntryAssets {
 }
 
 const MAIN_ENTRY = 'client/main.tsx'
-const SHARE_ISLAND_ENTRY = 'client/share-island.tsx'
+export const SHARE_ISLAND_ENTRY = 'client/share-island.tsx'
 const DASHBOARD_SHELL_ENTRY = 'client/pages/dashboard-shell.tsx'
+
+/** What **Extract text** on an image share page calls on the island entry. */
+export const SHARE_ISLAND_OCR_EXPORT = 'openOcrDialog'
+
+/**
+ * Every export of the island entry that a share page calls after importing
+ * it. An app build drops entry exports unless told to keep them, so
+ * vite.config.ts keeps them and fails the build when one is missing.
+ */
+export const SHARE_ISLAND_EXPORTS: readonly string[] = [SHARE_ISLAND_OCR_EXPORT]
 
 const SPA_ROUTE_ENTRIES: Record<string, string> = {
   '/dashboard': 'client/pages/dashboard-files.tsx',

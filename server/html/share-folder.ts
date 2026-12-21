@@ -45,6 +45,11 @@ function renderVideoBadge(): string {
   return `<span aria-hidden="true" class="pointer-events-none absolute inset-0 m-auto flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white shadow-sm ring-1 ring-white/15 backdrop-blur-sm">${iconSvg.play('ml-0.5 h-5 w-5 fill-current')}</span>`
 }
 
+/**
+ * The file-type icon waits behind the thumbnail and shows only if it fails to
+ * load. A display utility outranks the `hidden` attribute, so the icon's box
+ * becomes flex only once it's shown.
+ */
 function renderTileThumbnail(
   src: string,
   video: boolean,
@@ -54,7 +59,7 @@ function renderTileThumbnail(
   const srcSet = TILE_THUMBNAIL_WIDTHS.map(
     (width) => `${thumbnailLoader({ src, width })} ${width}w`
   ).join(', ')
-  return `<img src="${escapeAttr(defaultSrc)}" srcset="${escapeAttr(srcSet)}" sizes="(min-width: 1024px) 40vw, (min-width: 768px) 50vw, (min-width: 480px) 75vw, 100vw" alt="" loading="lazy" decoding="async" class="absolute inset-0 h-full w-full object-cover" onerror="this.hidden=true;if(this.nextElementSibling)this.nextElementSibling.hidden=false"><span hidden class="flex items-center justify-center">${fallbackIconHtml}</span>${video ? renderVideoBadge() : ''}`
+  return `<img src="${escapeAttr(defaultSrc)}" srcset="${escapeAttr(srcSet)}" sizes="(min-width: 1024px) 40vw, (min-width: 768px) 50vw, (min-width: 480px) 75vw, 100vw" alt="" loading="lazy" decoding="async" class="absolute inset-0 h-full w-full object-cover" onerror="this.hidden=true;if(this.nextElementSibling)this.nextElementSibling.hidden=false"><span hidden class="items-center justify-center [&:not([hidden])]:flex">${fallbackIconHtml}</span>${video ? renderVideoBadge() : ''}`
 }
 
 /**
