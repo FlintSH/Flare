@@ -1,5 +1,6 @@
 import { createApp } from '@/server/app'
 import { Prisma } from '@prisma/client'
+import { gunzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
@@ -249,6 +250,69 @@ describe('server errors', () => {
     expect(response.status).toBe(500)
     expect(response.headers.get('cache-control')).toBe('private, no-store')
     expect(await response.json()).toEqual({ error: 'Internal server error' })
+  })
+})
+
+describe('compressed answers', () => {
+  const gzip = { 'Accept-Encoding': 'gzip, deflate, br, zstd' }
+
+  it('gzips a page for a client that accepts it, with its real length', async () => {
+    const plain = await send('/owner/missing.png')
+    const html = await plain.text()
+    expect(plain.headers.get('content-encoding')).toBeNull()
+    expect(plain.headers.get('vary')).toBe('Accept-Encoding')
+
+    const response = await send('/owner/missing.png', { headers: gzip })
+    expect(response.status).toBe(404)
+    expect(response.headers.get('content-encoding')).toBe('gzip')
+    expect(response.headers.get('vary')).toBe('Accept-Encoding')
+    expect(response.headers.get('cache-control')).toBe(DOCUMENT_CACHE_CONTROL)
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    const body = Buffer.from(await response.arrayBuffer())
+    expect(response.headers.get('content-length')).toBe(String(body.length))
+    expect(body.length).toBeLessThan(Buffer.byteLength(html) / 2)
+    expect(gunzipSync(body).toString('utf8')).toBe(html)
+  })
+
+  it('answers HEAD with the uncompressed length, as Flare 3.2 did', async () => {
+    const plain = await send('/owner/missing.png')
+    const head = await send('/owner/missing.png', {
+      method: 'HEAD',
+      headers: gzip,
+    })
+    expect(head.headers.get('content-encoding')).toBeNull()
+    expect(head.headers.get('vary')).toBe('Accept-Encoding')
+    expect(head.headers.get('content-length')).toBe(
+      String(Buffer.byteLength(await plain.text()))
+    )
+    expect(await head.text()).toBe('')
+  })
+
+  it('gzips JSON answers', async () => {
+    mocks.findFile.mockResolvedValue({
+      id: 'file-1',
+      name: 'scan.png',
+      urlPath: '/owner/scan.png',
+      path: 'scan.png',
+      mimeType: 'image/png',
+      userId: 'owner',
+      visibility: 'PUBLIC',
+      password: null,
+      isOcrProcessed: true,
+      ocrText: 'Text Flare read from this image. '.repeat(100),
+      ocrConfidence: 0.9,
+      ocrTagsPendingAt: null,
+    })
+    const plain = await send('/api/files/file-1/ocr')
+    const json = await plain.text()
+    expect(plain.status).toBe(200)
+    expect(plain.headers.get('content-encoding')).toBeNull()
+    const response = await send('/api/files/file-1/ocr', { headers: gzip })
+    expect(response.headers.get('content-encoding')).toBe('gzip')
+    expect(response.headers.get('vary')).toContain('Accept-Encoding')
+    const body = Buffer.from(await response.arrayBuffer())
+    expect(response.headers.get('content-length')).toBe(String(body.length))
+    expect(gunzipSync(body).toString('utf8')).toBe(json)
   })
 })
 

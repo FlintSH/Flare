@@ -78,6 +78,8 @@ The API has a few established response shapes. Check the HTTP status before read
 
 Errors contain an `error` string. Some include `success: false`; others do not. Authentication failures are `401` with `{ "error": "Unauthorized" }`, including an expired token or a missing scope. A body that isn't valid JSON returns `400` with `Invalid JSON.`, and a JSON body over 1 MiB returns `413` with `Request body is too large.`; endpoints that document a smaller limit apply it instead. Authenticated requests without the required role permission return `403`. Do not depend on a `success` field being present on every response.
 
+JSON answers from 1 KiB to 1 MiB come gzipped when the request's `Accept-Encoding` accepts gzip, with `Content-Encoding: gzip` and the compressed `Content-Length`. HTTP libraries that send that header decode the answer for you; a request without it, such as plain `curl`, gets plain JSON. Flare 3.2 sent API answers uncompressed.
+
 ## Limits and compatibility
 
 Uploads follow the same maximum file size, storage quotas, file checks, upload profiles, and expiration rules as the dashboard. There is no separate API storage pool. A named token owned by an administrator still has only its selected API scopes. Every token request also requires the owner's current role permission; role revocation applies on the next request.

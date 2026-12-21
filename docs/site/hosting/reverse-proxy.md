@@ -192,6 +192,14 @@ Passkey registration and sign-in verify the origin and relying-party hostname de
 
 A passkey registered at one hostname cannot sign in at a different hostname. Before moving domains, users who require passkeys must preserve their dedicated passkey recovery codes, or explicitly choose **Allow other sign-in methods** while a passkey still works. Password plus authenticator/recovery code or SSO is a fallback only with that requirement off. After the move, sign in through an allowed method and register new passkeys. Dedicated passkey recovery works with the account's current email and a saved code, keeps the requirement on, and provides five minutes to enroll a replacement key. Keep the previous hostname available during a planned transition when possible, and communicate the cutover before relying on the new host. [Sign-in security](/guide/security) covers account recovery.
 
+## Compression
+
+Flare compresses its pages and JSON answers itself, with gzip, for any client whose `Accept-Encoding` accepts it: share pages, password prompts, shared folders, the app's pages, not-found and error pages, and API answers, each from 1 KiB to 1 MiB. A share page goes from about 15.7 KB to 4.4 KB, and a page of the file list from 8.1 KB to 1.1 KB. Longer answers, such as the listing of a large archive, go out uncompressed. These answers keep a `Content-Length` and say `Vary: Accept-Encoding`. File content is never compressed: raw files, downloads, `/api/files/{path}`, thumbnails, avatars, exports, and archive entries go out as stored.
+
+Your proxy needs no compression setting for Flare. Caddy's `encode` and nginx's `gzip` leave an answer that already has a `Content-Encoding` as it is. If your proxy compresses file content, those files lose their `Content-Length`; see [downloads show no size or progress](./troubleshooting#downloads-show-no-size-or-progress).
+
+Flare 3.2 compressed the same pages but no API answers. Builds of `main` after 3.2.0 that ran on Bun, before this was fixed, sent both uncompressed.
+
 ## Security headers
 
 Flare sends these headers on every response. Pass them through unchanged rather than overriding them at the proxy:

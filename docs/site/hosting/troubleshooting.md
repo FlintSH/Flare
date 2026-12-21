@@ -110,6 +110,8 @@ curl -sI https://flare.example.com/USER/FILE/raw
 
 If the header is present when you ask Flare directly and missing through your proxy or CDN, that layer is rewriting the response, usually by compressing it; a response compressed on the fly has no fixed length. Builds of `main` after 3.2.0 that ran on Bun, before this was fixed, sent every file in chunks without a length.
 
+Flare itself compresses only its pages and JSON answers, which keep their `Content-Length`, and never file content. See [compression](./reverse-proxy#compression).
+
 ## A file still shows 404 after it was made public {#file-still-404-after-made-public}
 
 When a CDN sits in front of Flare, a visitor, or you while signed in, may keep seeing **not found** at a file's share address after the file is made public. Builds of `main` after 3.2.0 that ran on Bun, before this was fixed, sent share pages, password prompts, shared folder pages, and not-found pages without `Cache-Control`. A CDN that caches by file extension, as Cloudflare does by default for addresses ending in `.png`, `.jpg`, `.mp4`, `.pdf`, and similar, then stored a private file's `404` under its share address and kept answering it. Cloudflare also adds `Cache-Control: max-age=14400` to an answer that has none, so browsers kept the `404` for up to four hours too.
