@@ -17,7 +17,13 @@ import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 export const BOOTSTRAP_ELEMENT_ID = '__FLARE_BOOTSTRAP__'
 export const SPA_DATA_ENDPOINT = '/_flare/data'
 
-const CACHE_TTL_MS = 15_000
+// A page fetched ahead of a click (a link someone reached for, or
+// `router.prefetch`) is used for 30 seconds, as Next.js was set to do
+// (`staleTimes.static: 30`): long enough to cover the click, short enough
+// that its settings are never far behind. Pages loaded by a navigation or a
+// refresh aren't kept: going to one again reads it again, as Next.js did for
+// dynamic pages. Back and Forward reuse what their visit showed instead.
+const CACHE_TTL_MS = 30_000
 
 export interface DashboardShellData {
   showFooter: boolean
@@ -205,11 +211,18 @@ export interface SpaDataResponse {
 
 interface CacheEntry {
   data: SpaDataResponse
+  fetchedAt: number
   expiresAt: number
 }
 
+interface InFlightRequest {
+  promise: Promise<SpaDataResponse>
+  /** Whether the answer goes into the cache: set once a prefetch asks. */
+  keep: boolean
+}
+
 const routeDataCache = new Map<string, CacheEntry>()
-const inFlightRequests = new Map<string, Promise<SpaDataResponse>>()
+const inFlightRequests = new Map<string, InFlightRequest>()
 
 let cachedInitialBootstrap: SpaBootstrapPayload | null = null
 let cacheGeneration = 0
@@ -275,7 +288,7 @@ function defaultBootstrap(): SpaBootstrapPayload {
 /**
  * Reads the initial `<script id="__FLARE_BOOTSTRAP__" type="application/json">`
  * payload synchronously on startup so the first paint needs zero extra network
- * round-trips. Also seeds the route data cache for the initial location.
+ * round-trips. The first visit shows it (see `client/page-data.ts`).
  */
 export function readInitialBootstrap(): SpaBootstrapPayload {
   if (cachedInitialBootstrap) return cachedInitialBootstrap
@@ -302,51 +315,15 @@ export function readInitialBootstrap(): SpaBootstrapPayload {
   }
 
   cachedInitialBootstrap = bootstrap
-
-  if (
-    typeof window !== 'undefined' &&
-    (bootstrap.page !== undefined ||
-      bootstrap.redirectTo !== undefined ||
-      bootstrap.notFound !== undefined)
-  ) {
-    const initialPath = bootstrap.path ?? window.location.pathname
-    const initialSearch = normalizeSearch(
-      bootstrap.search ?? window.location.search
-    )
-    const key = routeCacheKey(
-      initialPath,
-      initialSearch,
-      sessionCacheIdentity(bootstrap.session)
-    )
-    if (!bootstrap.redirectTo) {
-      routeDataCache.set(key, {
-        data: {
-          title: bootstrap.title,
-          appearance: bootstrap.appearance,
-          legacyTheme: bootstrap.legacyTheme,
-          recovery: bootstrap.recovery,
-          setupComplete: bootstrap.setupComplete,
-          session: bootstrap.session,
-          showFooter: bootstrap.showFooter,
-          showShareFooter: bootstrap.showShareFooter,
-          dashboard: bootstrap.dashboard,
-          page: bootstrap.page,
-          redirectTo: bootstrap.redirectTo,
-          notFound: bootstrap.notFound,
-        },
-        expiresAt: Date.now() + CACHE_TTL_MS,
-      })
-    }
-  }
-
   return bootstrap
 }
 
-export function getCachedRouteData(
+/** A prefetched page still fresh enough to show, with when it was fetched. */
+export function readCachedRoute(
   pathname: string,
   search: string,
   sessionIdentity = 'anon'
-): SpaDataResponse | null {
+): { data: SpaDataResponse; fetchedAt: number } | null {
   const key = routeCacheKey(pathname, search, sessionIdentity)
   const entry = routeDataCache.get(key)
   if (!entry) return null
@@ -354,7 +331,15 @@ export function getCachedRouteData(
     routeDataCache.delete(key)
     return null
   }
-  return entry.data
+  return { data: entry.data, fetchedAt: entry.fetchedAt }
+}
+
+export function getCachedRouteData(
+  pathname: string,
+  search: string,
+  sessionIdentity = 'anon'
+): SpaDataResponse | null {
+  return readCachedRoute(pathname, search, sessionIdentity)?.data ?? null
 }
 
 export function invalidateRouteDataCache(): void {
@@ -363,11 +348,18 @@ export function invalidateRouteDataCache(): void {
   inFlightRequests.clear()
 }
 
+/**
+ * Loads a page's data. A request already on its way for the same page is
+ * shared unless `force` is set. With `keep` (the default, for prefetches)
+ * the answer is cached for `CACHE_TTL_MS`; navigations and refreshes pass
+ * `keep: false`.
+ */
 export async function fetchRouteData(
   pathname: string,
   search: string,
   options?: {
     force?: boolean
+    keep?: boolean
     signal?: AbortSignal
     sessionIdentity?: string
   }
@@ -376,6 +368,7 @@ export async function fetchRouteData(
   const sessionIdentity = options?.sessionIdentity ?? 'anon'
   const key = routeCacheKey(pathname, normalizedSearch, sessionIdentity)
   const generation = cacheGeneration
+  const keep = options?.keep ?? true
 
   if (!options?.force) {
     const cached = getCachedRouteData(
@@ -386,13 +379,17 @@ export async function fetchRouteData(
     if (cached) return cached
 
     const existing = inFlightRequests.get(key)
-    if (existing) return existing
+    if (existing) {
+      if (keep) existing.keep = true
+      return existing.promise
+    }
   }
 
   const params = new URLSearchParams({ path: pathname })
   if (normalizedSearch) params.set('search', normalizedSearch)
 
-  const request = (async (): Promise<SpaDataResponse> => {
+  const flight: InFlightRequest = { promise: Promise.resolve({}), keep }
+  flight.promise = (async (): Promise<SpaDataResponse> => {
     const response = await fetch(`${SPA_DATA_ENDPOINT}?${params.toString()}`, {
       credentials: 'same-origin',
       headers: { Accept: 'application/json' },
@@ -417,6 +414,7 @@ export async function fetchRouteData(
 
     const result: SpaDataResponse = payload ?? {}
     if (
+      flight.keep &&
       generation === cacheGeneration &&
       !result.redirectTo &&
       !result.notFound
@@ -425,11 +423,13 @@ export async function fetchRouteData(
         result.session !== undefined
           ? sessionCacheIdentity(result.session)
           : sessionIdentity
+      const fetchedAt = Date.now()
       routeDataCache.set(
         routeCacheKey(pathname, normalizedSearch, responseIdentity),
         {
           data: result,
-          expiresAt: Date.now() + CACHE_TTL_MS,
+          fetchedAt,
+          expiresAt: fetchedAt + CACHE_TTL_MS,
         }
       )
     }
@@ -437,13 +437,13 @@ export async function fetchRouteData(
   })()
 
   if (!options?.force) {
-    inFlightRequests.set(key, request)
+    inFlightRequests.set(key, flight)
   }
 
   try {
-    return await request
+    return await flight.promise
   } finally {
-    if (inFlightRequests.get(key) === request) {
+    if (inFlightRequests.get(key) === flight) {
       inFlightRequests.delete(key)
     }
   }

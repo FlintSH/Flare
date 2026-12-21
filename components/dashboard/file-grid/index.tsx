@@ -69,7 +69,7 @@ import {
   searchPrompt,
   suggestFilters,
 } from '@/lib/library/narrowing'
-import { rememberTimeline } from '@/lib/library/timeline-memory'
+import { rememberServerTimeline } from '@/lib/library/timeline-memory'
 import { allows } from '@/lib/permissions/actions'
 
 import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
@@ -386,7 +386,7 @@ function FileLibrary({
       initialLibrary.page,
       initialLibrary.limit,
     ])
-    rememberTimeline(memoryKey, {
+    rememberServerTimeline(memoryKey, {
       scope: initialLibrary.scope,
       data: initialLibrary.timeline,
       pages: new Map(Object.entries(initialLibrary.pages)),

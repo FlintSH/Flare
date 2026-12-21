@@ -142,7 +142,9 @@ Share pages are the same for everyone, you included: what you see there is what 
 
 ## Moving between pages
 
-Pages swap in place: the page you're on stays until the next one is ready, instead of blanking to a loading outline first. The places in the bar, the **Admin** menu and the account menu fetch their page as soon as you point at, focus or touch them, so by the time you click it's usually there. When a page takes longer than a moment, a thin line appears under its place in the bar until it arrives.
+Pages swap in place: the page you're on stays until the next one is ready, instead of blanking to a loading outline first. The places in the bar, the **Admin** menu and the account menu fetch their page as soon as you point at, focus or touch them, so by the time you click it's usually there. When a page takes longer than a moment, a thin line appears under its place in the bar until it arrives. When the move changes the page's title, as from the sign-in form to **Reset your password**, screen readers read the new title out.
+
+Flare also reads a page again without leaving it, for example after an upload finishes or a setting is saved. What you've typed or chosen there stays: unsaved **Settings** and **Profile** edits, the choices in the bar on **Upload**, and the step you're on in setup.
 
 What you've already seen is drawn at once when you come back to it:
 
@@ -150,7 +152,9 @@ What you've already seen is drawn at once when you come back to it:
 - **Profile** shows your sessions, sign-in history and security settings straight away, then refreshes them.
 - **A file's sheet** opened from **Files** shows the card's file immediately and checks it in the background (pointing at or focusing a card also fetches the sheet itself, so even the first one opens without a wait), and <kbd>←</kbd>/<kbd>→</kbd> step without an "Opening…" wait. Closing the sheet or the full-screen viewer, including with **Back**, returns to the library exactly where it was, with nothing loaded again.
 
-The first time something is fetched it can still need a loading outline. Those in **Files**, **Links**, **Paste**, **Profile**, a sheet and the full-screen viewer wait about a quarter of a second before fading in, so a quick answer never flashes one. What's kept lasts up to five minutes, belongs to one account and browser session, and is dropped as soon as you sign out or another account signs in here. Reloading the page starts fresh.
+Other pages, such as **Settings** and **Upload**, are read again when a link opens them, so they show changes made elsewhere in the meantime. **Back** and **Forward** show a page again without reading it, unless another account has signed in or your roles have changed since.
+
+The first time something is fetched it can still need a loading outline. Those in **Files**, **Links**, **Paste**, **Profile**, a sheet and the full-screen viewer wait about a quarter of a second before fading in, so a quick answer never flashes one. What's kept lasts up to five minutes, belongs to one account and browser session, and is dropped as soon as you sign out or another account signs in here, in this tab or another. When your roles change, what's kept for other pages is dropped too, so they open with your new access, and the page you're on keeps your unsaved edits. Reloading the page starts fresh.
 
 Earlier versions showed a loading outline of the whole page on every move between pages, and reloaded **Files** from scratch after a sheet was closed with **Back**. Nothing needs changing on upgrade.
 
