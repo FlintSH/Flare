@@ -7,11 +7,14 @@ import { isFileUrlPath } from './constants'
 
 const logger = loggers.middleware
 
-function redirect(target: string, requestUrl: string): Response {
-  return new Response(null, {
-    status: 307,
-    headers: { Location: new URL(target, requestUrl).toString() },
-  })
+/**
+ * A redirect to one of Flare's own paths. `Location` stays relative, as
+ * Next.js sent it, so the browser keeps the scheme, host and port it used:
+ * the request's URL is the internal hop's, plain `http` with whatever Host
+ * the proxy passed.
+ */
+function redirect(target: string): Response {
+  return new Response(null, { status: 307, headers: { Location: target } })
 }
 
 export async function checkAuthentication(
@@ -30,12 +33,12 @@ export async function checkAuthentication(
         path: pathname,
         method: request.method,
       })
-      return redirect('/auth/login', request.url)
+      return redirect('/auth/login')
     }
 
     // Signed in, with a sign-in for an agent waiting: continue it. The
     // endpoint clears the cookie, so this happens once.
-    if (resumesAgentSignIn(request)) return redirect(RESUME_PATH, request.url)
+    if (resumesAgentSignIn(request)) return redirect(RESUME_PATH)
 
     return null
   } catch (error) {
@@ -43,6 +46,6 @@ export async function checkAuthentication(
       path: pathname,
       method: request.method,
     })
-    return redirect('/auth/login', request.url)
+    return redirect('/auth/login')
   }
 }

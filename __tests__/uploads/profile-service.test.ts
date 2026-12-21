@@ -75,6 +75,9 @@ function request(path: string, method = 'GET', body?: string) {
 const params = (id: string) => ({ params: Promise.resolve({ id }) })
 
 beforeEach(() => {
+  // The browser is on Flare's public address.
+
+  vi.stubEnv('NEXTAUTH_URL', 'https://flare.test')
   vi.resetAllMocks()
   database.$transaction.mockImplementation((callback) => callback(database))
   database.uploadProfile.create.mockImplementation(async ({ data }) => ({

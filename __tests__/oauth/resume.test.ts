@@ -338,7 +338,7 @@ describe('the proxy', () => {
     })
   }
   const resumed = (response: Response) =>
-    response.headers.get('location') === `${APP}${RESUME_PATH}`
+    response.headers.get('location') === RESUME_PATH
   const passed = (response: Response) =>
     response.headers.get('x-middleware-next') === '1'
 
@@ -371,7 +371,7 @@ describe('the proxy', () => {
   it('sends a signed-out visitor to the login page, cookie or not', async () => {
     for (const cookies of [[waiting], []]) {
       const response = await proxy(page('/dashboard', { cookies }))
-      expect(response.headers.get('location')).toBe(`${APP}/auth/login`)
+      expect(response.headers.get('location')).toBe('/auth/login')
     }
   })
 
@@ -381,7 +381,7 @@ describe('the proxy', () => {
         cookies: ['next-auth.session-token=not-a-token', waiting],
       })
     )
-    expect(response.headers.get('location')).toBe(`${APP}/auth/login`)
+    expect(response.headers.get('location')).toBe('/auth/login')
   })
 
   it.each<[string, Record<string, string>]>([
@@ -510,7 +510,7 @@ describe('the proxy', () => {
         '/dashboard/.well-known/oauth-authorization-server',
       ]) {
         const response = await proxy(new Request(new URL(path, APP)))
-        expect(response.headers.get('location'), path).toBe(`${APP}/auth/login`)
+        expect(response.headers.get('location'), path).toBe('/auth/login')
       }
     })
   })
@@ -520,7 +520,7 @@ describe('the proxy', () => {
       const response = await proxy(
         page('/auth/connect?request=blob', { cookies: [] })
       )
-      expect(response.headers.get('location')).toBe(`${APP}/auth/login`)
+      expect(response.headers.get('location')).toBe('/auth/login')
     })
 
     it('is never shown in a frame', async () => {

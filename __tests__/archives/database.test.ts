@@ -139,6 +139,8 @@ suite('archive publication against disposable PostgreSQL', () => {
     ]
   })
   beforeEach(async () => {
+    // The browser is on Flare's public address.
+    vi.stubEnv('NEXTAUTH_URL', 'http://localhost')
     state.userId = 'archive-owner'
     state.version = 1
     // A unique documentation-range address keeps each test's per-IP budget apart.

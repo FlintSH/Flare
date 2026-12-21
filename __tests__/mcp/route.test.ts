@@ -443,9 +443,12 @@ describe('browser origins', () => {
     ).toBe(200)
   })
 
-  it("serves the request's own origin when no public address is set", async () => {
+  it('serves the address Flare listens on when no public address is set', async () => {
     vi.stubEnv('NEXTAUTH_URL', '')
-    expect(await served({ origin: APP })).toBe(200)
+    vi.stubEnv('PORT', '3000')
+    expect(await served({ origin: 'http://localhost:3000' })).toBe(200)
+    // The request's own URL comes from its Host header: never Flare's origin.
+    expect(await served({ origin: APP })).toBe(403)
   })
 
   it('serves an origin FLARE_CORS_ORIGINS lists', async () => {

@@ -1,30 +1,44 @@
 import type { ServerWebSocket } from 'bun'
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, isIP } from 'node:net'
 
 import { auditSettled } from '@/lib/audit'
 import { closePgPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
+import {
+  listenHost,
+  listenPort,
+  recordListenPort,
+} from '@/lib/http/listen-address'
 import { loggers } from '@/lib/logger'
 import { runStartupTasks } from '@/lib/startup'
 
 import { createApp } from './app'
+import { CONNECTION_LIMITS, createRequestHandler, listen } from './connections'
+import { type StoppableServer, startNodeFallbackServer } from './node-fallback'
 
 const logger = loggers.startup
 
-const IDLE_TIMEOUT_SECONDS = 120
 const MAX_REQUEST_BODY_BYTES = Number.MAX_SAFE_INTEGER
 
-function resolvePort(): number {
-  const raw = process.env.PORT
-  if (!raw) return 3000
-  const parsed = Number.parseInt(raw, 10)
-  return Number.isFinite(parsed) && parsed > 0 && parsed <= 65535
-    ? parsed
-    : 3000
-}
+// As under Next.js, a stray error is logged and Flare keeps serving.
+process.on('uncaughtException', (error) => {
+  logger.error('Uncaught exception', error)
+})
+process.on('unhandledRejection', (reason) => {
+  logger.error('Unhandled promise rejection', reason)
+})
 
-function resolveHostname(): string {
-  return process.env.HOSTNAME?.trim() || '0.0.0.0'
+/** Records the port a server took, for the same-origin check, and logs it. */
+function announce(
+  label: string,
+  listening: { hostname?: string; port?: number }
+) {
+  const port = listening.port ?? listenPort()
+  const host = listening.hostname ?? 'localhost'
+  recordListenPort(port)
+  logger.info(
+    `${label} listening on http://${isIP(host) === 6 ? `[${host}]` : host}:${port}`
+  )
 }
 
 const VITE_DEV_PREFIXES = [
@@ -46,127 +60,6 @@ interface ViteWsProxyData {
   protocols: string[]
   upstream?: WebSocket
   pending: Array<string | Uint8Array<ArrayBuffer>>
-}
-
-interface StoppableServer {
-  stop(closeActiveConnections?: boolean): Promise<void>
-}
-
-async function startNodeFallbackServer(
-  fetchHandler: (request: Request) => Response | Promise<Response>,
-  port: number,
-  hostname: string
-): Promise<StoppableServer> {
-  const [{ createServer }, { Readable }] = await Promise.all([
-    import('node:http'),
-    import('node:stream'),
-  ])
-
-  const httpServer = createServer(async (req, res) => {
-    const abortController = new AbortController()
-    let bodyStream: import('node:stream').Readable | null = null
-
-    const onDisconnect = () => {
-      if (!res.writableEnded) {
-        abortController.abort()
-        if (bodyStream && !bodyStream.destroyed) {
-          bodyStream.destroy()
-        }
-      }
-    }
-    res.once('close', onDisconnect)
-
-    try {
-      const host = req.headers.host || `${hostname}:${port}`
-      const url = `http://${host}${req.url ?? '/'}`
-      const headers = new Headers()
-      for (const [key, value] of Object.entries(req.headers)) {
-        if (Array.isArray(value)) {
-          for (const item of value) headers.append(key, item)
-        } else if (value !== undefined) {
-          headers.set(key, value)
-        }
-      }
-
-      const method = req.method ?? 'GET'
-      const hasBody = method !== 'GET' && method !== 'HEAD'
-      const requestInit: RequestInit & { duplex?: 'half' } = {
-        method,
-        headers,
-        signal: abortController.signal,
-        ...(hasBody
-          ? {
-              body: Readable.toWeb(req) as unknown as BodyInit,
-              duplex: 'half',
-            }
-          : {}),
-      }
-
-      const response = await fetchHandler(new Request(url, requestInit))
-      if (abortController.signal.aborted || res.destroyed) {
-        void response.body?.cancel().catch(() => {})
-        return
-      }
-
-      const setCookies = response.headers.getSetCookie?.() ?? []
-      response.headers.forEach((value, key) => {
-        if (key.toLowerCase() !== 'set-cookie') {
-          res.setHeader(key, value)
-        }
-      })
-      if (setCookies.length > 0) {
-        res.setHeader('set-cookie', setCookies)
-      }
-      res.statusCode = response.status
-      res.statusMessage = response.statusText
-
-      if (method === 'HEAD' || !response.body) {
-        void response.body?.cancel().catch(() => {})
-        res.end()
-        return
-      }
-
-      bodyStream = Readable.fromWeb(
-        response.body as unknown as import('node:stream/web').ReadableStream<Uint8Array>
-      )
-      bodyStream.on('error', () => {
-        if (!res.writableEnded) res.destroy()
-      })
-      bodyStream.pipe(res)
-    } catch (error) {
-      if (abortController.signal.aborted) return
-      logger.error('Node fallback HTTP error', error as Error)
-      if (!res.headersSent) {
-        res.statusCode = 500
-      }
-      if (!res.writableEnded) {
-        res.end('Internal Server Error')
-      }
-    } finally {
-      if (res.writableEnded || res.destroyed) {
-        res.off('close', onDisconnect)
-      }
-    }
-  })
-
-  await new Promise<void>((resolve, reject) => {
-    httpServer.once('error', reject)
-    httpServer.listen(port, hostname, () => {
-      httpServer.off('error', reject)
-      resolve()
-    })
-  })
-
-  return {
-    stop(closeActiveConnections = false) {
-      return new Promise<void>((resolve) => {
-        if (closeActiveConnections) {
-          httpServer.closeAllConnections()
-        }
-        httpServer.close(() => resolve())
-      })
-    },
-  }
 }
 
 function isViteAssetPath(pathname: string): boolean {
@@ -201,12 +94,15 @@ async function proxyViteHttpRequest(
 }
 
 async function startServer() {
-  const port = resolvePort()
-  const hostname = resolveHostname()
+  const port = listenPort()
   const app = createApp()
+  const { idleSeconds } = CONNECTION_LIMITS
 
   let server: StoppableServer
   let closeVite: (() => Promise<void>) | undefined
+  // The dev server keeps Vite's HMR WebSocket open for as long as a tab is,
+  // and Bun's stop waits for WebSockets too, so it closes them at once.
+  let closeActiveConnections = false
 
   if (process.env.NODE_ENV === 'development') {
     const existingSigtermListeners = new Set(process.listeners('SIGTERM'))
@@ -240,145 +136,151 @@ async function startServer() {
     const viteOrigin = `http://127.0.0.1:${vitePort}`
     closeVite = () => vite.close()
 
-    const devServer = Bun.serve<ViteWsProxyData>({
-      port,
-      hostname,
-      idleTimeout: IDLE_TIMEOUT_SECONDS,
-      maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
-      fetch(request, bunServer) {
-        if (request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
-          const url = new URL(request.url)
-          const protocolHeader = request.headers.get('sec-websocket-protocol')
-          const protocols = protocolHeader
-            ? protocolHeader
-                .split(',')
-                .map((p) => p.trim())
-                .filter(Boolean)
-            : []
-          const upgraded = bunServer.upgrade(request, {
-            data: {
-              targetUrl: `ws://127.0.0.1:${vitePort}${url.pathname}${url.search}`,
-              protocols,
-              pending: [],
-            },
-            headers: protocols[0]
-              ? { 'Sec-WebSocket-Protocol': protocols[0] }
-              : undefined,
-          })
-          if (upgraded) return undefined
-          return new Response('WebSocket upgrade failed', { status: 400 })
-        }
+    const handleDevRequest = createRequestHandler((request) =>
+      isViteAssetPath(new URL(request.url).pathname)
+        ? proxyViteHttpRequest(request, viteOrigin)
+        : app.fetch(request)
+    )
 
-        const pathname = new URL(request.url).pathname
-        if (isViteAssetPath(pathname)) {
-          return proxyViteHttpRequest(request, viteOrigin)
-        }
-
-        return app.fetch(request)
-      },
-      websocket: {
-        open(ws: ServerWebSocket<ViteWsProxyData>) {
-          const upstream =
-            ws.data.protocols.length > 0
-              ? new WebSocket(ws.data.targetUrl, ws.data.protocols)
-              : new WebSocket(ws.data.targetUrl)
-          upstream.binaryType = 'arraybuffer'
-          ws.data.upstream = upstream
-
-          upstream.addEventListener('open', () => {
-            for (const queued of ws.data.pending) {
-              upstream.send(queued)
-            }
-            ws.data.pending.length = 0
-          })
-
-          upstream.addEventListener('message', (event) => {
-            if (ws.readyState !== 1) return
-            const data = event.data
-            if (typeof data === 'string') {
-              ws.send(data)
-            } else if (data instanceof ArrayBuffer) {
-              ws.send(new Uint8Array(data))
-            } else if (ArrayBuffer.isView(data)) {
-              ws.send(
-                new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-              )
-            }
-          })
-
-          upstream.addEventListener('close', (event) => {
-            if (ws.readyState === 1) {
-              ws.close(sanitizeWsCloseCode(event.code), event.reason)
-            }
-          })
-
-          upstream.addEventListener('error', () => {
-            if (ws.readyState === 1) {
-              ws.close(1011, 'Vite HMR proxy error')
-            }
-          })
-        },
-        message(
-          ws: ServerWebSocket<ViteWsProxyData>,
-          message: string | Buffer
-        ) {
-          let payload: string | Uint8Array<ArrayBuffer>
-          if (typeof message === 'string') {
-            payload = message
-          } else {
-            const copy = new Uint8Array(message.byteLength)
-            copy.set(message)
-            payload = copy
+    const devServer = listen((hostname) =>
+      Bun.serve<ViteWsProxyData>({
+        port,
+        hostname,
+        idleTimeout: idleSeconds,
+        maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
+        fetch(request, bunServer) {
+          if (request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+            const url = new URL(request.url)
+            const protocolHeader = request.headers.get('sec-websocket-protocol')
+            const protocols = protocolHeader
+              ? protocolHeader
+                  .split(',')
+                  .map((p) => p.trim())
+                  .filter(Boolean)
+              : []
+            const upgraded = bunServer.upgrade(request, {
+              data: {
+                targetUrl: `ws://127.0.0.1:${vitePort}${url.pathname}${url.search}`,
+                protocols,
+                pending: [],
+              },
+              headers: protocols[0]
+                ? { 'Sec-WebSocket-Protocol': protocols[0] }
+                : undefined,
+            })
+            if (upgraded) return undefined
+            return new Response('WebSocket upgrade failed', { status: 400 })
           }
-          const upstream = ws.data.upstream
-          if (upstream && upstream.readyState === WebSocket.OPEN) {
-            upstream.send(payload)
-          } else {
-            ws.data.pending.push(payload)
-          }
+
+          return handleDevRequest(request, bunServer)
         },
-        close(
-          ws: ServerWebSocket<ViteWsProxyData>,
-          code: number,
-          reason: string
-        ) {
-          const upstream = ws.data.upstream
-          ws.data.pending.length = 0
-          if (
-            upstream &&
-            (upstream.readyState === WebSocket.OPEN ||
-              upstream.readyState === WebSocket.CONNECTING)
+        websocket: {
+          open(ws: ServerWebSocket<ViteWsProxyData>) {
+            const upstream =
+              ws.data.protocols.length > 0
+                ? new WebSocket(ws.data.targetUrl, ws.data.protocols)
+                : new WebSocket(ws.data.targetUrl)
+            upstream.binaryType = 'arraybuffer'
+            ws.data.upstream = upstream
+
+            upstream.addEventListener('open', () => {
+              for (const queued of ws.data.pending) {
+                upstream.send(queued)
+              }
+              ws.data.pending.length = 0
+            })
+
+            upstream.addEventListener('message', (event) => {
+              if (ws.readyState !== 1) return
+              const data = event.data
+              if (typeof data === 'string') {
+                ws.send(data)
+              } else if (data instanceof ArrayBuffer) {
+                ws.send(new Uint8Array(data))
+              } else if (ArrayBuffer.isView(data)) {
+                ws.send(
+                  new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                )
+              }
+            })
+
+            upstream.addEventListener('close', (event) => {
+              if (ws.readyState === 1) {
+                ws.close(sanitizeWsCloseCode(event.code), event.reason)
+              }
+            })
+
+            upstream.addEventListener('error', () => {
+              if (ws.readyState === 1) {
+                ws.close(1011, 'Vite HMR proxy error')
+              }
+            })
+          },
+          message(
+            ws: ServerWebSocket<ViteWsProxyData>,
+            message: string | Buffer
           ) {
-            upstream.close(sanitizeWsCloseCode(code), reason)
-          }
+            let payload: string | Uint8Array<ArrayBuffer>
+            if (typeof message === 'string') {
+              payload = message
+            } else {
+              const copy = new Uint8Array(message.byteLength)
+              copy.set(message)
+              payload = copy
+            }
+            const upstream = ws.data.upstream
+            if (upstream && upstream.readyState === WebSocket.OPEN) {
+              upstream.send(payload)
+            } else {
+              ws.data.pending.push(payload)
+            }
+          },
+          close(
+            ws: ServerWebSocket<ViteWsProxyData>,
+            code: number,
+            reason: string
+          ) {
+            const upstream = ws.data.upstream
+            ws.data.pending.length = 0
+            if (
+              upstream &&
+              (upstream.readyState === WebSocket.OPEN ||
+                upstream.readyState === WebSocket.CONNECTING)
+            ) {
+              upstream.close(sanitizeWsCloseCode(code), reason)
+            }
+          },
         },
-      },
-    })
+      })
+    )
 
     server = devServer
-    logger.info(
-      `Flare dev server listening on http://${devServer.hostname}:${devServer.port}`
-    )
+    closeActiveConnections = true
+    announce('Flare dev server', devServer)
   } else if (typeof Bun !== 'undefined') {
-    const prodServer = Bun.serve({
-      fetch: app.fetch,
-      port,
-      hostname,
-      idleTimeout: IDLE_TIMEOUT_SECONDS,
-      maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
-    })
+    const handleRequest = createRequestHandler(app.fetch)
+    const prodServer = listen((hostname) =>
+      Bun.serve({
+        fetch: handleRequest,
+        port,
+        hostname,
+        idleTimeout: idleSeconds,
+        maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
+      })
+    )
 
     server = prodServer
-    logger.info(
-      `Flare server listening on http://${prodServer.hostname}:${prodServer.port}`
-    )
+    announce('Flare server', prodServer)
   } else {
     // Transitional fallback when invoked under Node.js (e.g. default-branch
     // preview wrapper before main switches to Bun). Production runs on Bun.
-    server = await startNodeFallbackServer(app.fetch, port, hostname)
-    logger.info(
-      `Flare server listening on http://${hostname}:${port} (Node fallback)`
+    const fallback = await startNodeFallbackServer(
+      app.fetch,
+      port,
+      listenHost()
     )
+    server = fallback
+    announce('Flare server (Node fallback)', fallback)
   }
 
   void runStartupTasks().catch((error) => {
@@ -387,36 +289,33 @@ async function startServer() {
 
   let shuttingDown = false
   const shutdown = async (signal: NodeJS.Signals) => {
-    if (shuttingDown) return
+    if (shuttingDown) {
+      logger.warn(`Received ${signal} again; exiting without waiting`)
+      process.exit(1)
+    }
     shuttingDown = true
     logger.info(`Received ${signal}, shutting down cleanly...`)
 
-    const forceTimer = setTimeout(() => {
-      logger.warn('Graceful shutdown timed out; forcing exit')
-      void server.stop(true)
-      process.exit(1)
-    }, 10_000)
-    forceTimer.unref()
-
     try {
-      await server.stop(false)
+      // Stops taking connections, closes idle ones and, as `next start`
+      // did, waits for every request in flight to finish, however long its
+      // upload or download takes. A second signal ends the process at once.
+      await server.stop(closeActiveConnections)
       if (closeVite) {
         await closeVite()
       }
       await auditSettled()
       await closePgPool()
       await prisma.$disconnect()
-      clearTimeout(forceTimer)
       process.exit(0)
     } catch (error) {
       logger.error('Error during graceful shutdown', error as Error)
-      clearTimeout(forceTimer)
       process.exit(1)
     }
   }
 
-  process.once('SIGTERM', () => void shutdown('SIGTERM'))
-  process.once('SIGINT', () => void shutdown('SIGINT'))
+  process.on('SIGTERM', () => void shutdown('SIGTERM'))
+  process.on('SIGINT', () => void shutdown('SIGINT'))
 }
 
 void startServer().catch((error) => {

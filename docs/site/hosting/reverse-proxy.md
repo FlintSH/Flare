@@ -79,6 +79,19 @@ Flare defaults to a **100 MB** maximum file size, calculated in binary units, an
 
 Builds before this fix cut every API request body off at 10 MB inside Flare itself, whatever the proxy allowed. Next.js copies a request's body when its proxy (formerly called middleware) runs for it and keeps only the first 10 MB of the copy the route reads. A direct upload larger than that failed with `500` and "Upload could not be completed." A chunk part between 10 MB and 64 MiB was stored short, so completing that upload failed with `400` and "Uploaded size does not match the declared file size." and Flare discarded it; no shortened file was published. Browser uploads were unaffected because the dashboard sends 5 MiB parts. Flare's proxy no longer runs for `/api` routes, so request bodies reach them whole, up to your configured limits. Retry uploads that failed this way after upgrading.
 
+## Time limits
+
+Flare doesn't limit how long it works on an answer: a slow one keeps its connection until it is ready, within Flare's own deadlines, such as 120 seconds for [archive work](/guide/archives), which then answers `408`. Your proxy's read timeout has to wait as long; the nginx example above sets 300 seconds.
+
+Flare closes a connection when:
+
+- its request headers haven't all arrived after about 10 seconds;
+- its request body is still arriving after 5 minutes and then stops, or nearly stops, for 2 minutes. During the first 5 minutes a body can pause for any length of time;
+- the client reads nothing of an answer for 2 minutes;
+- it is kept alive and no new request comes for 2 minutes.
+
+On Next.js, Flare refused a request whose body hadn't arrived after 5 minutes with `408`, waited 60 seconds for headers, and closed a kept-alive connection after 5 seconds. Rolling builds from 20 December 2026 until this fix closed any connection after 2 minutes without data, also while Flare was still working on the answer, which never arrived.
+
 ## Keep access decisions in Flare
 
 Send file routes to the application. Do not publish the uploads directory as an unrestricted static directory; doing that would bypass the visibility and password checks on Flare's file routes. Similarly, do not add blanket shared caching for authenticated APIs, account pages, or protected file responses.
@@ -106,6 +119,8 @@ Behind a proxy, every connection reaches Flare from the proxy itself, so Flare r
 1. `X-Real-IP`, when it holds an IPv4 or IPv6 address.
 2. Otherwise the first entry of `X-Forwarded-For`.
 
+A client that connects to Flare directly, with no proxy in between, sends no forwarding headers, so Flare gives its request the connection's address as `X-Forwarded-For`. A request that already carries `X-Forwarded-For` keeps it.
+
 Values that are not addresses are skipped. Brackets and ports are removed, so `[2001:db8::1]:443` counts as `2001:db8::1` and `203.0.113.9:51234` as `203.0.113.9`, and an IPv4-mapped address counts as its IPv4 address however it is written, so `::ffff:203.0.113.9`, `::ffff:cb00:7109`, and `0:0:0:0:0:ffff:203.0.113.9` all count as `203.0.113.9`. Other IPv6 addresses are compared in their standard shortest form, so `2001:0db8:0:0:0:0:0:1` and `2001:db8::1` are the same client. Requests that carry no usable address count as one client in each limit, except file password checks, which count them only toward the file's own limit, as [incorrect password attempts](/guide/sharing#incorrect-password-attempts) explains. The in-memory limits described below count them as `127.0.0.1`, together with any request from that address. Their sessions and login history show no address.
 
 Both headers contain whatever your proxy forwards, so configure the edge to **set or overwrite** them, as the Caddy and nginx examples above do. A widely copied nginx line, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, appends the real address to any `X-Forwarded-For` value the client sent, which leaves the client's own value first. Flare reads `X-Real-IP` before `X-Forwarded-For` for that reason: set `X-Real-IP` to `$remote_addr` and never pass a client-supplied one through. Clients that can reach the application port directly can send either header themselves.
@@ -119,13 +134,17 @@ Request rate limits, other than the database-backed sign-in and email limits, ar
 
 Earlier versions read the first `X-Forwarded-For` entry before `X-Real-IP` for upload, registration, setup, invite, upload-token, and shared-archive limits, while sign-in, email, and session history read `X-Real-IP` first, and none of them checked that the value was an address. Every limit now uses the order above. With the proxy examples in this guide, both headers carry the same address and nothing changes. Behind a proxy that appends to `X-Forwarded-For` and sets `X-Real-IP`, those limits now follow `X-Real-IP`, so a client can no longer reset them by sending its own `X-Forwarded-For`. Header values that are not addresses no longer become limit keys of their own.
 
+Rolling builds from 20 December 2026 until this fix gave a direct connection no address. Every client that connected directly counted as one client: they shared each rate limit, so one person's failed sign-ins could lock everyone else out, and sessions and login history recorded no address.
+
 ## Client addresses in session history
 
 [Active sessions and login history](/guide/account#login-history-and-active-sessions) record client-address and browser information when it is available. The address follows the [rules above](#client-addresses-and-rate-limits); an IP value is not independent proof of identity. Keep the application port private and have the trusted edge replace incoming forwarding headers, as in the examples above. A user-agent string is supplied by the client and can be imitated. Do not infer an exact device or physical location from these fields.
 
 ## Browser origin checks
 
-When a browser's session cookie authenticates a change, such as saving settings, uploading or deleting, Flare accepts it only from its own pages. The request's `Origin` must be the origin of `NEXTAUTH_URL`, or the address the app itself serves, which is what you use when you open `http://localhost:3000` directly. Behind a proxy that ends TLS, only the first can match, so set `NEXTAUTH_URL` to the exact scheme, hostname and port people use; otherwise every change answers `403` with `Cross-origin requests are not allowed.` Flare never reads the origin from `Host` or `X-Forwarded-Host`. API tokens aren't checked. The [browser-session write rule](/api/authentication#browser-session-writes) has the details.
+When a browser's session cookie authenticates a change, such as saving settings, uploading or deleting, Flare accepts it only from its own pages. The request's `Origin` must be the origin of `NEXTAUTH_URL`, or the address the app itself listens on: `http://localhost` and Flare's port, which is what you use when you open `http://localhost:3000` directly. With `X-Forwarded-Proto: https` it is `https://localhost:3000`, and an address [`FLARE_LISTEN_HOST`](./configuration#container-and-framework-variables) names, other than a loopback one, takes the place of `localhost`. Behind a proxy that ends TLS, only the first can match, so set `NEXTAUTH_URL` to the exact scheme, hostname and port people use; otherwise every change answers `403` with `Cross-origin requests are not allowed.` Flare never reads the origin from `Host` or `X-Forwarded-Host`. API tokens aren't checked. The [browser-session write rule](/api/authentication#browser-session-writes) has the details. The [MCP server](/api/mcp#browser-clients-and-cors) and the routes [`FLARE_CORS_ORIGINS`](./configuration#cross-origin-browser-access) opens to other sites count the same two origins as Flare's own.
+
+Rolling builds from 20 December 2026 until this fix took the second origin from the request's `Host` header instead: they accepted `http://` and whatever hostname a request named, and refused `https://localhost:3000` behind a TLS proxy on the same machine.
 
 Flare reads `NEXTAUTH_URL` in one place. It must be an `http` or `https` URL without a username or password. Origin checks, passkeys, the default email link address, archive unlock cookies and upload links ignore any other value, and generated screenshot-tool configurations refuse it with `Invalid server URL configuration`.
 
@@ -203,3 +222,5 @@ After changing `NEXTAUTH_URL`, recreate the app container and use the final host
 - A public image link pasted into a chat app shows its preview. The addresses inside a preview use `NEXTAUTH_URL` when the request names its host; [check what an app is given](/guide/embeds#check-what-an-app-is-given).
 - If configured, OIDC returns to `/api/auth/callback/oidc` on this hostname, and account email links use the same public origin.
 - If the MCP server is on, `/.well-known/oauth-authorization-server` on this hostname answers JSON whose `issuer` is this address; see [agent sign-in](#agent-sign-in).
+
+Flare's redirects to its own pages, such as a signed-out visitor's to `/auth/login`, send a relative `Location`, so the browser stays on the scheme, hostname and port it used, whatever `Host` the proxy passes. Rolling builds from 20 December 2026 until this fix sent `http://` and the request's `Host` instead, which took signed-out visitors off HTTPS and, behind a proxy that doesn't pass `Host`, to the internal address.

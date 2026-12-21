@@ -37,6 +37,9 @@ function request(body: unknown, method = 'POST') {
 }
 
 beforeEach(() => {
+  // The browser is on Flare's public address.
+
+  vi.stubEnv('NEXTAUTH_URL', 'https://flare.test')
   vi.resetAllMocks()
   database.$transaction.mockImplementation((callback) => callback(database))
   database.vaultTag.count.mockResolvedValue(1)

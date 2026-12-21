@@ -257,8 +257,9 @@ describe('the MCP endpoint', () => {
       expect(originAllowed(from(null), null)).toBe(true)
     })
 
-    it("passes Flare's own origin: its public address, or the request's own", () => {
+    it("passes Flare's own origin: its public address, or the one it listens on", () => {
       vi.stubEnv(CORS_ENV, '')
+      vi.stubEnv('PORT', '3000')
       expect(originAllowed(from(APP), APP)).toBe(true)
       // Behind a reverse proxy the request URL is the internal one.
       expect(
@@ -267,8 +268,20 @@ describe('the MCP endpoint', () => {
           'https://files.example.com'
         )
       ).toBe(true)
-      // Without a public address, the request's own origin is all there is.
-      expect(originAllowed(from(APP), null)).toBe(true)
+      // Opened on the machine itself, at the port Flare listens on.
+      expect(originAllowed(from('http://localhost:3000'), null)).toBe(true)
+    })
+
+    it("never takes Flare's origin from the request's Host", () => {
+      vi.stubEnv(CORS_ENV, '')
+      vi.stubEnv('PORT', '3000')
+      expect(originAllowed(from(APP), null)).toBe(false)
+      expect(
+        originAllowed(
+          from('https://evil.example', 'https://evil.example/api/mcp'),
+          APP
+        )
+      ).toBe(false)
     })
 
     it('passes an origin FLARE_CORS_ORIGINS allows', () => {
