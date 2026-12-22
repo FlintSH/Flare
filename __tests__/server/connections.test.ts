@@ -209,8 +209,29 @@ describe('listen address', () => {
 
   it('listens on the one address FLARE_LISTEN_HOST names', () => {
     vi.stubEnv('FLARE_LISTEN_HOST', '[::1]')
+    vi.stubEnv('HOSTNAME', '127.0.0.1')
     expect(listen((name) => name)).toBe('::1')
   })
+
+  // The 3.2.0 image listened on an address in HOSTNAME alone, so ignoring one
+  // would open a port that was local before the update.
+  it.each(['127.0.0.1', '::1', '10.0.0.5'])(
+    'listens on an address in HOSTNAME alone (%s)',
+    (address) => {
+      vi.stubEnv('FLARE_LISTEN_HOST', '')
+      vi.stubEnv('HOSTNAME', address)
+      expect(listen((name) => name)).toBe(address)
+    }
+  )
+
+  it.each(['0.0.0.0', '::', '', 'flare-server', '3f2a9c1d5b7e', 'localhost'])(
+    'listens on every address when HOSTNAME is "%s"',
+    (value) => {
+      vi.stubEnv('FLARE_LISTEN_HOST', '')
+      vi.stubEnv('HOSTNAME', value)
+      expect(listen((name) => name)).toBe('::')
+    }
+  )
 })
 
 describe('Node fallback server', () => {

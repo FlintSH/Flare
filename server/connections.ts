@@ -28,10 +28,9 @@ export const CONNECTION_LIMITS: ConnectionLimits = {
 }
 
 /**
- * Starts a server on the address FLARE_LISTEN_HOST names or, as `next start`
+ * Starts a server on the one address `listenHost` picks or, as `next start`
  * did, on every IPv4 and IPv6 address: `::`, or `0.0.0.0` where the system
- * has no IPv6. HOSTNAME, which shells and container runtimes set to the
- * machine's name, plays no part.
+ * has no IPv6.
  */
 export function listen<T>(start: (hostname: string) => T): T {
   const host = listenHost()

@@ -19,14 +19,18 @@ export function listenPort(env: Env = process.env): number {
 
 /**
  * The one address `FLARE_LISTEN_HOST` names, or null to listen on every IPv4
- * and IPv6 address, as `next start` did. The generic `HOSTNAME` is never
- * read: login shells and container runtimes set it to the machine's name.
+ * and IPv6 address, as `next start` did. Without it, an IP address in
+ * `HOSTNAME` counts too, because the 3.2.0 image listened on that one alone,
+ * and ignoring it would open a port someone keeps local. A name there never
+ * counts: login shells and container runtimes set it to the machine's name.
  */
 export function listenHost(env: Env = process.env): string | null {
   const value = env.FLARE_LISTEN_HOST?.trim()
-  if (!value) return null
   // `[::1]`, as IPv6 addresses are written in URLs.
-  return /^\[(.+)\]$/.exec(value)?.[1] ?? value
+  if (value) return /^\[(.+)\]$/.exec(value)?.[1] ?? value
+  const inherited = env.HOSTNAME?.trim() ?? ''
+  const everyAddress = inherited === '0.0.0.0' || inherited === '::'
+  return isIP(inherited) && !everyAddress ? inherited : null
 }
 
 /** Records the port the server listens on, which the OS picks for port 0. */
@@ -45,7 +49,7 @@ function isLoopback(host: string) {
 /**
  * The origin people have when they open Flare directly rather than through
  * its public address, such as `http://localhost:3000`. It is `localhost` and
- * the port Flare listens on, unless `FLARE_LISTEN_HOST` names one address
+ * the port Flare listens on, unless it listens on one address
  * that isn't a loopback one. As with the Next.js server Flare ran on before,
  * `X-Forwarded-Proto: https` makes the scheme `https`, and neither `Host`
  * nor `X-Forwarded-Host` is ever read.

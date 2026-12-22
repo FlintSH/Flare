@@ -70,8 +70,9 @@ async function startFlare(
         NEXTAUTH_SECRET: 'server-entry-test-secret-for-a-disposable-database',
         FLARE_OCR_MODEL_DIR: models,
         FLARE_VISUAL_SEARCH_MODEL_DIR: models,
-        // No address of this machine: Flare must not try to listen on it.
-        HOSTNAME: '203.0.113.7',
+        // A machine's name, as login shells and container runtimes set it.
+        // It has no address: Flare must not try to listen on it.
+        HOSTNAME: 'flare-entry-test.invalid',
         ...env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -185,7 +186,7 @@ suite('Flare server entry under Bun', () => {
 
   afterAll(() => stopFlare(flare))
 
-  it('listens on every IPv4 and IPv6 address, whatever HOSTNAME holds', async () => {
+  it('listens on every IPv4 and IPv6 address when HOSTNAME is a name', async () => {
     expect((await send(flare.port, { path: '/api/health' })).status).toBe(200)
     if (await canListenOn('::1')) {
       const reply = await send(flare.port, { path: '/api/health', host: '::1' })
