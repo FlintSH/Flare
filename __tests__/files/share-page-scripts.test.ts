@@ -11,6 +11,11 @@ import { renderSpaShell } from '@/server/html/shell'
 import { JSDOM, VirtualConsole } from 'jsdom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  checkerClassName,
+  checkerToneFromPixels,
+} from '@/components/file/checker-tone'
+
 import { configureAuditWriter } from '@/lib/audit'
 import { DEFAULT_CONFIG } from '@/lib/config'
 
@@ -108,6 +113,8 @@ interface Visitor {
   pdfViewer?: boolean
   runScripts?: 'dangerously' | 'outside-only'
   virtualConsole?: unknown
+  /** Prepares what jsdom lacks before the page's scripts run. */
+  beforeScripts?: (window: PageWindow) => void
 }
 
 type PageWindow = Window & typeof globalThis
@@ -130,6 +137,7 @@ function open(html: string, visitor: Visitor = {}): PageWindow {
           value: visitor.pdfViewer,
           configurable: true,
         })
+      visitor.beforeScripts?.(window)
     },
   }).window
 }
@@ -194,6 +202,126 @@ describe('share page theme', () => {
     })
     const window = open(await response.text(), { savedTheme: 'light' })
     expect(themeOf(window).classes).toEqual(['light'])
+  })
+})
+
+describe('image share page', () => {
+  const SIZE = 48
+  type Pixel = [number, number, number, number]
+
+  /** A sample of a picture painted by `paint(x, y)`. */
+  function pixels(paint: (x: number, y: number) => Pixel) {
+    const data = new Uint8ClampedArray(SIZE * SIZE * 4)
+    for (let y = 0; y < SIZE; y++)
+      for (let x = 0; x < SIZE; x++) data.set(paint(x, y), (y * SIZE + x) * 4)
+    return data
+  }
+  const stripes = (ink: [number, number, number]) =>
+    pixels((x) => (x % 6 < 2 ? [...ink, 255] : [0, 0, 0, 0]))
+  const edge = (width: number, alpha: number) =>
+    pixels((x, y) =>
+      Math.min(x, y, SIZE - 1 - x, SIZE - 1 - y) < width
+        ? [0, 0, 0, alpha]
+        : [240, 240, 240, 255]
+    )
+
+  /** Opens an image page whose picture decodes when `finish` is called. */
+  async function openPicture(read: () => Uint8ClampedArray) {
+    const load = Promise.withResolvers<void>()
+    const window = open(await sharePage(image), {
+      beforeScripts(page) {
+        page.HTMLImageElement.prototype.decode = () => load.promise
+        page.HTMLCanvasElement.prototype.getContext = (() => ({
+          drawImage: () => undefined,
+          getImageData: () => ({ data: read() }),
+        })) as unknown as typeof page.HTMLCanvasElement.prototype.getContext
+      },
+    })
+    const picture = window.document.querySelector<HTMLImageElement>(
+      'main img[src^="/api/files/"]'
+    )!
+    const settle = async (action: () => void) => {
+      action()
+      await load.promise.catch(() => undefined)
+      await Promise.resolve()
+    }
+    return {
+      picture,
+      board: () =>
+        [...picture.classList].filter((name) => name.includes('checker')),
+      finish: () => settle(load.resolve),
+      fail: () => settle(() => load.reject(new Error('broken'))),
+    }
+  }
+
+  it('shows no checkerboard while the picture loads, or when it fails', async () => {
+    const { board, picture, fail } = await openPicture(() =>
+      stripes([31, 29, 25])
+    )
+    expect(board()).toEqual([])
+    expect(picture.classList).toContain('ring-1')
+    await fail()
+    expect(board()).toEqual([])
+  })
+
+  it('puts a see-through picture on the board that shows it', async () => {
+    const dark = await openPicture(() => stripes([31, 29, 25]))
+    await dark.finish()
+    expect(dark.board()).toEqual(['bg-checker', 'checker-light'])
+
+    const light = await openPicture(() => stripes([248, 250, 252]))
+    await light.finish()
+    expect(light.board()).toEqual(['bg-checker', 'checker-dark'])
+  })
+
+  it('keeps the board away from photos and window captures', async () => {
+    const photo = await openPicture(() => pixels(() => [90, 120, 160, 255]))
+    await photo.finish()
+    expect(photo.board()).toEqual([])
+    expect(photo.picture.classList).toContain('ring-1')
+
+    // A window's shadow reaches the edge, so an outline would box empty space.
+    const capture = await openPicture(() => edge(5, 60))
+    await capture.finish()
+    expect(capture.board()).toEqual([])
+    expect(capture.picture.classList).not.toContain('ring-1')
+  })
+
+  it('falls back to the theme’s board when the pixels can’t be read', async () => {
+    const { board, finish } = await openPicture(() => {
+      throw new Error('The canvas has been tainted by cross-origin data.')
+    })
+    await finish()
+    expect(board()).toEqual(['bg-checker'])
+  })
+
+  it('keeps the theme’s board without JavaScript', async () => {
+    const window = open(await sharePage(image), { runScripts: 'outside-only' })
+    expect(
+      window.document.querySelector('main img[src^="/api/files/"]')!.classList
+    ).toContain('bg-checker')
+  })
+
+  it('agrees with the viewer inside the app', async () => {
+    const samples = [
+      ...[0, 90, 140, 152, 154, 170, 255].map((ink) =>
+        stripes([ink, ink, ink])
+      ),
+      stripes([31, 29, 25]),
+      stripes([255, 80, 0]),
+      ...[1, 4, 6, 7, 8, 9, 12, 24].flatMap((width) =>
+        [0, 60, 127, 128, 200, 242, 243, 255].map((alpha) => edge(width, alpha))
+      ),
+      pixels(() => [0, 0, 0, 0]),
+      pixels((x, y) => ((x * y) % 7 ? [200, 180, 20, 255] : [0, 0, 0, 90])),
+    ]
+    for (const data of samples) {
+      const { board, finish } = await openPicture(() => data)
+      await finish()
+      expect(board().join(' ')).toBe(
+        checkerClassName(checkerToneFromPixels(data, SIZE))
+      )
+    }
   })
 })
 

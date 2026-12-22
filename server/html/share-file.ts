@@ -302,6 +302,33 @@ ${iconSvg.text('mb-1 h-5 w-5 text-muted-foreground')}
 const PDF_CARD_SCRIPT =
   "<script>(function(){var s=document.getElementById('flare-pdf-stage');if(!s||navigator.pdfViewerEnabled!==false)return;var c=s.querySelector('[data-flare-pdf-card]');if(c)s.replaceWith(c);})();</script>"
 
+/**
+ * Draws the checkerboard behind a see-through picture: the light board for dark
+ * artwork, the dark one for light artwork, and none when only the corners or a
+ * window's shadow let the page through. It waits until the picture is decoded,
+ * because a board drawn earlier shows behind every picture that is still
+ * loading. Share pages load no app code, so this repeats
+ * components/file/checker-tone.ts; a test holds the two to the same answers.
+ * Without JavaScript, or when the pixels can't be read, the theme's board stays.
+ */
+const PICTURE_BOARD_SCRIPT = `<script>(function(){
+var i=document.getElementById('flare-share-picture');if(!i||!i.decode)return;
+var c=i.classList;c.remove('bg-checker');
+i.decode().then(function(){
+var n=48,clear=0,inside=0,holes=0,weight=0,light=0,d;
+try{var v=document.createElement('canvas');v.width=v.height=n;
+var x=v.getContext('2d',{willReadFrequently:true});x.drawImage(i,0,0,n,n);
+d=x.getImageData(0,0,n,n).data;}catch(e){c.add('bg-checker');return;}
+for(var p=0;p<n*n;p++){var o=p*4,a=d[o+3]/255,h=p%n,r=(p-h)/n;
+if(a<0.95)clear++;
+if(h>6&&r>6&&h<41&&r<41){inside++;if(a<0.5)holes++;}
+weight+=a;light+=a*(0.2126*d[o]+0.7152*d[o+1]+0.0722*d[o+2])/255;}
+if(!clear)return;
+if(!weight||holes/inside<0.1){c.remove('ring-1');return;}
+c.add('bg-checker',light/weight>0.6?'checker-dark':'checker-light');
+},function(){});
+})();</script>`
+
 function renderViewerBody({
   viewerFile,
   urls,
@@ -325,8 +352,9 @@ function renderViewerBody({
         ? 'relative flex w-full items-center justify-center overflow-hidden bg-muted/60 dark:bg-muted/30'
         : 'relative flex w-full items-center justify-center overflow-hidden bg-muted/60 dark:bg-muted/30 sm:min-h-56'
       return `<div class="${stageClass}">
-<img src="${escapeAttr(urls.content)}" alt="${escapeAttr(viewerFile.name)}" decoding="async" class="${imgClass}">
-</div>`
+<img src="${escapeAttr(urls.content)}" alt="${escapeAttr(viewerFile.name)}" id="flare-share-picture" decoding="async" class="${imgClass}">
+</div>
+${PICTURE_BOARD_SCRIPT}`
     }
 
     case 'video': {
