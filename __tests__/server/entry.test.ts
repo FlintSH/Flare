@@ -383,18 +383,24 @@ suite('Flare server entry on SIGTERM during a download', () => {
     started.push(flare)
     const size = 8 * MiB
     const asset = await servedAsset(flare, 'stalled.bin', size)
-    // The last 2 MiB fit in the kernel's buffers, so Flare's stop finishes
-    // sending and then waits on a client that never reads them.
+    // The last 256 KiB fit in the kernel's buffers however small it keeps
+    // them, so Flare's stop finishes sending and then waits on a client that
+    // never reads them. Bytes that didn't fit would keep the request in
+    // flight, and the stop waiting for it.
     const download = slowDownload(flare.port, asset, {
       rate: 64 * MiB,
-      stopAt: size - 2 * MiB,
+      stopAt: size - MiB / 4,
     })
     await download.stopped
     await sleep(200)
     const signalled = Date.now()
     flare.child.kill('SIGTERM')
 
-    expect(await flare.exited).toBe(0)
+    const exit = await Promise.race([
+      flare.exited,
+      sleep(30_000, 'still running'),
+    ])
+    expect(exit, flare.output()).toBe(0)
     const waited = Date.now() - signalled
     download.close()
     expect(waited).toBeGreaterThanOrEqual(STALL_MS - 500)
