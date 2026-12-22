@@ -76,6 +76,11 @@ function contentTag(content: Buffer): string {
   return `W/"${hash.slice(0, 22)}"`
 }
 
+/** Changes with the file, as far as its size and time tell. */
+function versionOf(stats: Stats): string {
+  return `${stats.size}-${stats.mtimeMs}`
+}
+
 const etags = new Map<string, { version: string; etag: string }>()
 
 /**
@@ -85,7 +90,7 @@ const etags = new Map<string, { version: string; etag: string }>()
  * `Last-Modified` is sent. A file is read once, and again after it changes.
  */
 async function etagOf(filePath: string, stats: Stats): Promise<string> {
-  const version = `${stats.size}-${stats.mtimeMs}`
+  const version = versionOf(stats)
   const known = etags.get(filePath)
   if (known?.version === version) return known.etag
   const etag = contentTag(await readFile(filePath))
@@ -141,17 +146,33 @@ async function resolvePrecompressedVariant(
   return null
 }
 
+interface UnpackedFile {
+  version: string
+  etag: string
+  bytes: Buffer<ArrayBuffer>
+}
+
+const unpackedFiles = new Map<string, UnpackedFile>()
+
 /**
  * The build keeps scripts and styles only as gzip and Brotli. A client that
- * takes neither gets the gzip file unpacked.
+ * takes neither gets the gzip file unpacked. That is done once per file, since
+ * a proxy that strips `Accept-Encoding` makes every visitor such a client. Only
+ * files of the build are kept, less than 4 MB if all of them are asked for.
  */
-async function unpackFile(
-  fullPath: string
-): Promise<{ bytes: Buffer<ArrayBuffer> } | null> {
+async function unpackFile(fullPath: string): Promise<UnpackedFile | null> {
   if (!PRECOMPRESSED_EXTENSIONS.has(path.extname(fullPath).toLowerCase()))
     return null
   const packed = await findFile(`${fullPath}.gz`)
-  return packed && { bytes: await gunzipAsync(await readFile(packed.filePath)) }
+  if (!packed) return null
+
+  const version = versionOf(packed.fileStat)
+  const known = unpackedFiles.get(fullPath)
+  if (known?.version === version) return known
+  const bytes = await gunzipAsync(await readFile(packed.filePath))
+  const file = { version, etag: contentTag(bytes), bytes }
+  unpackedFiles.set(fullPath, file)
+  return file
 }
 
 /**
@@ -179,7 +200,7 @@ export async function serveStaticFile(
 
   const etag =
     'bytes' in served
-      ? contentTag(served.bytes)
+      ? served.etag
       : await etagOf(served.filePath, served.fileStat)
   const headers: Record<string, string> = {
     'Content-Type': contentTypeFor(fullPath),

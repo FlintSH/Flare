@@ -35,6 +35,7 @@ export async function hashFilePasswords(
       continue
     }
     try {
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each hash takes a core and 19 MB on purpose, so a start works on one at a time
       const hash = await hashPassword(password)
       if (!(await verifyPassword(password, hash))) {
         console.error(`Hash verification failed for file: ${name}`)

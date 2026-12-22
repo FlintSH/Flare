@@ -62,7 +62,7 @@ const native = [
   `onnxruntime-node/bin/napi-v6/linux/${arch}/libonnxruntime.so.1`,
 ]
 for (const pattern of native) {
-  const found = await Array.fromAsync(new Bun.Glob(pattern).scan(source))
+  const found = [...new Bun.Glob(pattern).scanSync(source)]
   if (found.length !== 1) {
     throw new Error(
       `Expected one node_modules/${pattern}, found ${found.length}.`

@@ -202,10 +202,15 @@ export async function recordFailure(
   )
 }
 
-export async function recordRollback(db: Queryable, id: string): Promise<void> {
+/** Marks what `failedRows` finds for a migration as rolled back. */
+export async function recordRollback(
+  db: Queryable,
+  name: string
+): Promise<void> {
   await db.$executeRawUnsafe(
-    'UPDATE _prisma_migrations SET rolled_back_at = clock_timestamp() WHERE id = $1',
-    id
+    `UPDATE _prisma_migrations SET rolled_back_at = clock_timestamp()
+     WHERE migration_name = $1 AND finished_at IS NULL AND rolled_back_at IS NULL`,
+    name
   )
 }
 

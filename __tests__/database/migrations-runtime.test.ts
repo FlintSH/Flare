@@ -20,6 +20,7 @@ import {
   type Migration,
   checksum,
   readMigrations,
+  recordStart,
 } from '@/lib/database/migrations/history'
 import {
   applyMigrations,
@@ -333,6 +334,40 @@ suite('database migrations', () => {
       await expect(markRolledBack(client, '1_first')).rejects.toMatchObject(
         refused('P3012')
       )
+    })
+
+    it('resolves the open tries of the migration it is told about', async () => {
+      const client = await open(await emptyDatabase('tries'))
+      await apply(client, [FIRST])
+      for (const name of ['2_broken', '2_broken', THIRD.name])
+        await recordStart(client, name, '')
+      await markRolledBack(client, '2_broken')
+      expect(await history(client)).toEqual([
+        '1_first finished',
+        '2_broken rolled back',
+        '2_broken rolled back',
+        '3_third failed',
+      ])
+
+      const times = () =>
+        client.$queryRawUnsafe(
+          `SELECT rolled_back_at::text FROM _prisma_migrations
+           WHERE migration_name = '2_broken' ORDER BY started_at LIMIT 2`
+        )
+      const before = await times()
+      await recordStart(client, '2_broken', '')
+      await markRolledBack(client, '2_broken')
+      expect(await times()).toEqual(before)
+
+      await markApplied(client, [THIRD], THIRD.name)
+      expect(await history(client)).toEqual([
+        '1_first finished',
+        '2_broken rolled back',
+        '2_broken rolled back',
+        '3_third rolled back',
+        '2_broken rolled back',
+        '3_third finished',
+      ])
     })
 
     it('leaves a database alone that somebody else filled', async () => {

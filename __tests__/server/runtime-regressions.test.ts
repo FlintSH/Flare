@@ -280,8 +280,13 @@ describe('serveStaticFile precompressed variants', () => {
   it('unpacks a script the build kept only compressed for a client that takes neither form', async () => {
     tempDir = await mkdtemp(path.join(os.tmpdir(), 'flare-static-'))
     const script = 'console.log("hello world")'
+    const gzipFile = path.join(tempDir, 'app.js.gz')
+    const pack = async (content: Buffer, time: number) => {
+      await writeFile(gzipFile, content)
+      await utimes(gzipFile, time, time)
+    }
     await writeFile(path.join(tempDir, 'app.js.br'), 'br-bytes')
-    await writeFile(path.join(tempDir, 'app.js.gz'), gzipSync(script))
+    await pack(gzipSync(script), 1_767_225_600)
     await writeFile(path.join(tempDir, 'font.woff2.gz'), gzipSync('font'))
     const serve = (
       headers: Record<string, string> = {},
@@ -314,6 +319,14 @@ describe('serveStaticFile precompressed variants', () => {
     const etag = plain!.headers.get('etag')!
     expect(etag).not.toBe(packed?.headers.get('etag'))
     expect((await serve({ 'if-none-match': etag }))?.status).toBe(304)
+
+    // It isn't unpacked again, which would fail here, until the file changes.
+    await pack(Buffer.alloc(gzipSync(script).length), 1_767_225_600)
+    expect(await (await serve())?.text()).toBe(script)
+    await pack(gzipSync('changed'), 1_767_225_601)
+    const changed = await serve({ 'if-none-match': etag })
+    expect(changed?.status).toBe(200)
+    expect(await changed?.text()).toBe('changed')
 
     expect(await serve({}, { name: 'nope.js' })).toBeNull()
     expect(await serve({}, { name: 'font.woff2' })).toBeNull()

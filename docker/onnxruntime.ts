@@ -51,8 +51,10 @@ function sha256(bytes: Buffer) {
 }
 
 export function installedVersion(packageDir: string): string {
-  return JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'))
-    .version
+  const manifest: { version: string } = JSON.parse(
+    readFileSync(join(packageDir, 'package.json'), 'utf8')
+  )
+  return manifest.version
 }
 
 /** The library npm installed. Its folder names the Node-API version. */

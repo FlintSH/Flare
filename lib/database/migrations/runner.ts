@@ -280,8 +280,8 @@ export async function markApplied(
       `The migration \`${name}\` is already recorded as applied in the database.`
     )
   await client.$transaction(async (tx) => {
-    if (!history) await createHistory(tx)
-    for (const row of failedRows(rows)) await recordRollback(tx, row.id)
+    if (history) await recordRollback(tx, name)
+    else await createHistory(tx)
     await recordApplied(tx, name, script)
   })
 }
@@ -308,5 +308,5 @@ export async function markRolledBack(
       'P3012',
       `Migration \`${name}\` cannot be rolled back because it is not in a failed state.`
     )
-  for (const row of failedRows(rows)) await recordRollback(client, row.id)
+  await recordRollback(client, name)
 }
