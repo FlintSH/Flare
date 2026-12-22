@@ -98,7 +98,7 @@ Send file routes to the application. Do not publish the uploads directory as an 
 
 Flare sends `Cache-Control: private, no-store` with content, downloads, signed-URL redirects, and access denials for private and password-protected files, so a CDN or caching proxy that follows origin headers does not store them. Do not add rules that cache `/api/files/` or `/raw` paths regardless of those headers. Public files without a password can be cached: video at `/api/files/{path}` with `public, max-age=31536000`, and thumbnails at `/api/files/{id}/thumbnail` with `public, max-age=31536000, immutable`. When someone makes such a file private or adds a password, purge both paths from your CDN. Flare cannot recall a copy that a cache or browser already holds; browsers keep theirs until it expires or their cache is cleared.
 
-Flare's own scripts, stylesheets and fonts are served from `/assets/` with a content hash in each name and `public, max-age=31536000, immutable`, so a CDN can keep them; an update brings new names, so nothing needs purging. Custom CSS may load Inter by name from `/fonts/inter/`, where the TTF files stay, and `Inter-latin.woff2` and `Inter-other.woff2` keep the addresses Flare 3.1 and 3.2 gave them; those are sent `public, max-age=86400`.
+Flare's own scripts, stylesheets and fonts are served from `/assets/` with a content hash in each name and `public, max-age=31536000, immutable`, so a CDN can keep them; an update brings new names, so nothing needs purging. Custom CSS may load Inter by name from `/fonts/inter/`, where the TTF files stay, and `Inter-latin.woff2` and `Inter-other.woff2` keep the addresses Flare 3.1 and 3.2.0 gave them; those are sent `public, max-age=86400`.
 
 Earlier releases sent `public, max-age=31536000` for every video at `/api/files/{path}`, including private and password-protected ones. If a CDN or shared cache sits in front of Flare, purge its cached `/api/files/` paths once after upgrading. Purging the whole prefix is simplest; public content is fetched again on the next request.
 
@@ -198,7 +198,7 @@ Flare compresses its pages and JSON answers itself, with gzip, for any client wh
 
 Your proxy needs no compression setting for Flare. Caddy's `encode` and nginx's `gzip` leave an answer that already has a `Content-Encoding` as it is. If your proxy compresses file content, those files lose their `Content-Length`; see [downloads show no size or progress](./troubleshooting#downloads-show-no-size-or-progress).
 
-Flare 3.2 compressed the same pages but no API answers. Builds of `main` after 3.2.0 that ran on Bun, before this was fixed, sent both uncompressed.
+Flare 3.2.0 compressed the same pages but no API answers. Builds of `main` after 3.2.0 that ran on Bun, before this was fixed, sent both uncompressed.
 
 ## Security headers
 

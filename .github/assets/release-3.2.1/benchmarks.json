@@ -1,0 +1,519 @@
+{
+  "about": {
+    "versions": {
+      "3.2.0": "v3.2.0 (Next.js 16, Node.js 24)",
+      "3.2.1": "page loads: the release build. Load, memory and restarts: 88982554, a few small fixes before it (Hono, Bun 1.5.0)"
+    },
+    "machine": "8 vCPUs, 62 GB of memory, Linux. Client, server and PostgreSQL on the same machine, no TLS and no proxy",
+    "library": "20,005 files for load, memory and restarts",
+    "units": "MB is 1,000,000 bytes. Values are medians of the runs listed with them, unless they say otherwise",
+    "not_measured": [
+      "uploads",
+      "sign-in",
+      "search",
+      "servers with little memory"
+    ]
+  },
+  "image": {
+    "unpacked": {
+      "linux/amd64": {
+        "what": "all files in the image",
+        "unit": "MB",
+        "3.2.0": 1558.1,
+        "3.2.1": 890.3
+      },
+      "linux/arm64": {
+        "what": "all files in the image",
+        "unit": "MB",
+        "3.2.0": 1474.9,
+        "3.2.1": 834
+      }
+    },
+    "download": {
+      "linux/amd64": {
+        "what": "compressed layers, as Docker Hub lists them",
+        "unit": "MB",
+        "3.2.0": 505.6,
+        "3.2.1": 357.7
+      },
+      "linux/arm64": {
+        "what": "compressed layers, as Docker Hub lists them",
+        "unit": "MB",
+        "3.2.0": 477.6,
+        "3.2.1": 342.5
+      }
+    },
+    "npm_packages": {
+      "3.2.0": 477,
+      "3.2.1": 203
+    },
+    "parts_amd64": [
+      {
+        "part": "npm packages",
+        "unit": "MB",
+        "3.2.0": 785.7,
+        "3.2.1": 167.4
+      },
+      {
+        "part": "ffmpeg, curl and libraries",
+        "unit": "MB",
+        "3.2.0": 459.6,
+        "3.2.1": 451.3
+      },
+      {
+        "part": "Runtime",
+        "unit": "MB",
+        "3.2.0": 152,
+        "3.2.1": 159.2
+      },
+      {
+        "part": "Debian",
+        "unit": "MB",
+        "3.2.0": 80.8,
+        "3.2.1": 78.9
+      },
+      {
+        "part": "Flare itself",
+        "unit": "MB",
+        "3.2.0": 43.4,
+        "3.2.1": 15.9
+      },
+      {
+        "part": "pnpm",
+        "unit": "MB",
+        "3.2.0": 36.7,
+        "3.2.1": 17.5
+      }
+    ],
+    "download_of_every_release_amd64": [
+      { "version": "1.0.0", "MB": 586.1 },
+      { "version": "1.1.0", "MB": 593.9 },
+      { "version": "1.1.1", "MB": 593.9 },
+      { "version": "1.2.0", "MB": 594.1 },
+      { "version": "1.2.1", "MB": 566.5 },
+      { "version": "1.3.0", "MB": 573.3 },
+      { "version": "1.3.1", "MB": 645.7 },
+      { "version": "1.4.0", "MB": 580.5 },
+      { "version": "1.4.1", "MB": 580.6 },
+      { "version": "1.4.2", "MB": 580.6 },
+      { "version": "1.5.0", "MB": 577.4 },
+      { "version": "1.5.1", "MB": 577.4 },
+      { "version": "1.5.2", "MB": 636.5 },
+      { "version": "1.6.0", "MB": 1025.9 },
+      { "version": "1.6.1", "MB": 1027.9 },
+      { "version": "1.6.2", "MB": 1028.7 },
+      { "version": "1.7.0", "MB": 1028.7 },
+      { "version": "1.7.1", "MB": 1028.6 },
+      { "version": "1.7.2", "MB": 1028.8 },
+      { "version": "1.7.3", "MB": 1029.1 },
+      { "version": "1.7.4", "MB": 1028.9 },
+      { "version": "1.7.5", "MB": 992.3 },
+      { "version": "1.7.6", "MB": 932.8 },
+      { "version": "2.0.0", "MB": 958.1 },
+      { "version": "2.1.0", "MB": 961.6 },
+      { "version": "3.0.0", "MB": 968.5 },
+      { "version": "3.0.1", "MB": 968.6 },
+      { "version": "3.1.0", "MB": 986.4 },
+      { "version": "3.2.0", "MB": 505.6 },
+      { "version": "3.2.1", "MB": 357.7 }
+    ]
+  },
+  "page_loads": {
+    "how": "Chrome, empty cache, its Fast 4G preset, versions taking turns. Milliseconds from the navigation",
+    "pages": [
+      {
+        "what": "Shared picture: the whole picture shows",
+        "unit": "ms",
+        "3.2.0": 1807.1,
+        "3.2.1": 1245.1,
+        "runs": {
+          "3.2.0": [
+            1774.4, 1863.3, 1776.6, 1855.3, 1818.7, 1780.3, 1777.4, 2113.4,
+            1757.4, 1800.7, 1815.6, 1787.2, 1803.4, 1810.7, 1831.8, 1813.6
+          ],
+          "3.2.1": [
+            1225.3, 1222.2, 1240.9, 1242.5, 1251.1, 1234.1, 1253.1, 1256,
+            1252.1, 1260.9, 1252.1, 1241.7, 1228.4, 1244.5, 1245.7, 1387.3
+          ]
+        }
+      },
+      {
+        "what": "Shared video: the first frame shows",
+        "unit": "ms",
+        "3.2.0": 1482,
+        "3.2.1": 640,
+        "runs": {
+          "3.2.0": [1484, 1480, 1492, 1480, 1484, 1488, 1480, 1472],
+          "3.2.1": [620, 632, 788, 620, 644, 676, 644, 636]
+        }
+      },
+      {
+        "what": "Shared code: the code shows",
+        "unit": "ms",
+        "3.2.0": 1570,
+        "3.2.1": 1332,
+        "runs": {
+          "3.2.0": [1544, 1556, 1568, 1572, 1564, 1592, 1588, 1576],
+          "3.2.1": [1332, 1356, 1332, 1320, 1340, 1312, 1348, 1316]
+        }
+      },
+      {
+        "what": "Library: the first file name shows",
+        "unit": "ms",
+        "3.2.0": 1958,
+        "3.2.1": 1280,
+        "runs": {
+          "3.2.0": [1968, 1916, 1984, 1936, 1948, 2008, 1944, 2140],
+          "3.2.1": [1304, 1280, 1276, 1304, 1280, 1268, 1280, 1336]
+        }
+      },
+      {
+        "what": "Library: the first thumbnail shows",
+        "unit": "ms",
+        "3.2.0": 2132,
+        "3.2.1": 1414,
+        "runs": {
+          "3.2.0": [2128, 2088, 2144, 2120, 2136, 2220, 2128, 2324],
+          "3.2.1": [1460, 1408, 1396, 1416, 1412, 1404, 1416, 1416]
+        }
+      },
+      {
+        "what": "Library: anything at all shows",
+        "unit": "ms",
+        "3.2.0": 704,
+        "3.2.1": 1280,
+        "runs": {
+          "3.2.0": [716, 696, 716, 684, 684, 828, 676, 712],
+          "3.2.1": [1304, 1280, 1276, 1304, 1280, 1268, 1280, 1336]
+        }
+      }
+    ],
+    "shared_picture": {
+      "note": "3.2.0 fades the picture in, and its time runs to the end of the fade",
+      "without_throttling": {
+        "what": "Shared picture: the whole picture shows, no throttling",
+        "unit": "ms",
+        "3.2.0": 439.4,
+        "3.2.1": 229.3,
+        "runs": {
+          "3.2.0": [
+            406, 571.4, 408, 428.2, 458.1, 418.7, 438.8, 443.4, 405.4, 440,
+            570.5, 476.9, 441.1, 391.8, 450.1, 395.9
+          ],
+          "3.2.1": [
+            187.1, 232.9, 216.8, 229.9, 241.9, 230.9, 233.4, 257, 229.5, 215.8,
+            229.1, 218.4, 219.7, 263.3, 204.4, 210.3
+          ]
+        }
+      },
+      "requests": {
+        "3.2.0": [
+          { "kind": "html", "start_ms": 0.2, "end_ms": 183.3, "KB": 11.4 },
+          { "kind": "font", "start_ms": 176.4, "end_ms": 658.5, "KB": 106.4 },
+          { "kind": "css", "start_ms": 177.7, "end_ms": 359.1, "KB": 1.9 },
+          { "kind": "css", "start_ms": 177.8, "end_ms": 427.7, "KB": 19.9 },
+          { "kind": "image", "start_ms": 178.6, "end_ms": 1412.6, "KB": 639.2 },
+          { "kind": "js", "start_ms": 178.7, "end_ms": 372, "KB": 4.4 },
+          { "kind": "js", "start_ms": 178.7, "end_ms": 391.4, "KB": 9 },
+          { "kind": "js", "start_ms": 178.8, "end_ms": 763.3, "KB": 72.5 },
+          { "kind": "js", "start_ms": 178.8, "end_ms": 716.2, "KB": 45.2 },
+          { "kind": "js", "start_ms": 178.8, "end_ms": 585.9, "KB": 5 },
+          { "kind": "js", "start_ms": 178.9, "end_ms": 632.3, "KB": 7.3 },
+          { "kind": "js", "start_ms": 178.9, "end_ms": 774.4, "KB": 8.4 },
+          { "kind": "js", "start_ms": 178.9, "end_ms": 818.4, "KB": 10.4 },
+          { "kind": "js", "start_ms": 179, "end_ms": 855.3, "KB": 13.5 },
+          { "kind": "js", "start_ms": 179, "end_ms": 971.2, "KB": 15.8 },
+          { "kind": "js", "start_ms": 179, "end_ms": 966.9, "KB": 8 },
+          { "kind": "js", "start_ms": 179.1, "end_ms": 990.1, "KB": 1.9 },
+          { "kind": "js", "start_ms": 179.1, "end_ms": 1044.9, "KB": 11.1 },
+          { "kind": "js", "start_ms": 179.1, "end_ms": 1074.5, "KB": 8.4 },
+          { "kind": "js", "start_ms": 179.2, "end_ms": 1145.1, "KB": 1.6 },
+          { "kind": "js", "start_ms": 179.2, "end_ms": 1167.4, "KB": 8.6 },
+          { "kind": "js", "start_ms": 179.2, "end_ms": 1190.3, "KB": 15 },
+          { "kind": "js", "start_ms": 179.3, "end_ms": 1234.5, "KB": 11.1 },
+          { "kind": "js", "start_ms": 179.3, "end_ms": 1261.2, "KB": 9.3 },
+          { "kind": "image", "start_ms": 538.9, "end_ms": 889.4, "KB": 1.7 },
+          { "kind": "fetch", "start_ms": 1277.5, "end_ms": 1447, "KB": 0.9 },
+          { "kind": "fetch", "start_ms": 1665.7, "end_ms": null, "KB": 0 },
+          { "kind": "fetch", "start_ms": 1295.8, "end_ms": 1494, "KB": 0.5 },
+          { "kind": "fetch", "start_ms": 1494, "end_ms": 1665.7, "KB": 0.5 },
+          { "kind": "fetch", "start_ms": 1843.2, "end_ms": null, "KB": 0 }
+        ],
+        "3.2.1": [
+          { "kind": "html", "start_ms": 0.2, "end_ms": 175.8, "KB": 5.4 },
+          { "kind": "font", "start_ms": 178, "end_ms": 571.7, "KB": 106.3 },
+          { "kind": "css", "start_ms": 179.2, "end_ms": 407.1, "KB": 19.3 },
+          { "kind": "image", "start_ms": 179.3, "end_ms": 581.3, "KB": 2.9 },
+          { "kind": "image", "start_ms": 180.5, "end_ms": 1115.2, "KB": 639.1 }
+        ]
+      }
+    }
+  },
+  "load": {
+    "how": "64 connections, each asking again as soon as it has an answer. 2 seconds of warmup, then 10 measured. Five runs each",
+    "raw_file": [
+      {
+        "what": "a 429,936 byte PNG",
+        "unit": "requests/s",
+        "3.2.0": 423.8,
+        "3.2.1": 3057.8,
+        "runs": {
+          "3.2.0": [424.1, 341.2, 436.7, 423.8, 349.3],
+          "3.2.1": [3057.8, 2989.9, 3174.2, 3028.2, 3110.6]
+        }
+      },
+      {
+        "what": "median wait",
+        "unit": "ms",
+        "3.2.0": 149.7,
+        "3.2.1": 20.5,
+        "runs": {
+          "3.2.0": [149.7, 171.9, 146.2, 148.3, 176.7],
+          "3.2.1": [20.5, 20.8, 19.6, 20.6, 20.1]
+        }
+      },
+      {
+        "what": "99th percentile wait",
+        "unit": "ms",
+        "3.2.0": 211,
+        "3.2.1": 36.2,
+        "runs": {
+          "3.2.0": [211, 484.4, 183.3, 200.1, 349.4],
+          "3.2.1": [35.8, 39.6, 36.2, 36.9, 35.8]
+        }
+      }
+    ],
+    "mixed": [
+      {
+        "what": "three share pages, two files, a thumbnail and a short link, at random",
+        "unit": "requests/s",
+        "3.2.0": 282.3,
+        "3.2.1": 3095.2,
+        "runs": {
+          "3.2.0": [269, 282.6, 288, 279.9, 282.3],
+          "3.2.1": [3165.4, 3174.8, 3095.2, 3061.9, 3093.2]
+        }
+      },
+      {
+        "what": "median wait",
+        "unit": "ms",
+        "3.2.0": 256.1,
+        "3.2.1": 22.2,
+        "runs": {
+          "3.2.0": [269.7, 256.1, 253.7, 262.5, 255.7],
+          "3.2.1": [21.9, 22, 22.2, 22.4, 22.4]
+        }
+      },
+      {
+        "what": "99th percentile wait",
+        "unit": "ms",
+        "3.2.0": 571.7,
+        "3.2.1": 38.2,
+        "runs": {
+          "3.2.0": [571.7, 600, 528.2, 488.8, 608.2],
+          "3.2.1": [37.2, 36.5, 40.4, 41.8, 38.2]
+        }
+      }
+    ],
+    "share_page": [
+      {
+        "what": "the HTML of one share page",
+        "unit": "requests/s",
+        "3.2.0": 176,
+        "3.2.1": 2235.2,
+        "runs": {
+          "3.2.0": [174.3, 180.4, 195.3, 176, 173.6],
+          "3.2.1": [2195.3, 2261.3, 2285.8, 2235.2, 2149.1]
+        }
+      },
+      {
+        "what": "median wait",
+        "unit": "ms",
+        "3.2.0": 341.9,
+        "3.2.1": 28.3,
+        "runs": {
+          "3.2.0": [353.3, 323.6, 322.4, 348.7, 341.9],
+          "3.2.1": [28.8, 28.1, 27.8, 28.3, 29.3]
+        }
+      },
+      {
+        "what": "99th percentile wait",
+        "unit": "ms",
+        "3.2.0": 489.5,
+        "3.2.1": 42.4,
+        "runs": {
+          "3.2.0": [489.5, 549.1, 419.7, 470, 608.6],
+          "3.2.1": [42.5, 42.4, 40.3, 42.3, 48.7]
+        }
+      }
+    ],
+    "one_second_of_share_pages": {
+      "note": "a separate run that kept the finish time of every answer, which the dots show",
+      "3.2.0": 171,
+      "3.2.1": 1861
+    }
+  },
+  "memory": {
+    "how": "resident memory of the Flare server and its child processes, without PostgreSQL, read every 50 ms: 5 seconds idle, 30 seconds of the mixed load, 15 seconds idle. Five fresh starts each",
+    "peak": {
+      "what": "peak",
+      "unit": "MB",
+      "3.2.0": 1227.5,
+      "3.2.1": 316.7,
+      "runs": {
+        "3.2.0": [1227.5, 1233.9, 1174.2, 1213.8, 1231.7],
+        "3.2.1": [316.7, 319.2, 314.2, 316.8, 313]
+      }
+    },
+    "idle": {
+      "what": "before any request",
+      "unit": "MB",
+      "3.2.0": 190.5,
+      "3.2.1": 121,
+      "runs": {
+        "3.2.0": [189.9, 190.6, 189.3, 232.6, 190.5],
+        "3.2.1": [120.6, 121.1, 120.8, 121, 121.3]
+      }
+    },
+    "after": {
+      "what": "15 seconds after the load",
+      "unit": "MB",
+      "3.2.0": 1004.7,
+      "3.2.1": 170.4,
+      "runs": {
+        "3.2.0": [1004.7, 1031.5, 983.6, 1016.6, 996.1],
+        "3.2.1": [171.6, 170.4, 170.3, 172.2, 169.7]
+      }
+    },
+    "requests_answered": {
+      "what": "answered in the 30 seconds",
+      "unit": "requests",
+      "3.2.0": 8500,
+      "3.2.1": 92217,
+      "runs": {
+        "3.2.0": [8756, 8751, 8335, 8500, 8412],
+        "3.2.1": [91427, 92648, 92217, 93630, 91413]
+      }
+    }
+  },
+  "restart": {
+    "how": "each version's start script: database check, migrations with nothing pending, server. Without Docker's own start time. Five each",
+    "healthy": {
+      "what": "start script to a healthy answer",
+      "unit": "ms",
+      "3.2.0": 3532.2,
+      "3.2.1": 1739,
+      "runs": {
+        "3.2.0": [3609, 3529.4, 3532.2, 3500.4, 3558.4],
+        "3.2.1": [1819.7, 1735.8, 1719.1, 1739, 1774.8]
+      }
+    },
+    "first_page": {
+      "what": "the first share page after it",
+      "unit": "ms",
+      "3.2.0": 632.6,
+      "3.2.1": 76.3,
+      "runs": {
+        "3.2.0": [644.6, 632.6, 698.3, 600.4, 586.2],
+        "3.2.1": [83.6, 71.5, 69.3, 76.3, 77.2]
+      }
+    }
+  },
+  "build": {
+    "clean_build": {
+      "what": "clean production build with the type check",
+      "unit": "ms",
+      "3.2.0": 54657.3,
+      "3.2.1": 43591,
+      "runs": {
+        "3.2.0": [54657.3, 50544.2, 54881.8],
+        "3.2.1": [43591, 44546.3, 43106.9]
+      }
+    },
+    "clean_build_without_types": {
+      "what": "clean production build without it, as the image is built",
+      "unit": "ms",
+      "3.2.0": 27356.3,
+      "3.2.1": 14570.3,
+      "runs": {
+        "3.2.0": [26211.7, 27356.3, 27498.1],
+        "3.2.1": [14320, 14913.9, 14570.3]
+      }
+    },
+    "lint": {
+      "what": "lint without a cache",
+      "unit": "ms",
+      "3.2.0": 20463.4,
+      "3.2.1": 19859.9,
+      "runs": {
+        "3.2.0": [20463.4, 20473.9, 20212.2],
+        "3.2.1": [21637.3, 19859.9, 19185.7]
+      }
+    },
+    "github_actions": [
+      {
+        "what": "Docker image, amd64: build and push",
+        "unit": "s",
+        "3.2.0": 184.5,
+        "3.2.1": 125.5,
+        "runs": {
+          "3.2.0": [
+            184, 175, 165, 194, 167, 188, 197, 188, 189, 168, 208, 190, 159,
+            189, 161, 173, 195, 182, 185, 159
+          ],
+          "3.2.1": [
+            111, 126, 116, 112, 115, 111, 179, 135, 133, 141, 114, 125, 143, 138
+          ]
+        }
+      },
+      {
+        "what": "Docker image, arm64: build and push",
+        "unit": "s",
+        "3.2.0": 159,
+        "3.2.1": 114.5,
+        "runs": {
+          "3.2.0": [
+            126, 165, 162, 160, 155, 173, 202, 151, 158, 199, 120, 181, 175,
+            155, 157, 163, 172, 150, 153, 149
+          ],
+          "3.2.1": [
+            123, 98, 112, 101, 116, 101, 140, 131, 153, 99, 113, 108, 124, 153
+          ]
+        }
+      },
+      {
+        "what": "Build check: production build with types",
+        "unit": "s",
+        "3.2.0": 62,
+        "3.2.1": 44.5,
+        "runs": {
+          "3.2.0": [
+            77, 69, 59, 59, 48, 59, 62, 57, 71, 68, 60, 63, 62, 60, 70, 54, 54,
+            61, 65, 64, 70, 69
+          ],
+          "3.2.1": [
+            47, 55, 42, 40, 48, 50, 44, 46, 45, 43, 41, 48, 48, 43, 36, 38, 39,
+            45
+          ]
+        }
+      },
+      {
+        "what": "Code quality: lint, types and all tests",
+        "unit": "s",
+        "3.2.0": 216,
+        "3.2.1": 244,
+        "runs": {
+          "3.2.0": [
+            268, 274, 202, 222, 149, 177, 192, 181, 216, 174, 202, 216, 236,
+            334, 168, 232, 239, 191, 209, 219, 212, 274, 255
+          ],
+          "3.2.1": [
+            220, 170, 182, 234, 280, 266, 275, 251, 187, 194, 330, 202, 219,
+            245, 244, 284, 281
+          ]
+        }
+      }
+    ],
+    "github_actions_note": "every push to main since December 10, without the commit that made the switch (29ac5b30)"
+  }
+}

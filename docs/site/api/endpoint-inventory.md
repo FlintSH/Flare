@@ -307,7 +307,7 @@ The two `/.well-known/` documents, registration, token, and revocation read no c
 
 Public does not mean unrestricted mutation: registration can be closed and bootstrap stops once a user exists. With closed registration, account creation additionally requires an active [invite](./invites#register-with-an-invite). Email one-time-token routes are listed separately because possession of the relevant action token is their authorization.
 
-Until setup has created the first administrator, `POST /api/auth/register` answers `404` with an empty body, with or without an `invite`, and SSO sign-in creates no account; only `POST /api/setup` creates the first account. In 3.2 and earlier, a registration could create it, as an administrator. Instances that have finished setup see no change.
+Until setup has created the first administrator, `POST /api/auth/register` answers `404` with an empty body, with or without an `invite`, and SSO sign-in creates no account; only `POST /api/setup` creates the first account. In 3.2.0 and earlier, a registration could create it, as an administrator. Instances that have finished setup see no change.
 
 While the saved settings can't be read, because the database is unavailable or the saved document is invalid, routes that need them fail instead of using the defaults: `GET /api/settings` and `POST /api/auth/register` answer `500`, and `GET /api/auth/registration-status` answers `{ "enabled": false, "message": "Registration is currently unavailable." }`. Earlier builds answered with the default settings, which allow registration. See [troubleshooting](/hosting/troubleshooting#couldn-t-load-this-page).
 
@@ -329,7 +329,7 @@ Every route that sets an account's name, address, or password applies one set of
 | `signout`                                                               | POST      | Ends the session.                                                                                                                                                                                                                            |
 | `error`                                                                 | GET       | Redirects to `/auth/login` with the same query.                                                                                                                                                                                              |
 
-Anything else answers `404` with `{ "error": "Unknown auth action" }`. That includes routes Flare 3.2 answered through next-auth: its `GET signout` and `verify-request` pages, `_log`, and `POST signin/{provider}` for a provider other than `oidc`. In Flare 3.2, `GET signin` and `GET signin/oidc` also led to the sign-in page; some rolling builds from December 2026 answered `404` for the first and started SSO from the second.
+Anything else answers `404` with `{ "error": "Unknown auth action" }`. That includes routes Flare 3.2.0 answered through next-auth: its `GET signout` and `verify-request` pages, `_log`, and `POST signin/{provider}` for a provider other than `oidc`. In Flare 3.2.0, `GET signin` and `GET signin/oidc` also led to the sign-in page; some rolling builds from December 2026 answered `404` for the first and started SSO from the second.
 
 ## Maintaining an integration
 

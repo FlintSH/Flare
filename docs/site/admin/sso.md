@@ -38,7 +38,7 @@ The sign-in button starts SSO with a `POST` that carries the page's CSRF token. 
 - It carries a `nonce`. Flare sends none, so a token with one was issued for another request.
 - Its `at_hash` doesn't match the access token issued with it.
 
-Flare 3.2 and earlier made the same checks through next-auth, but accepted only RS256 signatures; Flare now accepts any algorithm the provider's published key supports, such as ES256. Some rolling builds from December 2026 checked only the signature, issuer, audience and expiry, allowed 15 seconds of clock difference, and started SSO from a plain link.
+Flare 3.2.0 and earlier made the same checks through next-auth, but accepted only RS256 signatures; Flare now accepts any algorithm the provider's published key supports, such as ES256. Some rolling builds from December 2026 checked only the signature, issuer, audience and expiry, allowed 15 seconds of clock difference, and started SSO from a plain link.
 
 When a provider replaces a signing key, even under the same key ID, Flare fetches the key set again as soon as a token doesn't verify with its saved copy, at most once every 30 seconds. Some rolling builds kept refusing sign-ins for up to 10 minutes after such a change.
 
@@ -70,7 +70,7 @@ A session that ends without a sign-out, for example one an administrator revokes
 
 ## Account creation and identity
 
-Flare identifies an OIDC account by **issuer and subject**, not by its email alone. A provider that sends the subject as a number, such as `12345`, links the account as that number's text, as Flare 3.2 and earlier did; some rolling builds from December 2026 refused such sign-ins. New provisioned accounts inherit **Everyone**, just like local registrations. Assign additional roles through **Users** when needed. Provider groups or role claims are not mapped to Flare roles; changing identity-provider membership does not edit Flare role assignments. Existing OIDC accounts keep their assigned Flare roles on sign-in.
+Flare identifies an OIDC account by **issuer and subject**, not by its email alone. A provider that sends the subject as a number, such as `12345`, links the account as that number's text, as Flare 3.2.0 and earlier did; some rolling builds from December 2026 refused such sign-ins. New provisioned accounts inherit **Everyone**, just like local registrations. Assign additional roles through **Users** when needed. Provider groups or role claims are not mapped to Flare roles; changing identity-provider membership does not edit Flare role assignments. Existing OIDC accounts keep their assigned Flare roles on sign-in.
 
 | Situation                                                             | Result                                      |
 | --------------------------------------------------------------------- | ------------------------------------------- |
@@ -82,7 +82,7 @@ Flare identifies an OIDC account by **issuer and subject**, not by its email alo
 | New identity without an email                                         | Sign-in rejected                            |
 | New identity without verified email when required                     | Sign-in rejected                            |
 
-When the ID token has no email, Flare asks the provider's userinfo endpoint for the same subject and takes both the address and `email_verified` from that answer. An `email_verified` in the ID token without an address there vouches for nothing, so an address userinfo doesn't mark verified counts as unverified. Flare 3.2 and earlier read only the ID token and refused such a sign-in. Some rolling builds from December 2026 took the ID token's `email_verified` for the userinfo address.
+When the ID token has no email, Flare asks the provider's userinfo endpoint for the same subject and takes both the address and `email_verified` from that answer. An `email_verified` in the ID token without an address there vouches for nothing, so an address userinfo doesn't mark verified counts as unverified. Flare 3.2.0 and earlier read only the ID token and refused such a sign-in. Some rolling builds from December 2026 took the ID token's `email_verified` for the userinfo address.
 
 Precreating a local user with the same email does **not** provision an SSO identity. An explicit account-linking flow is not available. Local users continue using their password, and linked users use their original provider identity. Older configuration data containing `allowLinking` may be accepted, but that field is ignored.
 

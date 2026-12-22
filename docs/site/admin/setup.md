@@ -22,7 +22,7 @@ Enter a username, email address, and password of at least eight characters and a
 
 The initial administrator is explicitly exempt from required email verification so an optional email step cannot lock you out. That exemption does not prove ownership of the address and does not, on its own, enable password recovery. Verify a recovery address after email is configured.
 
-Only this form creates the first account. Until it has, registration is closed to everyone, invite links included: `POST /api/auth/register` answers `404` with an empty body, as it does while registration is closed, and SSO sign-in creates no account. In 3.2 and earlier, a registration sent before setup created the first account, as an administrator, and setup could no longer run. Instances that have finished setup see no change.
+Only this form creates the first account. Until it has, registration is closed to everyone, invite links included: `POST /api/auth/register` answers `404` with an empty body, as it does while registration is closed, and SSO sign-in creates no account. In 3.2.0 and earlier, a registration sent before setup created the first account, as an administrator, and setup could no longer run. Instances that have finished setup see no change.
 
 ## 2. Choose storage
 

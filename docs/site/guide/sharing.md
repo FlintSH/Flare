@@ -124,7 +124,7 @@ On a share page, video and audio play in the browser's built-in player. It arriv
 
 <Screenshot src="/screenshots/sharing/player-audio.webp" alt="An audio share page: a small card with the file's icon, name, type and size, the browser's audio player with play, the position, the timeline and volume, and Download, Copy link and Open original under it" caption="Audio gets a small card with the browser's player above the actions." />
 
-Flare 3.1 and 3.2 played share-page video and audio in Flare's own player, described below. Custom CSS written for it, through `data-flare-player="video"` or `data-flare-player="audio"`, no longer matches anything on a share page.
+Flare 3.1 and 3.2.0 played share-page video and audio in Flare's own player, described below. Custom CSS written for it, through `data-flare-player="video"` or `data-flare-player="audio"`, no longer matches anything on a share page.
 
 #### Flare's player
 

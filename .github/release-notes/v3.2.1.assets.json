@@ -1,0 +1,150 @@
+[
+  {
+    "source": ".github/assets/release-3.2.1/trailer.webp",
+    "name": "trailer.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/trailer-phone.webp",
+    "name": "trailer-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/trailer-still.webp",
+    "name": "trailer-still.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/trailer-still-phone.webp",
+    "name": "trailer-still-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/summary.webp",
+    "name": "summary.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/summary-phone.webp",
+    "name": "summary-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/download-history.webp",
+    "name": "download-history.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/download-history-phone.webp",
+    "name": "download-history-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/image-parts.webp",
+    "name": "image-parts.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/image-parts-phone.webp",
+    "name": "image-parts-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/image-map.webp",
+    "name": "image-map.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/image-map-phone.webp",
+    "name": "image-map-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/page-load.webp",
+    "name": "page-load.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/page-load-phone.webp",
+    "name": "page-load-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/page-load-still.webp",
+    "name": "page-load-still.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/page-load-still-phone.webp",
+    "name": "page-load-still-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/page-requests.webp",
+    "name": "page-requests.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/page-requests-phone.webp",
+    "name": "page-requests-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/page-types.webp",
+    "name": "page-types.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/page-types-phone.webp",
+    "name": "page-types-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/one-second.webp",
+    "name": "one-second.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/one-second-phone.webp",
+    "name": "one-second-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/one-second-still.webp",
+    "name": "one-second-still.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/one-second-still-phone.webp",
+    "name": "one-second-still-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/waiting.webp",
+    "name": "waiting.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/waiting-phone.webp",
+    "name": "waiting-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/memory.webp",
+    "name": "memory.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/memory-phone.webp",
+    "name": "memory-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/restart.webp",
+    "name": "restart.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/restart-phone.webp",
+    "name": "restart-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/build-times.webp",
+    "name": "build-times.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/build-times-phone.webp",
+    "name": "build-times-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/maintenance.webp",
+    "name": "maintenance.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/maintenance-phone.webp",
+    "name": "maintenance-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/delete-folder.webp",
+    "name": "delete-folder.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/delete-folder-phone.webp",
+    "name": "delete-folder-phone.webp"
+  },
+  {
+    "source": ".github/assets/release-3.2.1/benchmarks.json",
+    "name": "benchmarks.json"
+  }
+]
