@@ -599,6 +599,12 @@ export function cacheHeaders(
 }
 
 /**
+ * A `416` refuses one request's `Range`, and shared caches key on the URL
+ * alone, so none may keep it in place of the file.
+ */
+const REFUSED_RANGE_CACHE = { 'Cache-Control': 'private, no-store' }
+
+/**
  * Send the stored bytes of a file the requester may read, honoring one
  * `Range` header. A stored object that is gone answers 404; other storage
  * failures are thrown.
@@ -663,7 +669,7 @@ export async function serveFile(
             'Content-Range': `bytes */${size}`,
             'Accept-Ranges': 'bytes',
             ...guard,
-            ...cacheControl,
+            ...REFUSED_RANGE_CACHE,
           },
         })
       if (!range)
@@ -731,7 +737,7 @@ export async function serveFile(
           'Content-Range': `bytes */${size}`,
           'Accept-Ranges': 'bytes',
           ...guard,
-          ...cacheControl,
+          ...REFUSED_RANGE_CACHE,
         },
       })
     }

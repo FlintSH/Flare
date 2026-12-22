@@ -180,6 +180,8 @@ describe.each([
         expect(response.headers.get('x-content-type-options')).toBe('nosniff')
       }
       if (route === 'raw') expect(state.views).toBe(0)
+      // The file itself is public for a year; its refusal must not be.
+      expect(response.headers.get('cache-control')).toBe('private, no-store')
     })
   })
 })
