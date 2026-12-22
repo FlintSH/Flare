@@ -1,0 +1,28 @@
+#!/bin/sh
+# The image's health check. It asks Flare in this container at the address and
+# port it listens on, which lib/http/listen-address.ts reads from the same
+# variables.
+
+host=${FLARE_LISTEN_HOST:-}
+if [ -z "$host" ]; then
+  # Only an IP address counts here. A name is the container's own.
+  case ${HOSTNAME:-} in
+    *:*) host=$HOSTNAME ;;
+    *[!0-9.]*) ;;
+    *.*) host=$HOSTNAME ;;
+  esac
+fi
+host=${host#\[}
+host=${host%\]}
+case $host in
+  '' | 0.0.0.0 | :: | localhost) hosts='127.0.0.1 [::1]' ;;
+  *:*) hosts=[$host] ;;
+  *) hosts=$host ;;
+esac
+
+# Without a proxy, which Docker's settings can give to every container: this
+# wget would send its request there, whatever no_proxy says.
+for host in $hosts; do
+  wget -q -Y off -T 3 -O - "http://$host:${PORT:-3000}/api/health" && exit 0
+done
+exit 1

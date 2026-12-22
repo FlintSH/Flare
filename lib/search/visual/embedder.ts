@@ -1,4 +1,5 @@
 import { loggers } from '@/lib/logger'
+import { childScriptPath } from '@/lib/runtime/child-scripts'
 import { modelProcess } from '@/lib/runtime/model-process'
 
 import { modelDirectory } from './model'
@@ -6,7 +7,7 @@ import { modelDirectory } from './model'
 const embedder = modelProcess({
   key: 'flare.search.visualEmbedder',
   name: 'Visual search embedder',
-  script: ['scripts', 'visual-search', 'embedder.mjs'],
+  script: () => childScriptPath('scripts/visual-search/embedder.mjs'),
   args: () => [modelDirectory().path],
   // Stops after five idle minutes, returning its memory.
   idleMs: 5 * 60 * 1000,

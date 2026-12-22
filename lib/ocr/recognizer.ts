@@ -5,6 +5,7 @@ import {
 } from '@/lib/files/stored-image'
 import { loadSharp } from '@/lib/files/thumbnail'
 import { loggers } from '@/lib/logger'
+import { childScriptPath } from '@/lib/runtime/child-scripts'
 import { modelProcess } from '@/lib/runtime/model-process'
 
 import { ocrModelDirectory } from './model'
@@ -24,7 +25,7 @@ const DETECTION_SIDE = 1920
 const recognizer = modelProcess({
   key: 'flare.ocr.recognizer',
   name: 'OCR',
-  script: ['scripts', 'ocr', 'recognizer.mjs'],
+  script: () => childScriptPath('scripts/ocr/recognizer.mjs'),
   args: () => [ocrModelDirectory().path],
   // Stops after five idle minutes, returning its memory.
   idleMs: 5 * 60 * 1000,

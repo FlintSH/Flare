@@ -105,6 +105,23 @@ Browser tabs left open during the update keep the version they loaded. The first
 
 Test sign-in, upload, download, and any integrations you depend on after the update. Avoid unattended movement to `rolling` on an instance whose downtime or data loss would be costly.
 
+### Minimal official image
+
+The official image now starts empty and holds only what Flare runs. For `linux/amd64` it is about 91 MB to download, where 3.2.1 was 358 MB, and takes about 201 MB of disk instead of 890 MB. On `linux/arm64` it is about 87 MB to download and 184 MB on disk instead of 342 MB and 834 MB. Flare does the same things in it. There is no database migration and no setting to change, and the port, `/app/start.sh`, the user (UID/GID `1001`), and the `/app/uploads` volume are the same.
+
+Use the normal upgrade steps above, then work through the items that apply to your installation.
+
+- **Every installation.** The first update downloads the whole new image. After that, an update downloads only the parts that changed: about 5 MB when only Flare itself did, where earlier images downloaded about 242 MB. Docker 28 and earlier, and Docker 29 on a machine that was upgraded from one of those, also download the parts above a changed one again.
+- **Starting.** Flare now prepares the database with a program of its own instead of the Prisma command line, on the same migrations, history table, and lock, so old and new images can take turns on a database. On GitHub's runners, a container with nothing to migrate answered 0.6 seconds after `docker run` instead of 2.9. The log names the same steps as before. A migration that fails still stops the container, and the log now also shows the statement that failed.
+- **You run commands in the container.** `sh`, `curl`, `ffmpeg`, `bun`, `node`, and the usual small tools are there, and [what the image contains](./docker#what-the-image-contains) lists their limits. `bun x prisma` answers `migrate status`, `migrate deploy`, `migrate resolve`, and `db execute`; run other Prisma commands in a source checkout. `apt-get`, `openssl`, `ffprobe`, and `perl` are gone, and so are less common tools such as `getent`, `printenv`, `flock`, and `nohup`.
+- **You start the container with a command of your own.** `/app/start.sh`, `bun /app/server.js`, `node /app/server.js`, and `bun start` work as before. Put options for Bun into the `BUN_OPTIONS` variable: `bun --smol /app/server.js` stops with an error, and `BUN_OPTIONS=--smol` does the same as before.
+- **You wrote your own health check.** One that calls `curl` keeps working. `healthcheck`, the image's own check, also follows a changed `PORT` or `FLARE_LISTEN_HOST`.
+- **You build your own image `FROM flintsh/flare`.** Add `COPY --from=debian:trixie-slim / /` before the first `apt-get install`; see [install Debian packages in your own image](./docker#install-debian-packages-in-your-own-image).
+- **You run the container as another user**, with `user:` in Compose or `runAsUser` in Kubernetes. That works now when the user can write to `/app/uploads` and `/app/tmp`; the log says so when it can't. Use it too if an image of yours gave `nextjs` another ID with `usermod`: the entrypoint always switches to `1001`.
+- **You build the image from the source.** The command is unchanged. The build now compiles ffmpeg and curl, so it takes two to three minutes on four cores.
+
+Rollback needs nothing beyond returning to the older image.
+
 ### Upgrading from 3.2.0 to 3.2.1
 
 Flare 3.2.1 runs on Bun and Hono instead of Node.js and Next.js. The browser app is built with Vite, and share pages are rendered on the server without a React bundle. Use the normal backup and upgrade steps above, and keep that backup: going back to 3.2.0 needs it. The official image applies two database migrations. Nobody is signed out, and no environment variable is required. API tokens, upload tokens, screenshot tool configs, and webhook signing secrets keep working.

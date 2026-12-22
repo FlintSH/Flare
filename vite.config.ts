@@ -55,6 +55,8 @@ export default defineConfig({
   build: {
     outDir: 'dist/client',
     emptyOutDir: true,
+    // The server reads public/ itself, so a copy here would never be used.
+    copyPublicDir: false,
     manifest: true,
     rolldownOptions: {
       input: {

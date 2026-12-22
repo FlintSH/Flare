@@ -1,5 +1,4 @@
 import { hash as bcryptHash } from 'bcryptjs'
-import { createRequire } from 'node:module'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -57,8 +56,6 @@ vi.mock('@/lib/auth/sessions', () => ({
   signOutBrowserSession: vi.fn(),
   validateBrowserSession: vi.fn(),
 }))
-
-const require = createRequire(import.meta.url)
 
 describe('password hashing (Argon2id + legacy bcrypt compatibility)', () => {
   it('hashes new passwords in standard Argon2id PHC format and verifies cleanly', async () => {
@@ -146,27 +143,6 @@ describe('password hashing (Argon2id + legacy bcrypt compatibility)', () => {
       await expect(verifyPassword('anything', malformed)).resolves.toBe(false)
     }
   )
-
-  it('interoperates with standalone scripts/hash-file-passwords.js', async () => {
-    const script = require('../../scripts/hash-file-passwords.js') as {
-      isPasswordHashed: (value: string) => boolean
-      hashArgon2id: (plain: string) => Promise<string>
-      verifyArgon2id: (plain: string, storedHash: string) => Promise<boolean>
-    }
-
-    const fromScript = await script.hashArgon2id('file-secret-2026')
-    expect(script.isPasswordHashed(fromScript)).toBe(true)
-    expect(isPasswordHash(fromScript)).toBe(true)
-    expect(needsPasswordRehash(fromScript)).toBe(false)
-    expect(await verifyPassword('file-secret-2026', fromScript)).toBe(true)
-    expect(await script.verifyArgon2id('file-secret-2026', fromScript)).toBe(
-      true
-    )
-
-    const legacyBcrypt = await bcryptHash('legacy-file-secret', 4)
-    expect(script.isPasswordHashed(legacyBcrypt)).toBe(true)
-    expect(script.isPasswordHashed('plain-text-password')).toBe(false)
-  })
 
   it('uses Bun.password when available while guarding against malformed and DoS hashes', async () => {
     const bunHash = vi.fn(

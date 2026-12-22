@@ -1,0 +1,572 @@
+import type { PrismaClient } from '@prisma/client'
+import { type ChildProcess, spawn } from 'node:child_process'
+import path from 'node:path'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
+
+import {
+  connect,
+  createDatabase,
+  quoteName,
+} from '@/lib/database/migrations/connection'
+import {
+  type Migration,
+  checksum,
+  readMigrations,
+} from '@/lib/database/migrations/history'
+import {
+  applyMigrations,
+  markApplied,
+  markRolledBack,
+  runScript,
+  withMigrationLock,
+} from '@/lib/database/migrations/runner'
+
+import { type RunQuery, readCatalog } from '../fixtures/database-catalog'
+
+// Everything here runs against real databases. The one in the variable is only
+// a way in: each case creates its own beside it, so the user has to be allowed
+// to, and drops it at the end.
+const adminUrl = process.env.FLARE_MIGRATIONS_DATABASE_URL
+const suite = adminUrl ? describe : describe.skip
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
+
+const NAME = 'flare_migrations_test'
+const repo = path.resolve(__dirname, '../..')
+
+function checkedUrl(raw: string): URL {
+  const url = new URL(raw)
+  if (
+    !['postgres:', 'postgresql:'].includes(url.protocol) ||
+    !['localhost', '127.0.0.1'].includes(url.hostname) ||
+    url.pathname !== `/${NAME}` ||
+    !!url.hash ||
+    !!url.search
+  )
+    throw new Error(
+      `Use a local database named ${NAME}; never an application database`
+    )
+  return url
+}
+
+const databases = new Set<string>()
+const clients = new Set<PrismaClient>()
+const children = new Set<ChildProcess>()
+let admin: PrismaClient
+
+/** The URL of a database of this suite that doesn't exist yet. */
+async function missingDatabase(name: string): Promise<URL> {
+  const url = checkedUrl(adminUrl!)
+  const database = `${NAME}_${name}`
+  await admin.$executeRawUnsafe(
+    `DROP DATABASE IF EXISTS ${quoteName(database)} WITH (FORCE)`
+  )
+  databases.add(database)
+  url.pathname = `/${database}`
+  return url
+}
+
+async function emptyDatabase(name: string): Promise<URL> {
+  const url = await missingDatabase(name)
+  await createDatabase(url.href)
+  return url
+}
+
+async function open(url: URL): Promise<PrismaClient> {
+  const client = await connect(url.href)
+  clients.add(client)
+  return client
+}
+
+const migration = (name: string, script: string): Migration => ({
+  name,
+  script,
+})
+const FIRST = migration(
+  '1_first',
+  `CREATE TABLE a (id int PRIMARY KEY);\nINSERT INTO a VALUES (1);\n`
+)
+const THIRD = migration('3_third', 'CREATE TABLE c (id int);')
+
+const apply = (client: PrismaClient, migrations: Migration[]) =>
+  applyMigrations(client, migrations, { schema: 'public' })
+
+const queryWith =
+  (client: PrismaClient): RunQuery =>
+  <Row>(text: string) =>
+    client.$queryRawUnsafe<Row[]>(text)
+
+async function tables(client: PrismaClient): Promise<string[]> {
+  const rows = await client.$queryRawUnsafe<{ name: string }[]>(
+    `SELECT tablename::text AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY 1`
+  )
+  return rows.map(({ name }) => name).filter((n) => n !== '_prisma_migrations')
+}
+
+/** Each row of the history as `name` and what became of it. */
+async function history(client: PrismaClient): Promise<string[]> {
+  const rows = await client.$queryRawUnsafe<{ entry: string }[]>(
+    `SELECT migration_name || CASE
+       WHEN rolled_back_at IS NOT NULL THEN ' rolled back'
+       WHEN finished_at IS NOT NULL THEN ' finished' ELSE ' failed' END AS entry
+     FROM _prisma_migrations ORDER BY started_at`
+  )
+  return rows.map(({ entry }) => entry)
+}
+
+/** Runs a program with `DATABASE_URL` set, as the container does. */
+function run(url: string, ...args: string[]) {
+  const child = spawn('bun', args, {
+    cwd: repo,
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      DATABASE_URL: url,
+      // The Prisma CLI otherwise asks whether there is a newer one.
+      CHECKPOINT_DISABLE: '1',
+      PRISMA_HIDE_UPDATE_MESSAGE: '1',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  children.add(child)
+  const output = { text: '' }
+  child.stdout.on('data', (chunk: Buffer) => (output.text += chunk))
+  child.stderr.on('data', (chunk: Buffer) => (output.text += chunk))
+  const ended = new Promise<number | null>((resolve) =>
+    child.once('close', (code) => {
+      children.delete(child)
+      resolve(code)
+    })
+  )
+  return { child, output, ended }
+}
+
+const PREPARE = 'server/prepare.ts'
+const PRISMA_CLI = 'node_modules/prisma/build/index.js'
+
+/** Waits for a program to end and returns its exit status and output. */
+async function result(program: ReturnType<typeof run>) {
+  const status = await program.ended
+  return { status, text: program.output.text }
+}
+
+suite('database migrations', () => {
+  let all: Migration[]
+  beforeAll(async () => {
+    admin = await connect(checkedUrl(adminUrl!).href)
+    all = await readMigrations(path.join(repo, 'prisma', 'migrations'))
+  })
+  afterEach(async () => {
+    for (const child of children) child.kill('SIGKILL')
+    children.clear()
+    await Promise.all([...clients].map((client) => client.$disconnect()))
+    clients.clear()
+  })
+  afterAll(async () => {
+    for (const database of databases)
+      await admin.$executeRawUnsafe(
+        `DROP DATABASE IF EXISTS ${quoteName(database)} WITH (FORCE)`
+      )
+    await admin.$disconnect()
+  })
+
+  describe('scripts', () => {
+    it('gives every migration what PostgreSQL makes of the whole file', async () => {
+      const split = await open(await emptyDatabase('split'))
+      const whole = await open(await emptyDatabase('whole'))
+      for (const { script } of all) {
+        await runScript(split, script!)
+        // EXECUTE takes the file in one piece and PostgreSQL splits it.
+        await whole.$executeRawUnsafe(
+          `DO $whole$ BEGIN EXECUTE $file$${script}$file$; END $whole$`
+        )
+      }
+      const catalog = await readCatalog(queryWith(split))
+      expect(catalog.length).toBeGreaterThan(500)
+      expect(catalog).toEqual(await readCatalog(queryWith(whole)))
+    })
+
+    it('keeps nothing of a script that fails, not even at its commit', async () => {
+      const client = await open(await emptyDatabase('atomic'))
+      await expect(
+        runScript(client, 'CREATE TABLE a (id int);\nSELECT 1/0;')
+      ).rejects.toMatchObject({ code: '22012', statement: { line: 2 } })
+      await expect(
+        runScript(
+          client,
+          `CREATE TABLE a (id int UNIQUE DEFERRABLE INITIALLY DEFERRED);
+           INSERT INTO a VALUES (1), (1);`
+        )
+      ).rejects.toMatchObject({ code: '23505' })
+      expect(await tables(client)).toEqual([])
+    })
+
+    it('keeps what a script committed itself', async () => {
+      const client = await open(await emptyDatabase('commit'))
+      await expect(
+        runScript(
+          client,
+          `CREATE TABLE a (id int); COMMIT;
+           CREATE TABLE b (id int); ROLLBACK;
+           BEGIN; CREATE TABLE c (id int); COMMIT;
+           CREATE TABLE d (id int); SELECT 1/0;`
+        )
+      ).rejects.toMatchObject({ code: '22012' })
+      expect(await tables(client)).toEqual(['a', 'c'])
+    })
+
+    it('runs a statement that can only run outside a transaction', async () => {
+      const client = await open(await emptyDatabase('concurrently'))
+      await runScript(client, FIRST.script!)
+      await runScript(client, 'CREATE INDEX CONCURRENTLY by_id ON a (id);')
+      await expect(
+        runScript(client, 'CREATE INDEX CONCURRENTLY i ON a (id); SELECT 1;')
+      ).rejects.toMatchObject({ code: '25001' })
+    })
+  })
+
+  describe('history', () => {
+    it('applies what is new and records it the way Prisma does', async () => {
+      const client = await open(await emptyDatabase('records'))
+      expect(await apply(client, [FIRST])).toEqual(['1_first'])
+      expect(await apply(client, [FIRST, THIRD])).toEqual(['3_third'])
+      expect(await apply(client, [FIRST, THIRD])).toEqual([])
+
+      const rows = await client.$queryRawUnsafe(
+        `SELECT id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' AS uuid, checksum,
+           migration_name, logs, rolled_back_at, applied_steps_count,
+           started_at <= finished_at AS timed
+         FROM _prisma_migrations ORDER BY started_at`
+      )
+      expect(rows).toEqual(
+        [FIRST, THIRD].map(({ name, script }) => ({
+          uuid: true,
+          checksum: checksum(script!),
+          migration_name: name,
+          logs: null,
+          rolled_back_at: null,
+          applied_steps_count: 1,
+          timed: true,
+        }))
+      )
+    })
+
+    it('leaves edited migrations and those of a newer Flare alone', async () => {
+      const client = await open(await emptyDatabase('edited'))
+      await apply(client, [FIRST, THIRD])
+      const edited = migration(FIRST.name, 'CREATE TABLE other (id int);')
+      expect(await apply(client, [edited])).toEqual([])
+      expect(await tables(client)).toEqual(['a', 'c'])
+    })
+
+    it('stops at a migration that fails until somebody resolves it', async () => {
+      const client = await open(await emptyDatabase('failed'))
+      const broken = migration(
+        '2_broken',
+        'CREATE TABLE b (id int);\nINSERT INTO a VALUES (1);\n'
+      )
+      const migrations = [FIRST, broken, THIRD]
+      await expect(apply(client, migrations)).rejects.toMatchObject({
+        code: 'P3018',
+        message: expect.stringMatching(
+          /Migration name: 2_broken\n\nDatabase error code: 23505\n[^]*from line 2:\n {2}2 INSERT INTO a/
+        ),
+      })
+      expect(await tables(client)).toEqual(['a'])
+      expect(await history(client)).toEqual([
+        '1_first finished',
+        '2_broken failed',
+      ])
+      const [{ logs }] = await client.$queryRawUnsafe<{ logs: string }[]>(
+        `SELECT logs FROM _prisma_migrations WHERE migration_name = '2_broken'`
+      )
+      expect(logs).toContain('Database error code: 23505')
+
+      await expect(apply(client, migrations)).rejects.toMatchObject({
+        code: 'P3009',
+        message: expect.stringMatching(
+          /The `2_broken` migration started at [-\d]+ [:\d]+\.\d{6} UTC failed/
+        ),
+      })
+
+      // Undone, then tried again with the script mended.
+      await markRolledBack(client, '2_broken')
+      const mended = migration('2_broken', 'CREATE TABLE b (id int);')
+      expect(await apply(client, [FIRST, mended, THIRD])).toEqual([
+        '2_broken',
+        '3_third',
+      ])
+      expect(await history(client)).toEqual([
+        '1_first finished',
+        '2_broken rolled back',
+        '2_broken finished',
+        '3_third finished',
+      ])
+    })
+
+    it('takes a failed migration for applied once somebody says so', async () => {
+      const client = await open(await emptyDatabase('resolved'))
+      const broken = migration('2_broken', 'SELECT 1/0;')
+      const migrations = [FIRST, broken, THIRD]
+      await expect(apply(client, migrations)).rejects.toThrow()
+      await markApplied(client, migrations, '2_broken')
+      expect(await apply(client, migrations)).toEqual(['3_third'])
+
+      const refused = (code: string) => ({ code })
+      await expect(
+        markApplied(client, migrations, '2_broken')
+      ).rejects.toMatchObject(refused('P3008'))
+      await expect(
+        markApplied(client, migrations, 'nope')
+      ).rejects.toMatchObject(refused('P3017'))
+      await expect(markRolledBack(client, 'nope')).rejects.toMatchObject(
+        refused('P3011')
+      )
+      await expect(markRolledBack(client, '1_first')).rejects.toMatchObject(
+        refused('P3012')
+      )
+    })
+
+    it('leaves a database alone that somebody else filled', async () => {
+      const client = await open(await emptyDatabase('filled'))
+      // PostGIS brings this table to an otherwise empty database.
+      await client.$executeRawUnsafe('CREATE TABLE spatial_ref_sys (id int)')
+      expect(await apply(client, [FIRST])).toEqual(['1_first'])
+      await client.$executeRawUnsafe('DROP TABLE _prisma_migrations')
+      await expect(apply(client, [FIRST])).rejects.toMatchObject({
+        code: 'P3005',
+      })
+      expect(await tables(client)).toEqual(['a', 'spatial_ref_sys'])
+
+      // The way out that the error's link describes.
+      await markApplied(client, [FIRST, THIRD], '1_first')
+      expect(await apply(client, [FIRST, THIRD])).toEqual(['3_third'])
+    })
+
+    it('says which migration has no script, before anything after it', async () => {
+      const client = await open(await emptyDatabase('no_script'))
+      const empty = { name: '2_empty', script: null }
+      await expect(apply(client, [FIRST, empty, THIRD])).rejects.toMatchObject({
+        code: 'P3015',
+      })
+      expect(await history(client)).toEqual(['1_first finished'])
+      await markApplied(client, [migration('2_empty', '')], '2_empty')
+      expect(await apply(client, [FIRST, empty, THIRD])).toEqual(['3_third'])
+    })
+
+    it('works in the schema that DATABASE_URL names', async () => {
+      const url = await emptyDatabase('schema')
+      url.searchParams.set('schema', 'My Schema')
+      const client = await open(url)
+      const run = () =>
+        applyMigrations(client, [FIRST], { schema: 'My Schema' })
+      expect(await run()).toEqual(['1_first'])
+      expect(await run()).toEqual([])
+      const rows = await client.$queryRawUnsafe(
+        `SELECT schemaname::text, tablename::text FROM pg_tables
+         WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 2`
+      )
+      expect(rows).toEqual([
+        { schemaname: 'My Schema', tablename: '_prisma_migrations' },
+        { schemaname: 'My Schema', tablename: 'a' },
+      ])
+    })
+
+    it('stops between two migrations when Flare is stopped', async () => {
+      const client = await open(await emptyDatabase('stopped'))
+      const stop = new AbortController()
+      await expect(
+        applyMigrations(client, [FIRST, THIRD], {
+          schema: 'public',
+          signal: stop.signal,
+          onApply: () => stop.abort(),
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' })
+      expect(await history(client)).toEqual(['1_first finished'])
+    })
+  })
+
+  it('applies every migration when Prisma expects PgBouncer', async () => {
+    const url = await missingDatabase('pgbouncer')
+    url.searchParams.set('pgbouncer', 'true')
+    await createDatabase(url.href)
+    const client = await open(url)
+    // Every statement now runs in a transaction, which not all of them can.
+    await expect(
+      runScript(client, 'CREATE INDEX CONCURRENTLY i ON pg_class (oid);')
+    ).rejects.toMatchObject({ code: '25001' })
+    expect(await apply(client, all)).toEqual(all.map(({ name }) => name))
+  })
+
+  it('lets one of two migrate while the other waits', async () => {
+    const url = await emptyDatabase('together')
+    const pair = await Promise.all([open(url), open(url)])
+    const applied = await Promise.all(
+      pair.map((client) =>
+        withMigrationLock(client, () => apply(client, [FIRST, THIRD]))
+      )
+    )
+    expect(applied.toSorted((a, b) => a.length - b.length)).toEqual([
+      [],
+      ['1_first', '3_third'],
+    ])
+    await expect(
+      withMigrationLock(pair[0], () =>
+        withMigrationLock(pair[1], async () => {}, { waitMs: 200 })
+      )
+    ).rejects.toMatchObject({ code: 'P1002' })
+  })
+
+  it('says why it could not create the database', async () => {
+    const url = await missingDatabase('not_allowed')
+    const role = `${NAME}_role`
+    await admin.$executeRawUnsafe(`DROP ROLE IF EXISTS ${role}`)
+    await admin.$executeRawUnsafe(`CREATE ROLE ${role} LOGIN PASSWORD 'test'`)
+    try {
+      url.username = role
+      url.password = 'test'
+      await expect(createDatabase(url.href)).rejects.toMatchObject({
+        code: '42501',
+      })
+    } finally {
+      await admin.$executeRawUnsafe(`DROP ROLE ${role}`)
+    }
+  })
+
+  it('and the Prisma CLI see nothing to do after each other', async () => {
+    const ours = await emptyDatabase('ours')
+    const theirs = await emptyDatabase('theirs')
+    const [client] = await Promise.all([
+      open(ours).then(async (opened) => {
+        await apply(opened, all)
+        return opened
+      }),
+      result(run(theirs.href, PRISMA_CLI, 'migrate', 'deploy')).then((cli) =>
+        expect(cli).toMatchObject({ status: 0 })
+      ),
+    ])
+    const other = await open(theirs)
+    expect(await apply(other, all)).toEqual([])
+    expect(await history(client)).toEqual(await history(other))
+    expect(await readCatalog(queryWith(client))).toEqual(
+      await readCatalog(queryWith(other))
+    )
+
+    const [status, diff] = await Promise.all([
+      result(run(ours.href, PRISMA_CLI, 'migrate', 'status')),
+      result(
+        run(
+          ours.href,
+          PRISMA_CLI,
+          'migrate',
+          'diff',
+          '--exit-code',
+          `--from-url=${ours.href}`,
+          '--to-schema-datamodel=prisma/schema.prisma'
+        )
+      ),
+    ])
+    expect(status).toMatchObject({ status: 0 })
+    expect(status.text).toContain('Database schema is up to date!')
+    expect(diff).toMatchObject({ status: 0 })
+  })
+
+  describe('server/prepare.ts', () => {
+    it('readies a missing database for two containers at once', async () => {
+      const url = (await missingDatabase('start')).href
+      const starts = await Promise.all(
+        [run(url, PREPARE), run(url, PREPARE)].map(result)
+      )
+      expect(starts).toMatchObject([{ status: 0 }, { status: 0 }])
+      const client = await open(new URL(url))
+      expect(await history(client)).toEqual(
+        all.map(({ name }) => `${name} finished`)
+      )
+      expect(await client.config.count()).toBe(1)
+
+      // The next start hashes a password from the first releases.
+      const user = await client.user.create({
+        data: { name: 'test', urlId: 'test', uploadToken: 'test' },
+      })
+      const { id } = await client.file.create({
+        data: {
+          name: 'a.txt',
+          urlPath: '/a.txt',
+          mimeType: 'text/plain',
+          size: 1,
+          path: 'a.txt',
+          password: 'legacy secret',
+          userId: user.id,
+        },
+      })
+      const password = async () =>
+        (await client.file.findUniqueOrThrow({ where: { id } })).password
+      const again = await result(run(url, PREPARE))
+      expect(again.status).toBe(0)
+      expect(again.text).toContain('No pending migrations to apply.')
+      expect(await password()).toMatch(/^\$argon2id\$/)
+
+      // The commands and scripts people run in the container.
+      await client.file.update({
+        where: { id },
+        data: { password: 'legacy secret' },
+      })
+      await client.config.deleteMany()
+      const [status, passwords, config, other] = await Promise.all([
+        result(run(url, PREPARE, 'prisma', 'migrate', 'status')),
+        result(run(url, 'scripts/hash-file-passwords.js')),
+        result(run(url, 'scripts/migrate-config.js')),
+        result(run(url, PREPARE, 'prisma', 'studio')),
+      ])
+      expect(status).toMatchObject({ status: 0 })
+      expect(status.text).toContain('Database schema is up to date!')
+      expect(passwords).toMatchObject({ status: 0 })
+      expect(await password()).toMatch(/^\$argon2id\$/)
+      expect(config).toMatchObject({ status: 0 })
+      expect(await client.config.count()).toBe(1)
+      expect(other).toMatchObject({ status: 1 })
+      expect(other.text).toContain('bun install')
+    })
+
+    it('stops with the first error', async () => {
+      const url = await emptyDatabase('error')
+      const client = await open(url)
+      await client.$executeRawUnsafe('CREATE TABLE foreign_table (id int)')
+      const filled = await result(run(url.href, PREPARE))
+      expect(filled.status).toBe(1)
+      expect(filled.text).toMatch(/P3005[^]*Failed to run migrations\s*$/)
+      expect(filled.text).not.toContain('Running config migrations')
+
+      const wrong = await result(run('mysql://localhost/flare', PREPARE))
+      expect(wrong.status).toBe(1)
+      expect(wrong.text).toMatch(/P1012[^]*Failed to initialize database\s*$/)
+    })
+
+    it.each([
+      ['SIGTERM', 143],
+      ['SIGINT', 130],
+    ] as const)(
+      'ends on %s while it waits for the database',
+      async (signal, status) => {
+        const url = checkedUrl(adminUrl!)
+        url.port = '1'
+        const program = run(url.href, PREPARE)
+        await vi.waitFor(
+          () => expect(program.output.text).toContain('Retrying'),
+          { timeout: 30_000 }
+        )
+        program.child.kill(signal)
+        expect(await program.ended).toBe(status)
+        expect(program.output.text).toMatch(/Stopping before Flare starts\s*$/)
+      }
+    )
+  })
+})

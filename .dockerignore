@@ -9,6 +9,7 @@ docs
 .github
 __tests__
 verification
+scripts/docker
 scripts/timeline
 .env
 .env.*

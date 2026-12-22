@@ -1,0 +1,120 @@
+{
+  "version": "1.0",
+  "truncation": null,
+  "padding": null,
+  "added_tokens": [
+    {
+      "id": 0,
+      "content": "<|startoftext|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 1,
+      "content": "<|endoftext|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    }
+  ],
+  "normalizer": {
+    "type": "Sequence",
+    "normalizers": [
+      { "type": "NFC" },
+      { "type": "Replace", "pattern": { "Regex": "\\s+" }, "content": " " },
+      { "type": "Lowercase" }
+    ]
+  },
+  "pre_tokenizer": {
+    "type": "Sequence",
+    "pretokenizers": [
+      {
+        "type": "Split",
+        "pattern": {
+          "Regex": "<\\|startoftext\\|>|<\\|endoftext\\|>|'s|'t|'re|'ve|'m|'ll|'d|[\\p{L}]+|[\\p{N}]|[^\\s\\p{L}\\p{N}]+"
+        },
+        "behavior": "Removed",
+        "invert": true
+      },
+      {
+        "type": "ByteLevel",
+        "add_prefix_space": false,
+        "trim_offsets": true,
+        "use_regex": true
+      }
+    ]
+  },
+  "post_processor": {
+    "type": "RobertaProcessing",
+    "sep": ["<|endoftext|>", 1],
+    "cls": ["<|startoftext|>", 0],
+    "trim_offsets": false,
+    "add_prefix_space": false
+  },
+  "decoder": {
+    "type": "ByteLevel",
+    "add_prefix_space": true,
+    "trim_offsets": true,
+    "use_regex": true
+  },
+  "model": {
+    "type": "BPE",
+    "dropout": null,
+    "unk_token": "<|endoftext|>",
+    "continuing_subword_prefix": "",
+    "end_of_word_suffix": "</w>",
+    "fuse_unk": false,
+    "byte_fallback": false,
+    "vocab": {
+      "<|startoftext|>": 0,
+      "<|endoftext|>": 1,
+      "r": 2,
+      "e": 3,
+      "d</w>": 4,
+      "re": 5,
+      "red</w>": 6,
+      "g": 7,
+      "n</w>": 8,
+      "gr": 9,
+      "gre": 10,
+      "gree": 11,
+      "green</w>": 12,
+      "b": 13,
+      "l": 14,
+      "u": 15,
+      "e</w>": 16,
+      "bl": 17,
+      "blu": 18,
+      "blue</w>": 19,
+      "y": 20,
+      "o": 21,
+      "w</w>": 22,
+      "ye": 23,
+      "yel": 24,
+      "yell": 25,
+      "yello": 26,
+      "yellow</w>": 27
+    },
+    "merges": [
+      "r e",
+      "re d</w>",
+      "g r",
+      "gr e",
+      "gre e",
+      "gree n</w>",
+      "b l",
+      "bl u",
+      "blu e</w>",
+      "y e",
+      "ye l",
+      "yel l",
+      "yell o",
+      "yello w</w>"
+    ]
+  }
+}

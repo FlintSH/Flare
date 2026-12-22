@@ -1,10 +1,13 @@
 import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { brotliCompress, gzip, constants as zlibConstants } from 'node:zlib'
+import { brotliCompress, constants as zlibConstants } from 'node:zlib'
+
+import { CHILD_SCRIPTS } from '../lib/runtime/child-scripts'
 
 const brotliCompressAsync = promisify(brotliCompress)
-const gzipAsync = promisify(gzip)
+
+const SERVER_DIR = path.join('dist', 'server')
 
 const COMPRESSIBLE_EXTENSIONS = new Set([
   '.js',
@@ -35,66 +38,140 @@ async function precompressClientAssets(assetsDir: string): Promise<number> {
       const info = await stat(filePath)
       if (info.size < MIN_COMPRESS_BYTES) return
 
+      // Both at their strongest: this runs once a build, and what it saves is
+      // saved on every download, of the app as well as of a page.
       const raw = await readFile(filePath)
-      const [br, gz] = await Promise.all([
-        brotliCompressAsync(raw, {
-          params: {
-            [zlibConstants.BROTLI_PARAM_QUALITY]: 6,
-            [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
-          },
-        }),
-        gzipAsync(raw, { level: 9 }),
-      ])
+      const br = await brotliCompressAsync(raw, {
+        params: {
+          [zlibConstants.BROTLI_PARAM_QUALITY]:
+            zlibConstants.BROTLI_MAX_QUALITY,
+          [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+          [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length,
+        },
+      })
+      const gz = Bun.gzipSync(raw, { library: 'libdeflate', level: 12 })
+      if (br.length >= raw.length || gz.length >= raw.length) return
 
-      const writes: Array<Promise<void>> = []
-      if (br.length < raw.length) {
-        writes.push(writeFile(`${filePath}.br`, br))
-      }
-      if (gz.length < raw.length) {
-        writes.push(writeFile(`${filePath}.gz`, gz))
-      }
-      if (writes.length > 0) {
-        await Promise.all(writes)
-        count += 1
-      }
+      await writeFile(`${filePath}.br`, br)
+      await writeFile(`${filePath}.gz`, gz)
+      // The server unpacks the gzip file for a client that takes neither.
+      await rm(filePath)
+      count += 1
     })
   )
 
   return count
 }
 
+/** The files that went into the bundles. */
+const bundled = new Set<string>()
+
+/**
+ * Bundles every package into the output, so it runs without node_modules.
+ * What stays out: `sharp` and `onnxruntime-node`, which load native libraries
+ * from their own folders, and Vite, which only development imports.
+ */
+async function bundle(
+  options: Pick<Bun.BuildConfig, 'entrypoints' | 'naming' | 'splitting'>
+) {
+  const result = await Bun.build({
+    ...options,
+    outdir: SERVER_DIR,
+    target: 'bun',
+    format: 'esm',
+    external: ['sharp', 'onnxruntime-node', 'vite'],
+    // Names stay as they are written: logs and error handling read the names
+    // of classes, and the names a source map would have to restore take more
+    // room than short ones save.
+    minify: { whitespace: true, syntax: true, keepNames: true },
+    sourcemap: 'linked',
+    metafile: true,
+    define: {
+      'process.env.NODE_ENV': JSON.stringify('production'),
+      CHILD_SCRIPTS_DIR: JSON.stringify(SERVER_DIR),
+    },
+  })
+  if (!result.success) {
+    for (const log of result.logs) {
+      console.error(log)
+    }
+    process.exit(1)
+  }
+  for (const file of Object.keys(result.metafile!.inputs)) bundled.add(file)
+
+  // A stack trace needs only the positions from a map, and the copies of the
+  // source files in it are three quarters of its size. Bun doesn't read a map
+  // that lacks them, and prints up to 1024 characters of the bundle with an
+  // uncaught error when one is empty, so each becomes a space.
+  await Promise.all(
+    result.outputs
+      .filter((output) => output.kind === 'sourcemap')
+      .map(async (output) => {
+        const map = await output.json()
+        map.sourcesContent = map.sources.map(() => ' ')
+        await writeFile(output.path, JSON.stringify(map))
+      })
+  )
+}
+
+/**
+ * Lists the bundled packages where people and programs look for them. Their
+ * licences ask to be kept with every copy of the code; packages with the same
+ * text share it. Security scanners find a package by its package.json.
+ */
+async function listPackages() {
+  const folders = new Set<string>()
+  for (const file of bundled) {
+    const folder = /^.*node_modules\/(?:@[^/]+\/)?[^/.][^/]*/.exec(file)?.[0]
+    if (folder) folders.add(folder)
+  }
+  const packages = new Map<string, string[]>()
+  for (const folder of [...folders].sort()) {
+    const { name, version, license } = await Bun.file(
+      path.join(folder, 'package.json')
+    ).json()
+    const files = (await readdir(folder))
+      .filter((file) => /^(?:licen[cs]e|notice)/i.test(file))
+      .sort()
+    const texts = await Promise.all(
+      files.map((file) => readFile(path.join(folder, file), 'utf8'))
+    )
+    const text = texts.join('\n').trim() || `License: ${license}`
+    packages.set(text, [...(packages.get(text) ?? []), `${name} ${version}`])
+    // From node_modules on, because a checkout can have that folder elsewhere.
+    const place = folder.slice(folder.indexOf('node_modules/'))
+    await Bun.write(
+      path.join(SERVER_DIR, place, 'package.json'),
+      JSON.stringify({ name, version, license })
+    )
+  }
+  await writeFile(
+    path.join(SERVER_DIR, 'licenses.txt'),
+    [...packages]
+      .map(([text, names]) => `${names.join('\n')}\n\n${text}\n`)
+      .join(`\n${'-'.repeat(80)}\n\n`)
+  )
+}
+
 const started = performance.now()
 process.env.NODE_ENV = 'production'
 
-const serverOutDir = path.resolve(process.cwd(), 'dist', 'server')
-await rm(serverOutDir, { recursive: true, force: true })
+await rm(SERVER_DIR, { recursive: true, force: true })
 
-const result = await Bun.build({
-  entrypoints: ['server/index.ts'],
-  outdir: 'dist/server',
-  target: 'bun',
-  format: 'esm',
-  packages: 'external',
+await bundle({
+  entrypoints: ['server/index.ts', 'server/prepare.ts'],
   splitting: true,
-  naming: {
-    entry: '[name].mjs',
-    chunk: 'chunks/[name]-[hash].mjs',
-  },
-  sourcemap: 'linked',
-  define: {
-    'process.env.NODE_ENV': JSON.stringify('production'),
-  },
+  naming: { entry: '[name].mjs', chunk: 'chunks/[name]-[hash].mjs' },
 })
-
-if (!result.success) {
-  for (const log of result.logs) {
-    console.error(log)
-  }
-  process.exit(1)
-}
+// One file each, so a child process reads none of the server's code.
+await bundle({
+  entrypoints: [...CHILD_SCRIPTS],
+  naming: { entry: '[name].mjs' },
+})
+await listPackages()
 
 const compressedCount = await precompressClientAssets(
-  path.resolve(process.cwd(), 'dist', 'client', 'assets')
+  path.join('dist', 'client', 'assets')
 )
 
 const elapsedMs = Math.round(performance.now() - started)
