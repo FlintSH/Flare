@@ -424,10 +424,11 @@ suite('Flare server entry with FLARE_LISTEN_HOST', () => {
 
   it('logs a stray error or rejection and keeps serving', async () => {
     flare.child.kill('SIGUSR2')
-    for (let tries = 0; tries < 50; tries++) {
-      if (/Unhandled promise rejection/.test(flare.output())) break
-      await sleep(100)
-    }
+    // The two arrive in either order.
+    const logged = () =>
+      /Uncaught exception/.test(flare.output()) &&
+      /Unhandled promise rejection/.test(flare.output())
+    for (let tries = 0; tries < 50 && !logged(); tries++) await sleep(100)
     expect(flare.output()).toMatch(/Uncaught exception/)
     expect(flare.output()).toMatch(/Unhandled promise rejection/)
     expect((await send(flare.port, { path: '/api/health' })).status).toBe(200)
