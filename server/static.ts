@@ -1,9 +1,14 @@
+import { createHash } from 'node:crypto'
 import { type Stats, createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { Readable } from 'node:stream'
+import { promisify } from 'node:util'
+import { gunzip } from 'node:zlib'
 
 import { getBuiltAssetFile } from './html/manifest'
+
+const gunzipAsync = promisify(gunzip)
 
 const MIME_TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
@@ -66,9 +71,31 @@ const PRECOMPRESSED_EXTENSIONS = new Set([
   '.webmanifest',
 ])
 
-function buildEtag(size: number, mtimeMs: number, encoding?: string): string {
-  const suffix = encoding ? `-${encoding}` : ''
-  return `W/"${size.toString(16)}-${Math.floor(mtimeMs).toString(16)}${suffix}"`
+function contentTag(content: Buffer): string {
+  const hash = createHash('sha256').update(content).digest('base64url')
+  return `W/"${hash.slice(0, 22)}"`
+}
+
+/** Changes with the file, as far as its size and time tell. */
+function versionOf(stats: Stats): string {
+  return `${stats.size}-${stats.mtimeMs}`
+}
+
+const etags = new Map<string, { version: string; etag: string }>()
+
+/**
+ * Tags a file by its content. The Docker image gives all its files one fixed
+ * time, so a tag of size and time would tell a browser that its old copy is
+ * still good when a new file happens to be as large. For the same reason no
+ * `Last-Modified` is sent. A file is read once, and again after it changes.
+ */
+async function etagOf(filePath: string, stats: Stats): Promise<string> {
+  const version = versionOf(stats)
+  const known = etags.get(filePath)
+  if (known?.version === version) return known.etag
+  const etag = contentTag(await readFile(filePath))
+  etags.set(filePath, { version, etag })
+  return etag
 }
 
 function acceptedEncodings(header: string | null): Set<string> {
@@ -82,6 +109,18 @@ function acceptedEncodings(header: string | null): Set<string> {
     result.add(rawName)
   }
   return result
+}
+
+/** The regular file at a path, or null when there is none. */
+async function findFile(
+  filePath: string
+): Promise<{ filePath: string; fileStat: Stats } | null> {
+  try {
+    const fileStat = await stat(filePath)
+    return fileStat.isFile() ? { filePath, fileStat } : null
+  } catch {
+    return null
+  }
 }
 
 async function resolvePrecompressedVariant(
@@ -100,22 +139,40 @@ async function resolvePrecompressedVariant(
   if (accepted.has('br')) candidates.push({ ext: '.br', encoding: 'br' })
   if (accepted.has('gzip')) candidates.push({ ext: '.gz', encoding: 'gzip' })
 
-  for (const candidate of candidates) {
-    const candidatePath = `${fullPath}${candidate.ext}`
-    try {
-      const candidateStat = await stat(candidatePath)
-      if (candidateStat.isFile()) {
-        return {
-          filePath: candidatePath,
-          fileStat: candidateStat,
-          encoding: candidate.encoding,
-        }
-      }
-    } catch {
-      // Fall back to next accepted encoding or raw asset.
-    }
+  for (const { ext, encoding } of candidates) {
+    const file = await findFile(`${fullPath}${ext}`)
+    if (file) return { ...file, encoding }
   }
   return null
+}
+
+interface UnpackedFile {
+  version: string
+  etag: string
+  bytes: Buffer<ArrayBuffer>
+}
+
+const unpackedFiles = new Map<string, UnpackedFile>()
+
+/**
+ * The build keeps scripts and styles only as gzip and Brotli. A client that
+ * takes neither gets the gzip file unpacked. That is done once per file, since
+ * a proxy that strips `Accept-Encoding` makes every visitor such a client. Only
+ * files of the build are kept, less than 4 MB if all of them are asked for.
+ */
+async function unpackFile(fullPath: string): Promise<UnpackedFile | null> {
+  if (!PRECOMPRESSED_EXTENSIONS.has(path.extname(fullPath).toLowerCase()))
+    return null
+  const packed = await findFile(`${fullPath}.gz`)
+  if (!packed) return null
+
+  const version = versionOf(packed.fileStat)
+  const known = unpackedFiles.get(fullPath)
+  if (known?.version === version) return known
+  const bytes = await gunzipAsync(await readFile(packed.filePath))
+  const file = { version, etag: contentTag(bytes), bytes }
+  unpackedFiles.set(fullPath, file)
+  return file
 }
 
 /**
@@ -133,27 +190,22 @@ export async function serveStaticFile(
   const fullPath = resolveSafePath(rootDir, relativePath)
   if (!fullPath) return null
 
-  let fileStat
-  try {
-    fileStat = await stat(fullPath)
-  } catch {
-    return null
-  }
-  if (!fileStat.isFile()) return null
-
   const variant = await resolvePrecompressedVariant(
     fullPath,
     request.headers.get('accept-encoding')
   )
-  const servedPath = variant ? variant.filePath : fullPath
-  const servedStat = variant ? variant.fileStat : fileStat
+  const served =
+    variant ?? (await findFile(fullPath)) ?? (await unpackFile(fullPath))
+  if (!served) return null
 
-  const etag = buildEtag(servedStat.size, servedStat.mtimeMs, variant?.encoding)
+  const etag =
+    'bytes' in served
+      ? served.etag
+      : await etagOf(served.filePath, served.fileStat)
   const headers: Record<string, string> = {
     'Content-Type': contentTypeFor(fullPath),
     'Cache-Control': cacheControl,
     ETag: etag,
-    'Last-Modified': fileStat.mtime.toUTCString(),
     'X-Content-Type-Options': 'nosniff',
   }
   if (PRECOMPRESSED_EXTENSIONS.has(path.extname(fullPath).toLowerCase())) {
@@ -171,16 +223,21 @@ export async function serveStaticFile(
     return new Response(null, { status: 304, headers })
   }
 
-  headers['Content-Length'] = String(servedStat.size)
+  headers['Content-Length'] = String(
+    'bytes' in served ? served.bytes.length : served.fileStat.size
+  )
   if (request.method === 'HEAD') {
     return new Response(null, { status: 200, headers })
   }
-
-  if (typeof Bun !== 'undefined') {
-    return new Response(Bun.file(servedPath), { status: 200, headers })
+  if ('bytes' in served) {
+    return new Response(served.bytes, { status: 200, headers })
   }
 
-  const stream = createReadStream(servedPath)
+  if (typeof Bun !== 'undefined') {
+    return new Response(Bun.file(served.filePath), { status: 200, headers })
+  }
+
+  const stream = createReadStream(served.filePath)
   const webStream = Readable.toWeb(
     stream
   ) as unknown as ReadableStream<Uint8Array>

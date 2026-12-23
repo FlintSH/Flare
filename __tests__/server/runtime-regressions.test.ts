@@ -10,9 +10,10 @@ import {
 } from '@/client/bootstrap'
 import { serveStaticFile } from '@/server/static'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { RouterProvider } from '@/lib/router/context'
@@ -274,5 +275,87 @@ describe('serveStaticFile precompressed variants', () => {
     )
     expect(rawRes?.headers.get('content-encoding')).toBeNull()
     expect(await rawRes?.text()).toBe('console.log("hello world")')
+  })
+
+  it('unpacks a script the build kept only compressed for a client that takes neither form', async () => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'flare-static-'))
+    const script = 'console.log("hello world")'
+    const gzipFile = path.join(tempDir, 'app.js.gz')
+    const pack = async (content: Buffer, time: number) => {
+      await writeFile(gzipFile, content)
+      await utimes(gzipFile, time, time)
+    }
+    await writeFile(path.join(tempDir, 'app.js.br'), 'br-bytes')
+    await pack(gzipSync(script), 1_767_225_600)
+    await writeFile(path.join(tempDir, 'font.woff2.gz'), gzipSync('font'))
+    const serve = (
+      headers: Record<string, string> = {},
+      { method = 'GET', name = 'app.js' } = {}
+    ) =>
+      serveStaticFile(
+        new Request(`http://localhost/assets/${name}`, { method, headers }),
+        tempDir!,
+        name,
+        'public, max-age=31536000, immutable'
+      )
+
+    const packed = await serve({ 'accept-encoding': 'gzip, br' })
+    expect(packed?.headers.get('content-encoding')).toBe('br')
+    expect(await packed?.text()).toBe('br-bytes')
+
+    const plain = await serve()
+    expect(plain?.status).toBe(200)
+    expect(await plain?.text()).toBe(script)
+    expect(plain?.headers.get('content-encoding')).toBeNull()
+    expect(Object.fromEntries(plain!.headers)).toMatchObject({
+      'content-length': String(script.length),
+      'content-type': 'text/javascript; charset=utf-8',
+      vary: 'Accept-Encoding',
+    })
+
+    const head = await serve({}, { method: 'HEAD' })
+    expect(head?.headers.get('content-length')).toBe(String(script.length))
+    expect(await head?.text()).toBe('')
+    const etag = plain!.headers.get('etag')!
+    expect(etag).not.toBe(packed?.headers.get('etag'))
+    expect((await serve({ 'if-none-match': etag }))?.status).toBe(304)
+
+    // It isn't unpacked again, which would fail here, until the file changes.
+    await pack(Buffer.alloc(gzipSync(script).length), 1_767_225_600)
+    expect(await (await serve())?.text()).toBe(script)
+    await pack(gzipSync('changed'), 1_767_225_601)
+    const changed = await serve({ 'if-none-match': etag })
+    expect(changed?.status).toBe(200)
+    expect(await changed?.text()).toBe('changed')
+
+    expect(await serve({}, { name: 'nope.js' })).toBeNull()
+    expect(await serve({}, { name: 'font.woff2' })).toBeNull()
+  })
+
+  it('sends a file again when only its content changed, not its size or time', async () => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'flare-static-'))
+    // The same icon in two releases, whose images give all files one time.
+    const answers = []
+    for (const [release, icon] of [
+      ['old', '<svg id="old"/>'],
+      ['new', '<svg id="new"/>'],
+    ]) {
+      const dir = path.join(tempDir, release)
+      await mkdir(dir)
+      await writeFile(path.join(dir, 'icon.svg'), icon)
+      await utimes(path.join(dir, 'icon.svg'), 1_767_225_600, 1_767_225_600)
+      const known = answers.at(-1)?.headers.get('etag')
+      const answer = await serveStaticFile(
+        new Request('http://localhost/icon.svg', {
+          headers: known ? { 'if-none-match': known } : {},
+        }),
+        dir,
+        'icon.svg',
+        'public, max-age=86400'
+      )
+      answers.push(answer!)
+      expect(answer?.status).toBe(200)
+      expect(await answer?.text()).toBe(icon)
+    }
   })
 })

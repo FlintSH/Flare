@@ -1,13 +1,17 @@
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { modelProcess } from '@/lib/runtime/model-process'
+
+const slowModel = () =>
+  join(process.cwd(), '__tests__', 'fixtures', 'slow-model.mjs')
 
 describe('a model process', () => {
   it('lets a stopped process exit without failing its replacement’s work', async () => {
     const model = modelProcess({
       key: 'flare.test.slowModel',
       name: 'Test model',
-      script: ['__tests__', 'fixtures', 'slow-model.mjs'],
+      script: slowModel,
       args: () => [],
       idleMs: 60_000,
       requestMs: 1000,
@@ -29,7 +33,7 @@ describe('a model process', () => {
     const model = modelProcess({
       key: 'flare.test.silentModel',
       name: 'Test model',
-      script: ['__tests__', 'fixtures', 'slow-model.mjs'],
+      script: slowModel,
       args: () => (silent ? ['--silent'] : []),
       idleMs: 60_000,
       requestMs: 500,

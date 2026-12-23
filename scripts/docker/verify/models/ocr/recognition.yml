@@ -1,0 +1,8 @@
+# The letters the toy reader knows, as PP-OCRv6 lists its own.
+PostProcess:
+  character_dict:
+  - F
+  - L
+  - A
+  - R
+  - E

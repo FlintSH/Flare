@@ -1,5 +1,4 @@
 import { type ChildProcess, fork } from 'node:child_process'
-import { join } from 'node:path'
 
 import type { Logger } from '@/lib/logger'
 
@@ -18,8 +17,8 @@ export interface ModelProcessOptions {
   key: string
   /** For error messages: "Visual search embedder". */
   name: string
-  /** The script, from the app's root. */
-  script: string[]
+  /** The script's path, read when the process starts. */
+  script: () => string
   /** Arguments, read when the process starts. */
   args: () => string[]
   /** The process stops after this long without work. */
@@ -100,16 +99,12 @@ export function modelProcess(options: ModelProcessOptions) {
   function start(): Promise<ChildProcess> {
     if (state.ready) return state.ready
     const ready = new Promise<ChildProcess>((resolve, reject) => {
-      const child = fork(
-        join(/* turbopackIgnore: true */ process.cwd(), ...options.script),
-        options.args(),
-        {
-          // Pixels travel as bytes, not JSON number lists.
-          serialization: 'advanced',
-          execArgv: [],
-          stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-        }
-      )
+      const child = fork(options.script(), options.args(), {
+        // Pixels travel as bytes, not JSON number lists.
+        serialization: 'advanced',
+        execArgv: [],
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      })
       let errors = ''
       // A process that never says it's ready is stopped, so the next
       // request starts another instead of waiting on this one forever.

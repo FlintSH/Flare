@@ -57,9 +57,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The image builds from scratch in about a minute. Saving its layers to
-      # the Actions cache took longer than that, and restoring them was no
-      # quicker than rebuilding, so these builds keep no layer cache.
+      # The image builds from scratch in about two minutes, most of them to
+      # compile ffmpeg. Without a cache, every published image has Debian's
+      # current packages and nothing that an earlier run left behind.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:

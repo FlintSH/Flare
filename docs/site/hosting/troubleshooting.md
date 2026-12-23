@@ -15,13 +15,26 @@ docker compose logs --tail=100 db
 docker compose exec -T db pg_isready -U flare -d flare
 ```
 
-The image's health check requests `/api/health` inside the container. Failed checks in the first 150 seconds don't count, which leaves time for the database wait, up to 30 tries that take about 4 seconds each, and migrations: `docker compose ps` shows `health: starting` until a check succeeds, then `healthy`. After those 150 seconds, three failed checks 10 seconds apart mark the container `unhealthy`. Earlier images allowed 10 seconds, so a start that waited for the database or applied migrations could show `unhealthy` until Flare answered.
+The image's health check requests `/api/health` inside the container. Failed checks in the first 150 seconds don't count, which leaves time for the database wait, up to two minutes, and migrations: `docker compose ps` shows `health: starting` until a check succeeds, then `healthy`. After those 150 seconds, three failed checks 10 seconds apart mark the container `unhealthy`. Earlier images allowed 10 seconds, so a start that waited for the database or applied migrations could show `unhealthy` until Flare answered.
 
 The startup script waits for PostgreSQL and runs migrations. Check `DATABASE_URL` points to the database's network hostname (`db` in the documented Compose example, `postgres` in the repository's `docker-compose.yml`), not the app container's `localhost`. Check credentials, reachability, schema permissions, and database disk space.
 
 Changing `POSTGRES_PASSWORD` in Compose does not change a password inside an already initialized PostgreSQL volume. Update the actual database account deliberately or restore the original correct environment value. Do not delete the volume to fix a password mismatch on a real instance.
 
 If migrations failed, preserve the logs and take a database backup before corrective work. Do not substitute `prisma db push`, remove migrations, or reset the database to bypass an error.
+
+The log names the migration, the statement that failed, and PostgreSQL's error. PostgreSQL undid that migration as a whole and keeps the ones before it. Each start now stops with `P3009` until you say what became of the migration. Fix the cause first, then mark it as undone and start Flare, which applies it again:
+
+```sh
+docker compose run --rm flare bun x prisma migrate resolve --rolled-back NAME
+docker compose up -d
+```
+
+If you made the migration's changes by hand instead, use `--applied NAME`.
+
+A container that was killed during a migration, by `docker kill`, the end of the stop timeout, or a lack of memory, shows only `P3009` at its next start. A migration of several statements was undone, so use `--rolled-back`. PostgreSQL may have finished one that is a single statement, such as `CREATE INDEX`: look whether its change is there, and use `--applied` if it is.
+
+`P1002` means that another container or command has been migrating the same database for more than 10 seconds. The container stops, and its restart policy tries again.
 
 ## The site loads, but settings or sign-in fail
 

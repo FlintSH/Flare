@@ -1,0 +1,11 @@
+#!/bin/sh
+# Tells people who build on Flare's image how to get Debian's packages into it.
+cat >&2 << 'EOF'
+Flare's image has no package manager. To install Debian packages in an image
+you build from it, first copy Debian over it, with this line after FROM:
+
+  COPY --from=debian:trixie-slim / /
+
+More about this: https://flintsh.github.io/Flare/hosting/docker.html
+EOF
+exit 1

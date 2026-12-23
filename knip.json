@@ -8,6 +8,7 @@
     "lib/**/*.{ts,tsx}",
     "hooks/**/*.{ts,tsx}",
     "scripts/**/*.{js,mjs,cjs,ts}",
+    "docker/**/*.ts",
     "vite.config.ts"
   ],
   "project": ["**/*.{ts,tsx}"],

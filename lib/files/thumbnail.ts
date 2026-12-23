@@ -2,11 +2,11 @@ import { fileTypeFromBuffer } from 'file-type'
 import { type ChildProcess, fork } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
-import { join } from 'node:path'
 import type { Readable } from 'node:stream'
 
 import { readBoundedStream } from '@/lib/files/stream-guard'
 import { loggers } from '@/lib/logger'
+import { childScriptPath } from '@/lib/runtime/child-scripts'
 import { getStorageProvider } from '@/lib/storage'
 
 const logger = loggers.files
@@ -137,14 +137,6 @@ class WorkerLostError extends Error {
   }
 }
 
-const defaultWorkerPath = () =>
-  join(
-    /* turbopackIgnore: true */ process.cwd(),
-    'lib',
-    'files',
-    'thumbnail-worker.mjs'
-  )
-
 /**
  * Use the isolated worker process by default in development and production,
  * while staying in-process under test runners (unless explicitly opted in with
@@ -235,7 +227,8 @@ function startWorker(): Promise<ChildProcess> {
   }
   if (workerState.ready) return workerState.ready
 
-  const scriptPath = workerState.scriptPath ?? defaultWorkerPath()
+  const scriptPath =
+    workerState.scriptPath ?? childScriptPath('lib/files/thumbnail-worker.mjs')
   if (!existsSync(scriptPath)) {
     return Promise.reject(
       new WorkerUnavailableError(
