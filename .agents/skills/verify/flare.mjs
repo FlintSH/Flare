@@ -33,12 +33,21 @@ const LIFETIME_MS = 4 * 60 * 60 * 1000
 const worktree = createHash('sha256').update(ROOT).digest('hex').slice(0, 8)
 const PREFIX = `flare-verify-${worktree}-`
 const folder = (name) => path.join(os.tmpdir(), PREFIX + name)
+/**
+ * Whether the instance's folder is a real one of ours. Everybody can write to
+ * the temp directory, so a folder with the right name proves nothing.
+ */
+function ours(name) {
+  const found = fs.lstatSync(folder(name), { throwIfNoEntry: false })
+  return !!found?.isDirectory() && found.uid === process.getuid()
+}
 /** Every instance of this worktree that left a folder. */
 const names = () =>
   fs
     .readdirSync(os.tmpdir())
     .filter((entry) => entry.startsWith(PREFIX))
     .map((entry) => entry.slice(PREFIX.length))
+    .filter(ours)
 
 function fail(message) {
   console.error(message)
@@ -170,7 +179,8 @@ function readJson(file) {
     return undefined
   }
 }
-const readState = (name) => readJson(path.join(folder(name), 'state.json'))
+const readState = (name) =>
+  ours(name) ? readJson(path.join(folder(name), 'state.json')) : undefined
 
 /** The instance called `name`, if it is running. */
 async function find(name) {
@@ -189,7 +199,8 @@ async function start(
 ) {
   const dir = folder(name)
   fs.rmSync(dir, { recursive: true, force: true })
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  // Not recursive: that would accept a folder somebody else just made.
+  fs.mkdirSync(dir, { mode: 0o700 })
   const [database, port] = [await freePort(), await freePort()]
   const state = {
     id: randomBytes(12).toString('hex'),
@@ -233,19 +244,22 @@ async function start(
 async function stop(name) {
   const state = readState(name)
   if (!state) return false
+  // Not state.dir: what gets deleted never depends on what a file says.
+  const dir = folder(name)
   if (await ask(state, 'stop'))
-    for (let left = 200; left > 0 && fs.existsSync(state.dir); left--)
+    for (let left = 200; left > 0 && fs.existsSync(dir); left--)
       await sleep(200)
   // What is left when the supervisor itself was killed. PostgreSQL notices
   // within a minute that its folder is gone and ends.
-  fs.rmSync(state.dir, { recursive: true, force: true })
+  fs.rmSync(dir, { recursive: true, force: true })
   return true
 }
 
 /** The background process: starts everything and ends it. */
 async function supervise(name) {
   const state = readState(name)
-  const { dir, kit } = state
+  const { kit } = state
+  const dir = folder(name)
   const children = []
   let postgres
   let server
@@ -603,9 +617,30 @@ const commands = {
         ? `Failed in the full run (${load}) and passed alone, so report both: ${first.join(' ')}`
         : `Failed twice, so not because of the load: ${(again ?? first).join(' ')}`
     }
-    if (!args.length)
+    // Under Node the Bun-only suites skip themselves. With arguments, Vitest
+    // says which files they select, and all but the Bun-only ones are left out.
+    let bunArgs = underBun
+    if (args.length) {
+      const listed = spawnSync(node[0], ['list', ...args, '--filesOnly'], {
+        cwd: ROOT,
+        env,
+        encoding: 'utf8',
+      })
+      if (listed.status !== 0)
+        fail(`${listed.stderr}\nvitest list failed: ${listed.status}`)
+      const selected = listed.stdout.split('\n').filter(Boolean)
+      bunArgs = selected.some((file) => underBun.includes(file)) && [
+        ...args,
+        ...selected
+          .filter((file) => !underBun.includes(file))
+          .map((file) => `--exclude=${file}`),
+      ]
+    }
+    if (bunArgs) {
+      console.log('\nThe suites that need Bun, under Bun:')
       passed =
-        vitest([bunIn(kit), '--bun', 'x', 'vitest'], underBun) === 0 && passed
+        vitest([bunIn(kit), '--bun', 'x', 'vitest'], bunArgs) === 0 && passed
+    }
     if (note) console.log(`\n${note}`)
     await stop(state.name)
     process.exit(passed ? 0 : 1)

@@ -5,6 +5,7 @@
 // Desktop is the administrator and the phone an ordinary member, so every
 // flow runs for both. A third, signed-out visitor opens what they share.
 // Labels come from the interface: when one changes on purpose, change it here.
+import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -59,6 +60,16 @@ async function check(size, name, pages, body) {
 
 fs.rmSync(shots, { recursive: true, force: true })
 fs.mkdirSync(shots, { recursive: true })
+// Downloads the browser unless this version is there already. Without
+// --no-remove it would delete the ones other checkouts use.
+execFileSync(
+  process.execPath,
+  [
+    path.join(root, 'docs/site/node_modules/playwright/cli.js'),
+    ...['install', '--no-remove', '--only-shell', options.browser],
+  ],
+  { stdio: 'inherit' }
+)
 const browser = await playwright[options.browser].launch()
 
 /** A page that reports what goes wrong in it. */

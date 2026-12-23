@@ -20,7 +20,7 @@ flare up       # install, build, empty database, start: about a minute the first
 flare core     # setup, both accounts and the core flows: about 20 s
 ```
 
-`up` prints the address, database URL and folder. After a code change, run `up`
+`core` downloads its browser when it is missing. `up` prints the address, database URL and folder. After a code change, run `up`
 again: it rebuilds and restarts with the same data. `down` then `up` gives an
 empty instance. `up KEY=VALUE` passes settings to Flare.
 
@@ -81,7 +81,7 @@ Pick the rest from the diff:
 | Handbook, API, webhooks                                                                | group `docs`, and the [checks in AGENTS.md](../../../AGENTS.md#checks)                                                |
 
 One file at a time: `flare test __tests__/tags/rule-offer.test.ts`. It gives the
-suites every database CI does.
+suites every database CI does, and runs the Bun-only ones under Bun.
 
 `e2e` empties and removes the instance, so do your own checks before it or
 after a new `up`.
