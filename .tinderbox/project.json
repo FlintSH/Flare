@@ -1,0 +1,28 @@
+{
+  "types": [["bun", "--bun", "x", "tsc", "--noEmit"]],
+  "lint": [["bun", "run", "lint"]],
+  "format": [["bun", "run", "format:check"]],
+  "upload": [
+    [
+      "node",
+      ".agents/skills/verify/flare.mjs",
+      "test",
+      "__tests__/uploads",
+      "__tests__/mcp/uploads.test.ts",
+      "__tests__/mcp/fixed-upload.test.ts",
+      "__tests__/mcp/upload-guard.test.ts"
+    ]
+  ],
+  "tests": [["node", ".agents/skills/verify/flare.mjs", "test"]],
+  "e2e": [
+    ["node", ".agents/skills/verify/flare.mjs", "down"],
+    ["node", ".agents/skills/verify/flare.mjs", "up"],
+    ["node", ".agents/skills/verify/flare.mjs", "core"],
+    ["node", ".agents/skills/verify/flare.mjs", "media"],
+    ["node", ".agents/skills/verify/flare.mjs", "down"]
+  ],
+  "docs": [
+    ["npm", "run", "check:coverage", "--prefix", "docs/site"],
+    ["npm", "run", "build", "--prefix", "docs/site"]
+  ]
+}

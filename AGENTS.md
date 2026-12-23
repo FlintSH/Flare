@@ -101,7 +101,9 @@ for complete semantic coverage**, including behavior that a path-based check mis
 
 ### Local visual testing
 
-Use the repository’s headless Playwright checks against disposable local fixtures.
+Follow the [verify skill](.agents/skills/verify/SKILL.md) to start Flare with
+disposable data, sign in and exercise it in a headless browser. `tb verify` runs
+the named checks in `.tinderbox/project.json`.
 Inspect screenshots and report the routes exercised and any coverage gaps.
 See the [contribution guide](docs/site/contributing.md) for fixture recipes.
 
