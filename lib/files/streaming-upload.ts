@@ -72,7 +72,12 @@ export async function parseSingleFileUpload({
       headers: { 'content-type': contentType },
       limits: {
         files: 1,
-        ...(Number.isFinite(effectiveLimit) && { fileSize: effectiveLimit }),
+        // busboy reports a limit only when a file reaches it exactly. 1.2 MB is
+        // 1,258,291.2 bytes, which none does, and the file would be cut off in
+        // silence. So stop at the first whole byte that doesn't fit.
+        ...(Number.isFinite(effectiveLimit) && {
+          fileSize: Math.floor(effectiveLimit) + 1,
+        }),
       },
       // Browsers and curl send the filename as raw UTF-8; busboy assumes
       // Latin-1 unless told otherwise. `filename*` still declares its own.
