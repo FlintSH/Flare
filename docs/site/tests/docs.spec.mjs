@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import axe from 'axe-core'
-import { readdir } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
+import { anchor } from '../../../scripts/releases/notes.mjs'
 
 const handbookPaths = (
   await Promise.all(
@@ -549,6 +550,20 @@ test('development preview explains where dated release docs are available', asyn
   await expect(
     page.getByLabel('Documentation version and source revision')
   ).toContainText('Development preview')
+})
+
+test('release notes link to headings the changelog has', async ({ page }) => {
+  const changelog = await readFile(
+    new URL('../changelog.md', import.meta.url),
+    'utf8'
+  )
+  const versions = [...changelog.matchAll(/^## (\d.*)$/gm)]
+  expect(versions.length).toBeGreaterThan(0)
+  await page.goto('./changelog.html')
+  for (const [, version] of versions)
+    await expect(page.locator(`[id="${anchor(version)}"]`)).toContainText(
+      version
+    )
 })
 
 test('sessions and audit guides, walkthroughs, and recordings are discoverable', async ({

@@ -44,6 +44,11 @@ jobs:
             echo "should_release=true" >> $GITHUB_OUTPUT
           fi
 
+      # Fails here, before any image is built, when the changelog isn't ready.
+      - name: Check the changelog
+        if: steps.check_version.outputs.should_release == 'true'
+        run: node scripts/releases/notes.mjs "${{ steps.get_version.outputs.version }}"
+
   docker-amd64:
     name: Build and Push Docker Image (AMD64)
     runs-on: ubuntu-latest
@@ -211,48 +216,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Get commit messages
-        id: get_commits
-        run: |
-          # Start stable release notes at the previous version, not the rolling tag.
-          PREV_TAG=$(git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null || echo "")
-
-          if [ -z "$PREV_TAG" ]; then
-            COMMITS=$(git log --pretty=format:"- %s" --no-merges)
-          else
-            COMMITS=$(git log --pretty=format:"- %s" --no-merges ${PREV_TAG}..HEAD)
-          fi
-
-          if [ -z "$COMMITS" ]; then
-            COMMITS="- Version bump to ${{ needs.check-version.outputs.version }}"
-          fi
-
-          echo "COMMITS<<EOF" >> $GITHUB_OUTPUT
-          echo "$COMMITS" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
-
-      - name: Generate Release Body
-        id: release_body
-        run: |
-          RELEASE_NOTES=".github/release-notes/v${{ needs.check-version.outputs.version }}.md"
-          if [ -f "$RELEASE_NOTES" ]; then
-            cp "$RELEASE_NOTES" release_body.md
-          else
-          cat << 'EOF' > release_body.md
-          ## What's Changed
-
-          ${{ steps.get_commits.outputs.COMMITS }}
-
-          ## Docker Images
-          - `docker.io/flintsh/flare:${{ needs.check-version.outputs.version }}`
-          - `ghcr.io/flintsh/flare:${{ needs.check-version.outputs.version }}`
-
-          **Deploy with Railway:** https://railway.com/template/JVT41u?referralCode=R5s8WT
-          EOF
-          fi
-
-      - name: Prepare release assets
-        run: node scripts/releases/prepare-assets.mjs "${{ needs.check-version.outputs.version }}" "$RUNNER_TEMP/flare-release-assets"
+      - name: Write the release notes
+        run: node scripts/releases/notes.mjs "${{ needs.check-version.outputs.version }}" > release_body.md
 
       - name: Create Git Tag
         run: |
@@ -269,4 +234,3 @@ jobs:
           draft: false
           prerelease: false
           body_path: release_body.md
-          files: ${{ runner.temp }}/flare-release-assets/*

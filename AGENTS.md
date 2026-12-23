@@ -61,6 +61,23 @@ Do not defer documentation to another task or release.
    areas for source changes; a short useful clarification or source verification
    note can record that review.
 
+## Releases
+
+A release is one video, the changelog and the ways to deploy it. The notes on
+GitHub hold nothing else, and `scripts/releases/notes.mjs` makes them from the
+version's section in `docs/site/changelog.md`.
+
+- The changelog is one flat list of plain facts: what is different now, with the
+  old value in brackets when both were measured. No introduction, headings,
+  pictures, praise or first person, and nothing that only changes the code.
+- What people have to do before updating, and security fixes, go in the note
+  above the list. The notes repeat it, so it's never only in the video.
+- The video shows what this version changed against the last one, with measured
+  numbers. A fix can go out without one.
+- The commit that raises the version in `package.json` publishes the release as
+  soon as it lands on `main`. Follow
+  [Publish an application release](docs/site/contributing.md#publish-an-application-release).
+
 ## Coverage matrix
 
 | Change                                                                | Required documentation review/update                                                                        |

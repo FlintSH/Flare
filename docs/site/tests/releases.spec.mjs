@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { expect, test } from '@playwright/test'
 import axe from 'axe-core'
+import { readFile } from 'node:fs/promises'
 
 async function json(request, path) {
   const response = await request.get(`./${path}`)
@@ -258,6 +259,21 @@ test('release list shows publication dates and links to every archive and releas
       `https://github.com/FlintSH/Flare/releases/tag/${release.tag}`
     )
   }
+})
+
+test('the changelog is the one on main, one click from the release list', async ({
+  page,
+}) => {
+  const changelog = await readFile(
+    new URL('../changelog.md', import.meta.url),
+    'utf8'
+  )
+  await page.goto('./versions.html')
+  await page.getByRole('link', { name: 'changelog', exact: true }).click()
+  await expect(page).toHaveURL(/changelog\.html$/)
+  await expect(page.locator('.vp-doc h2').first()).toContainText(
+    changelog.match(/^## (.+)$/m)[1]
+  )
 })
 
 test('selecting the same release reports no documentation changes', async ({

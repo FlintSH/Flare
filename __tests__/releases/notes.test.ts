@@ -1,0 +1,146 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+import {
+  anchor,
+  findProblems,
+  readSection,
+  writeNotes,
+} from '../../scripts/releases/notes.mjs'
+
+const repo = path.resolve(__dirname, '../..')
+const video =
+  'https://github.com/user-attachments/assets/0f8fad5b-d9cb-469f-a165-70867728950e'
+const guide =
+  'https://flintsh.github.io/Flare/versions/v4.1.0/hosting/maintenance.html'
+
+const changelog = (section: string) => `# Changelog
+
+About the page.
+
+## 4.1.0
+
+${section}
+
+## 4.0.0
+
+January 1, 2027
+
+- Something older.
+`
+
+const about = `February 3, 2027 · [Video](${video}) · [4K](https://cdn.example.com/a.mp4) · [Updating from 4.0.0](${guide}#rollback)`
+const problems = (section: string) =>
+  findProblems(readSection(changelog(section), '4.1.0'), '4.1.0')
+
+describe('release notes', () => {
+  it("are ready for the version in package.json, so its release can't get stuck", () => {
+    const { version } = JSON.parse(
+      readFileSync(path.join(repo, 'package.json'), 'utf8')
+    )
+    const section = readSection(
+      readFileSync(path.join(repo, 'docs/site/changelog.md'), 'utf8'),
+      version
+    )
+
+    expect(findProblems(section, version)).toEqual([])
+  })
+
+  it('hold the video, what to do first, the changelog and the ways to deploy', () => {
+    const section = readSection(
+      changelog(`${about}
+
+> [!IMPORTANT]
+> Back up first.
+
+- Uploads resume after a restart.`),
+      '4.1.0'
+    )
+
+    expect(findProblems(section, '4.1.0')).toEqual([])
+    expect(writeNotes(section!, '4.1.0')).toBe(`${video}
+
+> [!IMPORTANT]
+> Back up first.
+
+**[Full changelog](https://flintsh.github.io/Flare/changelog.html#_4-1-0)** · [Updating from 4.0.0](${guide}#rollback) · [Video in 4K](https://cdn.example.com/a.mp4)
+
+\`\`\`bash
+docker pull docker.io/flintsh/flare:4.1.0
+docker pull ghcr.io/flintsh/flare:4.1.0
+\`\`\`
+
+[![Deploy on Railway](https://railway.app/button.svg)](https://railway.com/template/JVT41u?referralCode=R5s8WT)`)
+  })
+
+  it('work without a video, so a fix never waits for one', () => {
+    const section = readSection(
+      changelog('February 3, 2027\n\n- A fix.'),
+      '4.1.0'
+    )
+
+    expect(findProblems(section, '4.1.0')).toEqual([])
+    expect(writeNotes(section!, '4.1.0')).toMatch(/^\*\*\[Full changelog\]/)
+  })
+
+  it.each([
+    ['no date', `[Video](${video})\n\n- A fix.`, /starts with its date/],
+    ['no changes', about, /lists no changes/],
+    [
+      'an introduction',
+      `${about}\n\nThis one is big.\n\n- A fix.`,
+      /flat list/,
+    ],
+    ['a nested list', `${about}\n\n- Search\n  - Faster.`, /flat list/],
+    ['a heading', `${about}\n\n### Search\n\n- Faster.`, /flat list/],
+    ['a picture', `${about}\n\n- ![Chart](https://a.b/c.webp)`, /No pictures/],
+    ['bold text', `${about}\n\n- **Faster search.**`, /bold text/],
+    ['excitement', `${about}\n\n- Search is so fast!`, /exclamation marks/],
+    ['a paragraph', `${about}\n\n- ${'Long. '.repeat(30)}`, /at most 160/],
+    [
+      'a video that GitHub only links to',
+      'February 3, 2027 · [Video](https://cdn.example.com/a.mp4)\n\n- A fix.',
+      /can't play it/,
+    ],
+    [
+      'a relative link',
+      `${about}\n\n- See [uploads](./guide/uploading).`,
+      /full address/,
+    ],
+    [
+      'a page the handbook lacks',
+      `${about}\n\n- See [this](https://flintsh.github.io/Flare/versions/v4.1.0/guide/nothing.html).`,
+      /no such page/,
+    ],
+    [
+      'a heading the handbook lacks',
+      `${about}\n\n- See [this](${guide}#nothing).`,
+      /no such heading/,
+    ],
+  ])('are refused with %s', (_, section, reason) => {
+    expect(problems(section)).toEqual([expect.stringMatching(reason)])
+  })
+
+  it('stop the workflow when the version has no section', () => {
+    const run = () =>
+      execFileSync(
+        process.execPath,
+        [path.join(repo, 'scripts/releases/notes.mjs'), '0.0.1'],
+        { stdio: 'pipe' }
+      )
+
+    expect(run).toThrow(/has no "## 0\.0\.1" section/)
+  })
+
+  it('link to the ids VitePress gives its headings', () => {
+    expect(anchor('3.2.2')).toBe('_3-2-2')
+    expect(anchor('Upgrading from 3.2.1 to 3.2.2')).toBe(
+      'upgrading-from-3-2-1-to-3-2-2'
+    )
+    expect(anchor('Backups, upgrades, and maintenance')).toBe(
+      'backups-upgrades-and-maintenance'
+    )
+  })
+})

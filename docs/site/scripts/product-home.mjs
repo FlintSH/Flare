@@ -16,6 +16,8 @@ export const productPresentation = [
   '.vitepress/theme/components/DocIcon.vue',
   '.vitepress/theme/landing.css',
   '.vitepress/theme/components/ProductDemo.vue',
+  // From main too, so a correction doesn't wait for the next release.
+  'changelog.md',
 ]
 
 // The public root is the project's home. Archives still render their original

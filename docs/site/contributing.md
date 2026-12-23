@@ -793,19 +793,39 @@ Replace `BASE_COMMIT_SHA` with the actual hexadecimal commit SHA you are compari
 
 ## Publish an application release
 
-Stable application releases start with a commit on `main` that updates the root `package.json` version. The **Release** workflow builds and publishes AMD64 and ARM64 images to Docker Hub and GHCR, creates their multi-architecture version and `latest` tags, then creates the matching `vX.Y.Z` Git tag and GitHub release. Let that workflow create the tag: a pre-existing version tag makes it skip the release. Run the application and documentation checks before pushing the version bump.
+A release is one video, the [changelog](./changelog), and the ways to deploy it. The changelog is the only place that describes a release in words. Its notes on GitHub are made from there.
 
-Write reviewed release notes in `.github/release-notes/vX.Y.Z.md` in the same commit, with feature coverage, important defaults and limits, upgrade compatibility, real demonstrations, and deployment instructions. When that file exists, the workflow publishes it verbatim; otherwise it retains the generated commit-list notes. The 3.0 preparation reviewed the endpoint inventory, named-token OpenAPI, request examples, webhook schema, and relevant feature guides against the released implementation; release packaging does not change those contracts.
+1. **List the changes.** Add a section for the version at the top of `docs/site/changelog.md`, in the commit that raises the version in the root `package.json`:
 
-For attachments, add `.github/release-notes/vX.Y.Z.assets.json`, an array of `{ "source": "repository/relative/path", "name": "release-attachment-name.ext" }` records. Sources must already be reviewed real screenshots or recordings; keep copied assets out of Git. The preparation script checks missing sources, paths, and duplicate names, then copies the files into a temporary directory. The release action uploads them alongside the notes, so release-download links work when publication completes. Use descriptive alt text and link videos to the handbook's written transcripts. Inspect every selected image and recording for credentials and private data before publishing.
+   ```md
+   ## 3.2.2
 
-You can verify the attachment preparation locally without creating a tag or release:
+   December 23, 2026 · [Video](https://github.com/user-attachments/assets/…) · [4K](https://cdn.example.com/….mp4) · [Updating from 3.2.1](https://flintsh.github.io/Flare/versions/v3.2.2/hosting/maintenance.html#upgrading-from-3-2-1-to-3-2-2)
+
+   > [!WARNING]
+   > What people have to do before they update, or the security hole this fixes.
+
+   - Docker image to download: 91 MB on AMD64 (was 358 MB).
+   - A failed migration shows the statement that failed in the log.
+   ```
+
+   Write one line for each change that someone running or using Flare can notice, in one flat list. Say what is different now, and give the old value in brackets when both were measured. Leave out introductions, headings, pictures, praise, and work that changes nothing for them, such as refactoring. The note above the list is for things people can't afford to miss. It appears in the notes as well, because nobody should have to find it in a video. Leave it out when there is nothing to do.
+
+2. **Write the upgrade steps** in [Upgrade Flare](./hosting/maintenance#upgrade-flare) when updating takes more than pulling the image, and link them as **Updating from**.
+
+3. **Attach the video** to the pull request of the release with `gh pr comment NUMBER --attach film.mp4`. GitHub plays a video inside release notes only from its own attachments, so use the address it gets there as **Video**. Attachments can be H.264 MP4 files of up to 10 MB. **4K** can link to a better copy anywhere else. Both are optional: a fix doesn't have to wait for a video.
+
+Links in a section need their full address, with the version in it for pages of the handbook. The changelog on the website comes from `main`, so it's there before the release's own handbook, and a correction shows up without another release.
+
+This prints the notes, or says what is missing:
 
 ```sh
-node scripts/releases/prepare-assets.mjs 3.0.0 /tmp/flare-3.0-release-assets
+node scripts/releases/notes.mjs 3.2.2
 ```
 
-This stable workflow updates `latest` and publishes a stable release. A prerelease requires a separate change to its channel and image handling before a prerelease version is pushed. The documentation workflow rebuilds the stable handbook and its dated archive after the successful release workflow; automatic page provenance continues to come from the selected Git tag.
+The **Release** workflow starts when a new version lands on `main`. It runs that check first and stops if the changelog isn't ready. Then it builds AMD64 and ARM64 images, publishes them to Docker Hub and GHCR under the version and `latest`, creates the `vX.Y.Z` tag, and publishes the release with those notes. Let the workflow create the tag: when it already exists, nothing is released. It doesn't wait for other checks, so run the application and documentation checks before that commit lands.
+
+This workflow always publishes a stable release. A prerelease requires a separate change to its channel and image handling before a prerelease version is pushed. The documentation workflow rebuilds the stable handbook and its dated archive after the successful release workflow; automatic page provenance continues to come from the selected Git tag.
 
 ## Publish the site
 
