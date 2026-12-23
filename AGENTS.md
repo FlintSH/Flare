@@ -72,8 +72,8 @@ version's section in `docs/site/changelog.md`.
   pictures, praise or first person, and nothing that only changes the code.
 - What people have to do before updating, and security fixes, go in the note
   above the list. The notes repeat it, so it's never only in the video.
-- The video shows what this version changed against the last one, with measured
-  numbers. A fix can go out without one.
+- Every release gets a video of what this version changed against the last one,
+  with measured numbers. Only an urgent fix goes out without one.
 - The commit that raises the version in `package.json` publishes the release as
   soon as it lands on `main`. Follow
   [Publish an application release](docs/site/contributing.md#publish-an-application-release).
