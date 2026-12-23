@@ -20,9 +20,10 @@ flare up       # install, build, empty database, start: about a minute the first
 flare core     # setup, both accounts and the core flows: about 20 s
 ```
 
-`core` downloads its browser when it is missing. `up` prints the address, database URL and folder. After a code change, run `up`
+`up` prints the address, database URL and folder. After a code change, run `up`
 again: it rebuilds and restarts with the same data. `down` then `up` gives an
-empty instance. `up KEY=VALUE` passes settings to Flare.
+empty instance. `up KEY=VALUE` passes settings to Flare. `core` downloads its
+browser when it is missing.
 
 It takes free ports and a folder in the temp directory that belongs to this
 checkout, so other worktrees can run theirs. Uploads stay out of the checkout.

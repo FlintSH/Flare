@@ -629,10 +629,11 @@ const commands = {
       if (listed.status !== 0)
         fail(`${listed.stderr}\nvitest list failed: ${listed.status}`)
       const selected = listed.stdout.split('\n').filter(Boolean)
-      bunArgs = selected.some((file) => underBun.includes(file)) && [
+      const needBun = new Set(underBun)
+      bunArgs = selected.some((file) => needBun.has(file)) && [
         ...args,
         ...selected
-          .filter((file) => !underBun.includes(file))
+          .filter((file) => !needBun.has(file))
           .map((file) => `--exclude=${file}`),
       ]
     }
