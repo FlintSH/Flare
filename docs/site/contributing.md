@@ -815,7 +815,7 @@ A release is one video, the [changelog](./changelog), and the ways to deploy it.
 
 2. **Write the upgrade steps** in [Upgrade Flare](./hosting/maintenance#upgrade-flare) when updating takes more than pulling the image, and link them as **Updating from**.
 
-3. **Host the video** on a Flare instance and link it as **Video in 4K**. GitHub plays a video inside release notes only from its own attachments, so attach a copy to the pull request of the release with `gh pr comment NUMBER --attach film.mp4`, and put the address it gets there into the comment under the date. That copy can be an H.264 MP4 file of up to 10 MB. Every release gets a video. Only an urgent fix goes out without one, and then both are left out.
+3. **Host the video** on a Flare instance and link it as **Video in 4K**. GitHub plays a video inside release notes only from its own attachments, so attach a copy to the pull request of the release with `gh pr comment NUMBER --attach film.mp4` (GitHub CLI 2.99 or newer) or by dropping it into a comment in the browser. Put the address it gets there behind `plays on GitHub`, under the date. That copy can be an H.264 MP4 file of up to 10 MB. Every release gets a video. Only an urgent fix goes out without one, and then both are left out.
 
 Links in a section need their full address, with the version in it for pages of the handbook. The changelog on the website comes from `main`, so it's there before the release's own handbook, and a correction shows up without another release.
 
