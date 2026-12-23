@@ -15,9 +15,11 @@ import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 
+// Outside a container, Flare is the folder this was started from.
+const APP = existsSync('/app/dist') ? '/app' : process.cwd()
+
 // Imported as Flare does it: the image has no files of theirs for require().
-const load = async (name) =>
-  (await import(Bun.resolveSync(name, '/app'))).default
+const load = async (name) => (await import(Bun.resolveSync(name, APP))).default
 const say = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 
 /** How far from a corner, as a part of the image, its colour is read. */
