@@ -1,10 +1,10 @@
 /**
  * Formal model of Flare's fixed chunked upload protocol (`lib/uploads/chunks.ts`),
  * modeling concurrent completion retries (`assembleChunkUpload`/`joinParts`),
- * commit rollbacks, a lock that ends before storage is done, expiry sweeps
- * (`forgetExpiredSession`), abandonment (`abandonChunkUpload`), and late local
- * part uploads (`receiveUploadPart` in `lib/uploads/parts.ts`, then
- * `recordUploadedPart`).
+ * commit rollbacks, a lock that ends before storage is done, a database that
+ * goes away once it is, expiry sweeps (`forgetExpiredSession`), abandonment
+ * (`abandonChunkUpload`), and late local part uploads (`receiveUploadPart` in
+ * `lib/uploads/parts.ts`, then `recordUploadedPart`).
  *
  * This is one session of an account's own client. Its ID is random and never
  * opened again, so the session stays after the file is published or lost
@@ -25,6 +25,13 @@ let finalObjectExists = false
 let dbCommitted = false
 let commitCount = 0
 
+/** `abortUploadSessionStorage`: what was joined and never published goes, and then the parts. */
+function freeStorage() {
+  if (!dbCommitted) finalObjectExists = false
+  multipartActive = false
+  localPartsDir = false
+}
+
 // PostgreSQL advisory lock `withUploadLock(id)`
 let lockHolder: 'none' | 'c1' = 'none'
 
@@ -38,6 +45,7 @@ type Complete1PC =
   | 'done'
   | 'failed'
 let c1: Complete1PC = 'idle'
+let c1LostDatabase = false
 
 // Actor 2 (nondeterministically acts as either a concurrent `completeChunkUpload`
 // retry on another server OR `abandonChunkUpload` so both race against `c1`,
@@ -52,7 +60,7 @@ type PeerPC =
 let peer: PeerPC = 'idle'
 
 // Actor 3: `cleanupTimer` / `getUploadMetadata` expiry sweep (`forgetExpiredSession`)
-type SweepPC = 'idle' | 'sawExpired' | 'needAbort' | 'done'
+type SweepPC = 'idle' | 'sawExpired' | 'needAbort' | 'foundNoFile' | 'done'
 let sweep: SweepPC = 'idle'
 let sweepDestroyedFresh = false
 let sweepAbortedInFlight = false
@@ -87,10 +95,7 @@ export function c1AcquireLock() {
     // Expired inside `requireUploadMetadata(user, id, tx)`: unlinks under lock,
     // defers post-lock abort only if not yet committed.
     metaExists = false
-    if (!dbCommitted) {
-      multipartActive = false
-      localPartsDir = false
-    }
+    if (!dbCommitted) freeStorage()
     c1 = dbCommitted ? 'done' : 'failed'
     return
   }
@@ -145,7 +150,19 @@ export function c1Refuse() {
   c1RollBack()
 }
 
-/** Whatever failed, it re-acquires `withUploadLock(id)` and looks for a published file before deleting. */
+/**
+ * The database goes away before the file is recorded in it, or the server
+ * stops. Either way its lock is gone and the object stays: without a database
+ * it cannot tell whether another request has published it.
+ */
+export function c1LosesDatabase() {
+  if (c1 !== 'assembled' || lockHolder !== 'c1') return
+  lockHolder = 'none'
+  c1LostDatabase = true
+  c1 = 'failed'
+}
+
+/** Whatever else failed, it re-acquires `withUploadLock(id)` and looks for a published file before deleting. */
 export function c1CleanUp() {
   if (c1 !== 'rolledBack' || lockHolder !== 'none') return
   if (dbCommitted) {
@@ -173,10 +190,7 @@ export function c2AcquireLockAndFinish() {
   if (!metaExists || !metaFresh) {
     if (metaExists && !metaFresh) {
       metaExists = false
-      if (!dbCommitted) {
-        multipartActive = false
-        localPartsDir = false
-      }
+      if (!dbCommitted) freeStorage()
     }
     peer = 'done'
     return
@@ -221,8 +235,7 @@ export function abandonUnderLock() {
 
 export function abandonAbortStorage() {
   if (peer !== 'abandonUnlinked') return
-  multipartActive = false
-  localPartsDir = false
+  freeStorage()
   peer = 'done'
 }
 
@@ -245,12 +258,19 @@ export function sweepLockAndUnlink() {
   sweep = finished ? 'done' : 'needAbort'
 }
 
-export function sweepPostLockAbort() {
+/** `cleanupUncommittedUpload`, without the lock: it looks for a file first and deletes after that. */
+export function sweepLooksForFile() {
   if (sweep !== 'needAbort') return
+  sweep = dbCommitted ? 'done' : 'foundNoFile'
+}
+
+export function sweepPostLockAbort() {
+  if (sweep !== 'foundNoFile') return
   if (c1HoldsLock()) sweepAbortedInFlight = true
   if (metaFresh && metaExists) {
     sweepDestroyedFresh = true
   }
+  finalObjectExists = false
   multipartActive = false
   localPartsDir = false
   sweep = 'done'
@@ -268,10 +288,7 @@ export function partRecordUnderLock() {
   if (!metaExists || !metaFresh) {
     if (metaExists && !metaFresh) {
       metaExists = false
-      if (!dbCommitted) {
-        multipartActive = false
-        localPartsDir = false
-      }
+      if (!dbCommitted) freeStorage()
     }
     part = 'needLocalCleanup'
     return
@@ -344,11 +361,17 @@ export function committedNeverAbandoned(): boolean {
   return !(dbCommitted && peer === 'abandonUnlinked')
 }
 
-/** No orphan final object remains once all completers terminate without committing. */
+/**
+ * No orphan final object remains once all completers terminate without
+ * committing. One that lost the database leaves it, for as long as there is a
+ * session whose end removes it.
+ */
 export function noOrphanFinalObjectWhenUncommitted(): boolean {
   const c1Terminal = c1 === 'idle' || c1 === 'done' || c1 === 'failed'
   const peerTerminal = peer === 'idle' || peer === 'done'
-  return !(c1Terminal && peerTerminal && !dbCommitted && finalObjectExists)
+  const sweepTerminal = sweep === 'idle' || sweep === 'done'
+  if (!c1Terminal || !peerTerminal || !sweepTerminal) return true
+  return dbCommitted || !finalObjectExists || (c1LostDatabase && metaExists)
 }
 
 // === TEMPORAL LIVENESS ===

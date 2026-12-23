@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 
 import { recordAuditMany } from '@/lib/audit'
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
+import { lockFileRows } from '@/lib/database/locks'
 import { HttpError } from '@/lib/http/errors'
 import { hasPermission } from '@/lib/permissions/catalog'
 
@@ -60,6 +61,7 @@ export async function deleteAssociatedFiles(
         SELECT 1 FROM "VaultFileTag" link
         WHERE link."fileId" = f.id AND link."tagId" = ${source.tagId} AND NOT link.excluded
       )`
+  await lockFileRows(tx, Prisma.sql`f."userId" = ${userId} AND ${membership}`)
   const removed = await tx.$queryRaw<
     { id: string; name: string; size: number }[]
   >`

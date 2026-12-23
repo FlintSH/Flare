@@ -16,6 +16,7 @@ import { getConfig, readConfig } from '@/lib/config'
 import { lockUploadSession } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { hashFilePassword } from '@/lib/files/password-hash'
+import { HttpError } from '@/lib/http/errors'
 import { parseInput, readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
 import { safeJoin, validatePathSegment } from '@/lib/security/paths'
@@ -30,6 +31,7 @@ import type { StorageTarget } from '@/lib/storage/targets'
 import { assertFits, uploadCapacity } from './capacity'
 import { uploadDisplayName } from './display-name'
 import {
+  cleanupUncommittedUpload,
   enqueueUploadProcessing,
   finalizeUpload,
   prepareUploadDestination,
@@ -100,9 +102,13 @@ async function readUploadMetadataFile(
   }
 }
 
+/** Frees what storage holds of an upload that ended without a file. */
 async function abortUploadSessionStorage(metadata: UploadMetadata) {
   try {
     const storage = await getUploadStorage(metadata)
+    // Its parts may have been joined by a request that then lost the database,
+    // and could neither publish the file nor take it away again.
+    await cleanupUncommittedUpload(storage, metadata.fileKey)
     await storage.abortMultipartUpload(metadata.fileKey, metadata.s3UploadId)
   } catch (error) {
     // Storage that changed or already forgot the upload has nothing to free.
@@ -732,17 +738,10 @@ export async function abandonChunkUpload(user: AuthenticatedUser, id: string) {
       if (error.code !== 'ENOENT') throw error
     })
   })
-  try {
-    const storage = await getUploadStorage(metadata)
-    await storage.abortMultipartUpload(metadata.fileKey, metadata.s3UploadId)
-  } catch (error) {
-    loggers.files.warn('Could not abort a cancelled chunked upload', {
-      error: error instanceof Error ? error.message : String(error),
-    })
-  }
+  await abortUploadSessionStorage(metadata)
 }
 
-/** How long an upload's lock is held at most while nothing is put together. */
+/** How long an upload's lock is waited for, and then held, at most while nothing is put together. */
 const LOCK_MS = 120_000
 /** The slowest storage that parts are still put together on: 10 MiB a second. */
 const JOIN_BYTES_PER_MS = (10 * 1024 * 1024) / 1000
@@ -755,22 +754,57 @@ const JOIN_BYTES_PER_MS = (10 * 1024 * 1024) / 1000
 export const joinTime = (size: number) =>
   LOCK_MS + Math.ceil(size / JOIN_BYTES_PER_MS)
 
-/** Serialize assembly across both completion routes and all application processes. */
+/** The uploads this process is putting together now. */
+const joining = new Map<string, Promise<File>>()
+
+/**
+ * Does something with an upload that nothing else may happen to meanwhile, in
+ * any application process. While this one puts the upload together its lock is
+ * taken, for as long as a large file takes. Whoever comes then waits for that
+ * without a database connection: a few reloads of a page would use them up.
+ */
 export async function withUploadLock<T>(
   id: string,
   action: (transaction: Prisma.TransactionClient) => Promise<T>,
-  timeout = LOCK_MS
+  time?: number
+): Promise<T> {
+  // react-doctor-disable-next-line react-doctor/async-await-in-loop -- a join that failed may have been started again
+  while (joining.has(id)) await joining.get(id)?.catch(() => {})
+  return holdUploadLock(id, action, time)
+}
+
+/** Whether PostgreSQL gave up waiting for a lock (`lock_not_available`). */
+const lockTimedOut = (error: unknown) =>
+  (error as { meta?: { code?: unknown } } | null)?.meta?.code === '55P03'
+
+/**
+ * The lock itself, for `withUploadLock` and for what puts the upload together:
+ * waited for as long as `time`, and then held as long. The transaction may
+ * take both. Ending with the wait, it would only say that it has ended.
+ */
+async function holdUploadLock<T>(
+  id: string,
+  action: (transaction: Prisma.TransactionClient) => Promise<T>,
+  time = LOCK_MS
 ): Promise<T> {
   const postAborts: UploadMetadata[] = []
   try {
     return await prisma.$transaction(
       async (tx) => {
         lockPostAborts.set(tx, postAborts)
-        await lockUploadSession(tx, id)
+        await lockUploadSession(tx, id, time)
         return action(tx)
       },
-      { timeout, maxWait: 10000 }
+      { timeout: 2 * time, maxWait: 10000 }
     )
+  } catch (error) {
+    if (lockTimedOut(error))
+      throw new HttpError(
+        503,
+        'This file is still being put together. Try again in a minute.',
+        { headers: { 'Retry-After': '60' }, cause: error }
+      )
+    throw error
   } finally {
     await Promise.all(
       postAborts.map((metadata) => abortUploadSessionStorage(metadata))
@@ -814,9 +848,6 @@ type Assembly = {
   'passwordHash' | 'authorize' | 'fileInto' | 'published' | 'byAgent'
 >
 
-/** The uploads this process is putting together now. */
-const joining = new Map<string, Promise<File>>()
-
 /**
  * Puts a session's parts together and publishes the file, once: a request
  * that finds it published answers the same file. One that comes while it is
@@ -854,7 +885,7 @@ async function joinParts(
   let started = false
   let joined = false
   try {
-    const result = await withUploadLock(
+    const result = await holdUploadLock(
       id,
       async (transaction) => {
         await requireUploadMetadata(user, id, transaction, metadata.transfer)
@@ -900,7 +931,7 @@ async function joinParts(
     // The lock went with the transaction, which may have ended before this
     // did, so another request may be at the same upload. Under the lock again,
     // no file means that none was published and none is about to be.
-    const late = await withUploadLock(
+    const late = await holdUploadLock(
       id,
       async (tx) => {
         const row = await published(tx)

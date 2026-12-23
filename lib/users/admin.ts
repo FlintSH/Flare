@@ -2,6 +2,7 @@ import type { PaginationMeta } from '@/types/dto/api-responses'
 import type { UserResponse } from '@/types/dto/user'
 import type { Prisma, Role } from '@prisma/client'
 
+import { literal } from '@/lib/database/like'
 import { lockRoleChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfigForUpdate } from '@/lib/email/config'
@@ -52,7 +53,7 @@ export function userListQuery(searchParams: URLSearchParams): UserListQuery {
 export async function listUsers(
   query: UserListQuery
 ): Promise<{ data: UserResponse[]; pagination: PaginationMeta }> {
-  const search = (query.search || '').trim().slice(0, 200)
+  const search = literal((query.search || '').trim().slice(0, 200))
   const { roleId } = query
   const everyone = await prisma.role.findUnique({
     where: { systemKey: EVERYONE_ROLE },

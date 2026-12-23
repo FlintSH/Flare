@@ -27,7 +27,7 @@ While you compose, Flare reads the address in your browser, without visiting it:
 
 <Screenshot src="/screenshots/workspace/urls-reuse.webp" alt="Links offers Copy existing link and Create another for an address already in the list." caption="Reuse the existing link or give the same destination a separate link." />
 
-An ending can be up to 64 letters, numbers, `-` and `_`. Endings are case-sensitive, but Flare refuses an ending you choose while another link on the instance uses it in any letter case, so a chosen `/u/Launch` can't sit beside `/u/launch` and pass for it. A taken ending shows **That ending is already taken. Choose another.** Your account's vanity URL setting affects uploaded-file URLs, not the `/u/…` path.
+An ending can be up to 64 letters, numbers, `-` and `_`. Endings are case-sensitive, but Flare refuses an ending you choose while another link on the instance uses it in any letter case, so a chosen `/u/Launch` can't sit beside `/u/launch` and pass for it. Only letter case is ignored: `a_b` and `axb` are different endings, though earlier versions refused `a_b` while `axb` existed. A taken ending shows **That ending is already taken. Choose another.** Your account's vanity URL setting affects uploaded-file URLs, not the `/u/…` path.
 
 If two links created at the same moment draw the same random ending, Flare gives the second one another instead of failing. Earlier versions showed **Internal server error** in that case; choosing **Shorten** again worked. Earlier versions also had no custom endings and no way to change a destination.
 
@@ -35,7 +35,7 @@ If two links created at the same moment draw the same random ending, Flare gives
 
 ## Find and manage your links
 
-Coming back to **Links** shows your list as you left it while Flare reads it again. Each row shows the short link, then where it leads without `https://`. The full address is the top line of the row's **⋯** menu. Clicks and the creation date sit to the right, or under the destination on phones. Newer links appear first. Type in **Search links** to filter by ending or destination. When the link you're shortening carries a password or token (a reset link, `token=`, `pwd=` and the like), the field says so before you make it public: anyone with the short link could use it.
+Coming back to **Links** shows your list as you left it while Flare reads it again. Each row shows the short link, then where it leads without `https://`. The full address is the top line of the row's **⋯** menu. Clicks and the creation date sit to the right, or under the destination on phones. Newer links appear first. Type in **Search links** to filter by ending or destination; `_` and `%` stand for themselves. When the link you're shortening carries a password or token (a reset link, `token=`, `pwd=` and the like), the field says so before you make it public: anyone with the short link could use it.
 
 - **Copy** copies the complete short link. A checkmark on the row confirms the copy. If the browser refuses clipboard access, press and hold or right-click the short link and copy its address.
 - **⋯ → Open destination** opens where the link leads, without counting a click.

@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   mkdir,
   mkdtemp,
@@ -42,7 +43,8 @@ const quoted = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`
 export async function runCommand(
   command: string,
   paths: string[],
-  folder: string
+  folder: string,
+  env: Record<string, string> = {}
 ) {
   const notes = await mkdtemp(join(tmpdir(), 'run-command-'))
   const copied = join(notes, 'command.sh')
@@ -52,7 +54,7 @@ export async function runCommand(
   )
   const child = spawn('sh', [copied], {
     cwd: folder,
-    env: { NODE_ENV: 'test', PATH: process.env.PATH, HOME: folder },
+    env: { NODE_ENV: 'test', PATH: process.env.PATH, HOME: folder, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let out = ''
@@ -85,16 +87,34 @@ export async function writeTree(
   }
 }
 
-/** Every file in a folder and the ones below it, by its path. */
+/**
+ * What a file holds, to compare two: the bytes of a short one, and of a longer
+ * one its size and checksum, because printing how two of those differ takes
+ * minutes.
+ */
+export function told(content: string | Uint8Array) {
+  const bytes = Buffer.from(content as string)
+  return bytes.length < 500
+    ? bytes.toString('latin1')
+    : `${bytes.length} bytes, ${createHash('sha256').update(bytes).digest('hex')}`
+}
+
+/** What each file of a tree holds, by its path. */
+export const toldOf = (files: Record<string, string | Uint8Array>) =>
+  Object.fromEntries(
+    Object.entries(files).map(([path, content]) => [path, told(content)])
+  )
+
+/** What each file in a folder and the ones below it holds, by its path. */
 export async function readTree(folder: string) {
-  const files: Record<string, Buffer> = {}
+  const files: Record<string, string> = {}
   for (const entry of await readdir(folder, {
     recursive: true,
     withFileTypes: true,
   }))
     if (entry.isFile()) {
       const path = join(entry.parentPath, entry.name)
-      files[path.slice(folder.length + 1)] = await readFile(path)
+      files[path.slice(folder.length + 1)] = told(await readFile(path))
     }
   return files
 }

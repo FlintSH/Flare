@@ -6,9 +6,13 @@ import { uploadDisplayName } from '@/lib/uploads/display-name'
  * numbered before the extension when that name is already taken there, as in
  * `report (2).pdf`. Extraction on Windows and macOS is case-insensitive, so
  * `Report.PDF` and `report.pdf` also count as a clash. An empty folder is the
- * top one. `taken` are paths no file may have, such as the folders themselves.
+ * top one. `taken` are paths no file may have, such as the folders themselves,
+ * and `fit` may shorten a name before it is numbered.
  */
-export function folderNamer(taken: Iterable<string> = []) {
+export function folderNamer(
+  taken: Iterable<string> = [],
+  fit = (name: string) => name
+) {
   const used = new Set<string>()
   for (const path of taken) used.add(path.toLowerCase())
   // Where the search for a free copy number resumes, per folder and name.
@@ -18,7 +22,7 @@ export function folderNamer(taken: Iterable<string> = []) {
   const nextCopy = new Map<string, number>()
   return (folder: string, fileName: string) => {
     // Older chunked uploads could save a path as the name; keep its last part.
-    const name = sanitizeDisplayName(uploadDisplayName(fileName) ?? '')
+    const name = fit(sanitizeDisplayName(uploadDisplayName(fileName) ?? ''))
     const dot = name.lastIndexOf('.')
     const stem = dot > 0 ? name.slice(0, dot) : name
     const extension = dot > 0 ? name.slice(dot) : ''
@@ -33,6 +37,30 @@ export function folderNamer(taken: Iterable<string> = []) {
       }
     }
   }
+}
+
+/** What a name keeps. Disks take 255 bytes; the rest is for a number or an ID. */
+const NAME_BYTES = 200
+/** Longer endings than this are no type but part of a name. */
+const EXTENSION_BYTES = 20
+
+/**
+ * A name short enough for a disk: its beginning, in whole characters, and its
+ * extension. Flare counts characters, of which some take four bytes.
+ */
+export function fitDisk(name: string): string {
+  if (Buffer.byteLength(name) <= NAME_BYTES) return name
+  const dot = name.lastIndexOf('.')
+  const ending = dot > 0 ? name.slice(dot) : ''
+  const extension = Buffer.byteLength(ending) <= EXTENSION_BYTES ? ending : ''
+  let room = NAME_BYTES - Buffer.byteLength(extension)
+  let stem = ''
+  for (const character of name) {
+    room -= Buffer.byteLength(character)
+    if (room < 0) break
+    stem += character
+  }
+  return `${stem}${extension}`
 }
 
 /** Names each file's entry in a data export: `files/<upload date>/<name>`. */

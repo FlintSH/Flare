@@ -1016,6 +1016,7 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
         ['report'],
       ],
       ['a type nothing has', { type: 'audio' }, []],
+      ['a slash, which is no type', { type: '/' }, []],
       ['tags no file has together', { tag: 'old', query: 'report' }, []],
     ])(
       'reach the files search_files lists, in every tool, by %s',
@@ -1170,6 +1171,69 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
       }
       expect(await prisma.file.count({ where: { folderId: 'work' } })).toBe(1)
       expect(await seen()).toEqual([])
+    })
+
+    it('leave what moved out from under a folder while they ran', async () => {
+      await prisma.apiToken.update({
+        where: { id: 'token-agent' },
+        data: { scopes: ['mcp', 'files:read', 'files:share'] },
+      })
+      await prisma.file.create({
+        data: file('late', {
+          folderId: 'reports',
+          uploadedAt: new Date('2026-05-06T12:00:00Z'),
+        }),
+      })
+      const { answer } = await whileWaiting(
+        // The second of the three is held while the last one's folder moves.
+        (tx) =>
+          tx.$queryRaw`SELECT "id" FROM "File" WHERE "id" = 'scan' FOR UPDATE`,
+        () =>
+          answered('set_file_sharing', {
+            matching: { folder: 'Work', subfolders: true },
+            expected_total: 3,
+            visibility: 'private',
+          }),
+        (tx) =>
+          tx.vaultFolder.update({
+            where: { id: 'reports' },
+            data: { parentId: null },
+          })
+      )
+      expect(answer.matched).toMatchObject({
+        ok: 2,
+        failed: 1,
+        failures: [
+          {
+            id: 'late',
+            error: 'It no longer matched the filters when its turn came.',
+          },
+        ],
+      })
+      expect(
+        await prisma.file.findUnique({
+          where: { id: 'late' },
+          select: { visibility: true },
+        })
+      ).toEqual({ visibility: 'PUBLIC' })
+    })
+
+    it('tag no file before the account is theirs to change', async () => {
+      const change = { matching: { type: 'image' }, expected_total: 2 }
+      const { answer } = await whileWaiting(
+        (tx) => locks.lockUserRow(tx, 'alex'),
+        () => answered('tag_files', { ...change, add: ['Seen'] }),
+        // Whoever holds the account finds every one of its files free.
+        (tx) =>
+          tx.vaultFileTag.createMany({
+            data: ['photo', 'scan'].map((fileId) => ({
+              fileId,
+              tagId: 'seen',
+            })),
+          })
+      )
+      expect(answer.matched).toEqual({ ok: 2 })
+      expect(await seen()).toEqual(['photo', 'scan'])
     })
 
     it.each<
@@ -1716,6 +1780,112 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
       expect(await said()).toHaveLength(1)
     })
 
+    it('queues files while a deletion holds their account', async () => {
+      await configure({
+        visualSearch: { enabled: true },
+        ocr: { enabled: true },
+      })
+      await prisma.$transaction(async (tx) => {
+        await locks.lockUserRow(tx, 'alex')
+        // The deletion waits for a file next. Were this to wait for the
+        // account in turn, one of them would have to fail.
+        expect(await index.indexExistingFiles()).toBe(2)
+      })
+      expect(await prisma.file.count({ where: { ocrQueued: true } })).toBe(2)
+    })
+
+    it('counts a file once that needs both kinds of reading, and asks again for the text of one that waits', async () => {
+      await configure({
+        visualSearch: { enabled: true },
+        ocr: { enabled: true },
+      })
+      const since = new Date('2026-05-01T00:00:00Z')
+      await prisma.file.update({
+        where: { id: 'b' },
+        data: { searchIndexPendingAt: since },
+      })
+      await prisma.searchIndexFailure.create({
+        data: {
+          fileId: 'b',
+          userId: 'alex',
+          attempts: 3,
+          error: 'Unreadable',
+          gaveUpAt: since,
+        },
+      })
+      expect(await index.indexExistingFiles()).toBe(1)
+      const queue = { id: true, ocrQueued: true, searchIndexPendingAt: true }
+      expect(
+        await prisma.file.findMany({ select: queue, orderBy: { id: 'asc' } })
+      ).toEqual([
+        { id: 'a', ocrQueued: true, searchIndexPendingAt: expect.any(Date) },
+        // It keeps its place.
+        { id: 'b', ocrQueued: true, searchIndexPendingAt: since },
+        { id: 'text', ocrQueued: false, searchIndexPendingAt: null },
+      ])
+      expect(await prisma.searchIndexFailure.findFirst()).toMatchObject({
+        attempts: 0,
+        gaveUpAt: null,
+      })
+      expect(await index.indexExistingFiles()).toBe(0)
+    })
+
+    it.each<[string, () => Promise<unknown>]>([
+      ['queued', () => index.indexExistingFiles()],
+      ['taken off the queue', () => index.pauseIndexing()],
+      [
+        'moved',
+        async () =>
+          (await import('@/lib/folders/service')).moveFilesToFolder('alex', {
+            fileIds: ['file-3', 'file-1', 'file-2'],
+            folderId: null,
+          }),
+      ],
+      [
+        'taken out of a folder that goes',
+        async () =>
+          (await import('@/lib/folders/service')).deleteFolder('alex', 'box'),
+      ],
+      [
+        'deleted with their folder',
+        async () =>
+          (await import('@/lib/folders/service')).deleteFolder('alex', 'box', {
+            files: 3,
+            subfolders: 0,
+          }),
+      ],
+    ])(
+      'takes files that are %s in one order, so two changes never cross',
+      async (what, change) => {
+        await prisma.vaultFolder.create({
+          data: {
+            id: 'box',
+            userId: 'alex',
+            name: 'Box',
+            normalizedName: 'box',
+          },
+        })
+        await prisma.file.deleteMany()
+        // Stored the other way round.
+        for (const id of ['file-3', 'file-2', 'file-1'])
+          await prisma.file.create({
+            data: file(id, {
+              mimeType: 'image/png',
+              folderId: 'box',
+              ...(what !== 'queued' && { searchIndexPendingAt: new Date() }),
+            }),
+          })
+        await whileWaiting(
+          (tx) =>
+            tx.$queryRaw`SELECT 1 FROM "File" WHERE "id" = 'file-1' FOR UPDATE`,
+          change,
+          // While it waits for the first, it holds none of the others.
+          (tx) =>
+            tx.$queryRaw`SELECT 1 FROM "File" WHERE "id" <> 'file-1' FOR UPDATE NOWAIT`
+        )
+      }
+    )
+
     it.each(['indexExistingFiles', 'pauseIndexing'] as const)(
       'lets no role change commit between the check and what %s saves',
       async (name) => {
@@ -1882,12 +2052,81 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
         await refusal('retry_emails', { messages: ['notice'] }, ADMIN)
       ).toContain('None of')
       expect(await refusal('retry_emails', {}, ADMIN)).toContain(
-        'expired or were replaced'
+        'expired or was replaced'
       )
       await prisma.mailOutbox.deleteMany({ where: { status: 'failed' } })
       expect(await refusal('retry_emails', {}, ADMIN)).toBe(
         'No email has failed.'
       )
+    })
+
+    it('sends a test, or a notice to an address the account left, only when asked for it', async () => {
+      await prisma.mailOutbox.deleteMany()
+      await prisma.mailOutbox.createMany({
+        data: [
+          mail('wanted', { recipient: 'Quimby@Example.com' }),
+          mail('left', { recipient: 'quimby@old.example' }),
+          mail('trial', { purpose: 'test', userId: null }),
+          // This one is for the address that was left.
+          mail('moved', {
+            purpose: 'email_changed',
+            recipient: 'quimby@old.example',
+          }),
+        ],
+      })
+      const { answer } = await answered('retry_emails', {}, ADMIN)
+      expect([...(answer.queued as string[])].sort()).toEqual([
+        'moved',
+        'wanted',
+      ])
+      expect(await refusal('retry_emails', {}, ADMIN)).toContain(
+        'sent again only by its ID'
+      )
+      const messages = ['left', 'trial']
+      expect(
+        (await answered('retry_emails', { messages }, ADMIN)).answer
+      ).toEqual({ queued: expect.arrayContaining(messages) })
+    })
+
+    it('takes _ and % in a name for themselves', async () => {
+      const person = (id: string, name: string) => ({
+        id,
+        urlId: id,
+        uploadToken: `legacy-${id}`,
+        name,
+        email: `${name}@example.com`,
+      })
+      await prisma.user.create({ data: person('dot', 'john.doe') })
+      for (const user of ['john_doe@example.com', 'john_doe', 'john%', '%'])
+        for (const name of ['get_user', 'delete_user'])
+          expect(await refusal(name, { user }, ADMIN)).toContain(
+            'No account has that user ID, name or email'
+          )
+      await prisma.user.create({ data: person('line', 'john_doe') })
+      expect(
+        (await answered('get_user', { user: 'JOHN_DOE@example.com' }, ADMIN))
+          .answer.user
+      ).toMatchObject({ id: 'line' })
+      expect(
+        (await answered('list_users', { query: 'n_d' }, ADMIN)).answer
+      ).toMatchObject({ total: 1, users: [{ id: 'line' }] })
+
+      const { createShortLink, listAccountShortLinks, searchOwnShortLinks } =
+        await import('@/lib/links/service')
+      const to = 'https://example.com/100'
+      for (const code of ['axb', 'a_b'])
+        expect(await createShortLink('alex', to, code)).toMatchObject({
+          shortCode: code,
+        })
+      const found = await searchOwnShortLinks('alex', 'a_b', 5)
+      expect(found.map(({ shortCode }) => shortCode)).toEqual(['a_b'])
+      expect(
+        await listAccountShortLinks('alex', {
+          page: 1,
+          limit: 10,
+          search: '0%',
+        })
+      ).toMatchObject({ pagination: { total: 0 } })
     })
 
     it('reaches the failed emails behind any number that cannot be sent', async () => {

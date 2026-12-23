@@ -8,8 +8,16 @@ type RowTx = Pick<Prisma.TransactionClient, '$queryRaw'>
 // older versions during a rolling deploy, so a key never changes or repeats.
 // Take locks in the order they appear in this file.
 
-/** One chunked upload session. */
-export async function lockUploadSession(tx: Tx, uploadId: string) {
+/**
+ * One chunked upload session, waited for this many milliseconds at most. A
+ * transaction's own time limit does not end a statement that waits.
+ */
+export async function lockUploadSession(
+  tx: Tx,
+  uploadId: string,
+  patience: number
+) {
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${String(patience)}, true)`
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`flare-upload:${uploadId}`}, 0))`
 }
 
@@ -42,6 +50,19 @@ export async function lockRoleChangesShared(tx: Tx) {
 /** One account's row: its quota, files, folders, tags, profiles and credentials. */
 export async function lockUserRow(tx: RowTx, userId: string) {
   await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`
+}
+
+/**
+ * The rows of several files `f`, in the order of their IDs, before a statement
+ * that changes them all. Such a statement takes them in an order of its own,
+ * so two at once could each hold a row the other waits for.
+ */
+export async function lockFileRows(tx: RowTx, where: Prisma.Sql) {
+  await tx.$queryRaw`
+    SELECT count(*) FROM (
+      SELECT 1 FROM "File" f WHERE ${where} ORDER BY f."id" FOR NO KEY UPDATE
+    ) AS "locked"
+  `
 }
 
 /**

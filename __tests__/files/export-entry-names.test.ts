@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { exportEntryNamer, folderNamer } from '@/lib/files/export-entry-names'
+import {
+  exportEntryNamer,
+  fitDisk,
+  folderNamer,
+} from '@/lib/files/export-entry-names'
 
 const day = (date: string) => new Date(`${date}T12:00:00Z`)
 
@@ -53,6 +57,45 @@ describe('names for files in folders', () => {
       'c.txt',
       'download (4)',
       ' ',
+    ])
+  })
+})
+
+describe('names that fit a disk', () => {
+  const x = (count: number) => 'x'.repeat(count)
+
+  it.each([
+    ['is short enough', `${x(196)}.txt`, `${x(196)}.txt`],
+    ['is one byte too long', `${x(197)}.txt`, `${x(196)}.txt`],
+    ['has the most characters Flare takes', `${x(251)}.txt`, `${x(196)}.txt`],
+    ['has no extension', x(255), x(200)],
+    [
+      'only looks as if it had one',
+      `${x(180)}. ${x(70)}`,
+      `${x(180)}. ${x(18)}`,
+    ],
+    ['is all extension', `.${x(254)}`, `.${x(199)}`],
+    ['is made of spaces', ' '.repeat(255), ' '.repeat(200)],
+    // Three bytes each, four, and one with a sign on top of it.
+    ['is Japanese', `${'日'.repeat(250)}.jpeg`, `${'日'.repeat(65)}.jpeg`],
+    ['is all smiles', `${'😀'.repeat(120)}.gif`, `${'😀'.repeat(49)}.gif`],
+    ['has a Japanese extension', `${x(240)}.日本`, `${x(193)}.日本`],
+  ])(
+    'keeps the beginning and the extension of a name that %s',
+    (_, name, fit) => {
+      expect(fitDisk(name)).toBe(fit)
+      expect(Buffer.byteLength(fit)).toBeLessThanOrEqual(200)
+    }
+  )
+
+  it('numbers the ones that are the same once they are cut', () => {
+    const place = folderNamer([], fitDisk)
+    expect(
+      ['a', 'b', 'c'].map((end) => place('Trip', `${x(240)}${end}.txt`))
+    ).toEqual([
+      `Trip/${x(196)}.txt`,
+      `Trip/${x(196)} (2).txt`,
+      `Trip/${x(196)} (3).txt`,
     ])
   })
 })

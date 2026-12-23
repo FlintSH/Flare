@@ -348,7 +348,7 @@ describe('retry_emails', () => {
     mocks.failedMail.mockResolvedValue(0)
     expect(await refused(retry())).toBe('No email has failed.')
     mocks.failedMail.mockResolvedValue(3)
-    expect(await refused(retry())).toContain('expired or were replaced')
+    expect(await refused(retry())).toContain('expired or was replaced')
     expect(mocks.failedMail).toHaveBeenCalledWith({
       where: { status: 'failed' },
     })

@@ -33,6 +33,7 @@ import { getUserAccess } from '@/lib/permissions/server'
 import { queueUpload } from '@/lib/search/visual/indexer'
 import { validateFileType } from '@/lib/security/file-validation'
 import type { StorageProvider } from '@/lib/storage'
+import { isMissingObject } from '@/lib/storage/missing'
 import { captureStorageTarget } from '@/lib/storage/targets'
 import { applyAutomaticTags, applyProfileTags } from '@/lib/tags/service'
 import { TYPE_MISMATCH } from '@/lib/uploads/refusals'
@@ -384,6 +385,8 @@ export async function cleanupUncommittedUpload(
       return
     await storage.deleteFile(filePath)
   } catch (error) {
+    // Nothing had arrived there yet.
+    if (isMissingObject(error)) return
     loggers.files.warn('Could not clean up an uncommitted upload', {
       filePath,
       error,

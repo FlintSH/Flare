@@ -34,6 +34,7 @@ import {
   type UploadMetadata,
   withUploadLock,
 } from '@/lib/uploads/chunks'
+import { cleanupUncommittedUpload } from '@/lib/uploads/finalize'
 import { removeAbandonedSpools } from '@/lib/users/export-archive'
 import { expireExports } from '@/lib/users/export-jobs'
 
@@ -515,6 +516,8 @@ async function runCleanTempUploads(actorName: string) {
         }
         try {
           const targetStorage = await getStorageProviderForTarget(target)
+          // Joined by a request that lost the database before it was published.
+          await cleanupUncommittedUpload(targetStorage, meta.fileKey)
           await targetStorage.abortMultipartUpload(
             meta.fileKey,
             meta.s3UploadId

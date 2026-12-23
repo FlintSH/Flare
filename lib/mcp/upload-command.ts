@@ -9,7 +9,8 @@ import { WHOLE_FILE_MAX_BYTES } from '@/lib/uploads/part-size'
  * the parts Flare is missing, so running the command again carries on where
  * it stopped. A file is known by its path and a checksum of its contents: one
  * that changed in between is another file. It prints one line for each file
- * and fails unless every one arrived.
+ * and fails unless every one arrived, also when one of its shells dies before
+ * it can say so.
  *
  * What it sends lies in the folders it was given. A link in one of them is
  * skipped, and so is a name with a line break in it, which would read as the
@@ -31,7 +32,8 @@ const SEND_SCRIPT = [
   'ask() { curl "$@" | grep -E "^(uploaded|failed|parts) " | tail -n 1; };',
   // send FILE NAME: one file, and one line saying what became of it.
   'send() { f=$1 n=$2 t=0 h=-1 r="failed (this file cannot be read)"; k=$(cksum <"$f") && r= s=$((${k#* }));',
-  'set -- -sS --retry 4 -H Expect: -H Accept:text/plain --form-string "path=$n" --form-string "size=$s" --form-string "key=$k";',
+  // A silent server is given up on, but not while it puts a large file together.
+  'set -- -sS --retry 4 -y $((600+s/9999999)) -H Expect: -H Accept:text/plain --form-string "path=$n" --form-string "size=$s" --form-string "key=$k";',
   // Read from standard input, a file has no name for curl to tell its type by.
   // Saying so lets Flare go by the bytes and by the name in `path`.
   `[ "$r" ] || [ $s -gt ${WHOLE_FILE_MAX_BYTES} ] || r=$(ask "$@" -F "file=@-;filename=file;type=application/octet-stream" "$u" <"$f");`,
@@ -45,16 +47,21 @@ const SEND_SCRIPT = [
   'if [ $t = 1 ]; then set -- "$@" --form-string small=1; fi;',
   'say "$n: $((a*100/s))%" >&2; i=0; for q in ${b#* }; do case ${q##*/} in *[!0-9]*) continue ;; esac;',
   'dd if="$f" bs=$z skip=$((${q##*/}-1)) count=1 2>/dev/null |',
-  'curl -fsS --retry 4 -H Expect: -H Content-Type:application/octet-stream -X PUT --data-binary @- "$u/parts/$q" >/dev/null &',
+  'curl -fsS --retry 4 -y 300 -H Expect: -H Content-Type:application/octet-stream -X PUT --data-binary @- "$u/parts/$q" >/dev/null &',
   'i=$((i+1)); [ $((i%4)) -gt 0 ] || wait; done; wait ;; *) sleep 5 ;; esac; done; say "$r $n"; };',
   // Everything to send, named from the folder each path is in. A line that
-  // starts with a mark in place of a slash is about one that cannot be.
-  'for p do case $PWD$p in *"$e"*) say "?" ;; *) d=$(CDPATH= cd -- "$(dirname -- "$p")/" && pwd) &&',
-  'find -H "$d/./$(basename -- "$p")" -name "*$e*" -prune -exec echo "?$p" ";" -o "(" -type f -o -type l ")" -print || say "!$p" ;; esac; done |',
-  '{ i=0; while IFS= read -r f; do n=${f#*/./}; case $f in "?"*) say "failed (a line break in a name) ${f#?}" ;; "!"*) say "failed (this file cannot be read) ${f#?}" ;; *)',
-  'case $n in */*) [ -L "$f" ] && say "skipped (a link) $n" && continue ;; esac;',
-  'send "$f" "$n" & i=$((i+1)); [ $((i%4)) -gt 0 ] || wait ;; esac; done; wait; } |',
-  '{ n=0 k=0 x=0; while IFS= read -r l; do say "$l"; case $l in uploaded*) n=$((n+1)) ;; skipped*) k=$((k+1)) ;; *) x=$((x+1)) ;; esac; done;',
+  // starts with a mark in place of a slash says something else: the path that
+  // follows, a name with a line break in it, something that cannot be read,
+  // and the end. Names are matched as bytes, whatever they are written in.
+  '{ for p do case $PWD$p in *"$e"*) say @; say "?" ;; *) say "@$p"; { [ -f "$p" ] || [ -d "$p" ]; } && d=$(CDPATH= cd -- "$(dirname -- "$p")/" && pwd) &&',
+  'LC_ALL=C find -H "$d/./$(basename -- "$p")" -name "*$e*" -prune -exec echo "?" ";" -o ! -type d -print || say "!" ;; esac; done; say =; } |',
+  // One line about each, and last how many there are.
+  '{ i=0 j=0; while IFS= read -r f; do case $f in @*) o=${f#@}; continue ;; =) wait; say "=$j"; break ;; esac; j=$((j+1)); n=${f#*/./};',
+  'case $f in "?") say "failed (a line break in a name) $o"; continue ;; "!") say "failed (this file cannot be read) $o"; continue ;; esac;',
+  'case $n in */*) if [ -L "$f" ]; then say "skipped (a link) $n"; continue; elif [ -e "$f" ] && [ ! -f "$f" ]; then say "skipped (not a file) $n"; continue; fi ;; esac;',
+  'send "$f" "$n" & i=$((i+1)); [ $((i%4)) -gt 0 ] || wait; done; } |',
+  '{ n=0 k=0 x=0 t=; while IFS= read -r l; do case $l in =*) t=${l#=}; continue ;; uploaded*) n=$((n+1)) ;; skipped*) k=$((k+1)) ;; *) x=$((x+1)) ;; esac; say "$l"; done;',
+  '[ "$t" = $((n+k+x)) ] || { x=$((x+1)); say "failed (not every file was reached: try the same command again)"; };',
   'say "$n uploaded, $k skipped, $x failed"; [ $n -gt 0 ] && [ $x = 0 ]; }',
 ].join(' ')
 

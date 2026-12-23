@@ -656,6 +656,28 @@
                 "schema": { "$ref": "#/components/schemas/Error" }
               }
             }
+          },
+          "503": {
+            "description": "Another Flare process has been putting the file together for two minutes or more.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This file is still being put together. Try again in a minute."
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait; currently 60.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "60"
+              }
+            }
           }
         },
         "parameters": [
@@ -767,6 +789,28 @@
                 "schema": { "$ref": "#/components/schemas/Error" }
               }
             }
+          },
+          "503": {
+            "description": "Another Flare process has been putting the file together for two minutes or more.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This file is still being put together. Try again in a minute."
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait; currently 60.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "60"
+              }
+            }
           }
         },
         "requestBody": {
@@ -864,6 +908,28 @@
                 "schema": { "$ref": "#/components/schemas/Error" }
               }
             }
+          },
+          "503": {
+            "description": "Another Flare process has been putting the file together for two minutes or more.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This file is still being put together. Try again in a minute."
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait; currently 60.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "60"
+              }
+            }
           }
         },
         "x-flare-permissions": ["files.upload"]
@@ -939,6 +1005,28 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "503": {
+            "description": "Another Flare process has been putting the file together for two minutes or more.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This file is still being put together. Try again in a minute."
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait; currently 60.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "60"
               }
             }
           }
@@ -1051,6 +1139,28 @@
                 "schema": { "$ref": "#/components/schemas/Error" }
               }
             }
+          },
+          "503": {
+            "description": "Another Flare process has been putting the file together for two minutes or more.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This file is still being put together. Try again in a minute."
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait; currently 60.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "60"
+              }
+            }
           }
         },
         "requestBody": {
@@ -1131,6 +1241,28 @@
                 "schema": { "$ref": "#/components/schemas/Error" }
               }
             }
+          },
+          "503": {
+            "description": "Another Flare process has been putting the file together for two minutes or more.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This file is still being put together. Try again in a minute."
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait; currently 60.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "60"
+              }
+            }
           }
         },
         "x-flare-permissions": ["files.upload"]
@@ -1202,6 +1334,28 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
+          "503": {
+            "description": "Another Flare process has been putting the file together for two minutes or more.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This file is still being put together. Try again in a minute."
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait; currently 60.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "60"
               }
             }
           }

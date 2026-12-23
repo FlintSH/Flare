@@ -757,6 +757,17 @@ describe('tag_files', () => {
     expect(mocks.changeTags).toHaveBeenCalledTimes(2)
   })
 
+  it('says what was already done when a tag fails for no reason it can give', async () => {
+    mocks.changeTags
+      .mockResolvedValueOnce(1)
+      .mockRejectedValueOnce(new Error('Connection "db-1" closed'))
+    const refusal = call('tag_files', { files: ['f1'], add: ['Work', 'Old'] })
+    await expect(refusal).rejects.toBeInstanceOf(ToolError)
+    await expect(refusal).rejects.toThrow(
+      'Could not add the tag "Old": Flare could not complete this. Already done in this call: added "Work". Check the files with search_files, then try again.'
+    )
+  })
+
   it('still answers when the files changed but their tags cannot be read back', async () => {
     mocks.membership.mockRejectedValue(
       new HttpError(404, 'One or more files are no longer available.')

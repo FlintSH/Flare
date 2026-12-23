@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 
+import { literal } from '@/lib/database/like'
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
 import { AUDIT_OUTCOMES, AUDIT_VIA } from './types'
@@ -36,8 +37,9 @@ export const auditQuerySchema = z
 export type AuditQuery = z.infer<typeof auditQuerySchema>
 
 export function auditWhere(filters: AuditQuery): Prisma.AuditEventWhereInput {
+  const search = filters.q && literal(filters.q)
   return {
-    ...(filters.q
+    ...(search
       ? {
           OR: [
             'action',
@@ -46,7 +48,7 @@ export function auditWhere(filters: AuditQuery): Prisma.AuditEventWhereInput {
             'targetId',
             'requestId',
           ].map((key) => ({
-            [key]: { contains: filters.q, mode: 'insensitive' },
+            [key]: { contains: search, mode: 'insensitive' },
           })),
         }
       : {}),

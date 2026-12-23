@@ -1,7 +1,10 @@
+import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
+  mkdir,
   mkdtemp,
   readdir,
+  readlink,
   rm,
   stat,
   symlink,
@@ -15,7 +18,7 @@ import {
   createServer,
 } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buffer } from 'node:stream/consumers'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -28,6 +31,8 @@ import {
   ODD_NAMES,
   readTree,
   runCommand,
+  told,
+  toldOf,
   writeTree,
 } from './run-command'
 
@@ -78,6 +83,32 @@ async function stage(answer: Answer) {
   }
 }
 
+/**
+ * Puts other programs in place of tools of this computer. Each is a script
+ * that may end in `real`, which runs the tool it stands in for.
+ */
+async function standIns(tools: Record<string, string>) {
+  const folder = await mkdtemp(join(root, 'tools-'))
+  for (const [name, script] of Object.entries(tools))
+    await writeFile(
+      join(folder, name),
+      `#!/bin/sh\nreal() { PATH='${process.env.PATH}' ${name} "$@"; }\n${script}\n`,
+      { mode: 0o755 }
+    )
+  return { PATH: `${folder}:${process.env.PATH}` }
+}
+
+/**
+ * A command one of whose shells ends at this place without a word, as it does
+ * when the computer has no room for another process. Nothing here may kill a
+ * process by its number: the parent of one that was left behind is whatever
+ * looks after this user's processes, and all of them end with it.
+ */
+function endingAt(command: string, place: string, unless: string) {
+  expect(command.split(place)).toHaveLength(2)
+  return command.replace(place, () => `${unless} exit; ${place}`)
+}
+
 /** A line as Flare answers the commands: on a line of its own. */
 const say = (response: ServerResponse, line: string, status = 200) =>
   response
@@ -109,7 +140,7 @@ suite.concurrent('the command that uploads', () => {
     partBytes?: (fields: Record<string, string>) => number
     take?: (part: number, response: ServerResponse) => unknown
   } = {}) {
-    const files: Record<string, Buffer> = {}
+    const files: Record<string, string> = {}
     const parts = new Map<string, Buffer>()
     const forms: Record<string, string>[] = []
     const sent: string[] = []
@@ -134,7 +165,7 @@ suite.concurrent('the command that uploads', () => {
           `uploaded https://flare.test/alex/${forms.length} id-1`
         ) && path
       if (file) {
-        files[fields.path] = Buffer.from(await file.arrayBuffer())
+        files[fields.path] = told(new Uint8Array(await file.arrayBuffer()))
         return done(fields.path)
       }
       // One session for each part size, as Flare keeps them.
@@ -151,7 +182,9 @@ suite.concurrent('the command that uploads', () => {
       )
       if (missing.length)
         return say(response, `parts ${arrived} ${bytes} ${missing.join(' ')}`)
-      files[fields.path] = Buffer.concat(names.map((name) => parts.get(name)!))
+      files[fields.path] = told(
+        Buffer.concat(names.map((name) => parts.get(name)!))
+      )
       return done(fields.path)
     })
     return {
@@ -260,7 +293,7 @@ suite.concurrent('the command that uploads', () => {
       files: ['uploaded https://flare.test/alex/2 id-1 big file.bin'],
       summary: '1 uploaded, 0 skipped, 0 failed',
     })
-    expect(to.files['big file.bin'].equals(big)).toBe(true)
+    expect(to.files).toEqual(toldOf({ 'big file.bin': big }))
     expect(to.sent.length).toBe(11)
     expect(new Set(to.sent).size).toBe(11)
     expect(to.most()).toBe(4)
@@ -284,7 +317,7 @@ suite.concurrent('the command that uploads', () => {
       code: 0,
       summary: '1 uploaded, 0 skipped, 0 failed',
     })
-    expect(to.files['big.bin'].equals(big)).toBe(true)
+    expect(to.files).toEqual(toldOf({ 'big.bin': big }))
     expect(to.sent.toSorted()).toEqual([
       `${6 * MiB}/1`,
       `${6 * MiB}/2`,
@@ -307,7 +340,7 @@ suite.concurrent('the command that uploads', () => {
       code: 0,
       summary: '1 uploaded, 0 skipped, 0 failed',
     })
-    expect(to.files['big.bin'].equals(big)).toBe(true)
+    expect(to.files).toEqual(toldOf({ 'big.bin': big }))
     // It said so only once nothing had arrived.
     expect(to.forms.map(({ small }) => small)).toEqual([
       undefined,
@@ -396,23 +429,135 @@ suite.concurrent('the command that uploads', () => {
     expect(Object.keys(to.files)).toEqual(['shortcut/a.txt'])
   })
 
-  it('sends nothing from outside a folder that holds a name with a line break', async () => {
+  it.each([
+    ['holds', 'album', 'x', {}],
+    // Braces are where `find` puts the name it found.
+    ['with braces for a name holds', '{}', 'x', {}],
+    // A byte that is no text, for a `find` that reads names as text.
+    [
+      'holds bytes that are no text and',
+      'album',
+      '\xff',
+      { LC_ALL: 'C.UTF-8' },
+    ],
+  ])(
+    'sends nothing from outside a folder that %s a name with a line break',
+    async (_what, album, start, env) => {
+      const to = await receiver()
+      await writeTree(to.folder, {
+        'private.txt': 'private',
+        [`${album}/a.txt`]: 'a',
+      })
+      // Read line by line, the second half of this path is one of its own.
+      const inside = Buffer.concat([
+        Buffer.from(join(to.folder, album, '/')),
+        Buffer.from(start, 'latin1'),
+        Buffer.from(`\n${to.folder}`),
+      ])
+      await mkdir(inside, { recursive: true })
+      await writeFile(
+        Buffer.concat([inside, Buffer.from('/private.txt')]),
+        'in the album'
+      )
+      const ran = await runCommand(
+        uploadCommand(to.url),
+        [album],
+        to.folder,
+        env
+      )
+      expect(ran).toMatchObject({
+        code: 1,
+        summary: '1 uploaded, 0 skipped, 1 failed',
+      })
+      expect(ran.files).toContain(`failed (a line break in a name) ${album}`)
+      expect(to.files).toEqual({ [`${album}/a.txt`]: 'a' })
+    }
+  )
+
+  it('says so of a path with nothing to send, and of what is no file in a folder', async () => {
     const to = await receiver()
-    // Read line by line, the second half of this path is one of its own.
-    const outside = join(to.folder, 'private.txt')
-    await writeTree(to.folder, {
-      'private.txt': 'private',
-      'album/a.txt': 'a',
-      [`album/x\n${outside}`]: 'in the album',
-    })
-    const ran = await to.upload('album')
+    await writeTree(to.folder, { 'a.txt': 'a', 'album/b.txt': 'b' })
+    spawnSync('mkfifo', ['pipe', 'album/pipe'], { cwd: to.folder })
+    // An empty path is what an agent sends for a variable it never set.
+    const ran = await to.upload('', 'pipe', 'a.txt', 'album')
     expect(ran).toMatchObject({
       code: 1,
-      summary: '1 uploaded, 0 skipped, 1 failed',
+      summary: '2 uploaded, 1 skipped, 2 failed',
     })
-    expect(ran.files).toContain('failed (a line break in a name) album')
-    expect(to.files).toEqual({ 'album/a.txt': Buffer.from('a') })
+    expect(
+      ran.files.map((line) => line.replace(/^uploaded \S+/, 'uploaded')).sort()
+    ).toEqual([
+      'failed (this file cannot be read) ',
+      'failed (this file cannot be read) pipe',
+      'skipped (not a file) album/pipe',
+      'uploaded id-1 a.txt',
+      'uploaded id-1 album/b.txt',
+    ])
+    expect(to.files).toEqual({ 'a.txt': 'a', 'album/b.txt': 'b' })
   })
+
+  it.each([
+    ['while it sends a file', 'k=$(cksum', '[ "$n" != b.txt ] ||'],
+    ['while it looks for files', 'LC_ALL=C find', '[ "$p" != b.txt ] ||'],
+  ])(
+    'fails when one of its shells ends early %s, though others arrived',
+    async (_when, place, unless) => {
+      const to = await receiver()
+      await writeTree(to.folder, { 'a.txt': 'a', 'b.txt': 'b' })
+      const ran = await runCommand(
+        endingAt(uploadCommand(to.url), place, unless),
+        ['a.txt', 'b.txt'],
+        to.folder
+      )
+      expect(ran).toMatchObject({
+        code: 1,
+        files: [
+          'failed (not every file was reached: try the same command again)',
+          expect.stringMatching(/^uploaded \S+ id-1 a\.txt$/),
+        ],
+        summary: '1 uploaded, 0 skipped, 1 failed',
+      })
+    }
+  )
+
+  it.each([
+    ['takes a part', '-y 300', 'PUT'],
+    ['puts the file together', '-y $((600+s/9999999))', 'POST'],
+  ])(
+    'asks again when the server falls silent while it %s',
+    async (_when, wait, method) => {
+      const to = await receiver()
+      let silent = 1
+      const { port } = new URL(to.url)
+      // In front of the receiver, one that swallows the second such request.
+      const front = await stage(async (request, response) => {
+        const body = await buffer(request)
+        if (request.method === method && silent-- === 0) return
+        const answer = await fetch(
+          `http://127.0.0.1:${port}/t${request.path}`,
+          {
+            method: request.method,
+            headers: { 'Content-Type': request.headers['content-type']! },
+            body,
+          }
+        )
+        response
+          .writeHead(answer.status, {
+            'Content-Type': 'text/plain; charset=utf-8',
+          })
+          .end(await answer.text())
+      })
+      const big = randomBytes(11 * MiB)
+      await writeTree(to.folder, { 'big.bin': big })
+      const command = uploadCommand(front.url)
+      expect(command).toContain(wait)
+      expect(
+        await runCommand(command.replace(wait, '-y 1'), ['big.bin'], to.folder)
+      ).toMatchObject({ code: 0, summary: '1 uploaded, 0 skipped, 0 failed' })
+      expect(silent).toBeLessThan(0)
+      expect(to.files).toEqual(toldOf({ 'big.bin': big }))
+    }
+  )
 
   it('gives up though every answer says that a different amount arrived', async () => {
     let asked = 0
@@ -473,6 +618,10 @@ suite.concurrent('the command that uploads', () => {
 
 /** The hidden folder in which files arrive. */
 const WORK = '.flare..part'
+/** What a run on this computer that has ended left there of a file. */
+const left = (id: string, run = 0) =>
+  // No process has a number this high.
+  `saved/${WORK}/${id}.${hostname()}.${99999990 + run}`
 /** When every file a sender lists was uploaded. */
 const UPLOADED = new Date('2026-03-04T05:06:07.890Z')
 
@@ -488,7 +637,12 @@ suite.concurrent('the command that downloads', () => {
       send = () => false,
       cut = '',
     }: {
-      send?: (path: string, response: ServerResponse, bytes: Buffer) => unknown
+      send?: (
+        path: string,
+        response: ServerResponse,
+        bytes: Buffer,
+        from: number
+      ) => unknown
       cut?: string
     } = {}
   ) {
@@ -514,8 +668,8 @@ suite.concurrent('the command that downloads', () => {
       const { range } = request.headers
       ;(ranges[path] ??= []).push(range)
       const bytes = Buffer.from(files[path])
-      if (send(path, response, bytes)) return
       const from = Number(/^bytes=(\d+)-$/.exec(range ?? '')?.[1] ?? 0)
+      if (send(path, response, bytes, from)) return
       if (range)
         response.writeHead(206, {
           'Content-Range': `bytes ${from}-${bytes.length - 1}/${bytes.length}`,
@@ -525,19 +679,30 @@ suite.concurrent('the command that downloads', () => {
     return {
       ...at,
       ranges,
-      save: (folder = 'saved') =>
-        runCommand(downloadCommand(at.url), [folder], at.folder),
+      save: (folder = 'saved', env?: Record<string, string>) =>
+        runCommand(downloadCommand(at.url), [folder], at.folder, env),
       saved: () => readTree(join(at.folder, 'saved')),
     }
   }
-  /** Files by path, as they are read back. */
-  const bytesOf = (files: Record<string, string | Buffer>) =>
-    Object.fromEntries(
-      Object.entries(files).map(([path, content]) => [
-        path,
-        Buffer.from(content),
-      ])
-    )
+
+  /** An answer that says how much there is and breaks off after some of it. */
+  const breakOff = (
+    response: ServerResponse,
+    bytes: Buffer,
+    from: number,
+    count: number,
+    end = () => {
+      response.destroy()
+    }
+  ) =>
+    response
+      .writeHead(from ? 206 : 200, {
+        'Content-Length': bytes.length - from,
+        ...(from && {
+          'Content-Range': `bytes ${from}-${bytes.length - 1}/${bytes.length}`,
+        }),
+      })
+      .write(bytes.subarray(from, from + count), end) || true
 
   it('saves files of every name in their folders, whole', async () => {
     const files = {
@@ -564,7 +729,7 @@ suite.concurrent('the command that downloads', () => {
         .sort()
     )
     // Nothing else is left behind, such as a part of a file.
-    expect(await from.saved()).toEqual(bytesOf(files))
+    expect(await from.saved()).toEqual(toldOf(files))
     expect(await readdir(join(from.folder, 'saved'))).not.toContain(WORK)
   })
 
@@ -602,7 +767,7 @@ suite.concurrent('the command that downloads', () => {
         'saved id2 three.txt',
       ],
     })
-    const all = bytesOf({
+    const all = toldOf({
       'a/one.txt': 'mine',
       'a/id0 one.txt': 'theirs',
       'two.txt': 'SAME',
@@ -621,24 +786,113 @@ suite.concurrent('the command that downloads', () => {
 
   it('carries on with the most an earlier run left of a file, and clears away the rest', async () => {
     const big = randomBytes(300_000)
-    const from = await sender({ 'big.bin': big, 'whole.bin': big })
-    await writeTree(from.folder, {
-      [`saved/${WORK}/id0.1234`]: big.subarray(0, 40_000),
-      [`saved/${WORK}/id0.12345`]: big.subarray(0, 120_000),
-      [`saved/${WORK}/id1.12345`]: big,
-      [`saved/${WORK}/id9.12345`]: 'of a file that is no longer listed',
-      // The list of a run that was killed: no process has this number.
-      [`saved/${WORK}/0.99999999`]: 'file/id0/',
+    const from = await sender({
+      'big.bin': big,
+      'whole.bin': big,
+      'there.txt': 'there',
     })
-    const lately = Date.now() / 1000 - 3 * 24 * 60 * 60
-    await utimes(join(from.folder, 'saved', WORK, 'id9.12345'), lately, lately)
+    await from.save()
+    for (const name of ['big.bin', 'whole.bin', 'there.txt'])
+      from.ranges[name] = []
+    for (const name of ['big.bin', 'whole.bin'])
+      await rm(join(from.folder, 'saved', name))
+    await writeTree(from.folder, {
+      [left('id0')]: big.subarray(0, 40_000),
+      [left('id0', 1)]: big.subarray(0, 120_000),
+      [left('id1')]: big,
+      [left('id2')]: 'the',
+      // The list of a run that was killed.
+      [left('0')]: 'file/id0/',
+    })
+    // A file that is copied takes its room twice.
+    const tools = await standIns({ cp: 'exit 1' })
+    expect(await from.save('saved', tools)).toMatchObject({
+      code: 0,
+      files: ['kept there.txt', 'saved big.bin', 'saved whole.bin'],
+    })
+    expect(from.ranges).toEqual({
+      'big.bin': ['bytes=120000-'],
+      'whole.bin': [],
+      'there.txt': [],
+    })
+    expect(await from.saved()).toEqual(
+      toldOf({ 'big.bin': big, 'whole.bin': big, 'there.txt': 'there' })
+    )
+    expect(await readdir(join(from.folder, 'saved'))).not.toContain(WORK)
+  })
+
+  it('clears away what is old once it ends, but nothing of a run that is still going', async () => {
+    const from = await sender({ 'a.txt': 'a' })
+    const work = join(from.folder, 'saved', WORK)
+    const old = [
+      `id7.${hostname()}.99999990`,
+      'id8.elsewhere.5',
+      '0.elsewhere.5',
+      // A whole file has the time of its upload before it is moved.
+      `id9.${hostname()}.${process.pid}`,
+    ]
+    // Another command may carry on with what it left lately.
+    const recent = [`id5.${hostname()}.99999990`, 'id6.elsewhere.5']
+    await writeTree(
+      work,
+      Object.fromEntries([...old, ...recent].map((name) => [name, name]))
+    )
+    for (const name of old) await utimes(join(work, name), UPLOADED, UPLOADED)
     expect(await from.save()).toMatchObject({
       code: 0,
-      files: ['saved big.bin', 'saved whole.bin'],
+      errors: '',
+      files: ['saved a.txt'],
     })
-    expect(from.ranges).toEqual({ 'big.bin': ['bytes=120000-'] })
-    expect(await from.saved()).toEqual({ 'big.bin': big, 'whole.bin': big })
-    expect(await readdir(join(from.folder, 'saved'))).not.toContain(WORK)
+    expect((await readdir(work)).sort()).toEqual(
+      [...recent, `id9.${hostname()}.${process.pid}`].sort()
+    )
+  })
+
+  it('leaves alone what a run on another computer may still be writing', async () => {
+    const big = randomBytes(300_000)
+    const from = await sender({ 'big.bin': big })
+    const theirs = `${WORK}/id0.elsewhere.99999990`
+    await writeTree(join(from.folder, 'saved'), {
+      [theirs]: big.subarray(0, 120_000),
+    })
+    expect(await from.save()).toMatchObject({
+      code: 0,
+      files: ['saved big.bin'],
+    })
+    expect(from.ranges['big.bin']).toEqual(['bytes=120000-'])
+    expect(await from.saved()).toEqual(
+      toldOf({ 'big.bin': big, [theirs]: big.subarray(0, 120_000) })
+    )
+  })
+
+  it('starts a file over when more of it is there than it has', async () => {
+    const big = randomBytes(300_000)
+    const from = await sender({ 'big.bin': big })
+    await writeTree(from.folder, { [left('id0')]: randomBytes(300_001) })
+    expect(await from.save()).toMatchObject({
+      code: 0,
+      files: ['saved big.bin'],
+    })
+    expect(from.ranges['big.bin']).toEqual([undefined])
+    expect(await from.saved()).toEqual(toldOf({ 'big.bin': big }))
+  })
+
+  it('takes no page a proxy answers with for the start of the file', async () => {
+    const big = randomBytes(300_000)
+    let pages = 1
+    const from = await sender(
+      { 'big.bin': big },
+      {
+        send: (_path, response) =>
+          pages-- > 0 && response.end('<html>Please sign in</html>'),
+      }
+    )
+    expect(await from.save()).toMatchObject({
+      code: 0,
+      files: ['saved big.bin'],
+    })
+    expect(from.ranges['big.bin']).toEqual([undefined, undefined])
+    expect(await from.saved()).toEqual(toldOf({ 'big.bin': big }))
   })
 
   it('starts a file over when a proxy sends none from its middle', async () => {
@@ -647,15 +901,13 @@ suite.concurrent('the command that downloads', () => {
       { 'big.bin': big },
       { send: (_path, response, bytes) => response.end(bytes) }
     )
-    await writeTree(from.folder, {
-      [`saved/${WORK}/id0.12345`]: big.subarray(0, 120_000),
-    })
+    await writeTree(from.folder, { [left('id0')]: big.subarray(0, 120_000) })
     expect(await from.save()).toMatchObject({
       code: 0,
       files: ['saved big.bin'],
     })
     expect(from.ranges['big.bin']).toEqual(['bytes=120000-', undefined])
-    expect(await from.saved()).toEqual({ 'big.bin': big })
+    expect(await from.saved()).toEqual(toldOf({ 'big.bin': big }))
   })
 
   it('saves every file once when it runs twice at the same time', async () => {
@@ -664,33 +916,134 @@ suite.concurrent('the command that downloads', () => {
     )
     const from = await sender(files)
     const ran = await Promise.all([from.save(), from.save()])
-    expect(ran.map(({ code }) => code)).toEqual([0, 0])
-    expect(await from.saved()).toEqual(files)
+    expect(ran.map(({ code, errors }) => ({ code, errors }))).toEqual([
+      { code: 0, errors: '' },
+      { code: 0, errors: '' },
+    ])
+    expect(await from.saved()).toEqual(toldOf(files))
     expect(await readdir(join(from.folder, 'saved'))).not.toContain(WORK)
   })
 
-  it('carries on with a file whose connection broke off', async () => {
+  it('keeps both files when two runs bring one of the same name at the same time', async () => {
+    let asked = 0
+    let open = () => {}
+    const both = new Promise<void>((resolve) => (open = resolve))
+    // Neither arrives before both runs have found the name free.
+    const send = (_path: string, response: ServerResponse, bytes: Buffer) => {
+      if (++asked === 2) open()
+      void both.then(() => response.end(bytes))
+      return true
+    }
+    const one = await sender({ 'a/report.txt': 'one' }, { send })
+    const other = await sender({ 'a/report.txt': 'the other' }, { send })
+    const ran = await Promise.all(
+      [one, other].map(({ url }) =>
+        runCommand(downloadCommand(url), ['saved'], one.folder)
+      )
+    )
+    expect(ran.map(({ code }) => code)).toEqual([0, 0])
+    expect(ran.flatMap(({ files }) => files).sort()).toEqual([
+      'saved a/id0 report.txt',
+      'saved a/report.txt',
+    ])
+    expect(Object.values(await one.saved()).sort()).toEqual([
+      'one',
+      'the other',
+    ])
+  })
+
+  it('leaves a link that leads nowhere alone', async () => {
+    const from = await sender({ 'a.txt': 'a' })
+    await writeTree(from.folder, { 'saved/b.txt': 'b' })
+    const link = join(from.folder, 'saved/a.txt')
+    await symlink('/nowhere/at all', link)
+    expect(await from.save()).toMatchObject({
+      code: 0,
+      files: ['saved id0 a.txt'],
+    })
+    expect(await readlink(link)).toBe('/nowhere/at all')
+    expect(await from.saved()).toEqual({ 'id0 a.txt': 'a', 'b.txt': 'b' })
+  })
+
+  it('carries on for as long as more of a file arrives', async () => {
     const big = randomBytes(300_000)
-    let broken = false
     const from = await sender(
       { 'big.bin': big },
       {
-        send(_path, response, bytes) {
-          if (broken) return false
-          broken = true
-          response.writeHead(200, { 'Content-Length': bytes.length })
-          response.write(bytes.subarray(0, 100_000), () => response.destroy())
-          return true
-        },
+        send: (_path, response, bytes, at) =>
+          at < 260_000 && breakOff(response, bytes, at, 40_000),
       }
     )
     expect(await from.save()).toMatchObject({
       code: 0,
       files: ['saved big.bin'],
     })
-    expect(from.ranges['big.bin']).toHaveLength(2)
-    expect(from.ranges['big.bin'][1]).toMatch(/^bytes=[1-9]\d*-$/)
-    expect(await from.saved()).toEqual({ 'big.bin': big })
+    expect(from.ranges['big.bin'].length).toBeGreaterThan(6)
+    for (const range of from.ranges['big.bin'].slice(1))
+      expect(range).toMatch(/^bytes=[1-9]\d*-$/)
+    expect(await from.saved()).toEqual(toldOf({ 'big.bin': big }))
+  })
+
+  it('gives up on a file of which no more arrives', async () => {
+    const from = await sender(
+      { 'big.bin': randomBytes(300_000) },
+      {
+        send: (_path, response, bytes, at) =>
+          breakOff(response, bytes, at, at ? 0 : 40_000),
+      }
+    )
+    await writeTree(from.folder, { [left('id0')]: randomBytes(40_000) })
+    expect(await from.save()).toMatchObject({
+      code: 1,
+      files: ['failed big.bin'],
+      summary: '0 saved, 0 already there, 1 failed',
+    })
+  })
+
+  it('asks again when a file falls silent, for the rest of it only', async () => {
+    const big = randomBytes(300_000)
+    const from = await sender(
+      { 'big.bin': big },
+      {
+        send: (_path, response, bytes, at) =>
+          at === 0 && breakOff(response, bytes, at, 100_000, () => {}),
+      }
+    )
+    const command = downloadCommand(from.url)
+    // As it is, a silence of 300 seconds leaves curl no time to try by itself.
+    expect(command).toContain('--retry-max-time 99 -y 300')
+    expect(
+      await runCommand(
+        command.replace('99 -y 300', '1 -y 2'),
+        ['saved'],
+        from.folder
+      )
+    ).toMatchObject({ code: 0, files: ['saved big.bin'] })
+    expect(from.ranges['big.bin']).toEqual([undefined, 'bytes=100000-'])
+    expect(await from.saved()).toEqual(toldOf({ 'big.bin': big }))
+  })
+
+  it('fails when one of its shells ends before it can say so', async () => {
+    const from = await sender({ 'a.txt': 'a', 'b.txt': 'b', 'c.txt': 'c' })
+    expect(
+      await runCommand(
+        endingAt(
+          downloadCommand(from.url),
+          't=$d/$p; c=$w',
+          '[ $i != id1 ] ||'
+        ),
+        ['saved'],
+        from.folder
+      )
+    ).toMatchObject({
+      code: 1,
+      files: ['saved a.txt', 'saved c.txt'],
+      summary: '2 saved, 0 already there, 1 failed',
+    })
+    expect(await from.save()).toMatchObject({
+      code: 0,
+      summary: '1 saved, 2 already there, 0 failed',
+    })
   })
 
   it('asks once for a file that is gone, saves the others and fails', async () => {
@@ -707,7 +1060,7 @@ suite.concurrent('the command that downloads', () => {
       summary: '2 saved, 0 already there, 1 failed',
     })
     expect(from.ranges['gone.txt']).toHaveLength(1)
-    expect(await from.saved()).toEqual(bytesOf({ 'a.txt': 'a', 'c.txt': 'c' }))
+    expect(await from.saved()).toEqual({ 'a.txt': 'a', 'c.txt': 'c' })
   })
 
   it('saves nothing under a path that leads out of the folder', async () => {
@@ -726,9 +1079,7 @@ suite.concurrent('the command that downloads', () => {
         'saved fine.txt',
       ],
     })
-    expect(await readTree(from.folder)).toEqual(
-      bytesOf({ 'saved/fine.txt': 'fine' })
-    )
+    expect(await readTree(from.folder)).toEqual({ 'saved/fine.txt': 'fine' })
   })
 
   const CUT_OFF =

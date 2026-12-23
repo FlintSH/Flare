@@ -342,6 +342,19 @@ function retryable(
   )
 }
 
+/**
+ * Whether a message is worth sending late when nobody asked for this one. A
+ * test says nothing by then, and the news that a password changed is for the
+ * account's own address, not for one it has left.
+ */
+const stillWanted = (
+  mail: MailOutbox,
+  account: { email: string | null } | null
+) =>
+  mail.purpose !== 'test' &&
+  (mail.purpose !== 'password_changed' ||
+    account?.email?.toLowerCase() === mail.recipient.toLowerCase())
+
 /** What puts a failed message back in the queue. */
 const queuedAgain = (config: EmailConfig, now: Date) => ({
   status: 'pending',
@@ -381,7 +394,7 @@ const FAILED_PAGE = 500
 
 /**
  * Puts several failed messages back in the queue, all in one step: those
- * named, or without names the newest that can still be sent, up to `limit`.
+ * named, or without names the newest still worth sending, up to `limit`.
  * `check` is the caller's last word, asked in the same transaction before
  * anything is written. `more` says that others could be sent as well.
  */
@@ -400,13 +413,17 @@ export async function retryMails(
         // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each page starts after the last one
         const failed = await tx.mailOutbox.findMany({
           where: { status: 'failed', ...(ids && { id: { in: [...ids] } }) },
-          include: { token: true },
+          include: { token: true, user: { select: { email: true } } },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: FAILED_PAGE,
           ...(after && { cursor: { id: after }, skip: 1 }),
         })
-        for (const { token, ...mail } of failed)
-          if (retryable(config, mail, token, now)) found.push(mail.id)
+        for (const { token, user, ...mail } of failed)
+          if (
+            retryable(config, mail, token, now) &&
+            (ids || stillWanted(mail, user))
+          )
+            found.push(mail.id)
         after = failed.length === FAILED_PAGE ? failed.at(-1)!.id : undefined
       } while (after && found.length <= limit)
       const queued = await tx.mailOutbox.updateManyAndReturn({

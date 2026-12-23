@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   file: { findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn() },
   vaultTag: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() },
   vaultFileTag: { createMany: vi.fn(), updateMany: vi.fn() },
+  // The account's row lock.
+  $queryRaw: vi.fn(),
   transaction: vi.fn(),
 }))
 vi.mock('@/lib/database/prisma', () => ({

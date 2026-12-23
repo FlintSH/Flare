@@ -177,6 +177,23 @@ describe.each(CHANGES)('%s on files named by filters', (name, rest) => {
     }
   )
 
+  it.each(['0000-01-01', '0999-12-31T23:59:59Z', '9999-12-31T23:59:59-23:59'])(
+    'refuses %s, a time the database cannot hold',
+    async (time) => {
+      for (const field of ['uploaded_after', 'uploaded_before'])
+        expect(
+          await refused(
+            call(name, {
+              matching: { [field]: time },
+              expected_total: 3,
+              ...rest,
+            })
+          )
+        ).toContain(`\`${field}\` must be a date`)
+      nothingChanged()
+    }
+  )
+
   it('refuses more files than one call takes, whatever the number given', async () => {
     mocks.library = files(1200)
     expect(
@@ -394,6 +411,10 @@ describe("filters on another account's files", () => {
     expect(accountListing({ type: 'application/pdf' }, 'search_files')).toEqual(
       { search: '', type: 'application/pdf', visibility: '' }
     )
+    // Not a type, and not every type either.
+    expect(accountListing({ type: ' / ' }, 'search_files')).toMatchObject({
+      type: '/',
+    })
     for (const filter of [
       { folder: 'Work' },
       { subfolders: true },

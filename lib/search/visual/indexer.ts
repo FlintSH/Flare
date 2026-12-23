@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 
 import { getConfig, readConfig } from '@/lib/config'
-import { lockSettings } from '@/lib/database/locks'
+import { lockFileRows, lockSettings } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { utc } from '@/lib/database/utc'
 import { loggers } from '@/lib/logger'
@@ -738,24 +738,31 @@ export async function queueExistingFiles(
       if (text) parts.push(TEXT_NOT_CURRENT)
       if (!parts.length) return 0
       const now = utc(new Date())
+      // One statement queues the files and asks for their text to be read
+      // again, also for files already waiting. It takes the rows in the order
+      // of their IDs and changes each once: a second change of a row makes
+      // PostgreSQL look at its account again, whose row a deletion holds while
+      // it waits for the file.
+      const reread = text ? TEXT_NOT_CURRENT : Prisma.sql`false`
+      const [{ queued }] = await tx.$queryRaw<{ queued: number }[]>(Prisma.sql`
+        WITH due AS (
+          SELECT f.id, f."searchIndexPendingAt" IS NULL AS fresh, ${reread} AS reread
+          FROM "File" f
+          WHERE (f."searchIndexPendingAt" IS NULL AND (${Prisma.join(parts, ' OR ')}))
+            OR (${reread} AND NOT f."ocrQueued")
+          ORDER BY f.id FOR NO KEY UPDATE
+        ), done AS (
+          UPDATE "File" f SET
+            "searchIndexPendingAt" = COALESCE(f."searchIndexPendingAt", ${now}),
+            "ocrQueued" = f."ocrQueued" OR due.reread
+          FROM due WHERE f.id = due.id
+          RETURNING due.fresh
+        )
+        SELECT count(*) FILTER (WHERE fresh)::int AS queued FROM done
+      `)
       // Files the worker gave up on get a full round of tries again; their
       // reason stays until one works. One transaction, so no run claims a file
       // before its tries are reset.
-      const queued = await tx.$executeRaw(Prisma.sql`
-        UPDATE "File" f SET "searchIndexPendingAt" = ${now}
-        WHERE f."searchIndexPendingAt" IS NULL
-          AND (${Prisma.join(parts, ' OR ')})
-      `)
-      if (text) {
-        // Asks for text to be read again, also for files already waiting. A file
-        // a run held during the step above is queued here, so the request and
-        // the queueing land together.
-        await tx.$executeRaw(Prisma.sql`
-          UPDATE "File" f SET "ocrQueued" = true,
-            "searchIndexPendingAt" = COALESCE(f."searchIndexPendingAt", ${now})
-          WHERE ${TEXT_NOT_CURRENT} AND NOT f."ocrQueued"
-        `)
-      }
       await tx.$executeRaw(Prisma.sql`
         UPDATE "SearchIndexFailure" s SET attempts = 0, "gaveUpAt" = NULL
         FROM "File" f
@@ -793,6 +800,7 @@ async function dropSwitchedOff() {
       const on = { ocr: ocr.enabled, visual: visualSearch.enabled }
       if (on.ocr && on.visual) return on
       const { asked, picture, where } = dropped(on)
+      await lockFileRows(tx, where)
       await tx.$executeRaw(Prisma.sql`
         UPDATE "File" f SET "ocrQueued" = ${asked},
           "searchIndexPendingAt" = CASE WHEN ${asked} OR ${picture}
@@ -824,6 +832,7 @@ export async function clearQueue(
   return prisma.$transaction(
     async (tx) => {
       await check?.(tx)
+      await lockFileRows(tx, Prisma.sql`f."searchIndexPendingAt" IS NOT NULL`)
       const { count } = await tx.file.updateMany({
         where: { searchIndexPendingAt: { not: null } },
         data: { searchIndexPendingAt: null, ocrQueued: false },

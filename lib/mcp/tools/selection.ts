@@ -38,16 +38,29 @@ const isoMoment = z
     'A date (2026-11-21), which means 00:00 UTC, or an ISO 8601 time with offset'
   )
 
-/** The moment a tool's argument names. A date by itself is its start in UTC. */
+/**
+ * The moment a tool's argument names. A date by itself is its start in UTC.
+ * The database keeps years of four digits.
+ */
 function moment(name: string, value: string): Date {
+  const at = new Date(value)
+  const year = at.getUTCFullYear()
   if (
-    !z.iso.date().safeParse(value).success &&
-    !isoDateTimeWithOffset.safeParse(value).success
+    (!z.iso.date().safeParse(value).success &&
+      !isoDateTimeWithOffset.safeParse(value).success) ||
+    !(year >= 1000 && year <= 9999)
   )
     throw new ToolError(
       `\`${name}\` must be a date, such as 2026-11-21, or an ISO 8601 time with an offset.`
     )
-  return new Date(value)
+  return at
+}
+
+/** A type as a list request keeps it: `image/` for a family, or the exact type. */
+function wantedType(value: string | undefined): string | undefined {
+  const wanted = value?.trim().toLowerCase()
+  const family = FAMILIES.find((name) => name === wanted?.replace(/\/$/, ''))
+  return family ? `${family}/` : wanted
 }
 
 /** What narrows a list of the account's own files, the same in every tool. */
@@ -142,7 +155,7 @@ export async function listRequest(
     args.folder && args.subfolders
       ? await folderRoot(userId, args.folder)
       : undefined
-  const type = args.type?.trim().toLowerCase().replace(/\/$/, '')
+  const type = wantedType(args.type)
   return {
     filters: {
       ...(args.without_tag && {
@@ -150,9 +163,7 @@ export async function listRequest(
       }),
       ...(args.uploaded_by && { byAgent: args.uploaded_by === 'agent' }),
     },
-    ...(type && {
-      type: FAMILIES.some((family) => family === type) ? `${type}/` : type,
-    }),
+    ...(type && { type }),
     ...(root && { root }),
     query: query.toString(),
   }
@@ -205,6 +216,8 @@ export async function listConditions(
 export const fileConditions = async (userId: string, args: FileFilters) =>
   listConditions(userId, await listRequest(userId, args))
 
+const NO_FILE: Prisma.FileWhereInput = { id: { in: [] } }
+
 /**
  * What a moderator's listing of another account can narrow by: name and image
  * text, type and stored visibility, as the REST moderation route does. The
@@ -237,12 +250,10 @@ export function accountListing(
     throw new ToolError(
       'With `account`, `visibility` is "public" or "private". Each file says whether it has a password.'
     )
-  const wanted = args.type?.trim().toLowerCase().replace(/\/$/, '')
-  const family = FAMILIES.find((name) => name === wanted)
   return {
     search: args.query ?? '',
     visibility: args.visibility ?? '',
-    type: family ? `${family}/` : (wanted ?? ''),
+    type: wantedType(args.type) ?? '',
   }
 }
 
@@ -274,8 +285,12 @@ export const selectionFields = {
 }
 type Selection = z.infer<z.ZodObject<typeof selectionFields>>
 
-/** The files a call names, and what they had to match when it named them by filters. */
-export type Chosen = { ids: string[]; matching?: Prisma.FileWhereInput }
+/** The files a call names. */
+export type Chosen = {
+  ids: string[]
+  /** For files named by filters: whether one matches them still. */
+  matches?: (id: string) => Promise<boolean>
+}
 
 /** The account's own files a call names. */
 export async function chosenFiles(
@@ -302,8 +317,12 @@ export async function chosenFiles(
     throw new ToolError(
       '`matching` needs `expected_total`: call search_files with the same filters, check what it finds, and give its `total`.'
     )
-  const conditions = await fileConditions(userId, matching)
-  const where: Prisma.FileWhereInput = conditions?.where ?? { id: { in: [] } }
+  const request = await listRequest(userId, matching)
+  // The words are looked up once: what a picture shows does not change.
+  const seen = await visualMatchIds(userId, matching.query ?? null)
+  const conditions = async () =>
+    (await listConditions(userId, request, seen))?.where ?? NO_FILE
+  const where = await conditions()
   const found = await prisma.file.findMany({
     where,
     orderBy: [{ uploadedAt: 'asc' }, { id: 'asc' }],
@@ -318,5 +337,12 @@ export async function chosenFiles(
     throw new ToolError(
       `Nothing was changed: these filters match ${found.length} files, not ${expected}. Look again with search_files, then give the number it answers.`
     )
-  return { ids: found.map(({ id }) => id), matching: where }
+  return {
+    ids: found.map(({ id }) => id),
+    async matches(id) {
+      // Which folders lie below one can change as well.
+      const now = request.root ? await conditions() : where
+      return (await prisma.file.count({ where: { AND: [now, { id }] } })) > 0
+    },
+  }
 }

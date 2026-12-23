@@ -107,7 +107,11 @@ export async function directUpload(
     fixed ? fixed.options : requestUploadOptions(request)
   )
   const capacity = uploadCapacity(await getConfig(), user, user.storageUsed)
-  if (!(capacity.quotaBytes > 0)) throw overCapacity('quota')
+  const assertRoom = () => {
+    if (!(capacity.quotaBytes > 0)) throw overCapacity('quota')
+  }
+  // A file that is stored already needs no room, which only `place` can tell.
+  if (!fixed?.place) assertRoom()
   const storage = await getStorageProvider()
   let filePath = ''
   const earlier: { error?: AlreadyStored } = {}
@@ -117,7 +121,7 @@ export async function directUpload(
       req: request,
       storageProvider: storage,
       maxBytes: capacity.fileBytes,
-      quotaLimitBytes: capacity.quotaBytes,
+      quotaLimitBytes: Math.max(0, capacity.quotaBytes),
       onLateCleanup: (latePath) => {
         void cleanupUncommittedUpload(storage, latePath)
       },
@@ -132,6 +136,7 @@ export async function directUpload(
           earlier.error = error
           return null
         }
+        assertRoom()
         const destination = await prepareUploadDestination(
           user,
           named ?? fixedName ?? filename,

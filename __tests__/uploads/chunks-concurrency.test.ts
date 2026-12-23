@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   initializeMultipartUpload: vi.fn(),
   storageKind: 'local' as 'local' | 's3',
   finalizeUpload: vi.fn(),
+  cleanupUncommittedUpload: vi.fn(),
   enqueueUploadProcessing: vi.fn(),
   resolveUploadOptions: vi.fn(),
 }))
@@ -113,6 +114,7 @@ vi.mock('@/lib/storage/targets', () => ({
 }))
 
 vi.mock('@/lib/uploads/finalize', () => ({
+  cleanupUncommittedUpload: mocks.cleanupUncommittedUpload,
   enqueueUploadProcessing: mocks.enqueueUploadProcessing,
   finalizeUpload: mocks.finalizeUpload,
   prepareUploadDestination: vi.fn(async (_user, filename: string) => ({
@@ -130,6 +132,8 @@ vi.mock('@/lib/uploads/options', async (importOriginal) => {
     resolveUploadOptions: mocks.resolveUploadOptions,
   }
 })
+
+type Chunks = typeof import('@/lib/uploads/chunks')
 
 const user: AuthenticatedUser = {
   id: 'alice',
@@ -162,6 +166,7 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     mocks.abortMultipartUpload.mockResolvedValue(undefined)
     mocks.completeMultipartUpload.mockResolvedValue(undefined)
     mocks.deleteFile.mockResolvedValue(undefined)
+    mocks.cleanupUncommittedUpload.mockResolvedValue(undefined)
     mocks.getFileSize.mockResolvedValue(100)
     mocks.listUploadedParts.mockResolvedValue([])
     mocks.initializeMultipartUpload.mockResolvedValue('s3-up-1')
@@ -340,24 +345,157 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     expect((await complete()).id).toBe('file-waiting-2')
   })
 
+  /** A join of this session that goes on until it is let go. */
+  async function joinSlowly(
+    { chunks, metadata }: Awaited<ReturnType<typeof seedSession>>,
+    id: string
+  ) {
+    const { prisma } = await import('@/lib/database/prisma')
+    vi.mocked(prisma.$transaction).mockClear()
+    let end!: (error?: Error) => void
+    const ended = new Promise<Error | undefined>((resolve) => (end = resolve))
+    const row = rowFor(metadata, `file-${id}`)
+    mocks.finalizeUpload.mockImplementationOnce(async () => {
+      const error = await ended
+      if (error) throw error
+      mocks.committedFile = row
+      return row
+    })
+    const join = chunks
+      .completeChunkUpload(user, id, {
+        parts: [{ ETag: '"e1"', PartNumber: 1 }],
+      })
+      .catch((error: Error) => error)
+    await vi.waitFor(() => expect(mocks.finalizeUpload).toHaveBeenCalledOnce())
+    return { end, join, transactions: vi.mocked(prisma.$transaction) }
+  }
+
+  it('takes no connection for what else is asked about a file while it is put together', async () => {
+    const session = await seedSession('busy1')
+    const { chunks, metadata } = session
+    const { end, join, transactions } = await joinSlowly(session, 'busy1')
+    // A page that was loaded again asks for the first, over and over.
+    const asked = Promise.allSettled([
+      ...Array.from({ length: 12 }, () =>
+        chunks.getChunkUploadStatus(user, 'busy1')
+      ),
+      chunks.recordUploadedPart(user, 'busy1', 1, '"e1"', 100, metadata),
+      chunks.abandonChunkUpload(user, 'busy1'),
+    ])
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(transactions).toHaveBeenCalledOnce()
+
+    end()
+    expect(await join).toMatchObject({ id: 'file-busy1' })
+    const answers = await asked
+    expect(answers.slice(0, 12)).toEqual(
+      Array(12).fill(expect.objectContaining({ status: 'fulfilled' }))
+    )
+    expect(answers.slice(12)).toMatchObject([
+      { reason: { status: 409, message: 'This upload is already complete.' } },
+      { reason: { status: 409, message: 'This upload has already finished.' } },
+    ])
+  })
+
+  it('goes on with what waited for a file that was not put together after all', async () => {
+    const session = await seedSession('busy2')
+    const { end, join } = await joinSlowly(session, 'busy2')
+    const touched = session.chunks.touchUploadSession(user, 'busy2')
+    end(new Error('Quota exceeded'))
+    expect(await join).toMatchObject({ message: 'Quota exceeded' })
+    expect(await touched).toMatchObject({ filename: 'busy2.bin' })
+  })
+
+  it('says when to come back to an upload that another process holds for too long', async () => {
+    const { chunks } = await seedSession('elsewhere1')
+    const { lockUploadSession } = await import('@/lib/database/locks')
+    // As Prisma words it that PostgreSQL gave up waiting for the lock.
+    const timedOut = Object.assign(new Error('Raw query failed'), {
+      code: 'P2010',
+      meta: { code: '55P03' },
+    })
+    vi.mocked(lockUploadSession).mockRejectedValueOnce(timedOut)
+    await expect(
+      chunks.touchUploadSession(user, 'elsewhere1')
+    ).rejects.toMatchObject({
+      status: 503,
+      message: 'This file is still being put together. Try again in a minute.',
+      headers: { 'Retry-After': '60' },
+      cause: timedOut,
+    })
+    expect(lockUploadSession).toHaveBeenLastCalledWith(
+      expect.anything(),
+      'elsewhere1',
+      120_000
+    )
+  })
+
+  it.each([
+    [
+      'is looked up after its day',
+      25,
+      (chunks: Chunks, id: string) => chunks.getUploadMetadata(id),
+    ],
+    [
+      'is gone on with after its day',
+      25,
+      (chunks: Chunks, id: string) =>
+        chunks.touchUploadSession(user, id).catch(() => null),
+    ],
+    [
+      'is cancelled',
+      0,
+      (chunks: Chunks, id: string) => chunks.abandonChunkUpload(user, id),
+    ],
+  ])(
+    'frees a file it was joined to, and then its parts, when an upload %s',
+    async (_when, hours, end) => {
+      const { chunks, metadata } = await seedSession('joined2', {
+        lastActivity: Date.now() - hours * 60 * 60 * 1000,
+      })
+      const freed: unknown[] = []
+      const free = (what: string) => freed.push([what, mocks.lockHeld])
+      mocks.cleanupUncommittedUpload.mockImplementation(
+        async (_storage, path) => void free(path)
+      )
+      mocks.abortMultipartUpload.mockImplementation(async (_path, id) => {
+        free(id)
+        // S3 forgot the parts when it joined them.
+        throw Object.assign(new Error('No'), { name: 'NoSuchUpload' })
+      })
+      await end(chunks, 'joined2')
+      expect(freed).toEqual([
+        [metadata.fileKey, false],
+        [metadata.s3UploadId, false],
+      ])
+      expect(await chunks.getUploadMetadata('joined2')).toBeNull()
+    }
+  )
+
   it.each([
     ['a small file', 1024 ** 2, 120.1],
     // Local storage copies every byte of it.
     ['10 GiB', 10 * 1024 ** 3, 120 + 1024],
     ['300 GiB', 300 * 1024 ** 3, 120 + 30 * 1024],
   ])(
-    'holds the lock long enough to put %s together',
+    'holds the lock long enough to put %s together, however long it waited for it',
     async (_what, totalSize, seconds) => {
       const { chunks, metadata } = await seedSession('long1', { totalSize })
       const { prisma } = await import('@/lib/database/prisma')
+      const { lockUploadSession } = await import('@/lib/database/locks')
       vi.mocked(prisma.$transaction).mockClear()
       mocks.getFileSize.mockResolvedValue(totalSize)
       mocks.finalizeUpload.mockResolvedValue(rowFor(metadata, 'file-long-1'))
       await chunks.completeChunkUpload(user, 'long1', {
         parts: [{ ETag: '"e1"', PartNumber: 1 }],
       })
+      expect(lockUploadSession).toHaveBeenLastCalledWith(
+        expect.anything(),
+        'long1',
+        seconds * 1000
+      )
       expect(vi.mocked(prisma.$transaction).mock.calls[0][1]).toEqual({
-        timeout: seconds * 1000,
+        timeout: 2 * seconds * 1000,
         maxWait: 10_000,
       })
     }

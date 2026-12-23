@@ -172,6 +172,7 @@ Base defaults are public visibility, no expiration, delete on expiration, origin
 | `415`  | A browser session sent a chunk step's JSON with another content type                                                                                                                             | Send `Content-Type: application/json`, as the [browser-session write rule](./authentication#browser-session-writes) requires. |
 | `429`  | Too many upload starts                                                                                                                                                                           | Honor `Retry-After: 60`.                                                                                                      |
 | `500`  | Upload/storage operation failed, or saved settings or profile options Flare can't read; the server logs the cause                                                                                | Check instance health and operator logs. Avoid blindly repeating a multipart upload if its response was lost.                 |
+| `503`  | A chunk session's file has been put together by another Flare process for two minutes or more                                                                                                    | Honor `Retry-After: 60` and ask again.                                                                                        |
 
 `POST /api/files` and `POST /api/files/chunks` protect unauthenticated traffic at **30 requests per 60 seconds per client IP per application process**. Once a request authenticates, that IP point is returned so signed-in accounts and valid upload tokens can upload large folder batches without hitting an artificial 30/min ceiling. Operators who want a per-account cap can set [`FLARE_UPLOAD_RATE_LIMIT`](/hosting/configuration#core-environment-variables) to a positive integer (requests per 60 seconds per account per process). Files that agents upload through the [MCP server](./mcp#limits) count toward it too. Limits reset on process restart and are not a distributed rate-limit service. Proxies should supply accurate client IP headers. Other file-read and part/completion routes do not use this upload-start limiter.
 
@@ -710,6 +711,8 @@ Alternatively, **`PUT /api/files/chunks`** accepts the same body plus `uploadId`
 
 Completion accepts permitted upload-option overrides, but cannot change the profile, folder, or naming strategy chosen at initialization. The restrictions of a [token with upload settings](./authentication#upload-settings-on-a-token) still apply. Repeating completion after a lost response returns the existing file while the upload session remains available; it does not publish another copy or enqueue another normal file-ready event.
 
+Local storage copies every part into the finished file, so completing a large upload can take minutes. Other requests about the same session wait for that. Completing it again then answers the finished file, and a late part or a cancellation answers `409`. A request that reaches another Flare process gives up after two minutes, or later if it is a completion too, and answers `503` with `Retry-After: 60` and `This file is still being put together. Try again in a minute.`
+
 ### Session lifetime and recovery
 
 Upload metadata expires after **24 hours of inactivity** (earlier builds used one hour). Inspecting the session, requesting a part URL, or successfully sending a part refreshes activity. Completion does not create an indefinite retention guarantee. The session ID is scoped to its account and, for bound tokens, its profile.
@@ -727,4 +730,4 @@ curl -X DELETE -H "Authorization: Bearer $FLARE_TOKEN" \
   "$FLARE_URL/api/files/chunks/$UPLOAD_ID"
 ```
 
-Sessions nobody cancels expire after 24 hours of inactivity, and the hourly cleanup discards their storage parts the same way. Earlier builds expired sessions after one hour and only deleted the session's metadata, leaving S3 multipart parts and local temporary parts behind until a storage lifecycle rule or an administrator removed them.
+Sessions nobody cancels expire after 24 hours of inactivity, and the hourly cleanup discards their storage parts the same way. Both also remove a file that was put together but never recorded, as when the database stopped in between. Earlier builds expired sessions after one hour and only deleted the session's metadata, leaving S3 multipart parts and local temporary parts behind until a storage lifecycle rule or an administrator removed them.

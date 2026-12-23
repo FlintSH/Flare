@@ -16,6 +16,10 @@
  *   whoever reaches a transfer URL without the account's row passes over one
  *   that is held (`SKIP LOCKED`).
  *
+ * One lock stands for all rows of a table. For `File` that is fair because a
+ * transaction that changes several takes them in the order of their IDs
+ * (`lockFileRows`).
+ *
  * Covers the fixed canonical lock chains across the codebase, including
  * `lib/integrations/service.ts` (`locksUserRow` acquires `User FOR UPDATE`
  * before `IntegrationChanges` for every command that inserts into `ApiToken`

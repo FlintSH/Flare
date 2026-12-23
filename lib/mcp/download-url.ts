@@ -4,7 +4,7 @@ import { setAuditTarget } from '@/lib/audit'
 import { prisma } from '@/lib/database/prisma'
 import { checkFileAccess } from '@/lib/files/access'
 import { type DeliveredFile, findFile, serveFile } from '@/lib/files/delivery'
-import { folderNamer } from '@/lib/files/export-entry-names'
+import { fitDisk, folderNamer } from '@/lib/files/export-entry-names'
 import { accountFilesWhere } from '@/lib/files/manage'
 import { sanitizeDisplayName } from '@/lib/security/paths'
 
@@ -183,8 +183,9 @@ function textStream(chunks: AsyncGenerator<string>) {
  * The files of a set: as JSON Lines, one file each with everything Flare
  * records about it, or, for the command that saves them, as the lines it
  * reads (`listLine`). Paths are the account's own folders and names, made
- * safe for any computer. A file named like one of the folders is numbered, as
- * a second file of one name is: a disk has room for one of them.
+ * safe for any computer, and short enough. A file named like one of the
+ * folders is numbered, as a second file of one name is: a disk has room for
+ * one of them.
  */
 export async function listSet(
   request: Request,
@@ -204,10 +205,14 @@ export async function listSet(
   const safeFolders = new Map(
     [...folders].map(([id, path]) => [
       id,
-      path.split('/').filter(Boolean).map(sanitizeDisplayName).join('/'),
+      path
+        .split('/')
+        .filter(Boolean)
+        .map((name) => fitDisk(sanitizeDisplayName(name)))
+        .join('/'),
     ])
   )
-  const place = folderNamer(safeFolders.values())
+  const place = folderNamer(safeFolders.values(), fitDisk)
   const pathOf = (name: string, folderId?: string | null) =>
     place((folderId && safeFolders.get(folderId)) || '', name)
 

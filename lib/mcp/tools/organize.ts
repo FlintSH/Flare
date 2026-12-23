@@ -141,8 +141,11 @@ function auditFiles(files: readonly NamedFile[]) {
     setAuditTarget({ type: 'file', name: `${files.length} files` })
 }
 
-/** Why one file of a batch failed, worded for the agent. */
-function failureText(error: unknown): string {
+/** Why one step of a call failed, worded for the agent. */
+function failureText(
+  error: unknown,
+  unknown = 'Flare could not complete this for the file. Check it with get_file before trying again.'
+): string {
   if (error instanceof ToolError) return error.message
   // The services word these for the person calling them.
   if (error instanceof HttpError) {
@@ -151,7 +154,7 @@ function failureText(error: unknown): string {
     return error.message
   }
   logger.error('A file in an MCP batch failed', error as Error)
-  return 'Flare could not complete this for the file. Check it with get_file before trying again.'
+  return unknown
 }
 
 /**
@@ -208,7 +211,7 @@ function summed(
  */
 async function eachFile<Extra extends object = object>(
   { principal, recheck }: Pick<ToolContext, 'principal' | 'recheck'>,
-  { ids, matching }: Chosen,
+  { ids, matches }: Chosen,
   nothing: string,
   change: (file: NamedFile) => Promise<Extra | void>,
   { userId, missing } = { userId: principal.user.id, missing: NOT_OWN }
@@ -222,11 +225,7 @@ async function eachFile<Extra extends object = object>(
       await prisma.$transaction((tx) => recheck(tx))
       asked = Date.now()
     }
-    if (
-      matching &&
-      !(await prisma.file.count({ where: { AND: [matching, { id }] } }))
-    )
-      throw new ToolError(NO_LONGER)
+    if (matches && !(await matches(id))) throw new ToolError(NO_LONGER)
   }
   const results: Row[] = []
   let ended: string | undefined
@@ -254,7 +253,7 @@ async function eachFile<Extra extends object = object>(
   // deletes as the target and a batch is not about its last file.
   auditFiles([...found.values()])
   const outcome = ended ? 'denied' : 'failure'
-  const answer = matching
+  const answer = matches
     ? { matched: summed(results, nothing, outcome) }
     : { results: settled(results, nothing, outcome) }
   if (ended) setAuditOutcome(outcome)
@@ -391,7 +390,7 @@ const tagFiles = defineTool({
         `The tag "${twice.name}" is in both \`add\` and \`remove\`. Name it in one of them.`
       )
 
-    const { ids, matching } = await chosenFiles(userId, args)
+    const { ids, matches } = await chosenFiles(userId, args)
     const { unique, found } = await ownFilesById(principal, ids)
     auditFiles([...found.values()])
     const owned = unique.filter((id) => found.has(id))
@@ -412,20 +411,18 @@ const tagFiles = defineTool({
               changeFileTags(userId, { fileIds: owned, tagId: tag.id, action })
             )
           } catch (error) {
-            const denied = error instanceof ToolError
-            if (!denied && !(error instanceof HttpError)) throw error
             throw new ToolError(
-              `Could not ${action} the tag "${tag.name}": ${error.message} ${
+              `Could not ${action} the tag "${tag.name}": ${failureText(error, 'Flare could not complete this.')} ${
                 done.length
                   ? `Already done in this call: ${done.join(', ')}.`
                   : 'No file was changed.'
               } Check the files with search_files, then try again.`,
-              denied ? error.outcome : undefined
+              error instanceof ToolError ? error.outcome : undefined
             )
           }
           done.push(`${action === 'add' ? 'added' : 'removed'} "${tag.name}"`)
         }
-      if (matching) return { structured: { matched: { ok: owned.length } } }
+      if (matches) return { structured: { matched: { ok: owned.length } } }
       try {
         for (const file of await fileTagMembership(userId, owned))
           tags.set(

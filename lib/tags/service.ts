@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client'
 
+import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 import { type RuleSource, matchesTagRule } from '@/lib/tags/schema'
@@ -80,6 +81,9 @@ export async function changeFileTags(
 ): Promise<number> {
   const fileIds = [...new Set(input.fileIds)]
   return prisma.$transaction(async (tx) => {
+    // Two changes of the same files, or one while the account is deleted,
+    // would otherwise take the files' rows in different orders.
+    await lockUserRow(tx, userId)
     const tag = await tx.vaultTag.findFirst({
       where: { id: input.tagId, userId },
       select: { id: true },

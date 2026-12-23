@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { nanoid } from 'nanoid'
 
 import { setAuditTarget } from '@/lib/audit'
+import { literal } from '@/lib/database/like'
 import { lockShortCode } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
@@ -88,7 +89,7 @@ async function createCustomLink(
     return await prisma.$transaction(async (tx) => {
       await lockShortCode(tx, code)
       const taken = await tx.shortenedUrl.findFirst({
-        where: { shortCode: { equals: code, mode: 'insensitive' } },
+        where: { shortCode: { equals: literal(code), mode: 'insensitive' } },
         select: { id: true },
       })
       if (taken) throw new ShortLinkError(ENDING_TAKEN, 409)
@@ -137,7 +138,7 @@ export async function searchOwnShortLinks(
   query: string,
   take: number
 ): Promise<ShortLink[]> {
-  const contains = { contains: query, mode: 'insensitive' as const }
+  const contains = { contains: literal(query), mode: 'insensitive' as const }
   const links = await prisma.shortenedUrl.findMany({
     where: { userId, OR: [{ shortCode: contains }, { targetUrl: contains }] },
     orderBy: { createdAt: 'desc' },
@@ -187,13 +188,14 @@ export async function listAccountShortLinks(
   userId: string,
   query: { page: number; limit: number; search: string }
 ): Promise<AccountShortLinkPage> {
+  const search = literal(query.search)
   const where: Prisma.ShortenedUrlWhereInput = {
     userId,
-    ...(query.search
+    ...(search
       ? {
           OR: [
-            { shortCode: { contains: query.search, mode: 'insensitive' } },
-            { targetUrl: { contains: query.search, mode: 'insensitive' } },
+            { shortCode: { contains: search, mode: 'insensitive' } },
+            { targetUrl: { contains: search, mode: 'insensitive' } },
           ],
         }
       : {}),

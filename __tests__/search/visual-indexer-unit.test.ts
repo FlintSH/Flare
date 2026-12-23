@@ -46,7 +46,13 @@ beforeEach(() => {
   )
   mocks.transaction.mockImplementation(
     async (work: (tx: unknown) => Promise<unknown>) =>
-      work({ $executeRaw: mocks.executeRaw })
+      work({
+        $executeRaw: mocks.executeRaw,
+        $queryRaw: async () => {
+          mocks.order.push('queue')
+          return [{ queued: 3 }]
+        },
+      })
   )
 })
 
@@ -65,7 +71,7 @@ describe('queueExistingFiles settings lock ordering', () => {
     expect(queued).toBe(3)
     expect(mocks.order[0]).toBe('lockSettings')
     expect(mocks.order[1]).toBe('readConfig')
-    expect(mocks.order.slice(2)).toEqual(['update', 'update', 'update'])
+    expect(mocks.order.slice(2)).toEqual(['queue', 'update'])
   })
 
   it('queues nothing if both switches were turned off before the settings lock was acquired', async () => {

@@ -340,7 +340,7 @@ const manageSearchIndexTool = defineTool({
 
 const retryEmailsTool = defineTool({
   name: 'retry_emails',
-  description: `Send account emails that failed again, with the email settings as they are now. Give the IDs from get_instance_status, or leave them out for every failed message that can still be sent, ${RETRY_LIMIT} at a time. One whose link expired or was replaced can't: the person has to ask for a new one. Fix what made them fail first; send_test_email shows whether sending works.`,
+  description: `Send account emails that failed again, with the email settings as they are now. Give the IDs from get_instance_status, or leave them out for every failed message that is still worth sending, ${RETRY_LIMIT} at a time. One whose link expired or was replaced can't be sent: the person has to ask for a new one. Tests, and password notices to an address the account has left, are sent again only by ID. Fix what made them fail first; send_test_email shows whether sending works.`,
   input: z.strictObject({
     messages: z
       .array(z.string().min(1).max(100))
@@ -348,7 +348,7 @@ const retryEmailsTool = defineTool({
       .max(RETRY_LIMIT)
       .optional()
       .describe(
-        'IDs from get_instance_status. Leave out for all that can still be sent'
+        'IDs from get_instance_status. Leave out for all still worth sending'
       ),
   }),
   output: z.object({
@@ -387,7 +387,7 @@ const retryEmailsTool = defineTool({
       throw new ToolError(
         ids
           ? `None of these can be sent again: ${refused.join(', ')}. Each is not a failed message, or its link expired or was replaced, and the person has to ask for a new one.`
-          : 'No failed email can be sent again: their links expired or were replaced, and the people they were for have to ask for new ones.'
+          : 'No failed email is worth sending again. If its link expired or was replaced, the person has to ask for a new one. A test, or a password notice to an address the account has left, is sent again only by its ID.'
       )
     }
     return {

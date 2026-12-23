@@ -1,3 +1,4 @@
+import { literal } from '@/lib/database/like'
 import { prisma } from '@/lib/database/prisma'
 import { getFilesExpirationInfo } from '@/lib/files/expiry'
 import {
@@ -24,7 +25,7 @@ export async function findOwnContent(
   user: PermissionSubject & { id: string },
   query: string
 ) {
-  const contains = { contains: query, mode: 'insensitive' as const }
+  const contains = { contains: literal(query), mode: 'insensitive' as const }
   const canFiles = hasPermission(user, 'files.read')
   const canLinks = hasPermission(user, 'links.read')
 
@@ -59,7 +60,7 @@ export async function findOwnContent(
  * that look like what the query describes, closest first, to fill the rest.
  */
 async function findOwnFiles(userId: string, query: string) {
-  const contains = { contains: query, mode: 'insensitive' as const }
+  const contains = { contains: literal(query), mode: 'insensitive' as const }
   // The model starts while names and text are matched.
   const looks =
     query.length < FIND_OCR_MINIMUM

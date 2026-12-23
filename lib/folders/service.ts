@@ -1,8 +1,8 @@
-import type { Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { randomBytes } from 'node:crypto'
 
 import { recordAuditMany } from '@/lib/audit'
-import { lockUserRow } from '@/lib/database/locks'
+import { lockFileRows, lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import type {
   EnsureFoldersInput,
@@ -393,6 +393,10 @@ export async function deleteFolder(
         data: { parentId: folder.parentId },
       })
     }
+    await lockFileRows(
+      tx,
+      Prisma.sql`f."userId" = ${userId} AND f."vaultFolderId" = ${id}`
+    )
     await tx.file.updateMany({
       where: { userId, folderId: id },
       data: { folderId: folder.parentId },
@@ -416,6 +420,7 @@ export async function moveFilesToFolder(
     })
     if (ownedFiles !== fileIds.length)
       throw new FolderError('One or more files are unavailable.', 404)
+    await lockFileRows(tx, Prisma.sql`f."id" = ANY(${fileIds})`)
     const changed = await tx.file.updateMany({
       where: { id: { in: fileIds }, userId },
       data: { folderId: input.folderId },
