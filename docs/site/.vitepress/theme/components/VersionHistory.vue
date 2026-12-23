@@ -220,7 +220,9 @@ onMounted(() => {
         <h2 id="browse-releases">Browse releases</h2>
         <p>
           Dates are when each stable release was published, in UTC. Choose a
-          version to read its documentation as it existed at that release.
+          version to read its documentation as it existed at that release. What
+          changed in Flare itself is in the
+          <a :href="href('changelog.html')" target="_self">changelog</a>.
         </p>
         <ul class="release-list">
           <li v-for="release in releases" :key="release.tag">

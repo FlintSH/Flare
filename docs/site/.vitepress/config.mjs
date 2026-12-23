@@ -145,6 +145,7 @@ export default defineConfig({
         ['Endpoint inventory', '/api/endpoint-inventory'],
       ]),
       group('Project', [
+        ['Changelog', '/changelog'],
         ['Versions & changes', '/versions'],
         ['Contribute to the docs', '/contributing'],
       ]),

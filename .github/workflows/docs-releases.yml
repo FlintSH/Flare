@@ -6,9 +6,9 @@ name: Documentation Releases
 #
 # The release site is made from each release's own commit plus a few files of
 # this checkout: the docs theme, scripts and tests, the landing page, the
-# default palette, fonts and icon. A pull request that changes none of those
-# cannot change the result, so it skips this workflow. When the builder starts
-# reading something new from the checkout, add it below.
+# changelog, the default palette, fonts and icon. A pull request that changes
+# none of those cannot change the result, so it skips this workflow. When the
+# builder starts reading something new from the checkout, add it below.
 on:
   pull_request:
     branches: [main]
@@ -36,6 +36,7 @@ on:
       - '!docs/site/*.md'
       - 'docs/site/index.md'
       - 'docs/site/versions.md'
+      - 'docs/site/changelog.md'
       - '!docs/*.md'
       - '!docs/images/**'
       - 'docs/images/handbook/docs-versions.webp'
