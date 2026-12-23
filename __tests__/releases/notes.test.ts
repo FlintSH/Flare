@@ -31,7 +31,7 @@ January 1, 2027
 - Something older.
 `
 
-const film = '[Video in 4K](https://flare.example.com/a.mp4)'
+const film = '[Video: Hello again](https://flare.example.com/a.mp4)'
 const about = `February 3, 2027 · [Updating from 4.0.0](${guide}#rollback) · ${film}
 
 <!-- plays on GitHub: ${video} -->`
@@ -51,7 +51,7 @@ describe('release notes', () => {
     expect(findProblems(section, version)).toEqual([])
   })
 
-  it('hold the video, the changelog, a warning and one section on how to get it', () => {
+  it('hold the video and its title, the changelog, a warning and one section on how to get it', () => {
     const section = readSection(
       changelog(`${about}
 
@@ -63,7 +63,9 @@ describe('release notes', () => {
     )
 
     expect(findProblems(section, '4.1.0')).toEqual([])
-    expect(writeNotes(section!, '4.1.0')).toBe(`${video}
+    expect(writeNotes(section!, '4.1.0')).toBe(`## 🎬 Hello again
+
+${video}
 
 We do video release notes because they're more fun :], but full notes here: [4.1.0 changelog](https://flintsh.github.io/Flare/changelog.html#_4-1-0)
 
@@ -135,6 +137,11 @@ AMD64 and ARM64, also on GitHub as \`ghcr.io/flintsh/flare:4.1.0\`. Already runn
       'a video the changelog has no link to',
       `February 3, 2027\n\n<!-- plays on GitHub: ${video} -->\n\n- A fix.`,
       /no link to the video/,
+    ],
+    [
+      'a video without a title',
+      about.replace('Video: Hello again', 'Video in 4K') + '\n\n- A fix.',
+      /holds its title/,
     ],
     [
       'a relative link',

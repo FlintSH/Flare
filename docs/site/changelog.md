@@ -9,7 +9,7 @@ Every release is on [Docker Hub](https://hub.docker.com/r/flintsh/flare/tags) an
 
 ## 3.2.2
 
-December 23, 2026 · [Updating from 3.2.1](https://flintsh.github.io/Flare/versions/v3.2.2/hosting/maintenance.html#upgrading-from-3-2-1-to-3-2-2) · [Video in 4K](https://cdn.fl1nt.dev/GAGE1/wBb2Kt.mp4)
+December 23, 2026 · [Updating from 3.2.1](https://flintsh.github.io/Flare/versions/v3.2.2/hosting/maintenance.html#upgrading-from-3-2-1-to-3-2-2) · [Video: What's in the box?](https://cdn.fl1nt.dev/GAGE1/wBb2Kt.mp4)
 
 <!-- plays on GitHub: https://github.com/user-attachments/assets/2dd4a908-bee5-4827-89cb-141578f3e800 -->
 

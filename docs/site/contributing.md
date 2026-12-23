@@ -793,14 +793,14 @@ Replace `BASE_COMMIT_SHA` with the actual hexadecimal commit SHA you are compari
 
 ## Publish an application release
 
-A release is one video, the [changelog](./changelog), and the ways to deploy it. The changelog is the only place that describes a release in words. Its notes on GitHub are made from there and stay short: the video, a link to the changelog, and one **Download & Deploy** section.
+A release is one video, the [changelog](./changelog), and the ways to deploy it. The changelog is the only place that describes a release in words. Its notes on GitHub are made from there and stay short: the video under its title, a link to the changelog, and one **Download & Deploy** section.
 
 1. **List the changes.** Add a section for the version at the top of `docs/site/changelog.md`, in the commit that raises the version in the root `package.json`:
 
    ```md
    ## 3.2.2
 
-   December 23, 2026 · [Updating from 3.2.1](https://flintsh.github.io/Flare/versions/v3.2.2/hosting/maintenance.html#upgrading-from-3-2-1-to-3-2-2) · [Video in 4K](https://flare.example.com/….mp4)
+   December 23, 2026 · [Updating from 3.2.1](https://flintsh.github.io/Flare/versions/v3.2.2/hosting/maintenance.html#upgrading-from-3-2-1-to-3-2-2) · [Video: What's in the box?](https://flare.example.com/….mp4)
 
    <!-- plays on GitHub: https://github.com/user-attachments/assets/… -->
 
@@ -815,7 +815,7 @@ A release is one video, the [changelog](./changelog), and the ways to deploy it.
 
 2. **Write the upgrade steps** in [Upgrade Flare](./hosting/maintenance#upgrade-flare) when updating takes more than pulling the image, and link them as **Updating from**. The notes on GitHub tell people to read them first.
 
-3. **Host the video** on a Flare instance and link it as **Video in 4K**. GitHub plays a video inside release notes only from its own attachments, so attach a copy to the pull request of the release with `gh pr comment NUMBER --attach film.mp4` (GitHub CLI 2.99 or newer) or by dropping it into a comment in the browser. Put the address it gets there behind `plays on GitHub`, under the date. That copy can be an H.264 MP4 file of up to 10 MB. Every release gets a video. Only an urgent fix goes out without one, and then both are left out.
+3. **Host the video** on a Flare instance and link it as **Video:** with its title, a few words that make people want to watch it. On GitHub, that title is the heading above the video. GitHub plays a video inside release notes only from its own attachments, so attach a copy to the pull request of the release with `gh pr comment NUMBER --attach film.mp4` (GitHub CLI 2.99 or newer) or by dropping it into a comment in the browser. Put the address it gets there behind `plays on GitHub`, under the date. That copy can be an H.264 MP4 file of up to 10 MB. Every release gets a video. Only an urgent fix goes out without one, and then both are left out.
 
 Links in a section need their full address, with the version in it for pages of the handbook. The changelog on the website comes from `main`, so it's there before the release's own handbook, and a correction shows up without another release.
 

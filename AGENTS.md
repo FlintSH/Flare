@@ -64,10 +64,10 @@ Do not defer documentation to another task or release.
 ## Releases
 
 A release is one video, the changelog and the ways to deploy it. The notes on
-GitHub are the video, a link to the changelog and one Download & Deploy section.
-`scripts/releases/notes.mjs` makes them from the version's section in
-`docs/site/changelog.md`. Before changing what it writes, look at the result in
-a real release page on desktop and phone.
+GitHub are the video under its title, a link to the changelog and one Download &
+Deploy section. `scripts/releases/notes.mjs` makes them from the version's section
+in `docs/site/changelog.md`. Before changing what it writes, look at the result
+in a real release page on desktop and phone.
 
 - The changelog is one flat list of plain facts: what is different now, with the
   old value in brackets when both were measured. No introduction, headings,
@@ -76,7 +76,7 @@ a real release page on desktop and phone.
   above the list. The notes repeat it, so it's never only in the video. A note
   for some people stays in the changelog.
 - Every release gets a video of what this version changed against the last one,
-  with measured numbers. Only an urgent fix goes out without one.
+  with a title and measured numbers. Only an urgent fix goes out without one.
 - The commit that raises the version in `package.json` publishes the release as
   soon as it lands on `main`. Follow
   [Publish an application release](docs/site/contributing.md#publish-an-application-release).

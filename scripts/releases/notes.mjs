@@ -1,6 +1,7 @@
-// Prints the notes GitHub shows for a release: its video, the link to the
-// changelog, and one section on how to get it. Everything else would only make
-// the page harder to read, so it stays in the changelog.
+// Prints the notes GitHub shows for a release: its video under the video's
+// title, the link to the changelog, and one section on how to get it.
+// Everything else would only make the page harder to read, so it stays in the
+// changelog.
 //
 //   node scripts/releases/notes.mjs 3.2.2
 //
@@ -38,10 +39,15 @@ export function readSection(changelog, version) {
     .split('\n## ')[0]
     .split('\n')
     .filter((line) => line.trim())
-  const links = [...about.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)]
+  const links = [...about.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)].map(
+    ([link, text, url]) => ({ link, text, url })
+  )
+  const film = links.find(({ text }) => text.startsWith('Video'))
   return {
     date: about.split(' · ')[0],
-    links: links.map(([link, text, url]) => ({ link, text, url })),
+    guide: links.find(({ text }) => text.startsWith('Updating')),
+    film,
+    title: film?.text.match(/^Video: (\S.*)$/)?.[1],
     video: lines.map((line) => line.match(player)?.[1]).find(Boolean),
     alert: lines.filter((line) => line.startsWith('>')),
     changes: lines.filter((line) => !/^>|^<!-- plays/.test(line)),
@@ -70,7 +76,11 @@ export function findProblems(section, version) {
         `${change.length - 2} characters, at most ${longestChange}: "${line}"`
       )
   }
-  const film = section.links.find(({ text }) => text.startsWith('Video'))
+  const { film } = section
+  if (film && !section.title)
+    problems.push(
+      `The link to the video holds its title, like "Video: What's in the box?", not "${film.text}".`
+    )
   if (section.video && !attachment.test(section.video))
     problems.push(
       `GitHub plays only its own attachments, so the notes can't play ${section.video}`
@@ -102,8 +112,9 @@ export function findProblems(section, version) {
 
 export function writeNotes(section, version) {
   const changelog = `[${version} changelog](${docs}/changelog.html#${anchor(version)})`
-  const guide = section.links.find(({ text }) => text.startsWith('Updating'))
+  const { guide } = section
   return [
+    section.video && `## 🎬 ${section.title}`,
     section.video,
     section.video
       ? `We do video release notes because they're more fun :], but full notes here: ${changelog}`
