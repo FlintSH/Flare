@@ -107,7 +107,7 @@ Test sign-in, upload, download, and any integrations you depend on after the upd
 
 ### Upgrading from 3.2.1 to 3.2.2
 
-The official image of Flare 3.2.2 starts empty and holds only what Flare runs. For `linux/amd64` it is about 91 MB to download, where 3.2.1 was 358 MB, and takes about 201 MB of disk instead of 890 MB. On `linux/arm64` it is about 87 MB to download and 184 MB on disk instead of 342 MB and 834 MB. Flare does the same things in it. There is no database migration and no setting to change, and the port, `/app/start.sh`, the user (UID/GID `1001`), and the `/app/uploads` volume are the same.
+The official image of Flare 3.2.2 starts empty and holds only what Flare runs. For `linux/amd64` it is about 91 MB to download, where 3.2.1 was 358 MB, and takes about 201 MB of disk instead of 890 MB. On `linux/arm64` it is about 88 MB to download and 184 MB on disk instead of 342 MB and 834 MB. Flare does the same things in it. There is no database migration and no setting to change, and the port, `/app/start.sh`, the user (UID/GID `1001`), and the `/app/uploads` volume are the same.
 
 Use the normal upgrade steps above, then work through the items that apply to your installation.
 
