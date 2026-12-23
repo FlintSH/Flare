@@ -1,12 +1,10 @@
-import { recordAudit } from '@/lib/audit'
 import { requireSession } from '@/lib/http/access'
 import { routes } from '@/lib/http/route'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 import { hasPermission } from '@/lib/permissions/catalog'
+import { indexExistingFiles, pauseIndexing } from '@/lib/search/manage-index'
 import {
   type SearchIndexViewer,
-  clearQueue,
-  queueExistingFiles,
   searchIndexStatus,
 } from '@/lib/search/visual/indexer'
 
@@ -41,14 +39,7 @@ export const POST = api(
       request,
       ADMIN_PERMISSIONS.manageSearchIndex
     )
-    const queued = await queueExistingFiles()
-    await recordAudit({
-      category: 'settings',
-      action: 'search_index.queued',
-      targetType: 'setting',
-      targetName: 'Search indexing',
-      details: { files: queued },
-    })
+    const queued = await indexExistingFiles()
     return { queued, status: await searchIndexStatus(viewer(user)) }
   },
   { failure: { message: 'Could not queue files for indexing' } }
@@ -61,14 +52,7 @@ export const DELETE = api(
       request,
       ADMIN_PERMISSIONS.manageSearchIndex
     )
-    const cleared = await clearQueue()
-    await recordAudit({
-      category: 'settings',
-      action: 'search_index.cleared',
-      targetType: 'setting',
-      targetName: 'Search indexing',
-      details: { files: cleared },
-    })
+    const cleared = await pauseIndexing()
     return { cleared, status: await searchIndexStatus(viewer(user)) }
   },
   { failure: { message: 'Could not stop indexing' } }

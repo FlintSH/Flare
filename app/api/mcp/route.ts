@@ -84,7 +84,7 @@ function answerFailed(body: string): boolean {
 const refuse = (request: Request, response: Response) =>
   auditRequest(
     request,
-    { route: ROUTE, action: 'mcp.request', category: 'mcp' },
+    { route: ROUTE, action: 'mcp.request', category: 'mcp', via: 'mcp' },
     async () => response
   )
 
@@ -131,6 +131,8 @@ async function serve(request: Request): Promise<Response> {
       route: ROUTE,
       action: tool ? `mcp.${tool}` : 'mcp.request',
       category: 'mcp',
+      via: 'mcp',
+      ...(tool && { tool }),
       // Listing tools and negotiating a version change nothing: only a
       // refusal of them is worth a line. Every tool call is recorded.
       skipSuccess: !tool,

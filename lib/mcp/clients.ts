@@ -663,7 +663,7 @@ export const AGENT_PRESETS = [
     id: 'all',
     label: 'Everything in my account',
     description:
-      'Read private file contents, manage and delete files and short links, and change account settings.',
+      'Read private file contents, delete files and short links, and change account settings and tokens.',
     scopes: [
       'files:upload',
       'files:read',
@@ -674,6 +674,7 @@ export const AGENT_PRESETS = [
       'urls:read',
       'urls:write',
       'account:write',
+      'integrations:write',
     ],
   },
 ] as const satisfies readonly {

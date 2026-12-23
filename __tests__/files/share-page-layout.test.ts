@@ -22,6 +22,7 @@ const image = {
   uploadedAt: new Date('2026-10-01T00:00:00Z'),
   path: 'uploads/owner/lisbon-rooftops.png',
   uploadOptions: null as null | Record<string, unknown>,
+  uploadedByAgent: false,
   folderId: null,
   user: { name: 'Alex Rivera', image: null, preferences: {} },
 }
@@ -169,6 +170,34 @@ describe('share page layout', () => {
     expect(html).not.toContain('Uploaded by')
     expect(html).not.toContain('Alex Rivera')
   })
+
+  it.each(['minimal', 'framed', 'delivery'])(
+    'says under the uploader that an AI agent uploaded the file, once that is turned on, in the %s style',
+    async (defaultStyle) => {
+      const byAgent = { ...image, uploadedByAgent: true }
+      mocks.sharing = { defaultStyle }
+      const off = await render(byAgent)
+      expect(off).toContain('Alex Rivera')
+      expect(off).not.toContain('AI agent')
+
+      mocks.sharing = { defaultStyle, showAgent: true }
+      const on = await render(byAgent)
+      expect(on).toMatch(
+        /Uploaded by<\/span>[^]*>Alex Rivera<\/span> <span[^>]*>via AI agent<\/span>/
+      )
+      // On the page alone, and not in what other sites show of it.
+      expect(on.split('AI agent')).toHaveLength(2)
+      // A file its owner uploaded says nothing.
+      expect(await render(image)).toBe(
+        on.replace(/ <span[^>]*>via AI agent<\/span>/, '')
+      )
+
+      mocks.sharing = { defaultStyle, showAgent: true, showUploader: false }
+      const hidden = await render(byAgent)
+      expect(hidden).not.toContain('Alex Rivera')
+      expect(hidden).not.toContain('AI agent')
+    }
+  )
 
   it('says when a file expires, until it has', async () => {
     const soon = new Date(Date.now() + 5 * 3600_000 + 60_000)

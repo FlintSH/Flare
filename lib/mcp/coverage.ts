@@ -9,18 +9,16 @@ import type { ToolName } from './catalog'
 
 /** Why a route has no tool, one sentence for each kind. */
 export const UNEXPOSED_REASONS = {
-  credentials: 'An agent must not create, read or change credentials.',
+  credentials:
+    "The account's original upload token stays in the browser; every token save_api_token makes is one of its own.",
   'sign-in': 'How people sign in and prove who they are stays in the browser.',
   'full-control': 'Full control of the instance stays in the browser.',
-  'mail-delivery':
-    'Diagnosing and retrying mail delivery stays in the browser.',
-  logos: 'Logos and the favicon are uploaded and removed only in the browser.',
   browser: "It serves Flare's own pages and visitors.",
   preflight:
     'It answers a CORS preflight for browser apps and carries no data.',
   mcp: 'It is the MCP server itself.',
   maintenance:
-    'Starting and stopping background work across every account stays in the browser.',
+    'Storage scans and repairs ask an administrator to sign in again, so they stay in the browser.',
 } as const
 export type UnexposedReason = keyof typeof UNEXPOSED_REASONS
 
@@ -45,10 +43,17 @@ const signIn = not('sign-in')
 const credentials = not('credentials')
 const browser = not('browser')
 const preflight = not('preflight')
-const logos = not('logos')
-const chunked = noted(
-  'An upload URL takes the whole file in one request; MCP has no chunked upload.',
+const parts = noted(
+  'The command create_upload_url answers sends large files in parts and carries on after an interruption, at an address of its own.',
   'create_upload_url'
+)
+const toolFile = noted(
+  "save_api_token makes the file with a token of its own, not with the account's upload token.",
+  'save_api_token'
+)
+const libraryLogo = noted(
+  'update_instance_appearance takes an image that is already in the library; it takes no upload of its own.',
+  'update_instance_appearance'
 )
 
 /**
@@ -67,55 +72,58 @@ export const API_COVERAGE: Record<
   },
   '/api/files/types': {
     GET: noted(
-      'search_files filters by type; no tool lists the types an account has.',
-      'search_files'
+      'summarize_files counts them with `by: "type"`.',
+      'summarize_files'
     ),
     OPTIONS: preflight,
   },
   '/api/files/timeline': {
     GET: noted(
-      'search_files answers the total for a date range, not counts per period.',
-      'search_files'
+      'summarize_files counts per day, month or year.',
+      'summarize_files'
     ),
     OPTIONS: preflight,
   },
   '/api/files/chunks': {
-    GET: chunked,
-    POST: chunked,
-    PUT: chunked,
+    GET: parts,
+    POST: parts,
+    PUT: parts,
     OPTIONS: preflight,
   },
   '/api/files/chunks/{uploadId}/part/{partNumber}': {
-    GET: chunked,
-    PUT: chunked,
+    GET: parts,
+    PUT: parts,
     OPTIONS: preflight,
   },
   '/api/files/chunks/{uploadId}/complete': {
-    POST: chunked,
+    POST: parts,
     OPTIONS: preflight,
   },
   '/api/files/chunks/{uploadId}': {
-    GET: chunked,
-    DELETE: chunked,
+    GET: parts,
+    DELETE: noted(
+      'An upload that create_upload_url started has no cancel; what arrived is deleted after a day without a new part.',
+      'create_upload_url'
+    ),
     OPTIONS: preflight,
   },
   '/api/files/{id}': {
     PATCH: tools('set_file_sharing'),
     DELETE: tools('delete_files'),
   },
-  '/api/files/{path}': { GET: tools('read_file'), OPTIONS: preflight },
-  '/api/files/{id}/name': { PATCH: browser },
+  '/api/files/{path}': {
+    GET: tools('read_file', 'create_download_url'),
+    OPTIONS: preflight,
+  },
+  '/api/files/{id}/name': { PATCH: tools('rename_file') },
   '/api/files/{id}/download': {
-    GET: tools('read_file'),
-    POST: tools('read_file'),
+    GET: tools('read_file', 'create_download_url'),
+    POST: tools('read_file', 'create_download_url'),
     OPTIONS: preflight,
   },
   '/api/files/{id}/thumbnail': { GET: tools('read_file'), OPTIONS: preflight },
   '/api/files/{id}/ocr': {
-    GET: noted(
-      'read_file returns the text Flare has already read from an image; it does not start a new read.',
-      'read_file'
-    ),
+    GET: noted('read_file reads it anew with `read_text`.', 'read_file'),
     OPTIONS: preflight,
   },
   '/api/files/{id}/expiry': {
@@ -133,7 +141,7 @@ export const API_COVERAGE: Record<
   '/api/folders': { GET: tools('list_folders'), POST: tools('save_folder') },
   '/api/folders/ensure': {
     POST: noted(
-      'save_folder creates one folder at a time; agents can create nested folders in sequence.',
+      'save_folder takes a path and creates the folders in it that are missing.',
       'save_folder'
     ),
   },
@@ -232,15 +240,22 @@ export const API_COVERAGE: Record<
   '/api/profile/sessions/{id}': { DELETE: signIn },
   '/api/profile/login-history': { GET: signIn },
 
-  // Credentials
-  '/api/integrations': { GET: credentials, POST: credentials },
+  // API tokens, webhooks and agents
+  '/api/integrations': {
+    GET: tools('list_integrations'),
+    POST: noted(
+      'save_api_token gives a token no permission the connection lacks and makes none for agents, and a new secret is answered only by a one-time URL.',
+      'save_api_token',
+      'save_webhook',
+      'delete_integration'
+    ),
+  },
   '/api/profile/upload-token': { GET: credentials, POST: credentials },
-  // Each of these downloads carries the account's upload token.
-  '/api/profile/sharex': { GET: credentials },
-  '/api/profile/itake': { GET: credentials },
-  '/api/profile/bash': { GET: credentials },
-  '/api/profile/flameshot': { POST: credentials },
-  '/api/profile/spectacle': { POST: credentials },
+  '/api/profile/sharex': { GET: toolFile },
+  '/api/profile/itake': { GET: toolFile },
+  '/api/profile/bash': { GET: toolFile },
+  '/api/profile/flameshot': { POST: toolFile },
+  '/api/profile/spectacle': { POST: toolFile },
 
   // Signing in
   '/api/auth/{nextauth}': { GET: signIn, POST: signIn },
@@ -385,16 +400,17 @@ export const API_COVERAGE: Record<
     ),
   },
   '/api/settings/search-index': {
-    GET: not('maintenance'),
-    POST: not('maintenance'),
-    DELETE: not('maintenance'),
+    GET: tools('get_instance_status'),
+    POST: tools('manage_search_index'),
+    DELETE: tools('manage_search_index'),
   },
   '/api/settings/search-index/live': {
-    GET: not('maintenance'),
+    GET: noted(
+      'get_instance_status answers how far it is, not which files are being read this moment.',
+      'get_instance_status'
+    ),
   },
-  '/api/settings/maintenance': {
-    GET: not('maintenance'),
-  },
+  '/api/settings/maintenance': { GET: tools('get_instance_status') },
   '/api/settings/maintenance/scan': {
     POST: not('maintenance'),
   },
@@ -402,12 +418,16 @@ export const API_COVERAGE: Record<
     POST: not('maintenance'),
   },
   '/api/settings/maintenance/diagnostics': {
-    GET: not('maintenance'),
+    GET: noted(
+      'get_instance_status answers the same checks; no tool makes the report file.',
+      'get_instance_status'
+    ),
   },
   '/api/settings/email': {
     GET: noted(
-      'get_instance_settings shows no delivery diagnostics or recent mail.',
-      'get_instance_settings'
+      'get_instance_status answers the state of delivery and recent mail.',
+      'get_instance_settings',
+      'get_instance_status'
     ),
     PUT: noted(
       'update_email_settings does not change the SMTP connection, the public address in emailed links or whether single sign-on addresses count as verified.',
@@ -430,8 +450,7 @@ export const API_COVERAGE: Record<
       'send_test_email'
     ),
   },
-  // A retry sends queued account mail again.
-  '/api/settings/email/retry': { POST: not('mail-delivery') },
+  '/api/settings/email/retry': { POST: tools('retry_emails') },
   '/api/updates/check': {
     GET: noted(
       'get_instance_settings checks with `check_for_updates`.',
@@ -444,12 +463,15 @@ export const API_COVERAGE: Record<
       'get_instance_settings'
     ),
     POST: noted(
-      'update_instance_appearance imports no appearance pack and takes no logo; a command that would change a logo is refused.',
+      'update_instance_appearance imports no appearance pack, and takes a logo only as an image that is already in the library.',
       'update_instance_appearance'
     ),
   },
-  '/api/customization/assets': { POST: logos },
-  '/api/settings/favicon': { POST: logos, DELETE: logos },
+  '/api/customization/assets': { POST: libraryLogo },
+  '/api/settings/favicon': {
+    POST: libraryLogo,
+    DELETE: tools('update_instance_appearance'),
+  },
 
   // Flare's own pages and visitors
   '/api/health': { GET: browser },
@@ -466,8 +488,12 @@ export const API_COVERAGE: Record<
     DELETE: not('mcp'),
     OPTIONS: preflight,
   },
-  // The transfer URLs read_file, create_upload_url and export_account hand out.
+  // The addresses the tools hand out for bytes: uploads, downloads, an
+  // export, a new secret.
   '/api/mcp/transfer/{ticket}': { GET: not('mcp'), POST: not('mcp') },
+  '/api/mcp/transfer/{ticket}/parts': { POST: not('mcp') },
+  '/api/mcp/transfer/{ticket}/parts/{uploadId}/{part}': { PUT: not('mcp') },
+  '/api/mcp/transfer/{ticket}/files/{id}': { GET: not('mcp') },
   // How an agent signs in to the server through the browser (OAuth). A
   // client calls these to connect; none of them is something a tool does.
   '/api/oauth/register': { POST: not('mcp'), OPTIONS: preflight },

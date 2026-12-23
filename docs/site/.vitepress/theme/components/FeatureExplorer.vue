@@ -207,7 +207,7 @@ const features = [
   [
     'Automate',
     'AI agents (MCP)',
-    'Connect Claude Code, Codex, Cursor, Claude, ChatGPT, and other MCP clients to your account by signing in through your browser. They find, read, upload, and organize files, look inside, extract, or create an archive, change account settings, and manage invites within the actions you allow. Where an administrator allows it, they can help administer the instance too.',
+    'Connect Claude Code, Codex, Cursor, Claude, ChatGPT, and other MCP clients to your account by signing in through your browser. They find, read, and organize files, upload and download whole folders, look inside, extract, or create an archive, set up upload profiles and integrations, and manage invites within the actions you allow. Where an administrator allows it, they can help administer the instance too.',
     '/guide/agents',
   ],
   [

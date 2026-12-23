@@ -2,6 +2,9 @@ import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
+import { FAVICON_POLICY } from '@/lib/customization/favicon'
+import { removeFavicon, saveFavicon } from '@/lib/customization/favicon/server'
+import { LOGO_POLICY } from '@/lib/customization/logo'
 import {
   type AppearanceCommand,
   type AppearanceDocument,
@@ -9,27 +12,30 @@ import {
   appearanceDocumentSchema,
   paletteSchema,
 } from '@/lib/customization/schema'
-import { saveAppearance } from '@/lib/customization/store'
+import { type LastCheck, saveAppearance } from '@/lib/customization/store'
 import { EMBED_LIMITS, EMBED_MODES } from '@/lib/embeds/schema'
 import { EMBED_PLACEHOLDERS } from '@/lib/embeds/template'
 import { HttpError } from '@/lib/http/errors'
 
 import { compact } from '../results'
-import { ToolError, defineTool } from '../tool'
+import { type ToolContext, ToolError, defineTool } from '../tool'
 import { appearanceState, appearanceStateSchema } from './instance-views'
-import { sentence } from './shared'
+import { type ImageUse, imageRule, ownImage } from './own-image'
+import { fileReference, sentence } from './shared'
 
 /**
  * The appearance studio through MCP: a partial change to its draft, merged
  * on the server onto the draft (or the published document when there is no
- * draft) and validated by the studio's own schema; or one of its commands.
- * Logos and appearance packs stay in the browser (design 3.16 item 3): no
- * argument names a logo, and no command may change one, published or in the
- * draft.
+ * draft) and validated by the studio's own schema; or one of its commands. A
+ * logo is an image already in the account's library, copied into the document
+ * as the studio's own upload does. The favicon is no part of the document: it
+ * has an action of its own and is live at once, as in Settings. Appearance
+ * packs stay in the browser.
  *
- * `saveAppearance` takes no account and rechecks nothing under a lock, so,
- * like `POST /api/customization`, the call is authorized once on entry: the
- * catalog row's `appearance.manage`, checked by the server before `run`.
+ * The stores take no account and check none, so, as `POST /api/customization`
+ * does, the server asks for the catalog row's `appearance.manage` before
+ * `run`. Each save asks again, and whether a chosen image may still be shown,
+ * under the settings lock and before it writes.
  */
 
 const ACTIONS = [
@@ -38,6 +44,7 @@ const ACTIONS = [
   'restore',
   'discard',
   'reset_theme',
+  'set_favicon',
 ] as const
 const COMMAND = {
   save: 'save',
@@ -46,9 +53,32 @@ const COMMAND = {
   discard: 'discard',
   reset_theme: 'reset-theme',
 } as const satisfies Record<
-  (typeof ACTIONS)[number],
+  Exclude<(typeof ACTIONS)[number], 'set_favicon'>,
   AppearanceCommand['action']
 >
+
+const HIDDEN = 'private_image'
+const logoUse = (shade: 'light' | 'dark') =>
+  ({
+    a: 'a logo',
+    the: `the ${shade} logo`,
+    policy: LOGO_POLICY,
+    hiddenEffect: HIDDEN,
+  }) satisfies ImageUse
+const FAVICON = {
+  a: 'a favicon',
+  the: 'the favicon',
+  policy: FAVICON_POLICY,
+  hiddenEffect: HIDDEN,
+} as const satisfies ImageUse
+
+const imageFile = (what: string) =>
+  fileReference
+    .nullable()
+    .optional()
+    .describe(
+      `${what}: an image among this account's files, by its ID, share URL or /user/name path. null removes it`
+    )
 
 const brand = appearanceDocumentSchema.shape.brand.shape
 const theme = appearanceDocumentSchema.shape.theme.shape
@@ -66,7 +96,7 @@ export const appearanceInput = z.strictObject({
   action: z
     .enum(ACTIONS)
     .describe(
-      'save: keep the change as a draft; publish: make the change, with the draft, live; restore: bring back the appearance live before the last publish; discard: drop the draft; reset_theme: put the studio theme and the classic colors back to Flare defaults and publish that at once, keeping the brand and sharing choices'
+      'save: keep the change as a draft; publish: make the change, with the draft, live; restore: bring back the appearance live before the last publish; discard: drop the draft; reset_theme: put the studio theme and the classic colors back to Flare defaults and publish that at once, keeping the brand and sharing choices; set_favicon: use `favicon_file` as the browser tab icon, live at once'
     ),
   revision: z
     .number()
@@ -81,10 +111,12 @@ export const appearanceInput = z.strictObject({
       name: brand.name.optional(),
       tagline: brand.tagline.optional(),
       footer_text: brand.footerText.optional(),
+      logo_light_file: imageFile('The logo on light backgrounds'),
+      logo_dark_file: imageFile('The logo on dark backgrounds'),
     })
     .optional()
     .describe(
-      'The instance name, tagline and footer text. Logos are set in the browser'
+      `The instance name, tagline, footer text and logos. ${imageRule(logoUse('light'))}`
     ),
   theme: z
     .strictObject({
@@ -115,6 +147,12 @@ export const appearanceInput = z.strictObject({
     .strictObject({
       default_style: z.enum(['minimal', 'framed', 'delivery']).optional(),
       show_uploader: z.boolean().optional(),
+      show_agent: z
+        .boolean()
+        .optional()
+        .describe(
+          'Say "via AI agent" under the uploader of a file that came through MCP. It shows only while show_uploader is on'
+        ),
       show_filename: z.boolean().optional(),
       show_size: z.boolean().optional(),
       show_expiry: z.boolean().optional(),
@@ -151,19 +189,23 @@ export const appearanceInput = z.strictObject({
     })
     .optional()
     .describe('Share pages and link previews'),
+  favicon_file: imageFile(
+    `For \`set_favicon\`. The browser tab icon. ${imageRule(FAVICON)} It should be square`
+  ),
 })
 type AppearanceInput = z.infer<typeof appearanceInput>
 
 /** The studio document a save or publish sends: the base with the call's changes on top. */
 export function mergeAppearance(
   base: AppearanceDocument,
-  args: Pick<AppearanceInput, 'brand' | 'theme' | 'sharing'>
+  args: Pick<AppearanceInput, 'brand' | 'theme' | 'sharing'>,
+  logos: { light?: string; dark?: string } = {}
 ): unknown {
   const b = args.brand ?? {}
   const t = args.theme ?? {}
   const s = args.sharing ?? {}
   // Each field by name, so nothing else a call carries can reach the
-  // document; the logos are always the base's.
+  // document.
   return {
     brand: {
       ...base.brand,
@@ -171,9 +213,9 @@ export function mergeAppearance(
         name: b.name,
         tagline: b.tagline,
         footerText: b.footer_text,
+        logoLight: logos.light,
+        logoDark: logos.dark,
       }),
-      logoLight: base.brand.logoLight,
-      logoDark: base.brand.logoDark,
     },
     theme: {
       ...base.theme,
@@ -192,6 +234,7 @@ export function mergeAppearance(
       ...compact({
         defaultStyle: s.default_style,
         showUploader: s.show_uploader,
+        showAgent: s.show_agent,
         showFilename: s.show_filename,
         showSize: s.show_size,
         showExpiry: s.show_expiry,
@@ -215,6 +258,7 @@ const ARGUMENT_NAMES: Record<string, string> = {
   defaultMode: 'default_mode',
   defaultStyle: 'default_style',
   showUploader: 'show_uploader',
+  showAgent: 'show_agent',
   showFilename: 'show_filename',
   showSize: 'show_size',
   showExpiry: 'show_expiry',
@@ -229,61 +273,94 @@ const ARGUMENT_NAMES: Record<string, string> = {
   embedColor: 'embed_color',
 }
 
-const logosOf = (document: AppearanceDocument) =>
-  `${document.brand.logoLight}\n${document.brand.logoDark}`
-
 /**
- * Refuses a command that would change a logo: the published one, or the
- * draft's (a missing draft has the published logos). It runs under the
- * settings lock with the state the command leaves, so it holds for every
- * command, whatever it does with the documents.
+ * The logos a call names, as the studio saves them: a data URL, or '' for
+ * none. Each comes with the file's last check, run as the change is saved.
  */
-export function keepLogos(
-  current: CustomizationState,
-  next: CustomizationState
+async function chosenLogos(
+  context: ToolContext,
+  brand: AppearanceInput['brand']
 ) {
-  const live = logosOf(current.published) !== logosOf(next.published)
-  const draft =
-    logosOf(current.draft ?? current.published) !==
-    logosOf(next.draft ?? next.published)
-  if (live || draft)
-    throw new ToolError(
-      `Nothing was saved: this would change ${
-        live ? 'the live logo' : "the draft's logo"
-      }, and logos change only in the browser. A draft that holds a logo that is not live, or an earlier appearance with a different logo, is published, restored or discarded in Settings, Appearance there.`,
-      'denied'
-    )
+  const checks: LastCheck[] = []
+  const read = async (
+    file: string | null | undefined,
+    shade: 'light' | 'dark'
+  ) => {
+    if (typeof file !== 'string') return file === null ? '' : undefined
+    context.requireEffect('image_file')
+    const image = await ownImage(context, file, logoUse(shade))
+    checks.push(image.stillShareable)
+    return `data:${image.type};base64,${image.bytes.toString('base64')}`
+  }
+  return {
+    light: await read(brand?.logo_light_file, 'light'),
+    dark: await read(brand?.logo_dark_file, 'dark'),
+    checks,
+  }
+}
+
+/** Sets or removes the favicon, which has no draft and is live at once. */
+async function setFavicon(context: ToolContext, file: string | null) {
+  if (file === null) return removeFavicon(context.recheck)
+  context.requireEffect('image_file')
+  const { bytes, stillShareable } = await ownImage(context, file, FAVICON)
+  await saveFavicon(bytes, async (tx) => {
+    await stillShareable(tx)
+    await context.recheck(tx)
+  })
 }
 
 const updateInstanceAppearanceTool = defineTool({
   name: 'update_instance_appearance',
   description:
-    "Change the appearance studio: the brand name, tagline and footer text, the theme and its palettes, and how share pages and link previews look. `save` keeps a change as a draft and `publish` makes it live, merged onto the draft, or onto the live appearance when there is no draft; fields left out stay as they are. `restore` brings back the appearance live before the last publish, `discard` drops the draft, and `reset_theme` returns the theme and the classic colors to Flare defaults and publishes that. Logos cannot be changed or uploaded here, and nothing that would change one is done: a draft or an earlier appearance with a different logo is published, restored or discarded in the browser. Answers the studio's state, logos only as set or not.",
+    "Change the appearance studio: the brand name, tagline, footer text and logos, the theme and its palettes, and how share pages and link previews look. `save` keeps a change as a draft and `publish` makes it live, merged onto the draft, or onto the live appearance when there is no draft; fields left out stay as they are. `restore` brings back the appearance live before the last publish, `discard` drops the draft, and `reset_theme` returns the theme and the classic colors to Flare defaults and publishes that. `set_favicon` changes the browser tab icon, live at once. A logo or favicon is an image already in this account's library; upload it first if it is not. Answers the studio's state, logos and favicon only as set or not.",
   input: appearanceInput,
   output: appearanceStateSchema.extend({
     action: z.enum(ACTIONS),
+    favicon_set: z.boolean(),
   }),
-  async run(args) {
+  async run(args, context) {
     const changes = args.brand ?? args.theme ?? args.sharing
     const edits = args.action === 'save' || args.action === 'publish'
     if (!edits && changes)
       throw new ToolError(
         `\`${args.action}\` takes no changes. Use \`save\` or \`publish\` to change brand, theme or sharing.`
       )
+    if ((args.action === 'set_favicon') !== (args.favicon_file !== undefined))
+      throw new ToolError(
+        '`favicon_file` goes with the action `set_favicon`: an image, or null to remove the favicon.'
+      )
+    if (args.action === 'set_favicon' && args.revision !== undefined)
+      throw new ToolError(
+        '`revision` is of the draft and what was published from it, which the favicon is not part of. Leave it out.'
+      )
     if (args.action === 'save' && !changes)
       throw new ToolError(
         'Nothing to save. Give a change to brand, theme or sharing, or use `publish` to make the draft live.'
       )
     setAuditTarget({ type: 'appearance', name: args.action })
+    const answer = async (state: CustomizationState) => ({
+      structured: {
+        action: args.action,
+        // The row needs appearance.manage, which sees the draft.
+        ...appearanceState(state, true),
+        favicon_set: Boolean((await getConfig()).settings.appearance.favicon),
+      },
+    })
+    if (args.action === 'set_favicon') {
+      await setFavicon(context, args.favicon_file!)
+      return answer((await getConfig()).settings.customization)
+    }
     const state = (await getConfig()).settings.customization
     if (args.revision !== undefined && args.revision !== state.revision)
       throw stale(args.revision, state.revision)
     const revision = args.revision ?? state.revision
 
+    const logos = await chosenLogos(context, args.brand)
     let command: AppearanceCommand
     if (edits) {
       const merged = appearanceDocumentSchema.safeParse(
-        mergeAppearance(state.draft ?? state.published, args)
+        mergeAppearance(state.draft ?? state.published, args, logos)
       )
       if (!merged.success) {
         const [issue] = merged.error.issues
@@ -305,7 +382,11 @@ const updateInstanceAppearanceTool = defineTool({
 
     let saved: CustomizationState
     try {
-      saved = await saveAppearance(command, { check: keepLogos })
+      saved = await saveAppearance(command, async (tx) => {
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one transaction runs one query at a time
+        for (const check of logos.checks) await check(tx)
+        await context.recheck(tx)
+      })
     } catch (error) {
       if (error instanceof ToolError) throw error
       if (error instanceof HttpError && error.status === 409)
@@ -318,13 +399,7 @@ const updateInstanceAppearanceTool = defineTool({
         throw new ToolError(`Nothing was saved: ${sentence(error.message)}`)
       throw error
     }
-    return {
-      structured: {
-        action: args.action,
-        // The row needs appearance.manage, which sees the draft.
-        ...appearanceState(saved, true),
-      },
-    }
+    return answer(saved)
   },
 })
 

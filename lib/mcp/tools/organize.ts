@@ -9,14 +9,18 @@ import {
 import {
   type FileAuthority,
   deleteFile,
+  fileNameSchema,
   fileSettingsSchema,
+  renameFile,
   updateFileSettings,
 } from '@/lib/files/manage'
+import { renameExtension } from '@/lib/files/name'
 import { FILE_PASSWORD_MIN_LENGTH } from '@/lib/files/password-policy'
 import { fileUrls } from '@/lib/files/urls'
 import { fileFoldersInputSchema } from '@/lib/folders/schema'
 import { moveFilesToFolder } from '@/lib/folders/service'
 import { HttpError } from '@/lib/http/errors'
+import { BATCH_LIMIT } from '@/lib/library/contract'
 import { loggers } from '@/lib/logger'
 import { fileTagMembership } from '@/lib/tags/membership'
 import { fileTagsInputSchema } from '@/lib/tags/schema'
@@ -27,11 +31,18 @@ import { compact } from '../results'
 import { type ToolContext, ToolError, defineTool } from '../tool'
 import { folderChange } from './folders'
 import {
+  type Chosen,
+  MATCHING_LIMIT,
+  chosenFiles,
+  selectionFields,
+} from './selection'
+import {
   NONE,
   accountFolders,
-  fileIds,
+  fileReference,
   filesById,
   moderatedAccount,
+  ownFile,
   ownFilesById,
   pickFolder,
   pickTags,
@@ -51,6 +62,41 @@ type FileResult = z.infer<typeof fileResult>
 
 type NamedFile = { id: string; name: string }
 
+/**
+ * How long one call keeps changing files. Clients and the proxies on the way
+ * to them stop waiting for an answer after about a minute.
+ */
+const BATCH_TIME_MS = 45_000
+const NOT_REACHED = 'Not reached in time. Call again for this file.'
+/** The failures an answer about files named by filters lists. */
+const LISTED_FAILURES = 20
+
+/** What a batch answers about files named by filters, in place of a row for each. */
+const matchedSchema = z.object({
+  changed: z.number().describe('Files this call changed'),
+  failed: z.number().optional().describe('Files left as they were'),
+  failures: z
+    .array(fileResult)
+    .optional()
+    .describe(`The first ${LISTED_FAILURES} of those, with the reasons`),
+  not_reached: z
+    .number()
+    .optional()
+    .describe(
+      'Files this call had no time for. Count what is left with search_files, then call again'
+    ),
+})
+type Matched = z.infer<typeof matchedSchema>
+
+/** How the batch tools answer: `results` for files named by ID, `matched` for filters. */
+const batchAnswer = <Row extends z.ZodType>(row: Row) => ({
+  results: z.array(row).optional().describe('One row for each of `files`'),
+  matched: matchedSchema.optional().describe('For `matching`'),
+})
+
+/** How every batch tool is told which files it is about. */
+const SELECTING = `Name the files by ID, or give \`matching\` with filters to reach up to ${MATCHING_LIMIT} at once.`
+
 const NOT_OWN =
   'No file of this account has this ID. Use search_files to find it.'
 const NOT_THEIRS =
@@ -62,9 +108,15 @@ const NOT_THEIRS =
  * never acts as that account, and the services find only its files.
  */
 async function batchAuthority(
-  context: Pick<ToolContext, 'principal' | 'moderating' | 'requireModeration'>
+  context: Pick<ToolContext, 'principal' | 'moderating' | 'requireModeration'>,
+  { matching }: { matching?: object }
 ): Promise<{ userId: string; authority: FileAuthority; missing: string }> {
   const account = await moderatedAccount(context)
+  // The filters read folders and tags, which stay the owner's to see.
+  if (account && matching)
+    throw new ToolError(
+      'With `account`, name the files by ID in `files`; `matching` works only on your own.'
+    )
   return account
     ? {
         userId: account.id,
@@ -115,6 +167,21 @@ function settled<Row extends FileResult>(results: Row[], nothing: string) {
   )
 }
 
+/** The rows of a batch that named its files by filters, as counts. */
+function summed(results: readonly FileResult[], nothing: string): Matched {
+  // Nothing at all succeeded: a failed call, as for files named by ID.
+  if (!results.some(({ ok }) => ok))
+    settled(results.slice(0, LISTED_FAILURES), nothing)
+  const late = results.filter(({ error }) => error === NOT_REACHED)
+  const failed = results.filter(({ ok, error }) => !ok && error !== NOT_REACHED)
+  return compact({
+    changed: results.length - failed.length - late.length,
+    failed: failed.length || undefined,
+    failures: failed.length ? failed.slice(0, LISTED_FAILURES) : undefined,
+    not_reached: late.length || undefined,
+  })
+}
+
 /**
  * Runs `change` for each file a batch names, one after another because every
  * change locks the same account. A file that fails is reported and the rest
@@ -123,11 +190,12 @@ function settled<Row extends FileResult>(results: Row[], nothing: string) {
  */
 async function eachFile<Extra extends object = object>(
   owner: AgentPrincipal | { userId: string; missing: string },
-  ids: readonly string[],
+  { ids, matched }: Chosen,
   nothing: string,
   change: (file: NamedFile) => Promise<Extra | void>
 ) {
   type Row = FileResult & Partial<Extra>
+  const deadline = Date.now() + BATCH_TIME_MS
   const { userId, missing } =
     'user' in owner ? { userId: owner.user.id, missing: NOT_OWN } : owner
   const { unique, found } = await filesById(userId, ids)
@@ -136,6 +204,10 @@ async function eachFile<Extra extends object = object>(
     const file = found.get(id)
     if (!file) {
       results.push({ id, ok: false, error: missing } as Row)
+      continue
+    }
+    if (Date.now() > deadline) {
+      results.push({ ...file, ok: false, error: NOT_REACHED } as Row)
       continue
     }
     try {
@@ -154,17 +226,30 @@ async function eachFile<Extra extends object = object>(
   // Set after the changes, because the delete service names each file it
   // deletes as the target and a batch is not about its last file.
   auditFiles([...found.values()])
-  return settled(results, nothing)
+  return matched
+    ? { matched: summed(results, nothing) }
+    : { results: settled(results, nothing) }
+}
+
+/** Runs `change` for these IDs in lists as long as the services take. */
+async function inLists<Value>(
+  ids: readonly string[],
+  change: (ids: string[]) => Promise<Value>
+): Promise<Value[]> {
+  const values: Value[] = []
+  for (let at = 0; at < ids.length; at += BATCH_LIMIT)
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- every list locks the same account, so they run one after another
+    values.push(await change(ids.slice(at, at + BATCH_LIMIT)))
+  return values
 }
 
 const isNone = (value: string) => value.trim().toLowerCase() === NONE
 
 const moveFiles = defineTool({
   name: 'move_files',
-  description:
-    'Move up to 50 files into a folder, or out of folders with `folder: "none"`. All or nothing: if one ID is not a file of this account, no file moves. A file is in one folder at a time, so this replaces the folder it was in. Links and visibility do not change, but a public file directly in a folder that has a public link appears on that folder\'s page.',
-  input: z.object({
-    files: fileIds,
+  description: `Move files into a folder, or out of folders with \`folder: "none"\`. ${SELECTING} If one ID is not a file of this account, no file moves. A file is in one folder at a time, so this replaces the folder it was in. Links and visibility do not change, but a public file directly in a folder that has a public link appears on that folder's page.`,
+  input: z.strictObject({
+    ...selectionFields,
     folder: z
       .string()
       .min(1)
@@ -188,19 +273,63 @@ const moveFiles = defineTool({
       ? null
       : pickFolder(await accountFolders(userId), args.folder)
     // The service only says that some file is unavailable; this says which.
-    const { unique, found } = await ownFilesById(principal, args.files)
+    const { ids } = await chosenFiles(userId, args)
+    const { unique, found } = await ownFilesById(principal, ids)
     auditFiles([...found.values()])
     const missing = unique.filter((id) => !found.has(id))
     if (missing.length)
       throw new ToolError(
         `Nothing was moved: no file of this account has the ID ${missing.join(', ')}. Use search_files to find the files, then move them again.`
       )
-    const input = fileFoldersInputSchema.parse({
-      fileIds: args.files,
-      folderId: folder?.id ?? null,
+    const moved = await inLists(unique, (list) => {
+      const input = fileFoldersInputSchema.parse({
+        fileIds: list,
+        folderId: folder?.id ?? null,
+      })
+      return folderChange(() => moveFilesToFolder(userId, input))
     })
-    const moved = await folderChange(() => moveFilesToFolder(userId, input))
-    return { structured: compact({ moved, folder: folder?.path }) }
+    return {
+      structured: compact({
+        moved: moved.reduce((total, count) => total + count, 0),
+        folder: folder?.path,
+      }),
+    }
+  },
+})
+
+const renameFileTool = defineTool({
+  name: 'rename_file',
+  description:
+    "Change a file's name as Flare shows it and downloads are saved under. Its links stay the same, and so does its extension: leave the extension out and the file keeps the one it has.",
+  input: z.strictObject({
+    file: fileReference,
+    name: z.string().min(1).max(255).describe('Such as "Q3 report.pdf"'),
+  }),
+  output: z.object({
+    id: z.string(),
+    name: z.string(),
+    previous_name: z.string(),
+  }),
+  async run(args, { principal }) {
+    const file = await ownFile(principal, args.file, {
+      id: true,
+      name: true,
+      userId: true,
+    })
+    setAuditTarget({ type: 'file', id: file.id, name: file.name })
+    const { name } = fileNameSchema.parse({ name: args.name })
+    const extension = renameExtension(file.name)
+    // Read again with the extension, which can make the name too long.
+    const full =
+      extension && !renameExtension(name)
+        ? fileNameSchema.parse({ name: `${name}${extension}` }).name
+        : name
+    return {
+      structured: {
+        ...(await renameFile(principal.user.id, file.id, full)),
+        previous_name: file.name,
+      },
+    }
   },
 })
 
@@ -217,24 +346,24 @@ async function distinctTags(userId: string, values: readonly string[] = []) {
 
 const tagFiles = defineTool({
   name: 'tag_files',
-  description: `Put tags on up to 50 files, take tags off them, or both: give \`add\`, \`remove\` or both, up to ${TAGS_PER_CALL} tags each. The tags must exist; see them with list_tags and create one with save_tag. A file that already has a tag being added, or lacks one being removed, stays as it is. Taking a tag off by hand also keeps that tag's rule from putting it back on the file. Answers per file with the tags it has afterwards.`,
-  input: z.object({
-    files: fileIds,
+  description: `Put tags on files, take tags off them, or both: give \`add\`, \`remove\` or both, up to ${TAGS_PER_CALL} tags each. ${SELECTING} The tags must exist; see them with list_tags and create one with save_tag. A file that already has a tag being added, or lacks one being removed, stays as it is. Taking a tag off by hand also keeps that tag's rule from putting it back on the file. Files named by ID are answered with the tags they have afterwards.`,
+  input: z.strictObject({
+    ...selectionFields,
     add: tagList.optional().describe('Tags to put on the files: names or IDs'),
     remove: tagList
       .optional()
       .describe('Tags to take off the files: names or IDs'),
   }),
-  output: z.object({
-    results: z.array(
+  output: z.object(
+    batchAnswer(
       fileResult.extend({
         tags: z
           .array(z.string())
           .optional()
           .describe('The tags the file has after the change'),
       })
-    ),
-  }),
+    )
+  ),
   async run(args, { principal }) {
     const userId = principal.user.id
     const add = await distinctTags(userId, args.add)
@@ -250,7 +379,8 @@ const tagFiles = defineTool({
         `The tag "${twice.name}" is in both \`add\` and \`remove\`. Name it in one of them.`
       )
 
-    const { unique, found } = await ownFilesById(principal, args.files)
+    const { ids, matched } = await chosenFiles(userId, args)
+    const { unique, found } = await ownFilesById(principal, ids)
     auditFiles([...found.values()])
     const owned = unique.filter((id) => found.has(id))
     const tags = new Map<string, string[]>()
@@ -263,26 +393,31 @@ const tagFiles = defineTool({
         ['remove', remove],
       ] as const)
         for (const tag of list) {
-          const input = fileTagsInputSchema.parse({
-            fileIds: owned,
-            tagId: tag.id,
-            action,
-          })
           try {
             // react-doctor-disable-next-line react-doctor/async-await-in-loop -- tag changes lock the same account and stop at the first failure
-            await tagChange(() => changeFileTags(userId, input))
+            await inLists(owned, (fileIds) => {
+              const input = fileTagsInputSchema.parse({
+                fileIds,
+                tagId: tag.id,
+                action,
+              })
+              return tagChange(() => changeFileTags(userId, input))
+            })
           } catch (error) {
             if (!(error instanceof HttpError)) throw error
             throw new ToolError(
               `Could not ${action} the tag "${tag.name}": ${error.message} ${
                 done.length
                   ? `Already done in this call: ${done.join(', ')}.`
-                  : 'No file was changed.'
+                  : owned.length > BATCH_LIMIT
+                    ? 'Some files may have been changed.'
+                    : 'No file was changed.'
               } Check the files with search_files, then try again.`
             )
           }
           done.push(`${action === 'add' ? 'added' : 'removed'} "${tag.name}"`)
         }
+      if (matched) return { structured: { matched: { changed: owned.length } } }
       try {
         for (const file of await fileTagMembership(userId, owned))
           tags.set(
@@ -319,10 +454,9 @@ const expiryAction = z.enum(['delete', 'make_private'])
 
 const setFileExpiry = defineTool({
   name: 'set_file_expiry',
-  description:
-    'Schedule what happens to up to 50 files at a time you choose, or cancel that. With `action: "delete"` the files are deleted permanently at `expires_at`; with `action: "make_private"` they become private then and are kept. A new schedule replaces the one a file has, and `expires_at: null` cancels it. Scheduling a deletion needs a connection that may delete files, and "make_private" one that may change sharing; cancelling needs neither. Answers per file.',
-  input: z.object({
-    files: fileIds,
+  description: `Schedule what happens to files at a time you choose, or cancel that. ${SELECTING} With \`action: "delete"\` the files are deleted permanently at \`expires_at\`; with \`action: "make_private"\` they become private then and are kept. A new schedule replaces the one a file has, and \`expires_at: null\` cancels it. Scheduling a deletion needs a connection that may delete files, and "make_private" one that may change sharing; cancelling needs neither.`,
+  input: z.strictObject({
+    ...selectionFields,
     expires_at: z
       .string()
       .max(64)
@@ -340,7 +474,7 @@ const setFileExpiry = defineTool({
       .optional()
       .describe('The scheduled time in UTC; absent after cancelling'),
     action: expiryAction.optional(),
-    results: z.array(
+    ...batchAnswer(
       fileResult.extend({
         cancelled: z
           .boolean()
@@ -357,15 +491,16 @@ const setFileExpiry = defineTool({
         throw new ToolError(
           '`expires_at: null` cancels the expiry, so `action` does not apply. Leave `action` out to cancel; to delete files now, use delete_files.'
         )
-      const results = await eachFile(
-        principal,
-        args.files,
-        'No expiry was cancelled.',
-        async (file) => ({
-          cancelled: await cancelFileExpiration(user.id, file.id),
-        })
-      )
-      return { structured: { results } }
+      return {
+        structured: await eachFile(
+          principal,
+          await chosenFiles(user.id, args),
+          'No expiry was cancelled.',
+          async (file) => ({
+            cancelled: await cancelFileExpiration(user.id, file.id),
+          })
+        ),
+      }
     }
     if (!action)
       throw new ToolError(
@@ -375,9 +510,9 @@ const setFileExpiry = defineTool({
     // file is scheduled.
     requireEffect(action)
     const scheduled: Date[] = []
-    const results = await eachFile(
+    const answer = await eachFile(
       principal,
-      args.files,
+      await chosenFiles(user.id, args),
       'No expiry was scheduled.',
       async (file) => {
         scheduled.push(
@@ -392,7 +527,7 @@ const setFileExpiry = defineTool({
       structured: {
         expires_at: scheduled[0].toISOString(),
         action,
-        results,
+        ...answer,
       },
     }
   },
@@ -405,10 +540,9 @@ const visibility = z.enum(['public', 'private'])
 const setFileSharing = defineTool({
   name: 'set_file_sharing',
   moderation: true,
-  description:
-    'Change who can open up to 50 files. `visibility` "public" lets anyone with the link open a file; "private" lets only the signed-in owner. `password` makes visitors enter one, and `password: null` removes it. Give either or both. Making a file public or removing its password exposes it to everyone who has the link, and making it private cuts off everyone using the link. Answers per file with the new state and the share URL; a password is never returned. With `account`, the files are that account\'s, changed as a moderator.',
-  input: z.object({
-    files: fileIds,
+  description: `Change who can open files. ${SELECTING} \`visibility\` "public" lets anyone with the link open a file; "private" lets only the signed-in owner. \`password\` makes visitors enter one, and \`password: null\` removes it. Give either or both. Making a file public or removing its password exposes it to everyone who has the link, and making it private cuts off everyone using the link. Files named by ID are answered with their new state and share URL; a password is never returned. With \`account\`, the files are that account's, named by ID and changed as a moderator.`,
+  input: z.strictObject({
+    ...selectionFields,
     visibility: visibility.optional(),
     password: z
       .string()
@@ -419,8 +553,8 @@ const setFileSharing = defineTool({
         `A new password of at least ${FILE_PASSWORD_MIN_LENGTH} characters; null removes the password`
       ),
   }),
-  output: z.object({
-    results: z.array(
+  output: z.object(
+    batchAnswer(
       fileResult.extend({
         visibility: visibility.optional(),
         has_password: z.boolean().optional(),
@@ -429,8 +563,8 @@ const setFileSharing = defineTool({
           .optional()
           .describe('The share page; private files need the owner signed in'),
       })
-    ),
-  }),
+    )
+  ),
   async run(args, context) {
     const { origin } = context
     if (args.visibility === undefined && args.password === undefined)
@@ -443,10 +577,10 @@ const setFileSharing = defineTool({
       ...(args.visibility && { visibility: VISIBILITY[args.visibility] }),
       ...(args.password !== undefined && { password: args.password }),
     })
-    const { authority, ...owner } = await batchAuthority(context)
-    const results = await eachFile(
+    const { authority, ...owner } = await batchAuthority(context, args)
+    const answer = await eachFile(
       owner,
-      args.files,
+      await chosenFiles(owner.userId, args),
       'No file was changed.',
       async ({ id }) => {
         const file = await updateFileSettings(authority, id, settings)
@@ -460,30 +594,31 @@ const setFileSharing = defineTool({
         }
       }
     )
-    return { structured: { results } }
+    return { structured: answer }
   },
 })
 
 const deleteFiles = defineTool({
   name: 'delete_files',
   moderation: true,
-  description:
-    "Permanently delete up to 50 files. Flare has no trash: a deleted file, its contents and its link cannot be recovered, so check the IDs with get_file or search_files first. To remove files later instead, use set_file_expiry. Answers per file. With `account`, the files are that account's, deleted as a moderator.",
-  input: z.object({ files: fileIds }),
-  output: z.object({ results: z.array(fileResult) }),
+  description: `Permanently delete files. ${SELECTING} Flare has no trash: a deleted file, its contents and its link cannot be recovered, so look at the files with get_file or search_files first. To remove files later instead, use set_file_expiry. With \`account\`, the files are that account's, named by ID and deleted as a moderator.`,
+  input: z.strictObject(selectionFields),
+  output: z.object(batchAnswer(fileResult)),
   async run(args, context) {
-    const { authority, ...owner } = await batchAuthority(context)
-    const results = await eachFile(
-      owner,
-      args.files,
-      'No file was deleted.',
-      async ({ id }) => deleteFile(authority, id)
-    )
-    return { structured: { results } }
+    const { authority, ...owner } = await batchAuthority(context, args)
+    return {
+      structured: await eachFile(
+        owner,
+        await chosenFiles(owner.userId, args),
+        'No file was deleted.',
+        async ({ id }) => deleteFile(authority, id)
+      ),
+    }
   },
 })
 
 export const organizeTools = [
+  renameFileTool,
   moveFiles,
   tagFiles,
   setFileExpiry,

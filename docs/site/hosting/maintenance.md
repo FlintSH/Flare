@@ -105,6 +105,19 @@ Browser tabs left open during the update keep the version they loaded. The first
 
 Test sign-in, upload, download, and any integrations you depend on after the update. Avoid unattended movement to `rolling` on an instance whose downtime or data loss would be costly.
 
+### Agent uploads, tokens and activity
+
+This change to the [MCP server](#mcp-server) lets agents upload files of any size and whole folders, set up API tokens and webhooks, and do more of what the web app does. It adds one database migration and no environment variable. If you never turned the MCP server on, nothing changes for the people on your instance.
+
+- **Database.** Migration `20261223000000_agent_uploads` adds a column and an index to `AuditEvent`, a column to `File` and to `AgentTransfer`, and the table `AgentUpload`. It then marks the audit events that agents caused, and the files they uploaded as far as the audit log still knows. With a million audit events, a tenth of them an agent's, and 200,000 files it took about 3 seconds. Source deployments run `bun x prisma migrate deploy` before starting the updated app.
+- **Connected agents keep the actions they have.** **Manage tokens and webhooks** is new and part of **Everything in my account**, but an agent connected before does not get it. Add it with **Edit permissions**, then restart the client so it loads the new tools. The other new tools appear for the actions an agent already holds.
+- **Limits.** A connection may make 600 calls a minute (before: 120), and have 200 download links and 50 upload URLs waiting (before: 20 of each). Uploads of agents no longer have a limit of their own; they count toward [`FLARE_UPLOAD_RATE_LIMIT`](./configuration#core-environment-variables), if you set it.
+- **Upload URLs last longer.** One takes as many files as the agent asked for and works until 24 hours after its last use, where it was good for one file within 15 minutes. See what that means for [access logs](./configuration#mcp-server).
+- **Share pages say nothing new** until you turn on [**Show AI agent**](/admin/appearance#sharing).
+- **Scripts that call the MCP server.** `save_folder` answers the folder that is there, with `created: false`, where it was an error before. `create_upload_url` still answers `upload_url` and `curl`, and the same request to that URL uploads one file. It answers a repeated request with the stored file only if you send a [`key`](/api/mcp#one-request-for-each-file).
+
+Once any setting or appearance is saved on the new version, the saved appearance names the **Show AI agent** setting. An older image refuses that document, so settings and share pages fail to load there. As with any [rollback](#rollback), return to the old image only together with the database backup taken before upgrading.
+
 ### Upgrading from 3.2.1 to 3.2.2
 
 The official image of Flare 3.2.2 starts empty and holds only what Flare runs. For `linux/amd64` it is about 91 MB to download, where 3.2.1 was 358 MB, and takes about 201 MB of disk instead of 890 MB. On `linux/arm64` it is about 88 MB to download and 184 MB on disk instead of 342 MB and 834 MB. Flare does the same things in it. There is no database migration and no setting to change, and the port, `/app/start.sh`, the user (UID/GID `1001`), and the `/app/uploads` volume are the same.

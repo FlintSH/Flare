@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client'
+import { type File, Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 import { basename, extname } from 'node:path'
 
@@ -14,6 +14,7 @@ import {
 } from '@/lib/files/expiry'
 import { fileKind } from '@/lib/files/file-kind'
 import { urlSafeFilename } from '@/lib/files/filename'
+import { typeFromName } from '@/lib/files/name-types'
 import { hashFilePassword } from '@/lib/files/password-hash'
 import { readBoundedStream } from '@/lib/files/stream-guard'
 import { videoPoster } from '@/lib/files/video-poster'
@@ -24,10 +25,16 @@ import { loggers } from '@/lib/logger'
 import { ocrQueue } from '@/lib/ocr'
 import { textReadable } from '@/lib/ocr/readable'
 import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
-import { hasPermission } from '@/lib/permissions/catalog'
+import {
+  type PermissionSubject,
+  hasPermission,
+} from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
 import { queueUpload } from '@/lib/search/visual/indexer'
-import { validateFileType } from '@/lib/security/file-validation'
+import {
+  mimeTypesMatch,
+  validateFileType,
+} from '@/lib/security/file-validation'
 import type { StorageProvider } from '@/lib/storage'
 import { captureStorageTarget } from '@/lib/storage/targets'
 import { applyAutomaticTags, applyProfileTags } from '@/lib/tags/service'
@@ -78,6 +85,17 @@ type UploadInput = {
    * account, role and token have been read again. Throw to refuse the upload.
    */
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>
+  /**
+   * A caller's own record of the new file, written with it in the publishing
+   * transaction. Throw to publish nothing.
+   */
+  published?: (tx: Prisma.TransactionClient, file: File) => Promise<void>
+  /**
+   * An agent stores it through the MCP server. The file keeps that, and its
+   * type comes from its name where neither its sender nor its bytes say it:
+   * agents send files with curl, which names no type as a browser would.
+   */
+  byAgent?: boolean
   /**
    * Store the type the bytes are when the sender named none
    * (`application/octet-stream` or empty). Enabled by default so browsers and
@@ -138,7 +156,18 @@ export async function prepareUpload(
     throw new UploadError(
       `${TYPE_MISMATCH}: detected ${type.detectedType}, claimed ${mimeType}`
     )
-  const resolvedMimeType = adoptUnnamed || type.preferredType || mimeType
+  // A name counts where the bytes are not another type. They can say less
+  // than the name does: an SVG may be recognized as no more than XML.
+  const named =
+    input.byAgent && normalizedClaim === UNNAMED_TYPE
+      ? typeFromName(input.displayName)
+      : undefined
+  const namedType =
+    named && (!type.detectedType || mimeTypesMatch(type.detectedType, named))
+      ? named
+      : undefined
+  const resolvedMimeType =
+    namedType || adoptUnnamed || type.preferredType || mimeType
   const passwordHash =
     input.passwordHash !== undefined
       ? input.passwordHash
@@ -149,6 +178,39 @@ export async function prepareUpload(
     passwordHash,
     [validatedUpload]: true,
   }
+}
+
+/**
+ * Refuses an upload with options the role does not allow. Publishing asks
+ * this under the role lock; whoever fixes the options before the bytes are
+ * sent can ask it then as well, so nobody sends a file for nothing.
+ */
+export function assertRoleAllows(
+  access: PermissionSubject,
+  options: Pick<
+    ResolvedUploadOptions,
+    'folderId' | 'tagIds' | 'expiresAt' | 'expiryAction'
+  >,
+  isPaste = false
+) {
+  const expiry = fileExpiry(options.expiresAt, options.expiryAction)
+  if (
+    !hasPermission(access, 'files.upload') ||
+    (isPaste && !hasPermission(access, 'pastes.create'))
+  )
+    throw new UploadError('Your role no longer allows this upload.', 403)
+  if (options.folderId && !allows(access, 'fileIntoFolder'))
+    throw new UploadError(
+      'Your role cannot organize uploads into folders.',
+      403
+    )
+  if (options.tagIds?.length && !hasPermission(access, 'tags.manage'))
+    throw new UploadError('Your role cannot apply tags.', 403)
+  if (expiry && !allows(access, EXPIRY_EFFECTS[expiry.action]))
+    throw new UploadError(
+      'Your role does not allow the selected expiration action. Disable expiration or ask for the required permission.',
+      403
+    )
 }
 
 /** How long publishing an upload may wait for a database connection. */
@@ -171,23 +233,7 @@ export async function publishPreparedUpload(input: PreparedUpload) {
     const fresh = await tx.user.findUnique({ where: { id: user.id } })
     if (!fresh) throw new UploadError('Account no longer exists.', 401)
     const access = await getUserAccess(user.id, tx)
-    if (
-      !hasPermission(access, 'files.upload') ||
-      (input.isPaste && !hasPermission(access, 'pastes.create'))
-    )
-      throw new UploadError('Your role no longer allows this upload.', 403)
-    if (options.folderId && !allows(access, 'fileIntoFolder'))
-      throw new UploadError(
-        'Your role cannot organize uploads into folders.',
-        403
-      )
-    if (options.tagIds?.length && !hasPermission(access, 'tags.manage'))
-      throw new UploadError('Your role cannot apply tags.', 403)
-    if (expiry && !allows(access, EXPIRY_EFFECTS[expiry.action]))
-      throw new UploadError(
-        'Your role does not allow the selected expiration action. Disable expiration or ask for the required permission.',
-        403
-      )
+    assertRoleAllows(access, options, input.isPaste)
     const existing = await tx.file.findFirst({
       where: { userId: user.id, path: filePath },
     })
@@ -256,6 +302,7 @@ export async function publishPreparedUpload(input: PreparedUpload) {
           ? options.visibility
           : 'PRIVATE',
         isPaste: input.isPaste ?? false,
+        uploadedByAgent: input.byAgent ?? false,
         password: passwordHash,
         userId: user.id,
         folderId,
@@ -273,6 +320,7 @@ export async function publishPreparedUpload(input: PreparedUpload) {
     })
     if (expiry) await queueFileExpiration(tx, file, expiry)
     await enqueueFileReady(tx, file)
+    await input.published?.(tx, file)
     return { file, created: true }
   }
   // The file is already stored, so a busy moment is worth waiting out: with

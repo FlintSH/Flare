@@ -549,6 +549,117 @@ describe('whether later uploads are public', () => {
   })
 })
 
+describe('a token whose profile a change replaces', () => {
+  const hidden = {
+    id: 'hidden',
+    name: 'Hidden',
+    options: { visibility: 'PRIVATE' as const },
+  }
+  const short = {
+    id: 'short',
+    name: 'Short',
+    options: { expiration: 'DAY' as const },
+  }
+  const open = { id: 'open', name: 'Open', options: {} }
+  const effects = { DELETE: 'delete', SET_PRIVATE: 'hide', PUBLIC: 'share' }
+
+  /** Moves the token to `to`, and answers what the check says of it. */
+  const move = async (
+    from: string | null,
+    to: string | null,
+    {
+      own = {},
+      defaultProfileId = null,
+      allowed = [],
+    }: {
+      own?: UploadState['profiles'][number]['options']
+      defaultProfileId?: string | null
+      allowed?: string[]
+    } = {}
+  ) => {
+    const { account, profiles } = state({}, [hidden, short, open])
+    const asked: unknown[] = []
+    const tx = {
+      user: {
+        findUnique: async () => ({
+          ...account,
+          defaultUploadProfileId: defaultProfileId,
+        }),
+      },
+      uploadProfile: { findMany: async () => profiles },
+      apiToken: {
+        findFirst: async ({ where }: { where: unknown }) => {
+          asked.push(where)
+          return {
+            name: 'Laptop',
+            profileId: from,
+            uploadOptions: Object.keys(own).length ? own : null,
+          }
+        },
+      },
+    }
+    const context = {
+      principal: { user: { id: 'owner' } } as never,
+      requireEffect(effect: string) {
+        if (!allowed.includes(effect))
+          throw new ToolError(`Not allowed: ${effect}.`, 'denied')
+      },
+    }
+    const said = await uploadCheck(
+      context,
+      effects,
+      config,
+      (of) => ({ ...of, token: of.token && { ...of.token, profileId: to } }),
+      'laptop'
+    )(tx as never).then(
+      () => 'passed',
+      (refusal: ToolError) => refusal.message
+    )
+    // Only a token of the account itself.
+    expect(asked).toEqual([{ id: 'laptop', userId: 'owner' }])
+    return said
+  }
+
+  it('needs what its uploads would newly do, and says so by its name', async () => {
+    expect(await move('hidden', 'open')).toBe(
+      'Uploads with the token "Laptop" would be public. Not allowed: share.'
+    )
+    expect(await move('open', 'short')).toBe(
+      'Uploads with the token "Laptop" would be deleted when they expire. Not allowed: delete.'
+    )
+    expect(await move('hidden', 'open', { allowed: ['share'] })).toBe('passed')
+    // A new length also moves uploads that ask to be made private.
+    expect(await move('open', 'short', { allowed: ['delete', 'hide'] })).toBe(
+      'passed'
+    )
+  })
+
+  it('needs nothing for a move that only holds uploads back', async () => {
+    expect(await move('open', 'hidden')).toBe('passed')
+    expect(await move('short', 'open')).toBe('passed')
+    expect(await move('open', 'open')).toBe('passed')
+  })
+
+  it('takes no profile as the default one, as its uploads do', async () => {
+    expect(await move('hidden', null)).toMatch(/would be public/)
+    expect(await move('hidden', null, { defaultProfileId: 'hidden' })).toBe(
+      'passed'
+    )
+    expect(await move(null, 'open', { defaultProfileId: 'hidden' })).toMatch(
+      /would be public/
+    )
+  })
+
+  it('lays its own settings over any profile', async () => {
+    expect(
+      await move('hidden', 'open', { own: { visibility: 'PRIVATE' } })
+    ).toBe('passed')
+    expect(
+      await move('open', 'short', { own: { expiration: 'DISABLED' } })
+    ).toBe('passed')
+  })
+})
+
 describe('the check, for visibility', () => {
   const transaction = (of: UploadState) =>
     ({

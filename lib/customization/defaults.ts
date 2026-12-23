@@ -147,6 +147,7 @@ export const DEFAULT_APPEARANCE: AppearanceDocument = {
   sharing: {
     defaultStyle: 'framed',
     showUploader: true,
+    showAgent: false,
     showFilename: true,
     showSize: true,
     showExpiry: true,

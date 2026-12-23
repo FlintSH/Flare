@@ -1,3 +1,10 @@
+import {
+  MAX_UPLOAD_PARTS,
+  MIN_PART_BYTES,
+  PROXY_MAX_PART_BYTES,
+  WHOLE_FILE_MAX_BYTES,
+  partSizeFor,
+} from './part-size'
 import { OVER_SIZE_LIMIT, TYPE_MISMATCH } from './refusals'
 import { type UploadResponse, parseUploadResponse } from './response'
 import {
@@ -14,10 +21,6 @@ import type { UploadProfileOptions } from './schema'
 
 export type { UploadResponse }
 
-export const WHOLE_FILE_MAX_BYTES = 10 * 1024 * 1024
-export const MIN_PART_BYTES = 5 * 1024 * 1024
-export const MAX_UPLOAD_PARTS = 10_000
-const DEFAULT_PROXY_MAX_PART_BYTES = 64 * 1024 * 1024
 const DEFAULT_PART_CONCURRENCY = 6
 const MULTIPART_LIMIT_ERROR =
   'This file is too large for the current upload part limit.'
@@ -189,26 +192,11 @@ function isTransientError(error: unknown): boolean {
  */
 export function choosePartSize(
   fileSize: number,
-  maxPartBytes = DEFAULT_PROXY_MAX_PART_BYTES
+  maxPartBytes = PROXY_MAX_PART_BYTES
 ): number {
-  const MiB = 1024 * 1024
-  let target: number
-  if (fileSize <= 100 * MiB) target = 5 * MiB
-  else if (fileSize <= 1024 * MiB) target = 8 * MiB
-  else if (fileSize <= 10 * 1024 * MiB) target = 16 * MiB
-  else if (fileSize <= 100 * 1024 * MiB) target = 32 * MiB
-  else if (fileSize <= 600 * 1024 * MiB) target = 64 * MiB
-  else target = Math.ceil(fileSize / 9500 / MiB) * MiB
-
-  const ceiling = Math.max(MIN_PART_BYTES, maxPartBytes)
-  const minForParts = Math.ceil(fileSize / MAX_UPLOAD_PARTS / MiB) * MiB
-  if (
-    minForParts > ceiling ||
-    Math.ceil(fileSize / ceiling) > MAX_UPLOAD_PARTS
-  ) {
-    throw new UploadFailure(MULTIPART_LIMIT_ERROR, 413)
-  }
-  return Math.min(ceiling, Math.max(MIN_PART_BYTES, minForParts, target))
+  const partSize = partSizeFor(fileSize, maxPartBytes)
+  if (partSize === null) throw new UploadFailure(MULTIPART_LIMIT_ERROR, 413)
+  return partSize
 }
 
 /**
@@ -554,7 +542,7 @@ async function startChunkedUpload(
     storageProvider === 's3' && !directS3Blocked && directMaxPartSize
       ? directMaxPartSize
       : Math.min(
-          maxPartSize ?? DEFAULT_PROXY_MAX_PART_BYTES,
+          maxPartSize ?? PROXY_MAX_PART_BYTES,
           proxyPartCeiling ?? Infinity
         )
 
@@ -766,7 +754,7 @@ async function uploadSinglePart(
 
   // If falling back from direct S3 to Flare's proxy route, verify this session's
   // part size fits within the proxy route cap before sending doomed >64 MiB parts.
-  const proxyCap = session.maxPartSize ?? DEFAULT_PROXY_MAX_PART_BYTES
+  const proxyCap = session.maxPartSize ?? PROXY_MAX_PART_BYTES
   if (session.storageProvider === 's3' && session.partSize > proxyCap) {
     throw new S3FallbackNeedsSmallerPartsError()
   }
@@ -888,7 +876,7 @@ async function uploadInParts(
       // exceeds the Flare S3 proxy cap (64 MiB), restart with proxy-sized parts.
       if (restart === 0 && error instanceof S3FallbackNeedsSmallerPartsError) {
         abandonUploadSession(session.uploadId, accountId)
-        const proxyCap = session.maxPartSize ?? DEFAULT_PROXY_MAX_PART_BYTES
+        const proxyCap = session.maxPartSize ?? PROXY_MAX_PART_BYTES
         const nextPartSize = choosePartSize(file.size, proxyCap)
         onProgress?.(0)
         session = await startFreshSession(nextPartSize)

@@ -4,6 +4,7 @@ import type { FlareConfig } from '@/lib/config'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
 import { accountUploadOptions } from '@/lib/uploads/effective-settings'
+import { tokenUploadOptions } from '@/lib/uploads/options'
 import {
   type UploadProfileOptions,
   mergeUploadOptions,
@@ -41,17 +42,24 @@ export type UploadState = {
    * made private when it is published, whatever its settings say.
    */
   canShare: boolean
+  /** The token a change is about, with the settings it carries itself. */
+  token?: {
+    name: string
+    profileId: string | null
+    options: UploadProfileOptions
+  }
 }
 
 /**
  * One way of uploading: naming no profile (the default profile, or the
- * account alone without one), naming `none` (the account alone), or naming
- * a profile.
+ * account alone without one), naming `none` (the account alone), naming a
+ * profile, or with the token a change is about.
  */
 export type UploadPath =
   | { kind: 'default' }
   | { kind: 'account' }
   | { kind: 'profile'; id: string; name: string }
+  | { kind: 'token'; name: string }
 
 const pathKey = (path: UploadPath) =>
   path.kind === 'profile' ? `profile:${path.id}` : path.kind
@@ -100,22 +108,29 @@ export function uploadOutcomes(
     action: null,
     visibility: 'PRIVATE',
   }
-  // A profile that is still to be created has the empty ID.
-  const fallback =
-    state.defaultProfileId === null
-      ? null
-      : state.profiles.find(({ id }) => id === state.defaultProfileId)
+  // With this profile, or without one; a token's own settings go over it.
+  const uploadWith = (id: string | null, own: UploadProfileOptions = {}) => {
+    // A profile that is still to be created has the empty ID.
+    const profile =
+      id === null ? null : state.profiles.find((one) => one.id === id)
+    return profile === undefined
+      ? refused
+      : upload({ ...profile?.options, ...own })
+  }
+  const { token } = state
   const paths: [UploadPath, Upload][] = [
-    [
-      { kind: 'default' },
-      fallback === undefined ? refused : upload(fallback?.options ?? {}),
-    ],
+    [{ kind: 'default' }, uploadWith(state.defaultProfileId)],
     [{ kind: 'account' }, upload({})],
     ...state.profiles.map(({ id, name, options }): [UploadPath, Upload] => [
       { kind: 'profile', id, name },
       upload(options),
     ]),
   ]
+  if (token)
+    paths.push([
+      { kind: 'token', name: token.name },
+      uploadWith(token.profileId ?? state.defaultProfileId, token.options),
+    ])
   return new Map(
     paths.map(([path, result]) => [pathKey(path), { path, ...result }])
   )
@@ -205,8 +220,8 @@ function describePaths(paths: readonly UploadPath[], after: UploadState) {
     kinds.has('account') &&
     after.defaultProfileId === null
   const words = paths.flatMap((path) => {
-    if (path.kind === 'profile')
-      return [`uploads with the profile "${path.name}"`]
+    if (path.kind === 'profile' || path.kind === 'token')
+      return [`uploads with the ${path.kind} "${path.name}"`]
     if (together)
       return path.kind === 'default'
         ? ['uploads that name no profile or `none`']
@@ -244,9 +259,10 @@ const WITH_OWN_ACTION: Record<Exclude<ExpiryOutcome, null>, string> = {
 /** What decides later uploads, as the transaction sees it. */
 async function readUploadState(
   tx: Prisma.TransactionClient,
-  userId: string
+  userId: string,
+  tokenId?: string
 ): Promise<UploadState> {
-  const [account, profiles, access] = await Promise.all([
+  const [account, profiles, access, token] = await Promise.all([
     tx.user.findUnique({
       where: { id: userId },
       select: {
@@ -264,6 +280,12 @@ async function readUploadState(
     }),
     // The role as publishing an upload reads it.
     getUserAccess(userId, tx),
+    tokenId
+      ? tx.apiToken.findFirst({
+          where: { id: tokenId, userId },
+          select: { name: true, profileId: true, uploadOptions: true },
+        })
+      : null,
   ])
   if (!account)
     throw new ToolError('The account no longer exists. Nothing was changed.')
@@ -277,6 +299,13 @@ async function readUploadState(
       options: uploadProfileOptionsSchema.parse(options),
     })),
     canShare: hasPermission(access, 'files.share'),
+    ...(token && {
+      token: {
+        name: token.name,
+        profileId: token.profileId,
+        options: tokenUploadOptions(token) ?? {},
+      },
+    }),
   }
 }
 
@@ -294,7 +323,8 @@ export type UploadEffects = Record<'DELETE' | 'SET_PRIVATE', string> & {
  * and refuses, saying which uploads it would affect, unless the call holds
  * the tool's effect for every way of uploading that would start deleting,
  * hiding or publishing files, also for uploads that bring an expiry or an
- * action of their own and take the other half from what is saved.
+ * action of their own and take the other half from what is saved. A change
+ * to one token's settings names it as `tokenId`.
  *
  * The effects are judged by the call's access as it began. The tool runs the
  * call's `recheck` after this in the same transaction, which asks for the
@@ -307,10 +337,11 @@ export function uploadCheck(
   }: Pick<ToolContext, 'principal' | 'requireEffect'>,
   effects: UploadEffects,
   config: FlareConfig,
-  change: (state: UploadState) => UploadState
+  change: (state: UploadState) => UploadState,
+  tokenId?: string
 ): (tx: Prisma.TransactionClient) => Promise<void> {
   return async (tx) => {
-    const before = await readUploadState(tx, principal.user.id)
+    const before = await readUploadState(tx, principal.user.id, tokenId)
     const after = change(before)
     /** Requires the effect for `kind`, or refuses saying which uploads and why. */
     const need = (

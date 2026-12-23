@@ -3,6 +3,10 @@ import type { AuditEvent } from '@prisma/client'
 export const AUDIT_OUTCOMES = ['success', 'failure', 'denied'] as const
 export type AuditOutcome = (typeof AUDIT_OUTCOMES)[number]
 
+/** Where a request came from, when it wasn't a person in the web app. */
+export const AUDIT_VIA = ['mcp'] as const
+export type AuditVia = (typeof AUDIT_VIA)[number]
+
 export interface AuditInput {
   action: string
   category: string
@@ -16,16 +20,18 @@ export interface AuditInput {
   method?: string | null
   route?: string | null
   status?: number | null
+  via?: AuditVia | null
   details?: Record<string, unknown>
 }
 
 /** An audit event as `GET /api/audit` sends it. */
 export type AuditEventView = Omit<
   AuditEvent,
-  'createdAt' | 'outcome' | 'details'
+  'createdAt' | 'outcome' | 'via' | 'details'
 > & {
   createdAt: string
   outcome: AuditOutcome
+  via: AuditVia | null
   details: Record<string, unknown>
 }
 

@@ -104,6 +104,7 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
       'urls:read',
       'urls:write',
       'account:write',
+      'integrations:write',
       'invites:write',
       'admin:read',
       'admin:users',
@@ -380,7 +381,11 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
       ['update_email_settings', { from_name: 'Test' }],
       ['send_test_email', { action: 'connection' }],
       ['update_instance_appearance', { action: 'save', brand: { name: 'X' } }],
+      ['get_instance_status', {}],
+      ['manage_search_index', { action: 'pause' }],
+      ['retry_emails', {}],
       ['search_files', { account: world.users.owner.id }],
+      ['create_download_url', { account: world.users.owner.id, matching: {} }],
     ] as const) {
       const res = await callTool(
         tool,
@@ -410,7 +415,11 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
       ['update_email_settings', { from_name: 'Bad' }],
       ['send_test_email', { action: 'connection' }],
       ['update_instance_appearance', { action: 'save', brand: { name: 'X' } }],
+      ['get_instance_status', {}],
+      ['manage_search_index', { action: 'pause' }],
+      ['retry_emails', {}],
       ['search_files', { account: world.users.other.id }],
+      ['create_download_url', { account: world.users.other.id, matching: {} }],
       ['list_short_links', { account: world.users.other.id }],
     ] as const) {
       const res = await callTool(
@@ -441,6 +450,33 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
     )
     expect(mgrSettings.isError).toBe(true)
     expect(mgrSettings.text).toMatch(/settings\.email/i)
+
+    // Manager reads how indexing is going and can pause it, without file names or emails
+    const mgrIndex = await callTool(
+      'get_instance_status',
+      { sections: ['search_index'] },
+      MANAGER_TOKEN
+    )
+    expect(mgrIndex.isError).toBe(false)
+    expect(mgrIndex.structured?.search_index).toHaveProperty('accounts')
+    expect(mgrIndex.structured?.search_index).not.toHaveProperty('failures')
+    expect(
+      (
+        await callTool(
+          'manage_search_index',
+          { action: 'pause' },
+          MANAGER_TOKEN
+        )
+      ).isError
+    ).toBe(false)
+    for (const [tool, args] of [
+      ['get_instance_status', { sections: ['email_deliveries'] }],
+      ['retry_emails', {}],
+    ] as const) {
+      const res = await callTool(tool, args, MANAGER_TOKEN)
+      expect(res.isError, `manager must be refused ${tool}`).toBe(true)
+      expect(res.text).toMatch(/settings\.email/i)
+    }
 
     // Manager CANNOT edit or delete higher-ranked admin or security officer
     expect(
@@ -582,6 +618,22 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
       )
     ).toBe(true)
 
+    // Moderator can download that file too, but not as one of their own
+    const modDownload = await callTool(
+      'create_download_url',
+      { account: world.users.owner.id, files: [file.id] },
+      MOD_TOKEN
+    )
+    expect(modDownload.isError).toBe(false)
+    expect(modDownload.structured?.files).toBe(1)
+    const ownDownload = await callTool(
+      'create_download_url',
+      { files: [file.id] },
+      MOD_TOKEN
+    )
+    expect(ownDownload.isError).toBe(true)
+    expect(ownDownload.text).toMatch(/Not allowed/i)
+
     // Moderator CANNOT call non-moderation tools with `account` (e.g., move_files, list_folders)
     const badMod = await callTool(
       'list_folders',
@@ -600,5 +652,73 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
     expect(
       (await callTool('get_instance_settings', {}, MOD_TOKEN)).isError
     ).toBe(true)
+    expect((await callTool('get_instance_status', {}, MOD_TOKEN)).isError).toBe(
+      true
+    )
+  })
+
+  it('keeps tokens, webhooks, agents and files named by ID to their own account, even for an administrator', async () => {
+    const { id: userId } = world.users.other
+    const token = await createNamedToken(
+      prisma,
+      userId,
+      'flr_matrix_other_token_0123456789abcdefghijk',
+      ['files:upload']
+    )
+    const { connection } = await createAgentAccessToken(
+      prisma,
+      userId,
+      'fla_matrix_other_agent_0123456789abcdefghijkl',
+      ['files:read']
+    )
+    const webhook = await prisma.webhook.create({
+      data: {
+        userId,
+        name: 'Their webhook',
+        url: 'https://hooks.example.test/other',
+        secret: 'sealed',
+      },
+    })
+    const file = await prisma.file.create({
+      data: {
+        name: 'public.txt',
+        urlPath: `/${world.users.other.urlId}/public.txt`,
+        mimeType: 'text/plain',
+        size: 0.001,
+        path: 'uploads/public.txt',
+        visibility: 'PUBLIC',
+        userId,
+      },
+    })
+    const theirs = () =>
+      Promise.all([
+        prisma.apiToken.findMany({ where: { userId } }),
+        prisma.webhook.findMany({ where: { userId } }),
+        prisma.agentConnection.findMany({ where: { userId } }),
+      ])
+    const before = await theirs()
+
+    for (const bearer of [OWNER_TOKEN, ADMIN_TOKEN, ADMIN_AGENT_BEARER]) {
+      const listed = await callTool('list_integrations', {}, bearer)
+      expect(listed.isError).toBe(false)
+      for (const { id } of [token, webhook, connection])
+        expect(listed.text).not.toContain(id)
+
+      for (const [tool, args] of [
+        ['save_api_token', { token: token.id, new_secret: true }],
+        ['save_api_token', { token: token.id, name: 'Mine now' }],
+        ['save_webhook', { webhook: webhook.id, enabled: false }],
+        ['save_webhook', { webhook: webhook.id, new_secret: true }],
+        ['delete_integration', { token: token.id }],
+        ['delete_integration', { webhook: webhook.id }],
+        ['delete_integration', { agent: connection.id }],
+        ['create_download_url', { files: [file.id] }],
+      ] as const) {
+        const res = await callTool(tool, args, bearer)
+        expect(res.isError, `${tool} reached another account`).toBe(true)
+        expect(res.text).toMatch(/matches|None of these/)
+      }
+    }
+    expect(await theirs()).toEqual(before)
   })
 })

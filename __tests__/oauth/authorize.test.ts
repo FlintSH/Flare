@@ -86,6 +86,7 @@ const ALL_SCOPES = [
   'urls:read',
   'urls:write',
   'account:write',
+  'integrations:write',
   'invites:write',
   'admin:read',
   'admin:users',
@@ -1282,6 +1283,17 @@ describe('POST /api/oauth/authorize: the decision', () => {
           'account:write',
         ])
       }
+    })
+
+    it('grants managing tokens and webhooks to anyone who may connect an agent', async () => {
+      // Connecting one takes `tokens.manage`, which is half of what it is for.
+      signedIn({ permissions: ['tokens.manage', 'files.read'] })
+      const response = await approve(['integrations:write', 'files:read'])
+      expect(response.status).toBe(200)
+      expect(mocks.createCode.mock.calls[0][0].data.scopes).toEqual([
+        'files:read',
+        'integrations:write',
+      ])
     })
 
     describe('administration scopes', () => {

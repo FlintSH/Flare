@@ -27,7 +27,7 @@ import {
   type Coverage,
   UNEXPOSED_REASONS,
 } from '@/lib/mcp/coverage'
-import { UPLOAD_HOLD_HOURS } from '@/lib/mcp/transfer'
+import { HOLD_HOURS, START_MINUTES } from '@/lib/mcp/transfer'
 import {
   ACCESS_TOKEN_PREFIX,
   ACCESS_TOKEN_SECONDS,
@@ -79,8 +79,6 @@ const REASON_LABELS = {
   credentials: 'Never: credentials',
   'sign-in': 'Never: sign-in',
   'full-control': 'Never: full control',
-  'mail-delivery': 'Never: mail delivery',
-  logos: 'Never: logos and favicon',
   browser: "Not applicable: Flare's own pages",
   mcp: 'The MCP server itself',
   maintenance: 'Never: maintenance',
@@ -440,15 +438,16 @@ describe('agent sign-in in the reference (docs/site/api/mcp.md)', () => {
     )
   })
 
-  it('states how long a started upload holds its URL', () => {
-    // Prettier pads table cells, so the row is matched by its words.
-    expect(reference).toMatch(
-      new RegExp(
-        `\\| Upload URL held once its upload starts +\\| ${UPLOAD_HOLD_HOURS} hours, or until the upload publishes a file or fails`
-      )
+  it('states how long a URL for several files lasts', () => {
+    const rows = tableRows(reference, 'Limits')
+    const row = rows.find(
+      ([what]) => what === 'Upload URL, or URL for many files'
+    )
+    expect(row?.[1]).toContain(
+      `${START_MINUTES} minutes to start, then until ${HOLD_HOURS} hours after its last use.`
     )
     expect(reference).toContain(
-      `Flare holds its URL for up to ${UPLOAD_HOLD_HOURS} hours`
+      `It works for ${START_MINUTES} minutes until its first use, and then until ${HOLD_HOURS} hours after its last.`
     )
   })
 

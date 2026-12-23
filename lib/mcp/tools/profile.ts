@@ -1,9 +1,7 @@
-import type { Prisma } from '@prisma/client'
 import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
-import { imageType } from '@/lib/customization/image'
 import { savePersonalAppearance } from '@/lib/customization/personal'
 import {
   personalAppearanceSchema,
@@ -19,10 +17,8 @@ import {
   readPersonalEmbed,
 } from '@/lib/embeds/schema'
 import { EMBED_PLACEHOLDERS } from '@/lib/embeds/template'
-import { readBoundedStream } from '@/lib/files/stream-guard'
 import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
-import { getStorageProvider } from '@/lib/storage'
 import { AVATAR_POLICY } from '@/lib/storage/avatar-policy'
 import { tokenFixesUploads } from '@/lib/uploads/options'
 import type { ProfileCheck } from '@/lib/uploads/profiles'
@@ -36,7 +32,6 @@ import {
   VANITY_ID_MAX_LENGTH,
   VANITY_ID_MIN_LENGTH,
 } from '@/lib/users/public-id'
-import { formatBytes } from '@/lib/utils/size'
 
 import type { AgentPrincipal } from '../auth'
 import { compact } from '../results'
@@ -46,13 +41,8 @@ import {
   type UploadState,
   uploadCheck,
 } from '../upload-guard'
-import {
-  fileReference,
-  ownFile,
-  sentence,
-  serviceInput,
-  sizeBytes,
-} from './shared'
+import { type ImageUse, imageRule, ownImage } from './own-image'
+import { fileReference, sentence, serviceInput } from './shared'
 
 const logger = loggers.api
 
@@ -121,7 +111,13 @@ export async function fixedUploads({
 /** The longest display name a call may set; the profile page has no limit. */
 const NAME_MAX_LENGTH = 200
 
-const AVATAR_RULE = `An avatar is a PNG, JPEG, GIF or WebP image of at most ${formatBytes(AVATAR_POLICY.maxBytes)}.`
+const AVATAR = {
+  a: 'an avatar',
+  the: 'the avatar',
+  policy: AVATAR_POLICY,
+  hiddenEffect: 'avatar_private_file',
+} as const satisfies ImageUse
+const AVATAR_RULE = imageRule(AVATAR)
 
 const PLACEHOLDERS = EMBED_PLACEHOLDERS.map(({ key }) => `{{${key}}}`).join(
   ', '
@@ -200,113 +196,6 @@ function embedRow(embed: PersonalEmbed): z.infer<typeof embedOutput> {
     description: embed.description || undefined,
     color: embed.color || undefined,
   })
-}
-
-/** The image a call chose as the avatar, read, and the last check on it. */
-type AvatarSource = {
-  bytes: Buffer
-  /**
-   * Run in the transaction that publishes the avatar, before the call's own
-   * `recheck`: the file as it is now. Its row is held to the commit, so the
-   * owner hiding it either committed before this read or waits for it.
-   */
-  stillShareable(tx: Prisma.TransactionClient): Promise<void>
-}
-
-/**
- * The bytes of the account's own image that is to become its avatar. The
- * recorded type and size are checked before anything is read, and no more is
- * read than an avatar may hold. An avatar is served to everyone, so a file
- * that is not is only copied for a connection that may change sharing. That
- * is asked as the call starts and again when the avatar is published,
- * because reading the file takes time in which its owner can hide it.
- */
-async function avatarImage(
-  { principal, request, requireEffect }: ToolContext,
-  reference: string
-): Promise<AvatarSource> {
-  const file = await ownFile(principal, reference, {
-    id: true,
-    userId: true,
-    name: true,
-    mimeType: true,
-    size: true,
-    path: true,
-    visibility: true,
-    password: true,
-  })
-  const { types, maxBytes } = AVATAR_POLICY
-  if (!(types as readonly string[]).includes(file.mimeType))
-    throw new ToolError(
-      `"${file.name}" is ${file.mimeType}, which cannot be an avatar. ${AVATAR_RULE}`
-    )
-  const tooLarge = (size: string) =>
-    new ToolError(
-      `"${file.name}" is ${size}, which is too large for an avatar. ${AVATAR_RULE}`
-    )
-  const recorded = sizeBytes(file.size)
-  if (recorded > maxBytes) throw tooLarge(`${recorded} bytes`)
-  const notAnImage = new ToolError(
-    `"${file.name}" is stored as ${file.mimeType}, but its contents are not such an image. ${AVATAR_RULE}`
-  )
-  if (!recorded) throw notAnImage
-  /** Requires what copying a hidden file needs; a file anyone can open needs nothing. */
-  const requireShareable = (
-    now: { visibility: string; password: string | null },
-    suffix = ''
-  ) => {
-    const hidden =
-      now.visibility !== 'PUBLIC'
-        ? 'private'
-        : now.password
-          ? 'protected by a password'
-          : null
-    if (!hidden) return
-    try {
-      requireEffect('avatar_private_file')
-    } catch (error) {
-      if (!(error instanceof ToolError)) throw error
-      throw new ToolError(
-        `"${file.name}" is ${hidden}, and an avatar is visible to anyone, so making it the avatar needs Change sharing. An image that is public and has no password does not. ${error.message}${suffix}`,
-        'denied'
-      )
-    }
-  }
-  requireShareable(file)
-  const stillShareable = async (tx: Prisma.TransactionClient) => {
-    // A row somebody is changing or deleting is passed over, never waited
-    // for: this transaction holds the account's row, which a deletion asks
-    // for after the file's.
-    const [now] = await tx.$queryRaw<
-      { visibility: string; password: string | null }[]
-    >`
-      SELECT "visibility"::text AS "visibility", "password" FROM "File"
-      WHERE "id" = ${file.id} AND "userId" = ${file.userId}
-      FOR SHARE SKIP LOCKED
-    `
-    if (!now)
-      throw new ToolError(
-        `"${file.name}" was deleted or is being changed right now, so it was not made the avatar. Call again if it should still be.`
-      )
-    requireShareable(now, ' It was hidden while the call was running.')
-  }
-  const storage = await getStorageProvider()
-  // One byte past the limit shows a file larger than its recorded size.
-  const stream = await storage.getFileStream(
-    file.path,
-    { start: 0, end: maxBytes },
-    request.signal
-  )
-  const bytes = await readBoundedStream(stream, {
-    idleMs: 30_000,
-    maxBytes,
-    signal: request.signal,
-  })
-  if (!bytes) throw tooLarge(`over ${maxBytes} bytes in storage`)
-  // The recorded type is what the uploader said; the bytes decide.
-  const type = imageType(bytes)
-  if (!type || !types.includes(type)) throw notAnImage
-  return { bytes, stillShareable }
 }
 
 /** One of the services a call's changes go to, with the arguments it saves. */
@@ -463,21 +352,24 @@ export function requireNamedAction(
 export async function uploadProof(
   context: ToolContext,
   effects: UploadEffects,
-  change: (state: UploadState) => UploadState
+  change: (state: UploadState) => UploadState,
+  tokenId?: string
 ): Promise<ProfileCheck> {
-  return uploadCheck(context, effects, await getConfig(), change)
+  return uploadCheck(context, effects, await getConfig(), change, tokenId)
 }
 
 /**
- * What a service that saves upload profiles runs before it writes: the
- * `uploadProof` of the change, which can require an effect, and then the
- * call's last check, which asks for all of them as things are now.
+ * What a service that saves upload profiles, or the one the token `tokenId`
+ * is bound to, runs before it writes: the `uploadProof` of the change, which
+ * can require an effect, and then the call's last check, which asks for all
+ * of them as things are now.
  */
 export async function profileProof(
   context: ToolContext,
-  change: (state: UploadState) => UploadState
+  change: (state: UploadState) => UploadState,
+  tokenId?: string
 ): Promise<ProfileCheck> {
-  const proof = await uploadProof(context, PROFILE_EFFECTS, change)
+  const proof = await uploadProof(context, PROFILE_EFFECTS, change, tokenId)
   return async (tx) => {
     await proof(tx)
     try {
@@ -641,7 +533,7 @@ const updateProfileTool = defineTool({
 
     const avatar =
       typeof args.avatar_file === 'string'
-        ? await avatarImage(context, args.avatar_file)
+        ? await ownImage(context, args.avatar_file, AVATAR)
         : args.avatar_file
 
     const settingsGiven = given.filter((key) =>

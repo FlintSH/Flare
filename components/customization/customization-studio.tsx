@@ -1260,6 +1260,17 @@ function SharingSection({
             />
           </SettingRow>
           <SettingRow
+            label="Show AI agent"
+            description="Adds “via AI agent” under the uploader when a file came through MCP."
+          >
+            <Switch
+              aria-label="Show AI agent"
+              checked={document.sharing.showAgent}
+              disabled={!document.sharing.showUploader}
+              onCheckedChange={(showAgent) => change('sharing', { showAgent })}
+            />
+          </SettingRow>
+          <SettingRow
             label="Show filename"
             description="In the page heading and embeds."
           >

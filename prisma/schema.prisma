@@ -270,6 +270,9 @@ model File {
   views                Int                 @default(0)
   downloads            Int                 @default(0)
   uploadOptions        Json                @default("{}")
+  /// An agent stored it through the MCP server. Its share page says so when
+  /// the instance shows it.
+  uploadedByAgent      Boolean             @default(false)
   user                 User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   tags                 VaultFileTag[]
   folderId             String?             @map("vaultFolderId")
@@ -436,28 +439,46 @@ model ApiToken {
   @@index([userId])
 }
 
-// A short-lived URL an MCP tool hands an agent to move one file's bytes
-// outside the model. Only a digest of the URL's secret is stored. The row
-// records who it was made for and what it allows, all rechecked at use.
+// A short-lived URL an MCP tool hands an agent to move files, an export or a
+// new secret outside the model. Only a digest of the URL's secret is stored.
+// The row records who it was made for and what it allows, all rechecked at use.
 model AgentTransfer {
-  id         String    @id @default(cuid())
-  secretHash String    @unique
+  id         String        @id @default(cuid())
+  secretHash String        @unique
   userId     String
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   // The credential it was made for: `token:<id>` or `connection:<id>`.
   credential String
-  // `download`, `upload`, `archive-entry` or `export`.
+  // `download`, `archive-entry`, `download-set`, `upload`, `export` or `secret`.
   kind       String
   fileId     String?
-  // An upload's fixed options, with its password already hashed.
+  // What the URL is for: the options every upload gets, with the password
+  // already hashed; which files it sends; or an encrypted secret.
   options    Json?
   expiresAt  DateTime
-  // An upload is single use: claimed when it starts.
+  // An export is single use: claimed when it starts.
   claimedAt  DateTime?
-  createdAt  DateTime  @default(now())
+  // How many more files an upload URL publishes; zero once it is used up.
+  filesLeft  Int           @default(1)
+  createdAt  DateTime      @default(now())
+  uploads    AgentUpload[]
 
   @@index([userId, credential])
   @@index([expiresAt])
+}
+
+/// A file sent to an upload URL under a key its sender chose. Sending the
+/// same key again continues that file, or answers it once it is stored,
+/// instead of storing a copy. It goes with its URL.
+model AgentUpload {
+  transferId String
+  transfer   AgentTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  key        String
+  // The stored file; null while it is still arriving in parts.
+  fileId     String?
+  createdAt  DateTime      @default(now())
+
+  @@id([transferId, key])
 }
 
 // An app that registered itself to sign people in (OAuth dynamic client
@@ -729,6 +750,9 @@ model AuditEvent {
   method     String?
   route      String?
   status     Int?
+  /// `mcp` when an agent caused it through the MCP server, and null
+  /// otherwise. A partial index in the migration finds these.
+  via        String?
   details    Json     @default("{}")
 
   @@index([createdAt, id])

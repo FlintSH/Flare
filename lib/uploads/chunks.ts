@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client'
+import type { File, Prisma } from '@prisma/client'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   mkdir,
@@ -159,6 +159,8 @@ export interface UploadMetadata {
   options?: ResolvedUploadOptions
   storageFingerprint?: string
   storageTarget?: StorageTarget
+  /** The MCP upload URL that opened it, which alone may continue it. */
+  transfer?: string
 }
 
 /** A multipart ID belongs to the backend that started it, so a storage change ends the upload. */
@@ -226,13 +228,23 @@ function matchesSettingValue(left: unknown, right: unknown) {
   return left === right
 }
 
+/**
+ * The account's session under this ID. One an MCP upload URL opened is found
+ * only through that URL, named as `transfer`: publishing it checks the agent
+ * and the URL as well, which the account's other clients would skip.
+ */
 export async function requireUploadMetadata(
   user: AuthenticatedUser,
   id: string,
-  transaction?: Prisma.TransactionClient
+  transaction?: Prisma.TransactionClient,
+  transfer?: string
 ) {
   const metadata = await getUploadMetadata(id, transaction)
-  if (!metadata || metadata.userId !== user.id)
+  if (
+    !metadata ||
+    metadata.userId !== user.id ||
+    metadata.transfer !== transfer
+  )
     throw new UploadError('Upload not found.', 404)
   if (
     user.apiToken?.profileId &&
@@ -308,6 +320,61 @@ export async function initializeChunkUpload(
     ...bodyOptions,
     ...selection,
   })
+  const uploadId = randomUUID().replace(/-/g, '')
+  const { fileKey, storageProvider, lastActivity } = await (
+    await prepareChunkUpload(user, {
+      filename,
+      mimeType,
+      size,
+      partSize,
+      options,
+    })
+  )(uploadId)
+  return {
+    uploadId,
+    fileKey,
+    storageProvider,
+    maxPartSize:
+      storageProvider === 'local'
+        ? LOCAL_MAX_PART_BYTES
+        : S3_PROXY_MAX_PART_BYTES,
+    ...(storageProvider === 's3' && {
+      directMaxPartSize: S3_DIRECT_MAX_PART_BYTES,
+    }),
+    expiresAt: new Date(lastActivity + CHUNK_SESSION_TTL_MS).toISOString(),
+  }
+}
+
+/** What a chunked upload is opened with, however it was asked for. */
+type NewChunkUpload = {
+  /** A name `uploadDisplayName` gave. */
+  filename: string
+  mimeType: string
+  size: number
+  partSize?: number
+  options: ResolvedUploadOptions
+  /** A password hash prepared earlier, in place of `options.password`. */
+  passwordHash?: string | null
+  transfer?: string
+}
+
+/**
+ * Checks everything a new session needs, and answers what opens it under an
+ * ID. That last step reads nothing from the database, so a caller may take it
+ * while it holds the ID's lock.
+ */
+export async function prepareChunkUpload(
+  user: AuthenticatedUser,
+  {
+    filename,
+    mimeType,
+    size,
+    partSize,
+    options,
+    passwordHash: preparedHash,
+    transfer,
+  }: NewChunkUpload
+) {
   assertFits(uploadCapacity(await getConfig(), user, user.storageUsed), size)
   const [destination, storage] = await Promise.all([
     prepareUploadDestination(user, filename, options),
@@ -330,18 +397,17 @@ export async function initializeChunkUpload(
     )
   }
   const [passwordHash, storageFingerprint] = await Promise.all([
-    hashFilePassword(options.password),
+    preparedHash !== undefined
+      ? preparedHash
+      : hashFilePassword(options.password),
     fingerprint(),
   ])
-  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- must not open an S3 multipart upload before password hashing and storage fingerprinting succeed
-  const s3UploadId = await storage.initializeMultipartUpload(
-    destination.filePath,
-    mimeType
-  )
-  const uploadId = randomUUID().replace(/-/g, '')
-  const now = Date.now()
-  try {
-    await saveUploadMetadata(uploadId, {
+  return async (uploadId: string) => {
+    const s3UploadId = await storage.initializeMultipartUpload(
+      destination.filePath,
+      mimeType
+    )
+    const metadata: UploadMetadata = {
       fileKey: destination.filePath,
       filename: destination.displayName,
       mimeType,
@@ -352,30 +418,46 @@ export async function initializeChunkUpload(
       visibility: options.visibility,
       password: null,
       passwordHash,
-      lastActivity: now,
+      lastActivity: Date.now(),
       urlPath: destination.urlPath,
       s3UploadId,
       options: { ...options, password: null },
       storageFingerprint,
       storageTarget: captureStorageTarget(storage),
-    })
-  } catch (error) {
-    await storage
-      .abortMultipartUpload(destination.filePath, s3UploadId)
-      .catch(() => {})
-    throw error
+      ...(transfer !== undefined && { transfer }),
+    }
+    try {
+      await saveUploadMetadata(uploadId, metadata)
+    } catch (error) {
+      await storage
+        .abortMultipartUpload(destination.filePath, s3UploadId)
+        .catch(() => {})
+      throw error
+    }
+    return { ...metadata, storageProvider: storage.kind }
   }
-  return {
-    uploadId,
-    fileKey: destination.filePath,
-    storageProvider: storage.kind,
-    maxPartSize:
-      storage.kind === 'local' ? LOCAL_MAX_PART_BYTES : S3_PROXY_MAX_PART_BYTES,
-    ...(storage.kind === 's3' && {
-      directMaxPartSize: S3_DIRECT_MAX_PART_BYTES,
-    }),
-    expiresAt: new Date(now + CHUNK_SESSION_TTL_MS).toISOString(),
-  }
+}
+
+/**
+ * Drops the session an upload URL opened for a file that is published, or
+ * whose parts are gone. The URL opens a file under the same ID every time, so
+ * a session opened since then is left alone. A web client's always is: it
+ * answers a client that lost the answer to its completion.
+ */
+export async function forgetChunkUpload(
+  id: string,
+  { fileKey, transfer }: UploadMetadata
+): Promise<void> {
+  if (transfer === undefined) return
+  const path = metadataPath(id)
+  const current = await readUploadMetadataFile(path).catch(() => null)
+  if (current?.fileKey === fileKey) await unlink(path).catch(() => {})
+}
+
+/** Whether storage failed because it does not have the parts a session lists. */
+function partsAreGone(error: unknown): boolean {
+  const { name, code } = (error ?? {}) as { name?: string; code?: string }
+  return name === 'NoSuchUpload' || name === 'InvalidPart' || code === 'ENOENT'
 }
 
 /** Bumps session activity under the session lock without clobbering concurrent part updates. */
@@ -408,7 +490,16 @@ export async function recordUploadedPart(
   let alreadyComplete = false
   try {
     await withUploadLock(id, async (transaction) => {
-      const fresh = await requireUploadMetadata(user, id, transaction)
+      const fresh = await requireUploadMetadata(
+        user,
+        id,
+        transaction,
+        initialMetadata.transfer
+      )
+      // An upload URL opens a file's session under the same ID each time. This
+      // part went to the storage of one that has ended, not of this one.
+      if (fresh.fileKey !== initialMetadata.fileKey)
+        throw new UploadError('Upload not found.', 404)
       if (
         await transaction.file.findFirst({
           where: { userId: user.id, path: fresh.fileKey },
@@ -676,15 +767,45 @@ export async function completeChunkUpload(
       visibility: metadata.visibility,
       password: metadata.password,
     }))
-  const options = applyUploadOverrides(user, initial, overrides)
+  const file = await assembleChunkUpload(user, id, metadata, {
+    parts,
+    options: applyUploadOverrides(user, initial, overrides),
+    passwordHash:
+      overrides.password !== undefined ? undefined : metadata.passwordHash,
+  })
+  return uploadLinks(file, user)
+}
+
+/**
+ * Puts a session's parts together and publishes the file, once: a request
+ * that finds it published answers the same file. `publishing` is what the
+ * caller adds to the transaction that publishes it.
+ */
+export async function assembleChunkUpload(
+  user: AuthenticatedUser,
+  id: string,
+  metadata: UploadMetadata,
+  {
+    parts,
+    options,
+    ...publishing
+  }: {
+    parts: readonly { ETag: string; PartNumber: number }[]
+    options: ResolvedUploadOptions
+  } & Pick<
+    Parameters<typeof finalizeUpload>[0],
+    'passwordHash' | 'authorize' | 'published' | 'byAgent'
+  >
+): Promise<File> {
   // Resolve the provider before entering the lock: its lazy initialization reads
   // configuration through the global client, which may have only one connection.
   const storage = await getUploadStorage(metadata)
   let assembled = false
+  let joined = false
   let cleaned = false
   try {
     const result = await withUploadLock(id, async (transaction) => {
-      await requireUploadMetadata(user, id, transaction)
+      await requireUploadMetadata(user, id, transaction, metadata.transfer)
       const existing = await transaction.file.findFirst({
         where: { userId: user.id, path: metadata.fileKey },
       })
@@ -696,6 +817,7 @@ export async function completeChunkUpload(
           metadata.s3UploadId,
           [...parts].sort((a, b) => a.PartNumber - b.PartNumber)
         )
+        joined = true
         const deadline = AbortSignal.timeout(60_000)
         const size = await storage.getFileSize(metadata.fileKey, deadline)
         if (size !== metadata.totalSize)
@@ -713,10 +835,7 @@ export async function completeChunkUpload(
           size,
           options,
           signal: deadline,
-          passwordHash:
-            overrides.password !== undefined
-              ? undefined
-              : metadata.passwordHash,
+          ...publishing,
         })
         return { file, created: true }
       } catch (innerError) {
@@ -725,18 +844,25 @@ export async function completeChunkUpload(
         if (assembled) {
           await storage.deleteFile(metadata.fileKey).catch(() => {})
           cleaned = true
+          // The parts are gone as well: joined just now, or by a server that
+          // stopped before it could publish the file.
+          if (joined || partsAreGone(innerError)) {
+            await forgetChunkUpload(id, metadata)
+            if (!joined && metadata.transfer)
+              lockPostAborts.get(transaction)?.push(metadata)
+          }
         }
         throw innerError
       }
     })
     if (result.created) enqueueUploadProcessing(result.file)
     // Retain the bounded session briefly so a lost completion response can retry.
-    return uploadLinks(result.file, user)
+    return result.file
   } catch (error) {
     const committed = await prisma.file.findFirst({
       where: { userId: user.id, path: metadata.fileKey },
     })
-    if (committed) return uploadLinks(committed, user)
+    if (committed) return committed
     // Only clean up if this request assembled the object and failed after the
     // inner callback (e.g. transaction commit failed), under the upload lock so
     // a concurrent completer's in-flight object is never deleted.
@@ -747,9 +873,10 @@ export async function completeChunkUpload(
         })
         if (row) return row
         await storage.deleteFile(metadata.fileKey).catch(() => {})
+        await forgetChunkUpload(id, metadata)
         return null
       }).catch(() => null)
-      if (committedUnderLock) return uploadLinks(committedUnderLock, user)
+      if (committedUnderLock) return committedUnderLock
     }
     throw error
   }

@@ -9,16 +9,36 @@ import {
   setAuditActor,
   setAuditOutcome,
   setAuditTarget,
+  setAuditTool,
+  skipAuditSuccess,
 } from '@/lib/audit'
 import { auditContext } from '@/lib/audit/context'
 import { auditQuerySchema, auditWhere } from '@/lib/audit/query'
 import { sanitizeAuditDetails } from '@/lib/audit/sanitize'
-import type { AuditInput } from '@/lib/audit/types'
+import type { AuditInput, AuditVia } from '@/lib/audit/types'
+import { loggers } from '@/lib/logger'
 import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/permissions/catalog'
+
+const { logged } = vi.hoisted(() => ({
+  logged: [] as Record<string, unknown>[],
+}))
+// The real logger, writing here instead of to the terminal.
+vi.mock('pino', async (load) => {
+  const { default: pino } = await load<{ default: typeof import('pino') }>()
+  const write = (line: string) => void logged.push(JSON.parse(line))
+  return {
+    default: Object.assign(
+      (options: import('pino').LoggerOptions) => pino(options, { write }),
+      { stdTimeFunctions: pino.stdTimeFunctions },
+      { stdSerializers: pino.stdSerializers }
+    ),
+  }
+})
 
 const events: Record<string, unknown>[] = []
 beforeEach(() => {
   events.length = 0
+  logged.length = 0
   configureAuditWriter(async (event) => {
     events.push(event)
   })
@@ -27,7 +47,12 @@ beforeEach(() => {
 /** A route body under the request audit, as the route kernel runs it. */
 function withAuditRoute(
   handle: (request: Request) => Promise<Response>,
-  options: { route?: string; skipSuccess?: boolean } = {}
+  options: {
+    route?: string
+    skipSuccess?: boolean
+    via?: AuditVia
+    tool?: string
+  } = {}
 ) {
   return (request: Request) =>
     auditRequest(
@@ -335,6 +360,158 @@ describe('safe durable audit events', () => {
   })
 })
 
+describe('what an AI agent did', () => {
+  const call = () => new Request('http://localhost/api/mcp', { method: 'POST' })
+  const alex = {
+    id: 'alex',
+    name: 'Alex',
+    tokenId: 'connection:laptop',
+    agent: 'Claude Code',
+  }
+
+  it('is marked on every event of its request, with the agent and the tool', async () => {
+    await withAuditRoute(
+      async () => {
+        setAuditActor(alex)
+        await recordAudit({
+          action: 'file.delete',
+          category: 'files',
+          targetName: 'draft.pdf',
+          details: { size: 12 },
+        })
+        return new Response(null)
+      },
+      { route: '/api/mcp', via: 'mcp', tool: 'delete_files' }
+    )(call())
+    expect(events).toMatchObject([
+      {
+        action: 'file.delete',
+        targetName: 'draft.pdf',
+        actorName: 'Alex',
+        via: 'mcp',
+        details: { size: 12, agent: 'Claude Code', tool: 'delete_files' },
+      },
+      {
+        action: 'http.post',
+        actorName: 'Alex',
+        via: 'mcp',
+        details: { agent: 'Claude Code', tool: 'delete_files' },
+      },
+    ])
+  })
+
+  it('is marked before anyone is known to have sent it', async () => {
+    await withAuditRoute(async () => new Response(null, { status: 401 }), {
+      route: '/api/mcp',
+      via: 'mcp',
+    })(call())
+    expect(events[0]).toMatchObject({
+      actorName: 'Anonymous',
+      outcome: 'denied',
+      via: 'mcp',
+    })
+    expect(events[0].details).not.toHaveProperty('agent')
+  })
+
+  it('names the tool of a transfer URL once the URL is known', async () => {
+    await withAuditRoute(
+      async () => {
+        setAuditActor(alex)
+        setAuditTool('create_upload_url')
+        return new Response(null, { status: 201 })
+      },
+      { route: '/api/mcp/transfer/[ticket]', via: 'mcp' }
+    )(call())
+    expect(events[0]).toMatchObject({
+      via: 'mcp',
+      details: { agent: 'Claude Code', tool: 'create_upload_url' },
+    })
+  })
+
+  it('stays apart from what a person did, also when both are written later', async () => {
+    const pending: AuditInput[] = []
+    const change = () =>
+      recordAudit({ action: 'file.update', category: 'files' })
+    await auditContext.run(
+      { requestId: 'person', actorName: 'Alex', pending },
+      change
+    )
+    await auditContext.run(
+      {
+        requestId: 'agent',
+        actorName: 'Alex',
+        via: 'mcp',
+        agent: 'Claude Code',
+        tool: 'rename_file',
+        pending,
+      },
+      change
+    )
+    await auditContext.run(
+      { via: 'mcp', agent: 'Another agent', tool: 'tag_files' },
+      () => recordAuditMany(pending)
+    )
+    const [person, agent] = events
+    expect(person).toMatchObject({ requestId: 'person', actorName: 'Alex' })
+    expect(person.via).toBeUndefined()
+    expect(person.details).toEqual({})
+    expect(agent).toMatchObject({
+      requestId: 'agent',
+      via: 'mcp',
+      details: { agent: 'Claude Code', tool: 'rename_file' },
+    })
+  })
+
+  it('leaves out a step that is recorded when the whole is done, but not its refusal', async () => {
+    const step = (status: number) =>
+      withAuditRoute(
+        async () => {
+          skipAuditSuccess()
+          return new Response(null, { status })
+        },
+        { route: '/api/mcp/transfer/[ticket]/parts', via: 'mcp' }
+      )(call())
+    await step(200)
+    await auditSettled()
+    expect(events).toHaveLength(0)
+    await step(404)
+    expect(events).toMatchObject([{ outcome: 'failure', status: 404 }])
+  })
+
+  it('is named on the log lines its request causes, and on no others', async () => {
+    let requestId: string | undefined
+    await withAuditRoute(
+      async () => {
+        requestId = auditContext.getStore()?.requestId
+        setAuditActor(alex)
+        loggers.files.info('File stored', { size: 12 })
+        return new Response(null)
+      },
+      { route: '/api/mcp', via: 'mcp', tool: 'upload_file' }
+    )(call())
+    await withAuditRoute(async () => {
+      setAuditActor({ id: 'alex', name: 'Alex' })
+      loggers.files.info('File stored', { size: 12 })
+      return new Response(null)
+    })(new Request('http://localhost/api/files', { method: 'POST' }))
+    loggers.files.info('Worker started')
+
+    expect(logged).toHaveLength(3)
+    expect(logged[0]).toMatchObject({
+      msg: 'File stored',
+      size: 12,
+      via: 'mcp',
+      agent: 'Claude Code',
+      tool: 'upload_file',
+      requestId,
+    })
+    expect(requestId).toBeTruthy()
+    for (const line of logged.slice(1))
+      for (const field of ['via', 'agent', 'tool', 'requestId'])
+        expect(line).not.toHaveProperty(field)
+  })
+})
+
 describe('audit filters and authorization contract', () => {
   it('defaults to 50 events and grants access only through explicit audit permission or Administrator', () => {
     expect(auditQuerySchema.parse({})).toEqual({ page: 1, limit: 50 })
@@ -360,6 +537,8 @@ describe('audit filters and authorization contract', () => {
     { limit: 'x' },
     { q: 'a'.repeat(201) },
     { outcome: 'unknown' },
+    { via: 'web' },
+    { agent: 'a'.repeat(201) },
     { from: '2026-10-01' },
     { from: '2026-10-02T00:00:00Z', to: '2026-10-01T00:00:00Z' },
     { unexpected: 'field' },
@@ -395,6 +574,33 @@ describe('audit filters and authorization contract', () => {
     expect(where.OR).toContainEqual({
       targetName: { contains: 'invoice', mode: 'insensitive' },
     })
+  })
+
+  it('finds what AI agents did, all of them or one by its exact name', () => {
+    const where = (query: object) => auditWhere(auditQuerySchema.parse(query))
+    expect(where({ via: 'mcp' })).toEqual({ via: 'mcp' })
+    const one = {
+      via: 'mcp',
+      details: { path: ['agent'], equals: 'Claude Code' },
+    }
+    // Only what came through MCP names an agent, so the name implies it.
+    expect(where({ agent: ' Claude Code ' })).toEqual(one)
+    expect(where({ via: 'mcp', agent: 'Claude Code' })).toEqual(one)
+    expect(where({ agent: 'Claude Code', outcome: 'denied' })).toEqual({
+      ...one,
+      outcome: 'denied',
+    })
+  })
+
+  it('keeps the name of an agent and its tool as text of bounded length, and no other word about it', () => {
+    expect(
+      sanitizeAuditDetails({
+        agent: `Claude\n${'e'.repeat(500)}`,
+        tool: 'delete_files',
+        arguments: { files: ['file-1'] },
+        prompt: 'delete my drafts',
+      })
+    ).toEqual({ agent: `Claude ${'e'.repeat(293)}`, tool: 'delete_files' })
   })
 
   it('omits invalid dates and non-finite array numbers during audit detail sanitization', () => {

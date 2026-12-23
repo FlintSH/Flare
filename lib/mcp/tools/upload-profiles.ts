@@ -50,13 +50,17 @@ const shareStyle = z.enum(['minimal', 'framed', 'delivery'])
 
 /**
  * Refuses a token whose upload settings are fixed, by the profile it is
- * bound to or by settings of its own: it may not change profiles.
+ * bound to or by settings of its own: it may not change profiles, nor
+ * anything else that would upload with other settings.
  */
-async function refuseFixedToken(principal: AgentPrincipal) {
+export async function refuseFixedToken(
+  principal: AgentPrincipal,
+  what = 'change upload profiles'
+) {
   const fixed = await fixedUploads(principal)
   if (fixed)
     throw new ToolError(
-      `${fixed.why}, so it cannot change upload profiles. Use ${fixed.instead}.`,
+      `${fixed.why}, so it cannot ${what}. Use ${fixed.instead}.`,
       'denied'
     )
 }

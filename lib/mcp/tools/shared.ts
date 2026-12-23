@@ -8,7 +8,7 @@ import { findFile } from '@/lib/files/delivery'
 import type { fileListItem } from '@/lib/files/gallery-navigation'
 import { fileUrls } from '@/lib/files/urls'
 import { listFolders } from '@/lib/folders/service'
-import { UNFILED, UNTAGGED } from '@/lib/library/contract'
+import { BATCH_LIMIT, UNFILED, UNTAGGED } from '@/lib/library/contract'
 import { listTags } from '@/lib/tags/manage'
 import { mbToBytes } from '@/lib/utils/size'
 
@@ -37,6 +37,10 @@ export const fileRowSchema = z.object({
   // A moderator's listing has no counts, as the REST moderation route has none.
   views: z.number().optional(),
   downloads: z.number().optional(),
+  uploaded_by_agent: z
+    .boolean()
+    .optional()
+    .describe('true when an AI agent uploaded it'),
   expires_at: z.string().optional(),
   expiry_action: z.enum(['delete', 'make_private']).optional(),
 })
@@ -72,6 +76,15 @@ export function fileRow(
         : 'make_private'
       : undefined,
   }) as FileRow
+}
+
+/** Which of these files an agent uploaded through the MCP server. */
+export async function agentUploads(files: readonly { id: string }[]) {
+  const marked = await prisma.file.findMany({
+    where: { id: { in: files.map(({ id }) => id) }, uploadedByAgent: true },
+    select: { id: true },
+  })
+  return new Set(marked.map(({ id }) => id))
 }
 
 export type FolderEntry = Awaited<ReturnType<typeof listFolders>>[number] & {
@@ -124,7 +137,7 @@ export function pickFolder(
         .join(', ')}. Use the full path or the folder ID.`
     )
   throw new ToolError(
-    `No folder matches "${value}". Call list_folders to see the folders and their paths.`
+    `No folder matches "${value}". Call list_folders to see the folders and their paths, or save_folder to create it.`
   )
 }
 
@@ -132,6 +145,21 @@ export function pickFolder(
 export async function folderFilter(userId: string, value: string) {
   if (value.trim().toLowerCase() === NONE) return UNFILED
   return pickFolder(await accountFolders(userId), value).id
+}
+
+/** The IDs of the folder an argument names and of every folder below it. */
+export async function foldersFrom(userId: string, value: string) {
+  if (value.trim().toLowerCase() === NONE)
+    throw new ToolError(
+      '`subfolders` goes with one folder, not with "none". Leave it out, or name the folder.'
+    )
+  const folders = await accountFolders(userId)
+  const found = new Set([pickFolder(folders, value).id])
+  // A set takes what is added while it is walked, so this reaches every level.
+  for (const id of found)
+    for (const folder of folders)
+      if (folder.parentId === id) found.add(folder.id)
+  return [...found]
 }
 
 type TagEntry = Awaited<ReturnType<typeof listTags>>[number]
@@ -143,7 +171,7 @@ export function pickTagFrom(tags: readonly TagEntry[], value: string) {
     tags.find((candidate) => sameText(candidate.name, value.trim()))
   if (!tag)
     throw new ToolError(
-      `No tag matches "${value}". Call list_tags to see the tags.`
+      `No tag matches "${value}". Call list_tags to see the tags, or save_tag to create it.`
     )
   return tag
 }
@@ -304,12 +332,12 @@ export function auditAccount(account: AccountSummary) {
   })
 }
 
-/** Up to 50 file IDs, the size every batch tool accepts. */
+/** The file IDs one call takes, as many as one selection in the library. */
 export const fileIds = z
   .array(z.string().min(1).max(128))
   .min(1)
-  .max(50)
-  .describe('File IDs from search_files, 1 to 50')
+  .max(BATCH_LIMIT)
+  .describe(`File IDs from search_files, 1 to ${BATCH_LIMIT}`)
 
 /**
  * The account's upload profile an argument names: its ID, its exact name, or
@@ -337,7 +365,7 @@ export async function ownProfile(userId: string, value: string) {
         .join(', ')}. Use the exact name or the profile ID.`
     )
   throw new ToolError(
-    `No upload profile matches "${value}". Call get_account to see the upload profiles.`
+    `No upload profile matches "${value}". Call get_account to see the upload profiles, or save_upload_profile to create it.`
   )
 }
 

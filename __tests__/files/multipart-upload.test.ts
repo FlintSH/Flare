@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { parseSingleFileUpload } from '@/lib/files/streaming-upload'
 import type { StorageProvider } from '@/lib/storage'
@@ -38,12 +38,9 @@ const storage = {
 
 function parse(
   payload: Buffer,
-  resolveDestination: (info: { filename: string }) => Promise<{
-    filePath: string
-    urlPath: string
-    displayName: string
-    urlSafeName: string
-  }>,
+  resolveDestination: Parameters<
+    typeof parseSingleFileUpload
+  >[0]['resolveDestination'],
   options: {
     storageProvider?: StorageProvider
     maxBytes?: number
@@ -101,6 +98,53 @@ describe('multipart uploads', () => {
       urlSafeName: 'naive.txt',
     }))
     expect(result.upload?.displayName).toBe('naïve.txt')
+  })
+
+  it('names the destination with the fields sent before the file, and answers them all', async () => {
+    const late = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="late"\r\n\r\n1\r\n--${boundary}--\r\n`
+    )
+    const whole = multipart(Buffer.from('report.txt'))
+    const seen: Record<string, string>[] = []
+    const result = await parse(
+      Buffer.concat([whole.subarray(0, -`--${boundary}--\r\n`.length), late]),
+      async ({ fields, filename }) => {
+        seen.push(fields)
+        return destination({ filename })
+      }
+    )
+    expect(seen).toEqual([{ visibility: 'PUBLIC' }])
+    expect(result.fields).toEqual({ visibility: 'PUBLIC', late: '1' })
+    expect(result.upload).toMatchObject({ displayName: 'report.txt' })
+  })
+
+  it('reads a file without a destination to its end, and stores none of it', async () => {
+    const payload = multipart(
+      Buffer.from('report.txt'),
+      'x'.repeat(1024 * 1024)
+    )
+    let sent = 0
+    const uploadStream = vi.fn()
+    const result = await parseSingleFileUpload({
+      req: new Request('https://flare.test/api/files', {
+        method: 'POST',
+        headers: request(payload).headers,
+        body: new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (sent >= payload.length) return controller.close()
+            controller.enqueue(payload.subarray(sent, (sent += 64 * 1024)))
+          },
+        }),
+        duplex: 'half',
+      } as RequestInit),
+      storageProvider: { uploadStream } as unknown as StorageProvider,
+      maxBytes: Infinity,
+      quotaLimitBytes: Infinity,
+      resolveDestination: async () => null,
+    })
+    expect(result).toMatchObject({ upload: null, limitHit: null })
+    expect(sent).toBeGreaterThanOrEqual(payload.length)
+    expect(uploadStream).not.toHaveBeenCalled()
   })
 
   it('fails promptly when the destination is rejected instead of stalling the request', async () => {

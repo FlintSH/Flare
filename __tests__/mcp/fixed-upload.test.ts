@@ -1,3 +1,4 @@
+import type { File } from '@prisma/client'
 import { Readable } from 'node:stream'
 import { crc32 } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,7 +11,11 @@ import type { ToolContext } from '@/lib/mcp/tool'
 import { uploadsTools } from '@/lib/mcp/tools/uploads'
 import type { UploadTransfer } from '@/lib/mcp/transfer'
 import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/permissions/catalog'
-import { type FixedUpload, directUpload } from '@/lib/uploads/direct'
+import {
+  AlreadyStored,
+  type FixedUpload,
+  directUpload,
+} from '@/lib/uploads/direct'
 
 /**
  * `directUpload` with options fixed by its caller, as the MCP tools and the
@@ -128,13 +133,16 @@ const LOUD = {
 
 async function request({
   fields = {},
+  after = {},
   headers = {},
   query = '',
   name = 'shot.txt',
   body = 'screenshot',
   type = 'text/plain',
 }: {
+  /** Form fields sent before the file, and after it. */
   fields?: Record<string, string>
+  after?: Record<string, string>
   headers?: Record<string, string>
   query?: string
   name?: string
@@ -151,6 +159,7 @@ async function request({
     }),
     name
   )
+  for (const [field, value] of Object.entries(after)) form.set(field, value)
   const encoded = new Response(form)
   return new Request(`http://flare.internal/api/files${query}`, {
     method: 'POST',
@@ -161,6 +170,41 @@ async function request({
     body: new Uint8Array(await encoded.arrayBuffer()),
   })
 }
+
+/** The same request arriving piece by piece, and whether all of it was read. */
+async function trickled(whole: Request) {
+  const bytes = new Uint8Array(await whole.arrayBuffer())
+  let read = 0
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (read === bytes.length) return controller.close()
+      const piece = bytes.subarray(read, read + 16_384)
+      read += piece.length
+      controller.enqueue(piece)
+    },
+  })
+  return {
+    request: new Request(whole.url, {
+      method: 'POST',
+      headers: whole.headers,
+      body,
+      duplex: 'half',
+    } as RequestInit),
+    readWhole: () => read === bytes.length,
+  }
+}
+
+/** A file an earlier request stored. */
+const EARLIER = {
+  id: 'file-earlier',
+  name: 'report.txt',
+  urlPath: '/owner/report.txt',
+  size: 0.5,
+  mimeType: 'text/plain',
+  isPaste: false,
+} as File
+
+const STORED_PATH = /^uploads\/owner\/[0-9a-f-]{36}\/shot\.txt$/
 
 /** The file row the upload wrote. */
 const created = () => {
@@ -413,7 +457,26 @@ describe('an upload whose options its caller fixed', () => {
       expect(mocks.tx.file.create).not.toHaveBeenCalled()
       expect(mocks.tx.user.update).not.toHaveBeenCalled()
       expect(mocks.deleteFile).toHaveBeenCalledExactlyOnceWith(
-        expect.stringMatching(/^uploads\/owner\/[0-9a-f-]{36}\/shot\.txt$/)
+        expect.stringMatching(STORED_PATH)
+      )
+    })
+
+    it('answers with the file an earlier request stored, and removes these bytes', async () => {
+      const answer = await directUpload(await request(), user, {
+        options: {},
+        authorize: async () => {
+          throw new AlreadyStored(EARLIER)
+        },
+      })
+      expect(answer).toMatchObject({
+        id: 'file-earlier',
+        name: 'report.txt',
+        pageUrl: expect.stringMatching(/\/owner\/report\.txt$/),
+      })
+      expect(mocks.tx.file.create).not.toHaveBeenCalled()
+      expect(mocks.tx.user.update).not.toHaveBeenCalled()
+      expect(mocks.deleteFile).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(STORED_PATH)
       )
     })
 
@@ -434,6 +497,141 @@ describe('an upload whose options its caller fixed', () => {
       expect(authorize).not.toHaveBeenCalled()
       expect(mocks.tx.file.create).not.toHaveBeenCalled()
     })
+  })
+
+  describe('with a record of its own', () => {
+    it('writes the record in the publishing transaction, once the file exists', async () => {
+      const published = vi.fn(async () => {})
+      await directUpload(await request(), user, { options: {}, published })
+      expect(published).toHaveBeenCalledExactlyOnceWith(
+        mocks.tx,
+        expect.objectContaining({ id: 'file-1', name: 'shot.txt' })
+      )
+      expect(mocks.tx.file.create.mock.invocationCallOrder[0]).toBeLessThan(
+        published.mock.invocationCallOrder[0]
+      )
+      expect(mocks.transaction).toHaveBeenCalledOnce()
+    })
+
+    it('publishes nothing and removes the stored bytes when the record cannot be written', async () => {
+      const failure = new Error('No such URL')
+      await expect(
+        directUpload(await request(), user, {
+          options: {},
+          published: async () => {
+            throw failure
+          },
+        })
+      ).rejects.toBe(failure)
+      // The transaction that made the file failed with it.
+      await expect(mocks.transaction.mock.results[0].value).rejects.toBe(
+        failure
+      )
+      expect(mocks.deleteFile).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(STORED_PATH)
+      )
+    })
+  })
+
+  describe('that places each file as it arrives', () => {
+    it('is asked with the fields sent before the file, and none sent after it', async () => {
+      const place = vi.fn(async () => ({}))
+      await directUpload(
+        await request({
+          fields: { path: 'notes/shot.txt', key: '42' },
+          after: { late: 'yes' },
+        }),
+        user,
+        { options: {}, place }
+      )
+      expect(place).toHaveBeenCalledExactlyOnceWith({
+        path: 'notes/shot.txt',
+        key: '42',
+      })
+    })
+
+    it.each<
+      [
+        string,
+        { filename?: string; folderId?: string | null },
+        { name: string; urlPath: string; folderId: string | null },
+      ]
+    >([
+      [
+        'the name and folder it was given, over the fixed ones',
+        { filename: 'Placed here.txt', folderId: 'folder-placed' },
+        {
+          name: 'Placed here.txt',
+          urlPath: '/owner/placed-here.txt',
+          folderId: 'folder-placed',
+        },
+      ],
+      [
+        'no folder where it was given none',
+        { folderId: null },
+        { name: 'fixed.txt', urlPath: '/owner/fixed.txt', folderId: null },
+      ],
+      [
+        'the fixed name and folder where nothing was said',
+        {},
+        {
+          name: 'fixed.txt',
+          urlPath: '/owner/fixed.txt',
+          folderId: 'folder-fixed',
+        },
+      ],
+    ])('gives the file %s', async (_what, placed, expected) => {
+      await directUpload(await request(), user, {
+        options: { folderId: 'folder-fixed' },
+        filename: 'fixed.txt',
+        place: async () => placed,
+      })
+      expect(created()).toMatchObject(expected)
+    })
+
+    it('stores nothing when the place is refused', async () => {
+      const refusal = new HttpError(409, 'This URL took all its files.')
+      await expect(
+        directUpload(await request(), user, {
+          options: {},
+          place: async () => {
+            throw refusal
+          },
+        })
+      ).rejects.toBe(refusal)
+      expect(mocks.uploadStream).not.toHaveBeenCalled()
+      expect(mocks.deleteFile).not.toHaveBeenCalled()
+      expect(mocks.tx.file.create).not.toHaveBeenCalled()
+    })
+
+    it('answers with the file an earlier request stored, once this one has arrived whole', async () => {
+      const sending = await trickled(
+        await request({ body: Buffer.alloc(600_000, 'a') })
+      )
+      const answer = await directUpload(sending.request, user, {
+        options: {},
+        place: async () => {
+          throw new AlreadyStored(EARLIER)
+        },
+      })
+      expect(answer).toMatchObject({ id: 'file-earlier', name: 'report.txt' })
+      // An answer before the end would break the connection of its sender.
+      expect(sending.readWhole()).toBe(true)
+      expect(mocks.uploadStream).not.toHaveBeenCalled()
+      expect(mocks.deleteFile).not.toHaveBeenCalled()
+      expect(mocks.tx.file.create).not.toHaveBeenCalled()
+    })
+  })
+
+  it('is marked as an upload by an agent, which no request can ask for', async () => {
+    await directUpload(await request(), user, { options: {} })
+    expect(created().uploadedByAgent).toBe(true)
+    mocks.tx.file.create.mockClear()
+    await directUpload(
+      await request({ fields: { byAgent: 'true', uploadedByAgent: 'true' } }),
+      user
+    )
+    expect(created().uploadedByAgent).toBe(false)
   })
 })
 
@@ -517,6 +715,7 @@ describe('an upload URL made earlier', () => {
     return directUpload(await request(), who, {
       options: stored.options,
       filename: stored.filename,
+      mimeType: stored.mimeType,
       passwordHash: stored.passwordHash,
     })
   }
@@ -788,7 +987,7 @@ describe('an upload URL made earlier', () => {
     it('follows the length of its profile at upload time for a token bound to one', async () => {
       profiles['profile-bound'] = profile({ expiration: 'WEEK' })
       const stored = await makeUrl({}, bound)
-      expect(stored).toEqual({ options: {} })
+      expect(stored.options).toEqual({})
       profiles['profile-bound'] = profile({ expiration: 'HOUR' })
       vi.setSystemTime(UPLOADED)
       await useUrl(stored, bound)
@@ -835,10 +1034,11 @@ describe('an upload URL made earlier', () => {
         visibility: 'PRIVATE',
         expiration: 'DAY',
       })
-      expect(await makeUrl({}, bound)).toEqual({ options: {} })
+      const asked = { files: 1, keepFolders: false, options: {} }
+      expect(await makeUrl({}, bound)).toEqual(asked)
       expect(await makeUrl({ filename: 'shot.txt' }, bound)).toEqual({
+        ...asked,
         filename: 'shot.txt',
-        options: {},
       })
     })
 
@@ -1000,6 +1200,68 @@ describe('the type of an upload whose options its caller fixed', () => {
     }
   )
 
+  it.each([
+    ['notes.md', '# Notes\n', 'text/markdown'],
+    ['Table.CSV', 'a,b\n1,2\n', 'text/csv'],
+    ['data.json', '{"a":1}\n', 'application/json'],
+    ['build.log', 'done\n', 'text/plain'],
+    ['logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml'],
+    // These bytes are XML, and so is the format the name says.
+    [
+      'exported.svg',
+      '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>',
+      'image/svg+xml',
+    ],
+    ['feed.xml', '<?xml version="1.0"?><feed/>', 'application/xml'],
+  ])(
+    'comes from the name %s when its sender names none',
+    async (name, body, expected) => {
+      const answer = await directUpload(
+        await request({ name, body, type: UNNAMED }),
+        user,
+        { options: {} }
+      )
+      expect(created()).toMatchObject({ name, mimeType: expected })
+      expect(answer).toMatchObject({ type: expected })
+    }
+  )
+
+  it('goes by the name the file gets, not the one its sender gave', async () => {
+    await directUpload(
+      await request({ name: 'file', body: '# Notes\n', type: UNNAMED }),
+      user,
+      { options: {}, place: async () => ({ filename: 'notes.md' }) }
+    )
+    expect(created()).toMatchObject({
+      name: 'notes.md',
+      mimeType: 'text/markdown',
+    })
+  })
+
+  it('is the type its caller fixed, whatever its sender claims', async () => {
+    await directUpload(
+      await request({ name: 'table.txt', body: 'a,b\n', type: 'text/plain' }),
+      user,
+      { options: {}, mimeType: 'text/csv' }
+    )
+    expect(created().mimeType).toBe('text/csv')
+  })
+
+  it('is still refused when the bytes are not what its caller fixed', async () => {
+    await expect(
+      directUpload(await request({ body: ZIP, type: UNNAMED }), user, {
+        options: {},
+        mimeType: 'image/png',
+      })
+    ).rejects.toMatchObject({
+      status: 400,
+      message:
+        'File type mismatch: detected application/zip, claimed image/png',
+    })
+    expect(mocks.tx.file.create).not.toHaveBeenCalled()
+    expect(mocks.deleteFile).toHaveBeenCalledOnce()
+  })
+
   it('checks the adopted type no differently for a paste or a renamed file', async () => {
     await directUpload(
       await request({ name: 'upload.bin', body: ZIP, type: UNNAMED }),
@@ -1047,6 +1309,14 @@ describe('the type of an upload without fixed options', () => {
   it('still stores unrecognizable bytes sent as application/octet-stream as that', async () => {
     await directUpload(await request({ body: UNKNOWN, type: UNNAMED }), user)
     expect(created().mimeType).toBe(UNNAMED)
+  })
+
+  it('does not go by the name, which says nothing its sender did not', async () => {
+    await directUpload(
+      await request({ name: 'notes.md', body: '# Notes\n', type: UNNAMED }),
+      user
+    )
+    expect(created()).toMatchObject({ name: 'notes.md', mimeType: UNNAMED })
   })
 
   it('still stores a file under the type its sender named when the bytes agree', async () => {

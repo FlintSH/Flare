@@ -7,7 +7,9 @@
  *   (`activeLeases <= CONCURRENCY`) with `leaseId` fencing across lease expiry
  *   and stale workers.
  * - `retryMail` never revives an orphaned (`tokenId === null`), consumed,
- *   expired, mismatched, or feature-disabled account link.
+ *   expired, mismatched, or feature-disabled account link, whether the
+ *   settings screen asks or an agent for many messages at once
+ *   (`retry_emails`), which calls it for each.
  * - `enrollEmail` and `resendVerification` read current config via
  *   `getEmailConfigForUpdate(tx)` inside the transaction under `lockSettings`,
  *   preventing stale-config enqueues after `saveEmailConfig` disables email.
@@ -16,6 +18,16 @@
  * - Core `lib/email/policy.ts` invariants (`effectiveVerificationMode`,
  *   `hasVerifiedEmail`, `canRecoverPassword`, `hasDurableEmailAccess`).
  */
+
+// Independent subsystem selector so TLC explores the outbox + the account's
+// address instead of the outbox * the address.
+type Mode = 'init' | 'outbox' | 'address'
+let mode: Mode = 'init'
+
+export const selectMode = (next: 'outbox' | 'address') => {
+  if (mode !== 'init') return
+  mode = next
+}
 
 type MailStatus =
   'none' | 'pending' | 'processing' | 'sent' | 'failed' | 'cancelled'
@@ -64,7 +76,7 @@ function linkAvailable(purpose: MailPurpose): boolean {
 
 /** Admin disables email (`saveEmailConfig` cancels pending/processing rows under `lockSettings`). */
 export const disableEmail = () => {
-  if (!emailEnabled) return
+  if (mode === 'init' || !emailEnabled) return
   emailEnabled = false
   if (mailStatus === 'pending' || mailStatus === 'processing') {
     mailStatus = 'cancelled'
@@ -75,23 +87,24 @@ export const disableEmail = () => {
 }
 
 export const disableRecovery = () => {
-  if (!recoveryEnabled) return
+  if (mode === 'init' || !recoveryEnabled) return
   recoveryEnabled = false
 }
 
 export const enableRequireOldEmail = () => {
-  if (requireOldEmail) return
+  if (mode !== 'address' || requireOldEmail) return
   requireOldEmail = true
 }
 
 export const clearUserEmail = () => {
-  if (!userHasEmail) return
+  if (mode !== 'address' || !userHasEmail) return
   userHasEmail = false
 }
 
 /** User begins `enrollEmail` / `resendVerification` reading pre-tx `config`. */
 export const startEnroll = () => {
   if (
+    mode !== 'outbox' ||
     enrollSnapshotEnabled !== null ||
     !emailEnabled ||
     !userHasEmail ||
@@ -110,7 +123,8 @@ export const commitEnroll = (purpose: MailPurpose) => {
   enrollSnapshotEnabled = null
   if (!linkAvailable(purpose)) return
   if (dailyCount >= DAILY_LIMIT) return
-  if (mailStatus !== 'none') return
+  // The next message would take the row a finished one had.
+  if (mailStatus === 'pending' || mailStatus === 'processing') return
   dailyCount += 1
   mailPurpose = purpose
   tokenState = 'valid'
@@ -261,13 +275,15 @@ export const cleanupExhausted = () => {
  * guards `user.email` before querying approval tokens.
  */
 export const confirmChangeWithNullEmail = () => {
-  if (!emailEnabled || !requireOldEmail) return
+  if (mode !== 'address' || !emailEnabled || !requireOldEmail) return
   if (!userHasEmail) {
     lastConfirmOutcome = 'rejected'
     return
   }
   lastConfirmOutcome = 'queried_with_email'
 }
+
+// --- Invariants ---
 
 /** Invariant: daily sending cap is never exceeded. */
 export const dailyLimitRespected = () => dailyCount <= DAILY_LIMIT

@@ -123,6 +123,9 @@ export const appearanceDocumentView = z.object({
   sharing: z.object({
     default_style: z.enum(['minimal', 'framed', 'delivery']),
     show_uploader: z.boolean(),
+    show_agent: z
+      .boolean()
+      .describe('Say under the uploader that a file came from an AI agent'),
     show_filename: z.boolean(),
     show_size: z.boolean(),
     show_expiry: z.boolean(),
@@ -315,6 +318,7 @@ export function documentView(document: AppearanceDocument): DocumentView {
     sharing: {
       default_style: sharing.defaultStyle,
       show_uploader: sharing.showUploader,
+      show_agent: sharing.showAgent,
       show_filename: sharing.showFilename,
       show_size: sharing.showSize,
       show_expiry: sharing.showExpiry,

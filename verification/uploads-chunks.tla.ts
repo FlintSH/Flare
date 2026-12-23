@@ -1,8 +1,15 @@
 /**
  * Formal model of Flare's fixed chunked upload protocol (`lib/uploads/chunks.ts`),
- * modeling concurrent completion retries, commit rollbacks, expiry sweeps
- * (`forgetExpiredSession`), abandonment (`abandonChunkUpload`), and late local
- * part uploads (`recordUploadedPart`).
+ * modeling concurrent completion retries (`assembleChunkUpload`), commit
+ * rollbacks, expiry sweeps (`forgetExpiredSession`), abandonment
+ * (`abandonChunkUpload`), and late local part uploads (`receiveUploadPart` in
+ * `lib/uploads/parts.ts`, then `recordUploadedPart`).
+ *
+ * This is one session of an account's own client. Its ID is random and never
+ * opened again, so the session stays after the file is published or lost
+ * (`forgetChunkUpload` leaves it alone) and answers a client that asks again.
+ * A session an MCP upload URL opened publishes through the same steps, but is
+ * opened under the same ID again: that is in `mcp-upload-sessions.tla.ts`.
  *
  * Every async `await` boundary is split into a distinct exported action so TLC
  * explores all concurrent interleavings across processes.
@@ -20,7 +27,7 @@ let commitCount = 0
 // PostgreSQL advisory lock `withUploadLock(id)`
 let lockHolder: 'none' | 'c1' = 'none'
 
-// Actor 1: `completeChunkUpload` (full step-by-step lifecycle including inner & commit failures)
+// Actor 1: `completeChunkUpload` and its `assembleChunkUpload` (full step-by-step lifecycle including inner & commit failures)
 type Complete1PC =
   | 'idle'
   | 'prechecked'
@@ -62,7 +69,7 @@ export function clockExpiresSession() {
   metaFresh = false
 }
 
-// --- Completer 1 (`completeChunkUpload`) ---
+// --- Completer 1 (`completeChunkUpload`, then `assembleChunkUpload`) ---
 export function c1Precheck() {
   if (c1 !== 'idle' || !metaExists || !metaFresh) return
   c1 = 'prechecked'

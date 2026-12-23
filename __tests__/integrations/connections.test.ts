@@ -22,6 +22,7 @@ const db = vi.hoisted(() => ({
     $executeRaw: vi.fn(),
     // Row locks.
     $queryRaw: vi.fn(),
+    agentTransfer: { deleteMany: vi.fn() },
     apiToken: {
       count: vi.fn(),
       create: vi.fn(),
@@ -740,6 +741,10 @@ describe('rotate-token', () => {
   const rotate = (extra: Record<string, unknown> = {}) =>
     run({ action: 'rotate-token', id: 'token', ...extra })
   const written = () => db.tx.apiToken.update.mock.calls[0][0]
+  const OWN_URLS = { userId: 'owner', credential: 'token:token' }
+  /** Which transfer URLs it removes, waiting for those in use. */
+  const waitedFor = () =>
+    db.tx.agentTransfer.deleteMany.mock.calls.map(([{ where }]) => where)
 
   it('gives a plain token a new secret, answered once, and changes nothing else', async () => {
     saved({ scopes: ['files:upload', 'urls:write'], expiresAt: inDays(3) })
@@ -759,8 +764,11 @@ describe('rotate-token', () => {
       select: expect.not.objectContaining({ hash: true }),
     })
     expect(JSON.stringify(result.token)).not.toContain(result.secret)
-    // What an agent made with the old secret goes with it.
-    expect(transferDeletes()).toEqual(['token:token'])
+    // What an agent made with the old secret goes with it. The token lives on,
+    // so none in use is passed over, and waiting for it takes the account first.
+    expect(waitedFor()).toEqual([OWN_URLS])
+    expect(transferDeletes()).toEqual([])
+    expect(locks()).toEqual(['account', 'integrations'])
   })
 
   it('finds only the account’s own token that is not revoked', async () => {
@@ -772,7 +780,7 @@ describe('rotate-token', () => {
       select: { id: true, name: true, tool: true },
     })
     expect(db.tx.apiToken.update).not.toHaveBeenCalled()
-    expect(transferDeletes()).toEqual([])
+    expect(waitedFor()).toEqual([])
   })
 
   it('does not extend a token: one that expired stays expired', async () => {
@@ -799,7 +807,7 @@ describe('rotate-token', () => {
       ])
     }
     expect(db.tx.apiToken.update).not.toHaveBeenCalled()
-    expect(transferDeletes()).toEqual([])
+    expect(waitedFor()).toEqual([])
   })
 
   it.each(UPLOADER_CLIENT_IDS)(
@@ -822,7 +830,7 @@ describe('rotate-token', () => {
       expect(result.download.content).not.toContain('profileId')
       expect(result.download.filename).toMatch(/^alice-example-/)
       expect(result.token).toMatchObject({ id: 'token', tool })
-      expect(transferDeletes()).toEqual(['token:token'])
+      expect(waitedFor()).toEqual([OWN_URLS])
     }
   )
 
@@ -837,13 +845,13 @@ describe('rotate-token', () => {
     expect(result.download.content).toContain('wl-copy')
 
     db.tx.apiToken.update.mockClear()
-    db.tx.$executeRaw.mockClear()
+    db.tx.agentTransfer.deleteMany.mockClear()
     const error = await refusal(
       rotate({ toolOptions: { captureMode: '$(reboot)' } })
     )
     expect([error.status, error.message]).toEqual([400, INVALID])
     expect(db.tx.apiToken.update).not.toHaveBeenCalled()
-    expect(transferDeletes()).toEqual([])
+    expect(waitedFor()).toEqual([])
   })
 
   it.each([

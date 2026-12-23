@@ -3,7 +3,7 @@ import { z } from 'zod'
 
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
-import { AUDIT_OUTCOMES } from './types'
+import { AUDIT_OUTCOMES, AUDIT_VIA } from './types'
 
 const filter = z.string().trim().max(200).optional()
 export const auditQuerySchema = z
@@ -12,6 +12,9 @@ export const auditQuerySchema = z
     category: filter,
     action: filter,
     outcome: z.enum(AUDIT_OUTCOMES).optional(),
+    via: z.enum(AUDIT_VIA).optional(),
+    /** One AI agent, by the name of its connection or token. */
+    agent: filter,
     actorId: filter,
     targetId: filter,
     requestId: filter,
@@ -50,6 +53,12 @@ export function auditWhere(filters: AuditQuery): Prisma.AuditEventWhereInput {
     ...(filters.category ? { category: filters.category } : {}),
     ...(filters.action ? { action: filters.action } : {}),
     ...(filters.outcome ? { outcome: filters.outcome } : {}),
+    // An agent is named only in what came through MCP, which has an index.
+    ...(filters.agent
+      ? { via: 'mcp', details: { path: ['agent'], equals: filters.agent } }
+      : filters.via
+        ? { via: filters.via }
+        : {}),
     ...(filters.actorId ? { actorId: filters.actorId } : {}),
     ...(filters.targetId ? { targetId: filters.targetId } : {}),
     ...(filters.requestId ? { requestId: filters.requestId } : {}),

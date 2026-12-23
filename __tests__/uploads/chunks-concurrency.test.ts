@@ -314,6 +314,98 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     expect(lockWasHeldDuringDelete).toBe(true)
   })
 
+  // An upload URL opens a file's session under the same ID each time it is asked
+  // about that file. One whose parts are gone would look complete for good.
+  describe('the session an upload URL opened', () => {
+    const TRANSFER = { transfer: 'transfer-1' }
+    const storageSays = (fields: { name?: string; code?: string }) =>
+      mocks.completeMultipartUpload.mockRejectedValueOnce(
+        Object.assign(new Error('No'), fields)
+      )
+
+    /** Finishes an upload that fails, and answers the session it leaves. */
+    async function finish(id: string) {
+      const { chunks, metadata } = await seedSession(id, TRANSFER)
+      mocks.finalizeUpload.mockResolvedValue({ path: metadata.fileKey })
+      await expect(
+        chunks.assembleChunkUpload(user, id, metadata, {
+          parts: [{ ETag: '"e1"', PartNumber: 1 }],
+          options: metadata.options!,
+        })
+      ).rejects.toThrow()
+      expect(mocks.deleteFile).toHaveBeenCalledExactlyOnceWith(metadata.fileKey)
+      return { metadata, left: await chunks.getUploadMetadata(id) }
+    }
+
+    it.each([
+      [
+        'the file cannot be published',
+        () => mocks.finalizeUpload.mockRejectedValueOnce(new Error('Quota')),
+      ],
+      [
+        'the file has another size than was said',
+        () => mocks.getFileSize.mockResolvedValueOnce(99),
+      ],
+      [
+        'its transaction does not commit',
+        () => (mocks.commitFailNext = new Error('Serialization failure')),
+      ],
+    ])('ends when its parts were joined and %s', async (_why, fail) => {
+      fail()
+      expect((await finish('joined1')).left).toBeNull()
+      expect(mocks.abortMultipartUpload).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['S3 knows no such upload', { name: 'NoSuchUpload' }],
+      ['S3 has other parts than were noted', { name: 'InvalidPart' }],
+      ['a part is not on the disk', { code: 'ENOENT' }],
+    ])('ends when %s, and what is left of it is freed', async (_why, error) => {
+      storageSays(error)
+      const { metadata, left } = await finish('gone1')
+      expect(left).toBeNull()
+      expect(mocks.abortMultipartUpload).toHaveBeenCalledExactlyOnceWith(
+        metadata.fileKey,
+        metadata.s3UploadId
+      )
+    })
+
+    it('goes on when storage only failed to join its parts', async () => {
+      storageSays({ name: 'SlowDown' })
+      expect((await finish('later1')).left).toMatchObject(TRANSFER)
+      expect(mocks.abortMultipartUpload).not.toHaveBeenCalled()
+    })
+
+    it('is left alone by an earlier one of the same file', async () => {
+      const { chunks, metadata } = await seedSession('again1', TRANSFER)
+      await chunks.forgetChunkUpload('again1', {
+        ...metadata,
+        fileKey: 'uploads/alice/earlier/again1.bin',
+      })
+      expect(await chunks.getUploadMetadata('again1')).not.toBeNull()
+      await chunks.forgetChunkUpload('again1', metadata)
+      expect(await chunks.getUploadMetadata('again1')).toBeNull()
+    })
+  })
+
+  it('keeps the session of a web client, which asks storage for its parts', async () => {
+    const { chunks, metadata } = await seedSession('web1')
+    const parts = [{ ETag: '"e1"', PartNumber: 1 }]
+    mocks.finalizeUpload.mockRejectedValueOnce(new Error('Quota'))
+    await expect(
+      chunks.completeChunkUpload(user, 'web1', { parts })
+    ).rejects.toThrow('Quota')
+    mocks.completeMultipartUpload.mockRejectedValueOnce(
+      Object.assign(new Error('No'), { name: 'NoSuchUpload' })
+    )
+    await expect(
+      chunks.completeChunkUpload(user, 'web1', { parts })
+    ).rejects.toThrow('No')
+    await chunks.forgetChunkUpload('web1', metadata)
+    expect(await chunks.getUploadMetadata('web1')).not.toBeNull()
+    expect(mocks.abortMultipartUpload).not.toHaveBeenCalled()
+  })
+
   it('serializes expiry cleanup under withUploadLock and spares sessions refreshed or committed in flight (Bug 1A)', async () => {
     const { chunks, metadata } = await seedSession('expiring1', {
       lastActivity: Date.now() - 25 * 60 * 60 * 1000,

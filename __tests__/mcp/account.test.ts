@@ -45,7 +45,11 @@ const FILE_AND_LINK_SCOPES = [
   'urls:read',
   'urls:write',
 ]
-const EVERY_SCOPE = [...FILE_AND_LINK_SCOPES, 'account:write']
+const EVERY_SCOPE = [
+  ...FILE_AND_LINK_SCOPES,
+  'account:write',
+  'integrations:write',
+]
 
 function principal(
   scopes: string[],
@@ -142,6 +146,8 @@ type Account = {
   connection: {
     scopes: string[]
     tools: string[]
+    not_granted?: { permission: string; scope: string; tools: string[] }[]
+    how_to_allow?: string
     moderator_only?: string[]
     upload_profile?: { id: string; name?: string }
     upload_settings_fixed?: boolean
@@ -256,7 +262,12 @@ describe('get_account', () => {
     expect(answer).toEqual({
       account: { id: 'user-1', name: 'Alex', roles: ['Member', 'Everyone'] },
       instance: { url: 'https://files.example.com', version: pkg.version },
-      connection: { scopes: [], tools: ['get_account'] },
+      connection: {
+        scopes: [],
+        tools: ['get_account'],
+        not_granted: expect.any(Array),
+        how_to_allow: expect.any(String),
+      },
     })
     expect(mocks.profiles).not.toHaveBeenCalled()
   })
@@ -1138,6 +1149,7 @@ describe('get_account', () => {
           'search_files',
           'get_file',
           'read_file',
+          'create_download_url',
           'list_short_links',
           'delete_files',
           'delete_short_link',
@@ -1146,6 +1158,7 @@ describe('get_account', () => {
           'search_files',
           'get_file',
           'read_file',
+          'create_download_url',
           'list_short_links',
           'delete_files',
           'delete_short_link',
@@ -1167,21 +1180,23 @@ describe('get_account', () => {
       'get_account',
       'search_files',
       'get_file',
+      'summarize_files',
       'read_file',
+      'create_download_url',
       'list_folders',
       'list_tags',
       'list_short_links',
       'export_account',
     ]
 
-    it('lists the eight tools that only read for the read-only scopes', async () => {
+    it('lists the ten tools that only read for the read-only scopes', async () => {
       const answer = await getAccount(
         principal(['files:read', 'files:content', 'urls:read'])
       )
       expect(answer.connection.tools).toEqual(readTools)
     })
 
-    it('lists thirteen tools for read and upload: uploads and archives on top', async () => {
+    it('lists fifteen tools for read and upload: uploads and archives on top', async () => {
       const answer = await getAccount(
         principal(['files:read', 'files:content', 'urls:read', 'files:upload'])
       )
@@ -1194,41 +1209,308 @@ describe('get_account', () => {
         'create_archive',
         'export_account',
       ])
-      expect(answer.connection.tools).toHaveLength(13)
+      expect(answer.connection.tools).toHaveLength(15)
     })
 
-    it('lists all 29 tools of an account for every scope of one, and the account tools only with account:write', async () => {
+    it('lists all 36 tools of an account for every scope of one, and those that change it only with the scope for them', async () => {
       const everything = await getAccount(principal(EVERY_SCOPE))
       // Invites and administration come after them, each with its own scope.
       expect(everything.connection.tools).toEqual(
         TOOL_NAMES.slice(0, TOOL_NAMES.indexOf('list_invites'))
       )
-      expect(everything.connection.tools).toHaveLength(29)
+      expect(everything.connection.tools).toHaveLength(36)
       const files = await getAccount(principal(FILE_AND_LINK_SCOPES))
       expect(
         everything.connection.tools.filter(
           (name) => !files.connection.tools.includes(name)
         )
-      ).toEqual([
-        'update_profile',
-        'save_upload_profile',
-        'delete_upload_profile',
-      ])
-      // The scope alone opens those three.
-      expect(
-        (await getAccount(principal(['account:write']))).connection.tools
-      ).toEqual([
-        'get_account',
-        'update_profile',
-        'save_upload_profile',
-        'delete_upload_profile',
-      ])
+      ).toEqual([...settingsTools, ...integrationTools])
+      // Each scope alone opens its own.
+      for (const [scope, tools] of [
+        ['account:write', settingsTools],
+        ['integrations:write', integrationTools],
+      ] as const)
+        expect((await getAccount(principal([scope]))).connection.tools).toEqual(
+          ['get_account', ...tools]
+        )
     })
+
+    const settingsTools = [
+      'update_profile',
+      'save_upload_profile',
+      'delete_upload_profile',
+    ]
+    const integrationTools = [
+      'list_integrations',
+      'save_api_token',
+      'save_webhook',
+      'delete_integration',
+    ]
 
     it('always lists itself', async () => {
       expect((await getAccount(principal([], []))).connection.tools).toEqual([
         'get_account',
       ])
+    })
+  })
+
+  describe('what the connection was not given', () => {
+    const OWNER_GRANT =
+      'The account owner can allow it in Flare under Profile, Integrations.'
+
+    it('is every permission the role would let it use, with the tools each would add', async () => {
+      const { connection } = await getAccount(principal([]))
+      expect(connection.not_granted).toEqual([
+        {
+          permission: 'Upload files',
+          scope: 'files:upload',
+          tools: [
+            'upload_file',
+            'create_paste',
+            'create_upload_url',
+            'extract_archive',
+            'create_archive',
+          ],
+        },
+        {
+          permission: 'Read files',
+          scope: 'files:read',
+          tools: [
+            'search_files',
+            'get_file',
+            'summarize_files',
+            'create_download_url',
+            'list_folders',
+            'list_tags',
+            'export_account',
+          ],
+        },
+        {
+          permission: 'Read file contents',
+          scope: 'files:content',
+          tools: [
+            'read_file',
+            'create_download_url',
+            'extract_archive',
+            'create_archive',
+            'export_account',
+          ],
+        },
+        {
+          permission: 'Organize files',
+          scope: 'files:organize',
+          tools: [
+            'rename_file',
+            'move_files',
+            'tag_files',
+            'set_file_expiry',
+            'save_folder',
+            'delete_folder',
+            'save_tag',
+            'delete_tag',
+          ],
+        },
+        {
+          permission: 'Change sharing',
+          scope: 'files:share',
+          tools: ['set_file_sharing', 'set_folder_sharing'],
+        },
+        {
+          permission: 'Delete files',
+          scope: 'files:delete',
+          tools: ['delete_files'],
+        },
+        {
+          permission: 'Read short links',
+          scope: 'urls:read',
+          tools: ['list_short_links', 'export_account'],
+        },
+        {
+          permission: 'Manage short links',
+          scope: 'urls:write',
+          tools: [
+            'create_short_link',
+            'update_short_link',
+            'delete_short_link',
+          ],
+        },
+        {
+          permission: 'Change account settings',
+          scope: 'account:write',
+          tools: [
+            'update_profile',
+            'save_upload_profile',
+            'delete_upload_profile',
+          ],
+        },
+        {
+          permission: 'Manage tokens and webhooks',
+          scope: 'integrations:write',
+          tools: [
+            'list_integrations',
+            'save_api_token',
+            'save_webhook',
+            'delete_integration',
+          ],
+        },
+      ])
+      expect(connection.how_to_allow).toBe(OWNER_GRANT)
+    })
+
+    it('leaves out what it has, and what the role does not allow', async () => {
+      const { connection } = await getAccount(
+        principal(
+          ['files:read', 'files:content'],
+          ['files.read', 'files.upload', 'webhooks.manage']
+        )
+      )
+      expect(connection.not_granted).toEqual([
+        {
+          permission: 'Upload files',
+          scope: 'files:upload',
+          // Pastes and extracting need more of the role than uploading does.
+          tools: ['upload_file', 'create_upload_url', 'create_archive'],
+        },
+        {
+          permission: 'Manage tokens and webhooks',
+          scope: 'integrations:write',
+          tools: ['list_integrations', 'save_webhook', 'delete_integration'],
+        },
+      ])
+    })
+
+    it.each<[string, string[], readonly string[]]>([
+      ['it has every permission', EVERY_SCOPE, DEFAULT_PERMISSIONS],
+      ['the role allows nothing', [], []],
+    ])('says nothing when %s', async (_when, scopes, permissions) => {
+      const { connection } = await getAccount(principal(scopes, permissions))
+      expect(Object.keys(connection).sort()).toEqual(['scopes', 'tools'])
+    })
+
+    it.each<[string, string[], readonly string[]]>([
+      ['no scope', [], DEFAULT_PERMISSIONS],
+      ['no scope and an administrator', [], ['administrator']],
+      [
+        'one scope and a role that only views files',
+        ['files:read'],
+        ['files.read'],
+      ],
+      [
+        'the scope that uploads and a role with half of the rest',
+        ['files:upload'],
+        ['files.upload', 'folders.manage', 'users.create', 'invites.create'],
+      ],
+    ])(
+      'names exactly the tools that giving it all would add, with %s',
+      async (_what, scopes, permissions) => {
+        const { connection } = await getAccount(principal(scopes, permissions))
+        const missing = connection.not_granted!
+        const complete = await getAccount(
+          principal(
+            [...scopes, ...missing.map(({ scope }) => scope)],
+            permissions
+          )
+        )
+        expect(complete.connection).not.toHaveProperty('not_granted')
+        expect(
+          new Set([
+            ...connection.tools,
+            ...missing.flatMap(({ tools }) => tools),
+          ])
+        ).toEqual(new Set(complete.connection.tools))
+      }
+    )
+
+    describe('for administration', () => {
+      const administrator = (
+        scopes: string[],
+        signedIn = false
+      ): AgentPrincipal => {
+        const who = principal(scopes, ['administrator'])
+        if (signedIn) {
+          delete who.user.apiToken
+          who.user.agentConnection = { id: 'c1', scopes }
+        }
+        return who
+      }
+      const TOKEN =
+        'the account owner can create a new token that carries it in Flare under Profile, Integrations, since an existing token cannot be given it.'
+      const SIGN_IN =
+        'sign in to Flare again from your client and have the account owner tick it when asked, since an existing connection cannot be given it.'
+
+      it('is listed to an administrator alone', async () => {
+        const scopes = (answer: Account) =>
+          answer.connection.not_granted?.map(({ scope }) => scope)
+        expect(scopes(await getAccount(administrator(EVERY_SCOPE)))).toEqual([
+          'invites:write',
+          'admin:read',
+          'admin:users',
+          'admin:content',
+          'admin:settings',
+        ])
+        expect(
+          scopes(await getAccount(principal(EVERY_SCOPE, DEFAULT_PERMISSIONS)))
+        ).toBeUndefined()
+      })
+
+      it('names moderation though every tool of it already works on its own account, and the reverse', async () => {
+        const missing = async (scopes: string[], permissions: string[]) =>
+          Object.fromEntries(
+            (
+              (await getAccount(principal(scopes, permissions))).connection
+                .not_granted ?? []
+            ).map(({ scope, tools }) => [scope, tools])
+          )
+        const role = ['files.read', 'content.read', 'content.delete']
+        const others = [
+          'search_files',
+          'get_file',
+          'read_file',
+          'create_download_url',
+          'list_short_links',
+          'delete_files',
+          'delete_short_link',
+        ]
+        expect(
+          (await missing(EVERY_SCOPE, [...DEFAULT_PERMISSIONS, ...role]))[
+            'admin:content'
+          ]
+        ).toEqual(others)
+        // One that holds it alone can still be given the account's own files.
+        expect(await missing(['admin:content'], role)).toMatchObject({
+          'files:read': expect.arrayContaining(['search_files', 'get_file']),
+          'files:content': expect.arrayContaining(['read_file']),
+        })
+        // A role that may only read other accounts' files is told of no more.
+        expect(
+          (await missing(EVERY_SCOPE, ['files.read', 'content.read']))[
+            'admin:content'
+          ]
+        ).toEqual(others.slice(0, 5))
+      })
+
+      it.each([
+        ['a token', false, TOKEN],
+        ['a connection that signed in', true, SIGN_IN],
+      ])(
+        'says that %s cannot be given it later, and that it may be off',
+        async (_what, signedIn, how) => {
+          const without = await getAccount(administrator(EVERY_SCOPE, signedIn))
+          expect(without.connection.how_to_allow).toBe(
+            `${OWNER_GRANT} For a permission that starts with "admin:": If administration through MCP is off, an administrator must first turn it on in Settings; then ${how}`
+          )
+          // Holding one such scope proves that it is on.
+          const withOne = await getAccount(
+            administrator(
+              [...EVERY_SCOPE, 'invites:write', 'admin:read'],
+              signedIn
+            )
+          )
+          expect(withOne.connection.how_to_allow).toBe(
+            `For a permission that starts with "admin:": To grant it, ${how}`
+          )
+        }
+      )
     })
   })
 
@@ -1268,12 +1550,18 @@ describe('the account tools', () => {
   it('are get_account alone, which takes no arguments', () => {
     expect(accountTools.map((tool) => tool.name)).toEqual(['get_account'])
     expect(accountTools[0].input.parse({})).toEqual({})
-    expect(accountTools[0].description).toMatch(/Call it first/)
+    // When to call it is what an agent that finds no tool for a request needs.
+    expect(accountTools[0].description).toMatch(
+      /Call it when no tool seems to fit a request/
+    )
     expect(accountTools[0].description).toMatch(
       /A connection that may change account settings also gets them as they stand, under `settings`, in the form update_profile answers\./
     )
     expect(accountTools[0].description).toMatch(
       /One that may change upload profiles gets each profile with its settings and `revision`/
+    )
+    expect(accountTools[0].description).toContain(
+      'the permissions it lacks with the tools they would add'
     )
     expect(accountTools[0].description).not.toMatch(/[\u2013\u2014]/)
   })

@@ -9,6 +9,7 @@ import { pageWindow } from '@/lib/http/pagination'
 import { loggers } from '@/lib/logger'
 import { getStorageProvider } from '@/lib/storage'
 
+import { renameExtension } from './name'
 import { hashFilePassword } from './password-hash'
 import { newFilePasswordSchema } from './password-policy'
 
@@ -107,6 +108,33 @@ export async function updateFileSettings(
   return { ...file, hasPassword: Boolean(passwordHash) }
 }
 
+export const fileNameSchema = z.strictObject({
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Enter a file name.')
+    .max(255, 'Use 255 characters or fewer.')
+    .refine(
+      (name) =>
+        !/[\\/\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(name) &&
+        !name.endsWith('.'),
+      'Remove slashes, control characters and trailing periods.'
+    ),
+})
+
+/** Change the display name of one of the account's files; its links stay. */
+export async function renameFile(userId: string, id: string, name: string) {
+  const where = { id, userId }
+  const file = await prisma.file.findUnique({ where, select: { name: true } })
+  if (!file) throw new HttpError(404, 'File not found')
+  if (renameExtension(file.name) !== renameExtension(name))
+    throw new HttpError(400, 'Keep the original file extension.')
+  const result = await prisma.file.updateMany({ where, data: { name } })
+  if (!result.count) throw new HttpError(404, 'File not found')
+  setAuditTarget({ type: 'file', id, name })
+  return { id, name }
+}
+
 /**
  * Delete a file now: its bytes from the active storage provider, then its
  * record and its size from the owner's storage use. A storage failure is
@@ -197,17 +225,19 @@ export async function listAccountFiles(
   }
 }
 
-/**
- * The page `listAccountFiles` sends, with each file's stored visibility and
- * whether it has a password kept apart, for the MCP moderator mode, which
- * reports both as the owner's list does. No hash is returned.
- */
-export async function accountFilesPage(
+/** What narrows a moderator's listing of an account's files. */
+export type AccountFileFilters = Pick<
+  AccountFileQuery,
+  'search' | 'visibility' | 'type'
+>
+
+/** The files a moderator's listing with these filters holds. */
+export function accountFilesWhere(
   accountId: string,
-  query: AccountFileQuery
-) {
+  query: AccountFileFilters
+): Prisma.FileWhereInput {
   const visibility = visibilityFilter(query.visibility)
-  const where: Prisma.FileWhereInput = {
+  return {
     userId: accountId,
     ...(query.search
       ? {
@@ -220,6 +250,18 @@ export async function accountFilesPage(
     ...(visibility ? { visibility } : {}),
     ...(query.type ? { mimeType: { startsWith: query.type } } : {}),
   }
+}
+
+/**
+ * The page `listAccountFiles` sends, with each file's stored visibility and
+ * whether it has a password kept apart, for the MCP moderator mode, which
+ * reports both as the owner's list does. No hash is returned.
+ */
+export async function accountFilesPage(
+  accountId: string,
+  query: AccountFileQuery
+) {
+  const where = accountFilesWhere(accountId, query)
   const total = await prisma.file.count({ where })
   const { page, pages, limit, skip } = pageWindow(total, query, {
     defaultLimit: 10,

@@ -33,6 +33,10 @@ const keys = new Set([
   'provider',
   'durationMs',
   'tokenId',
+  // The agent an MCP request came from, by its connection's or token's
+  // name, and the tool it used.
+  'agent',
+  'tool',
   'sessionId',
   'method',
   'all',

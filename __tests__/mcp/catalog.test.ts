@@ -156,18 +156,21 @@ describe('the tool list and the catalog', () => {
     expect(sorted(defined)).toEqual(sorted(TOOL_NAMES))
   })
 
-  it('has the 29 tools of an account, then invites and administration, in the order clients list them', () => {
+  it('has the 36 tools of an account, then invites and administration, in the order clients list them', () => {
     expect(TOOL_NAMES).toEqual([
       'get_account',
       'search_files',
       'get_file',
+      'summarize_files',
       'read_file',
+      'create_download_url',
       'list_folders',
       'list_tags',
       'list_short_links',
       'upload_file',
       'create_paste',
       'create_upload_url',
+      'rename_file',
       'move_files',
       'tag_files',
       'set_file_expiry',
@@ -186,6 +189,10 @@ describe('the tool list and the catalog', () => {
       'update_profile',
       'save_upload_profile',
       'delete_upload_profile',
+      'list_integrations',
+      'save_api_token',
+      'save_webhook',
+      'delete_integration',
       'export_account',
       'list_invites',
       'create_invite',
@@ -194,6 +201,7 @@ describe('the tool list and the catalog', () => {
       'get_user',
       'list_roles',
       'get_instance_settings',
+      'get_instance_status',
       'search_audit_log',
       'create_user',
       'update_user',
@@ -201,11 +209,13 @@ describe('the tool list and the catalog', () => {
       'save_role',
       'delete_role',
       'update_instance_settings',
+      'manage_search_index',
       'update_email_settings',
       'send_test_email',
+      'retry_emails',
       'update_instance_appearance',
     ])
-    expect(TOOL_NAMES).toHaveLength(46)
+    expect(TOOL_NAMES).toHaveLength(56)
   })
 
   it('lets exactly the tools whose rows have moderation needs take an account', () => {
@@ -253,11 +263,12 @@ describe('the access rule', () => {
 
   const moderated = rows.filter(([, row]) => row.moderation)
 
-  it('gives exactly the seven content tools a moderator mode', () => {
+  it('gives exactly the eight content tools a moderator mode', () => {
     expect(moderated.map(([name]) => name)).toEqual([
       'search_files',
       'get_file',
       'read_file',
+      'create_download_url',
       'list_short_links',
       'set_file_sharing',
       'delete_files',
@@ -343,6 +354,9 @@ type Needs = {
  * an account that may upload, so both also need `files.upload`. A scope that
  * works over REST is then offered for MCP to exactly the same roles. The
  * design's "or `account:write`" for the profile list is its own effect.
+ *
+ * The tools added after that design are written out from what the route or
+ * service each one stands for asks, which `MIRRORS` below reads.
  */
 const DESIGN: Record<
   ToolName,
@@ -381,8 +395,16 @@ const DESIGN: Record<
     permissions: ['files.read'],
     moderation: { scopes: ['admin:content'], permissions: ['content.read'] },
   },
+  // The counts behind the library's type filter and its timeline.
+  summarize_files: { scopes: ['files:read'], permissions: ['files.read'] },
   read_file: {
     scopes: ['files:content'],
+    permissions: ['files.read'],
+    moderation: { scopes: ['admin:content'], permissions: ['content.read'] },
+  },
+  // Its URL answers details as get_file does and contents as read_file does.
+  create_download_url: {
+    scopes: ['files:read', 'files:content'],
     permissions: ['files.read'],
     moderation: { scopes: ['admin:content'], permissions: ['content.read'] },
   },
@@ -401,7 +423,15 @@ const DESIGN: Record<
   create_upload_url: {
     scopes: ['files:upload'],
     permissions: ['files.upload'],
+    effects: {
+      // It creates the folders above each file, as save_folder would.
+      keep_folders: {
+        scopes: ['files:organize'],
+        permissions: ['folders.manage'],
+      },
+    },
   },
+  rename_file: { scopes: ['files:organize'], permissions: ['files.update'] },
   move_files: {
     scopes: ['files:organize'],
     permissions: ['files.update', 'folders.manage'],
@@ -527,6 +557,47 @@ const DESIGN: Record<
       },
     },
   },
+  // The integrations screen, which shows and changes tokens and webhooks to
+  // whoever may manage each. Agents go with tokens.
+  list_integrations: {
+    scopes: ['integrations:write'],
+    permissions: [],
+    anyPermission: ['tokens.manage', 'webhooks.manage'],
+  },
+  save_api_token: {
+    scopes: ['integrations:write'],
+    permissions: ['tokens.manage'],
+    // Another profile for a token does to its uploads what changing the
+    // profile would.
+    effects: {
+      expiry_delete: {
+        scopes: ['files:delete'],
+        permissions: ['files.delete'],
+      },
+      expiry_make_private: {
+        scopes: ['files:share'],
+        permissions: ['files.share'],
+      },
+      visibility_public: {
+        scopes: ['files:share'],
+        permissions: ['files.share'],
+      },
+    },
+  },
+  save_webhook: {
+    scopes: ['integrations:write'],
+    permissions: ['webhooks.manage'],
+  },
+  delete_integration: {
+    scopes: ['integrations:write'],
+    permissions: [],
+    anyPermission: ['tokens.manage', 'webhooks.manage'],
+    effects: {
+      token: { scopes: [], permissions: ['tokens.manage'] },
+      webhook: { scopes: [], permissions: ['webhooks.manage'] },
+      agent: { scopes: [], permissions: ['tokens.manage'] },
+    },
+  },
   export_account: {
     scopes: ['files:read', 'files:content', 'urls:read'],
     permissions: ['profile.export', 'files.read', 'links.read'],
@@ -569,6 +640,17 @@ const DESIGN: Record<
     scopes: ['admin:read'],
     permissions: ['settings.read'],
     effects: { email: { scopes: [], permissions: ['settings.email'] } },
+  },
+  get_instance_status: {
+    scopes: ['admin:read'],
+    permissions: ['settings.read'],
+    effects: {
+      // Whose files wait, what those files are called, and the mail that
+      // went out: each only for who may see it elsewhere.
+      accounts: { scopes: [], permissions: ['users.read'] },
+      files: { scopes: ['admin:content'], permissions: ['content.read'] },
+      email_deliveries: { scopes: [], permissions: ['settings.email'] },
+    },
   },
   search_audit_log: { scopes: ['admin:read'], permissions: ['audit.read'] },
   create_user: {
@@ -617,6 +699,15 @@ const DESIGN: Record<
       },
     },
   },
+  manage_search_index: {
+    scopes: ['admin:settings'],
+    permissions: ['settings.general'],
+    // It answers with the status, which names the same things.
+    effects: {
+      accounts: { scopes: ['admin:read'], permissions: ['users.read'] },
+      files: { scopes: ['admin:content'], permissions: ['content.read'] },
+    },
+  },
   update_email_settings: {
     scopes: ['admin:settings'],
     permissions: ['settings.email'],
@@ -625,9 +716,19 @@ const DESIGN: Record<
     scopes: ['admin:settings'],
     permissions: ['settings.email'],
   },
+  retry_emails: {
+    scopes: ['admin:settings'],
+    permissions: ['settings.email'],
+  },
   update_instance_appearance: {
     scopes: ['admin:settings'],
     permissions: ['appearance.manage'],
+    // A logo or favicon is a copy of a file from the library that every
+    // visitor loads.
+    effects: {
+      image_file: { scopes: ['files:content'], permissions: ['files.read'] },
+      private_image: { scopes: ['files:share'], permissions: ['files.share'] },
+    },
   },
 }
 
@@ -648,6 +749,12 @@ type Mirror = {
    * which `PUT /api/users` checks before anything else).
    */
   userEdit?: string[]
+  /**
+   * Commands of `POST /api/integrations` the tool runs. That route asks only
+   * for a session; the service under it asks one permission for each command,
+   * read from its source.
+   */
+  commands?: string[]
   /**
    * What the service under a route checks besides the route's own
    * permission, written out here from the service's source.
@@ -696,8 +803,8 @@ const ADMIN_ROUTE_PERMISSIONS: Record<string, readonly Permission[]> = {
 
 /**
  * What a session-only route's handler asks of the session, from its source:
- * a quoted permission, or a key of `ADMIN_PERMISSIONS` read through the
- * test's own table above. A list means any one of them.
+ * a quoted permission or list of them, or a key of `ADMIN_PERMISSIONS` read
+ * through the test's own table above. A list means any one of them.
  */
 function sessionRequirement(
   method: string,
@@ -709,14 +816,25 @@ function sessionRequirement(
   const next = source.indexOf('\nexport const ', start + 1)
   const handler = source.slice(start, next < 0 ? undefined : next)
   const match =
-    /await requireSession\(\s*request,\s*(?:'([^']+)'|ADMIN_PERMISSIONS\.(\w+))/.exec(
+    /await requireSession\(\s*request,\s*(?:(\[[^\]]+\]|'[^']+')|ADMIN_PERMISSIONS\.(\w+))/.exec(
       handler
     )
   if (!match) return undefined
-  if (match[1]) return [match[1]]
+  if (match[1])
+    return Array.from(match[1].matchAll(/'([^']+)'/g), ([, name]) => name)
   const listed = ADMIN_ROUTE_PERMISSIONS[match[2]]
   if (!listed) throw new Error(`${file} reads ADMIN_PERMISSIONS.${match[2]}`)
   return listed
+}
+
+/** The permission the integrations service asks for a command, from its source. */
+function commandPermission(command: string): string | undefined {
+  const source = readFileSync(
+    resolve(process.cwd(), 'lib/integrations/service.ts'),
+    'utf8'
+  )
+  const table = /\nconst commandPermission = \{([\s\S]*?)\n\}/.exec(source)?.[1]
+  return new RegExp(`'${command}': '([^']+)'`).exec(table ?? '')?.[1]
 }
 
 /** The permission a session-only route's handler requires, from its source. */
@@ -729,6 +847,7 @@ function sessionPermission(method: string, file: string): string | undefined {
   return /await requireSession\(\s*request,\s*'([^']+)'/.exec(handler)?.[1]
 }
 
+const INTEGRATIONS_ROUTE = 'app/api/integrations/route.ts'
 const PROFILE_ROUTES = 'app/api/upload-profiles'
 const USER_ROUTES = 'app/api/users'
 
@@ -766,7 +885,19 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
       routes: [['GET', '/api/files']],
       moderation: { session: [['GET', `${USER_ROUTES}/[id]/files/route.ts`]] },
     },
+    summarize_files: {
+      actions: ['viewFiles'],
+      routes: [
+        ['GET', '/api/files/types'],
+        ['GET', '/api/files/timeline'],
+      ],
+    },
     read_file: {
+      actions: ['viewFiles'],
+      moderation: { session: [['GET', `${USER_ROUTES}/[id]/files/route.ts`]] },
+    },
+    // Its two scopes are held against get_file and read_file below.
+    create_download_url: {
       actions: ['viewFiles'],
       moderation: { session: [['GET', `${USER_ROUTES}/[id]/files/route.ts`]] },
     },
@@ -785,6 +916,15 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         ['POST', '/api/files'],
         ['POST', '/api/files/chunks'],
       ],
+      effects: {
+        keep_folders: {
+          actions: ['manageFolders'],
+          routes: [['POST', '/api/folders/ensure']],
+        },
+      },
+    },
+    rename_file: {
+      session: [['PATCH', 'app/api/files/[id]/name/route.ts']],
     },
     move_files: {
       actions: ['moveFiles'],
@@ -897,6 +1037,40 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         visibility_public: { actions: ['shareFiles'] },
       },
     },
+    list_integrations: { session: [['GET', INTEGRATIONS_ROUTE]] },
+    save_api_token: {
+      commands: [
+        'create-token',
+        'connect-tool',
+        'update-token',
+        'rotate-token',
+      ],
+      effects: {
+        expiry_delete: { actions: [EXPIRY_EFFECTS[ExpiryAction.DELETE]] },
+        expiry_make_private: {
+          actions: [EXPIRY_EFFECTS[ExpiryAction.SET_PRIVATE]],
+        },
+        visibility_public: { actions: ['shareFiles'] },
+      },
+    },
+    save_webhook: {
+      commands: [
+        'create-webhook',
+        'update-webhook',
+        'toggle-webhook',
+        'rotate-webhook-secret',
+        'test-webhook',
+        'retry-delivery',
+      ],
+    },
+    delete_integration: {
+      anyOfEffects: true,
+      effects: {
+        token: { commands: ['delete-token'] },
+        webhook: { commands: ['delete-webhook'] },
+        agent: { commands: ['disconnect-agent'] },
+      },
+    },
     export_account: {
       actions: ['exportAccount'],
       routes: [['GET', '/api/profile/export']],
@@ -939,6 +1113,20 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
       ],
       effects: {
         email: { session: [['GET', 'app/api/settings/email/route.ts']] },
+      },
+    },
+    get_instance_status: {
+      session: [
+        ['GET', 'app/api/settings/maintenance/route.ts'],
+        ['GET', 'app/api/settings/search-index/route.ts'],
+      ],
+      effects: {
+        // Both routes: `viewer` shows names to whoever holds these.
+        accounts: { service: ['users.read'] },
+        files: { service: ['content.read'] },
+        email_deliveries: {
+          session: [['GET', 'app/api/settings/email/route.ts']],
+        },
       },
     },
     search_audit_log: { session: [['GET', 'app/api/audit/route.ts']] },
@@ -992,14 +1180,38 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         },
       },
     },
+    manage_search_index: {
+      session: [
+        ['POST', 'app/api/settings/search-index/route.ts'],
+        ['DELETE', 'app/api/settings/search-index/route.ts'],
+      ],
+      // Both answer with the status, for the same `viewer`.
+      effects: {
+        accounts: { service: ['users.read'] },
+        files: { service: ['content.read'] },
+      },
+    },
     update_email_settings: {
       session: [['PUT', 'app/api/settings/email/route.ts']],
     },
     send_test_email: {
       session: [['POST', 'app/api/settings/email/test/route.ts']],
     },
+    retry_emails: {
+      session: [['POST', 'app/api/settings/email/retry/route.ts']],
+    },
     update_instance_appearance: {
-      session: [['POST', 'app/api/customization/route.ts']],
+      session: [
+        ['POST', 'app/api/customization/route.ts'],
+        ['POST', 'app/api/customization/assets/route.ts'],
+        ['POST', 'app/api/settings/favicon/route.ts'],
+        ['DELETE', 'app/api/settings/favicon/route.ts'],
+      ],
+      effects: {
+        // A logo is a readable copy of the file, and a public one.
+        image_file: { actions: ['viewFiles'] },
+        private_image: { actions: ['shareFiles'] },
+      },
     },
   }
 
@@ -1042,7 +1254,17 @@ function expectMirrors(needs: ToolNeeds, mirror: Mirror, what: string) {
   }
   for (const field of mirror.userEdit ?? [])
     required.add(userUpdatePermission([field]))
-  if (mirror.session?.length || mirror.userEdit || mirror.service) {
+  for (const command of mirror.commands ?? []) {
+    const permission = commandPermission(command)
+    expect(permission, `${command} is a command`).toBeDefined()
+    required.add(permission!)
+  }
+  if (
+    mirror.session?.length ||
+    mirror.userEdit ||
+    mirror.commands ||
+    mirror.service
+  ) {
     expect(sorted(needs.permissions), what).toEqual(sorted([...required]))
     expect(sorted(needs.anyPermission ?? []), what).toEqual(
       sorted(alternatives ?? [])
@@ -1146,8 +1368,16 @@ describe('the authorization matrix', () => {
       'users.roles',
       'users.read',
     ])
+    // A list written out in the handler.
+    expect(sessionRequirement('GET', INTEGRATIONS_ROUTE)).toEqual([
+      'tokens.manage',
+      'webhooks.manage',
+    ])
     // A handler that checks only after reading the body asks nothing first.
     expect(sessionRequirement('PUT', `${USER_ROUTES}/route.ts`)).toBeUndefined()
+    expect(sessionRequirement('POST', INTEGRATIONS_ROUTE)).toBeUndefined()
+    expect(commandPermission('create-webhook')).toBe('webhooks.manage')
+    expect(commandPermission('export-tokens')).toBeUndefined()
     expect(userUpdatePermission(['roleIds'])).toBe('users.roles')
     expect(userUpdatePermission(['name', 'roleIds'])).toBe('users.update')
   })
@@ -1158,6 +1388,7 @@ describe('the authorization matrix', () => {
         !MIRRORS[name].actions?.length &&
         !MIRRORS[name].routes?.length &&
         !MIRRORS[name].session?.length &&
+        !MIRRORS[name].commands?.length &&
         !MIRRORS[name].anyOfEffects
     )
     // Only the tool that describes the connection itself has neither.
@@ -1336,6 +1567,67 @@ describe('the authorization matrix', () => {
     expect(needsMet(effects.avatar_private_file, reader)).toBe(false)
   })
 
+  it('gives a logo or favicon what an avatar needs: each is a public copy of a file', () => {
+    const { effects } = TOOL_CATALOG.update_instance_appearance
+    const avatar = TOOL_CATALOG.update_profile.effects
+    expect(effects.image_file).toEqual(avatar.avatar_file)
+    expect(effects.private_image).toEqual(avatar.avatar_private_file)
+    // Colors and texts alone need no file scope.
+    const row = TOOL_CATALOG.update_instance_appearance
+    const designer = subject(row.scopes, row.permissions)
+    expect(toolAllowed('update_instance_appearance', designer)).toBe(true)
+    expect(needsMet(effects.image_file, designer)).toBe(false)
+    expect(needsMet(effects.private_image, designer)).toBe(false)
+  })
+
+  it('gives a download of many files what their details and their contents need', () => {
+    const row = TOOL_CATALOG.create_download_url
+    expect(row.scopes).toEqual([
+      ...TOOL_CATALOG.get_file.scopes,
+      ...TOOL_CATALOG.read_file.scopes,
+    ])
+    expect(row.permissions).toEqual(TOOL_CATALOG.read_file.permissions)
+    expect(row.moderation).toEqual(TOOL_CATALOG.read_file.moderation)
+  })
+
+  it('gives an upload that creates folders what creating a folder needs', () => {
+    const { effects } = TOOL_CATALOG.create_upload_url
+    const folder = TOOL_CATALOG.save_folder
+    expect(effects.keep_folders).toEqual({
+      scopes: folder.scopes,
+      permissions: folder.permissions,
+    })
+    // An upload into the folders that exist needs no more than uploading.
+    const row = TOOL_CATALOG.create_upload_url
+    const uploader = subject(row.scopes, row.permissions)
+    expect(toolAllowed('create_upload_url', uploader)).toBe(true)
+    expect(needsMet(effects.keep_folders, uploader)).toBe(false)
+  })
+
+  it('names no account and no file in the status without more access than reading it needs', () => {
+    const row = TOOL_CATALOG.get_instance_status
+    const { effects } = row
+    expect(effects.files).toEqual(TOOL_CATALOG.search_files.moderation)
+    // An account's name takes what get_user takes, and no more.
+    const { scopes, permissions } = TOOL_CATALOG.get_user
+    expect({
+      scopes: [...row.scopes, ...effects.accounts.scopes],
+      permissions: effects.accounts.permissions,
+    }).toEqual({ scopes, permissions })
+    // Starting and pausing indexing answers with the same status, to a
+    // connection that may not read it otherwise.
+    expect(TOOL_CATALOG.manage_search_index.effects).toEqual({
+      accounts: { scopes, permissions },
+      files: effects.files,
+    })
+    // Reading the status, and nothing else, names neither.
+    const reader = subject(row.scopes, row.permissions)
+    expect(toolAllowed('get_instance_status', reader)).toBe(true)
+    expect(needsMet(effects.accounts, reader)).toBe(false)
+    expect(needsMet(effects.files, reader)).toBe(false)
+    expect(needsMet(effects.email_deliveries, reader)).toBe(false)
+  })
+
   it('shows the account settings to exactly the connections that may change them', () => {
     const { effects } = TOOL_CATALOG.get_account
     const update = TOOL_CATALOG.update_profile
@@ -1395,17 +1687,21 @@ describe('annotations', () => {
       'get_account',
       'search_files',
       'get_file',
+      'summarize_files',
       'read_file',
+      // These two hand out a download and change nothing.
+      'create_download_url',
       'list_folders',
       'list_tags',
       'list_short_links',
-      // It hands out a download of everything and changes nothing.
+      'list_integrations',
       'export_account',
       'list_invites',
       'list_users',
       'get_user',
       'list_roles',
       'get_instance_settings',
+      'get_instance_status',
       'search_audit_log',
     ])
     for (const name of readTools) {
@@ -1433,8 +1729,13 @@ describe('annotations', () => {
       'update_profile',
       'save_upload_profile',
       'delete_upload_profile',
+      // A new secret cuts off whatever used the old one, and a webhook's new
+      // address leaves the old one without its events.
+      'save_api_token',
+      'save_webhook',
+      'delete_integration',
       'revoke_invite',
-      // Every administration write, whatever it changes.
+      // Every administration write but indexing and mail.
       'create_user',
       'update_user',
       'delete_user',
@@ -1446,7 +1747,7 @@ describe('annotations', () => {
     ])
   })
 
-  it('marks every administration write destructive, but the test email and a plain invite', () => {
+  it('marks every administration write destructive, but indexing, mail and a plain invite', () => {
     const writes = TOOL_NAMES.filter((name) => {
       const row: ToolRow = TOOL_CATALOG[name]
       return (
@@ -1456,14 +1757,22 @@ describe('annotations', () => {
     })
     expect(
       writes.filter((name) => !TOOL_CATALOG[name].annotations.destructive)
-    ).toEqual(['send_test_email'])
-    // Sending mail destroys nothing, but it leaves Flare.
-    expect(TOOL_CATALOG.send_test_email.annotations).toEqual({
+    ).toEqual(['manage_search_index', 'send_test_email', 'retry_emails'])
+    // Either action undoes the other, and no file changes.
+    expect(TOOL_CATALOG.manage_search_index.annotations).toEqual({
       readOnly: false,
       destructive: false,
-      idempotent: false,
-      openWorld: true,
+      idempotent: true,
+      openWorld: false,
     })
+    // Sending mail destroys nothing, but it leaves Flare.
+    for (const name of ['send_test_email', 'retry_emails'] as const)
+      expect(TOOL_CATALOG[name].annotations, name).toEqual({
+        readOnly: false,
+        destructive: false,
+        idempotent: false,
+        openWorld: true,
+      })
     // An invite on its own adds a way in that can be revoked.
     expect(TOOL_CATALOG.create_invite.annotations).toEqual({
       readOnly: false,
@@ -1497,6 +1806,43 @@ describe('annotations', () => {
     })
   })
 
+  it('marks exactly the writes that do more when repeated as not idempotent', () => {
+    expect(tools(({ annotations }) => !annotations.idempotent)).toEqual([
+      // Another file, paste, URL, tag, link, folder or archive each time.
+      // The same folder is only ever created once.
+      'upload_file',
+      'create_paste',
+      'create_upload_url',
+      'save_tag',
+      'create_short_link',
+      'extract_archive',
+      'create_archive',
+      'save_upload_profile',
+      // Another token or webhook, and another secret with `new_secret`.
+      'save_api_token',
+      'save_webhook',
+      'create_invite',
+      'create_user',
+      'update_user',
+      'save_role',
+      // Another email each time.
+      'send_test_email',
+      'retry_emails',
+      // Each published draft replaces the one a restore would bring back.
+      'update_instance_appearance',
+    ])
+  })
+
+  it('marks renaming a file and saving a folder as organizing that can be repeated and undone', () => {
+    for (const name of ['rename_file', 'save_folder', 'move_files'] as const)
+      expect(TOOL_CATALOG[name].annotations, name).toEqual({
+        readOnly: false,
+        destructive: false,
+        idempotent: true,
+        openWorld: false,
+      })
+  })
+
   it('marks no tool both read-only and destructive', () => {
     expect(
       tools(
@@ -1511,7 +1857,10 @@ describe('annotations', () => {
       'set_folder_sharing',
       'create_short_link',
       'update_short_link',
+      // It sends what happens in the account to an outside address.
+      'save_webhook',
       'send_test_email',
+      'retry_emails',
     ])
   })
 
@@ -1595,6 +1944,7 @@ describe('where a scope works', () => {
       'files:share',
       'files:delete',
       'account:write',
+      'integrations:write',
       'invites:write',
       'admin:read',
       'admin:users',
@@ -1733,6 +2083,19 @@ describe('scopeAvailable', () => {
         ORDINARY_PERMISSIONS.filter(
           (permission) =>
             !['profile.update', 'uploadProfiles.manage'].includes(permission)
+        ),
+      ],
+    ],
+    [
+      'integrations:write',
+      // Tokens, with the agents, and webhooks each stand alone.
+      [['tokens.manage'], ['webhooks.manage']],
+      [
+        [],
+        ['uploadProfiles.manage'],
+        ORDINARY_PERMISSIONS.filter(
+          (permission) =>
+            !['tokens.manage', 'webhooks.manage'].includes(permission)
         ),
       ],
     ],

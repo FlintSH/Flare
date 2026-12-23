@@ -1,29 +1,31 @@
+import type { Prisma } from '@prisma/client'
+
 import { changeConfig } from '@/lib/config'
 import { CLASSIC_PALETTE } from '@/lib/customization/legacy-appearance'
+import { lockSettings } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 
-import type { AppearanceCommand, CustomizationState } from './schema'
+import type { AppearanceCommand } from './schema'
 import { transitionAppearance } from './state'
 
-export interface SaveAppearanceOptions {
-  /**
-   * A caller's own refusal, given the studio state as saved and as the
-   * command leaves it, under the settings lock and before anything is saved.
-   */
-  check?: (current: CustomizationState, next: CustomizationState) => void
-}
+/**
+ * A caller's own last check. It runs in the saving transaction, under the
+ * settings lock and before anything is saved, and refuses by throwing.
+ */
+export type LastCheck = (tx: Prisma.TransactionClient) => Promise<void>
 
 export async function saveAppearance(
   command: AppearanceCommand,
-  options: SaveAppearanceOptions = {}
+  check?: LastCheck
 ) {
   return prisma.$transaction(async (tx) => {
+    await lockSettings(tx)
+    await check?.(tx)
     const saved = await changeConfig(tx, (config) => {
       const customization = transitionAppearance(
         config.settings.customization,
         command
       )
-      options.check?.(config.settings.customization, customization)
       return {
         ...config,
         settings: {

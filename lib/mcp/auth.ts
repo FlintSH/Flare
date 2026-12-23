@@ -66,7 +66,12 @@ async function tokenPrincipal(
   const account = accountFrom(token.user, policy)
   if (account.emailAccessRequired) return null
   const scopes = await usableScopes(token.scopes)
-  setAuditActor({ id: account.id, name: account.name, tokenId: token.id })
+  setAuditActor({
+    id: account.id,
+    name: account.name,
+    tokenId: token.id,
+    agent: token.name,
+  })
   const user: AuthenticatedUser = {
     ...authenticated(account, 'token'),
     apiToken: {
@@ -113,7 +118,12 @@ async function connectionPrincipal(
   const credentialKey = connectionKey(connection.id)
   const scopes = await usableScopes(effectiveScopes(connection.scopes, pair))
   // The audit actor has one place for a credential; the key says which kind.
-  setAuditActor({ id: account.id, name: account.name, tokenId: credentialKey })
+  setAuditActor({
+    id: account.id,
+    name: account.name,
+    tokenId: credentialKey,
+    agent: connection.clientName,
+  })
   const user: AuthenticatedUser = {
     ...authenticated(account, 'agent'),
     agentConnection: { id: connection.id, scopes },

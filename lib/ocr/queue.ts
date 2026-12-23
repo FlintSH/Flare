@@ -246,6 +246,9 @@ class OCRQueue {
             actorId: context.actorId,
             actorName: context.actorName,
             tokenId: context.tokenId,
+            via: context.via,
+            agent: context.agent,
+            tool: context.tool,
           }
         : { actorName: 'System' },
       onDemand,

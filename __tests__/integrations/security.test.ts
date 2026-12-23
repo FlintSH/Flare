@@ -81,6 +81,7 @@ describe('scoped API tokens', () => {
       'files:share',
       'files:delete',
       'account:write',
+      'integrations:write',
       'invites:write',
       'admin:read',
       'admin:users',
@@ -109,6 +110,7 @@ describe('scoped API tokens', () => {
       'files:share',
       'files:delete',
       'account:write',
+      'integrations:write',
       'mcp',
     ]
     for (const [method, path] of [
@@ -124,6 +126,12 @@ describe('scoped API tokens', () => {
       ['GET', '/api/profile/export'],
       ['POST', '/api/profile/avatar'],
       ['POST', '/api/upload-profiles'],
+      // Nor does managing tokens and webhooks: a token could otherwise make
+      // itself a stronger one.
+      ['GET', '/api/integrations'],
+      ['POST', '/api/integrations'],
+      ['GET', '/api/profile/sharex'],
+      ['POST', '/api/profile/upload-token'],
       ['POST', '/api/mcp'],
     ])
       expect(

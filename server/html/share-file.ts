@@ -69,6 +69,7 @@ const sharedFileFields = {
   ...embedFileFields,
   path: true,
   uploadOptions: true,
+  uploadedByAgent: true,
   folderId: true,
   user: { select: { name: true, image: true, preferences: true } },
 } satisfies Prisma.FileSelect
@@ -133,10 +134,14 @@ function stageHeight(style: ShareStyle, showFooter: boolean): string {
     : '[--stage-max:max(16rem,calc(100dvh-17rem))] sm:[--stage-max:max(18rem,calc(100dvh-12rem))]'
 }
 
-function renderUploaderChip(uploader: {
+interface Uploader {
   name: string
   image?: string
-}): string {
+  /** An AI agent uploaded the file for them, and the instance says so. */
+  viaAgent: boolean
+}
+
+function renderUploaderChip(uploader: Uploader): string {
   const initial = escapeHtml(uploader.name.charAt(0) || '?')
   const initialClass =
     'h-full w-full items-center justify-center rounded-full bg-muted text-xs'
@@ -149,7 +154,11 @@ function renderUploaderChip(uploader: {
   return `<div class="flex min-w-0 items-center gap-2">
 <span class="shrink-0 text-sm text-muted-foreground max-[359px]:sr-only">Uploaded by</span>
 <span class="relative flex h-7 w-7 shrink-0 overflow-hidden rounded-full">${avatarInner}</span>
-<span class="min-w-0 max-w-40 truncate text-sm font-medium">${escapeHtml(uploader.name)}</span>
+<span class="min-w-0 max-w-40 text-left text-sm font-medium leading-4"><span class="block truncate">${escapeHtml(uploader.name)}</span>${
+    uploader.viaAgent
+      ? ' <span class="block truncate text-xs font-normal leading-4 text-muted-foreground">via AI agent</span>'
+      : ''
+  }</span>
 </div>`
 }
 
@@ -479,7 +488,7 @@ function renderShareLayout({
   type: string
   size: string
   expiresAt: Date | null
-  uploader: { name: string; image?: string }
+  uploader: Uploader
   compact: boolean
   showFooter: boolean
   backLink: PublicBackLinkTarget | null
@@ -762,6 +771,7 @@ export async function renderFileSharePage(
     uploader: {
       name: file.user?.name || 'Anonymous',
       image: file.user?.image || undefined,
+      viaAgent: file.uploadedByAgent && appearance.sharing.showAgent,
     },
     compact,
     showFooter,

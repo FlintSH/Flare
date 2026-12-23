@@ -5,6 +5,7 @@ import {
   type AuditInput,
   auditSettled,
   configureAuditWriter,
+  recordAudit,
   setAuditOutcome,
   setAuditTarget,
 } from '@/lib/audit'
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   user: vi.fn(),
   everyone: vi.fn(),
   file: vi.fn(),
+  agentUploads: vi.fn(),
   queryRaw: vi.fn(),
   fileListPage: vi.fn(),
   accountFileTypes: vi.fn(),
@@ -61,7 +63,7 @@ vi.mock('@/lib/database/prisma', () => ({
     agentConnection: { update: mocks.connectionUpdate },
     user: { findUnique: mocks.user },
     role: { findUnique: mocks.everyone },
-    file: { findUnique: mocks.file },
+    file: { findUnique: mocks.file, findMany: mocks.agentUploads },
     $queryRaw: mocks.queryRaw,
   },
 }))
@@ -112,6 +114,7 @@ const account = {
 }
 const storedToken = (id: string, scopes: string[]) => ({
   id,
+  name: 'Nightly backup',
   userId: account.id,
   scopes,
   profileId: null,
@@ -234,6 +237,7 @@ beforeEach(() => {
     permissions: [...DEFAULT_PERMISSIONS],
   })
   mocks.queryRaw.mockResolvedValue([])
+  mocks.agentUploads.mockResolvedValue([])
   mocks.listFolders.mockResolvedValue([])
   mocks.listTags.mockResolvedValue([])
   mocks.accountFileTypes.mockResolvedValue([])
@@ -929,9 +933,38 @@ describe.each(ERAS)(
           method: 'POST',
           route: '/api/mcp',
           status: 200,
-          details: { tokenId: 'token-read', durationMs: expect.any(Number) },
+          // Which agent made it, and with which tool.
+          via: 'mcp',
+          details: {
+            tokenId: 'token-read',
+            agent: 'Nightly backup',
+            tool: 'search_files',
+            durationMs: expect.any(Number),
+          },
         }),
       ])
+    })
+
+    it('marks what a service records on the way as well', async () => {
+      mocks.fileListPage.mockImplementation(async () => {
+        await recordAudit({
+          action: 'file.updated',
+          category: 'files',
+          outcome: 'success',
+        })
+        return page
+      })
+      await callTool('search_files')
+      const lines = await recorded()
+      expect(lines.map((event) => event.action).sort()).toEqual([
+        'file.updated',
+        'mcp.search_files',
+      ])
+      for (const event of lines)
+        expect(event).toMatchObject({
+          via: 'mcp',
+          details: { agent: 'Nightly backup', tool: 'search_files' },
+        })
     })
 
     it('covers the whole call in its duration', async () => {
@@ -1068,9 +1101,13 @@ describe.each(ERAS)(
           outcome: 'denied',
           status: 401,
           actorName: 'Anonymous',
+          via: 'mcp',
         }),
       ])
       expect(events[0].actorId).toBeUndefined()
+      // The tool is known from the request; whose agent it is, is not.
+      expect(events[0].details).toMatchObject({ tool: 'search_files' })
+      expect(events[0].details?.agent).toBeUndefined()
     })
 
     it('belongs to its own request: outcomes and targets do not carry over', async () => {
@@ -1137,6 +1174,23 @@ describe('audit', () => {
       }),
     ])
     expect(events[0].actorId).toBeUndefined()
+  })
+
+  it('marks a refusal that never reached a tool as the work of an agent, and names none', async () => {
+    await POST(request(rpc('tools/list'), { origin: 'https://evil.example' }))
+    await GET(request(undefined, { method: 'GET' }))
+    await POST(request([toolCall('search_files')]))
+    await POST(request('x'.repeat(1024 * 1024 + 1)))
+    await POST(request(toolCall('drop_database'), { token: null }))
+    const lines = await recorded()
+    expect(lines.map((event) => event.status)).toEqual([
+      403, 405, 400, 413, 401,
+    ])
+    for (const event of lines) {
+      expect(event.via).toBe('mcp')
+      expect(event.details?.agent).toBeUndefined()
+      expect(event.details?.tool).toBeUndefined()
+    }
   })
 
   it('records a body that is not JSON-RPC as a failed mcp.request', async () => {
@@ -1686,7 +1740,9 @@ describe('an agent that signed in through the browser', () => {
       'get_account',
       'search_files',
       'get_file',
+      'summarize_files',
       'read_file',
+      'create_download_url',
       'list_folders',
       'list_tags',
       'list_short_links',
@@ -1744,7 +1800,7 @@ describe('an agent that signed in through the browser', () => {
     expect(mocks.connectionUpdate).not.toHaveBeenCalled()
   })
 
-  it('records a call under the account and the connection', async () => {
+  it('records a call under the account, the connection and the name it goes by', async () => {
     await (
       await POST(request(toolCall('search_files'), { token: 'fla_SignedIn' }))
     ).text()
@@ -1755,8 +1811,11 @@ describe('an agent that signed in through the browser', () => {
         outcome: 'success',
         actorId: 'user-1',
         actorName: 'Alex',
+        via: 'mcp',
         details: expect.objectContaining({
           tokenId: 'connection:connection-read',
+          agent: 'Claude Code (flare)',
+          tool: 'search_files',
         }),
       }),
     ])

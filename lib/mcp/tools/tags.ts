@@ -56,7 +56,7 @@ const listTagsTool = defineTool({
   name: 'list_tags',
   description:
     'The tags of this account, each with how many files carry it and the rule that adds it automatically, if it has one. Wherever a tool takes a tag, use a name or ID from here. Returns 200 tags a page, ordered by name; pass `next_cursor` back as `cursor` for more.',
-  input: z.object({ cursor: z.string().max(200).optional() }),
+  input: z.strictObject({ cursor: z.string().max(200).optional() }),
   output: z.object({
     tags: z.array(tagRowSchema),
     total: z.number().describe('Tags in the account, across all pages'),
@@ -79,7 +79,7 @@ const saveTag = defineTool({
   name: 'save_tag',
   description:
     'Create a tag, or change one. To create, give `name`. To change, give `tag` and what is new: a `name`, a rule, or both. A rule adds the tag to new uploads by itself: with `rule_source` "filename" when the file name contains `rule_text`, with "ocr" when the text Flare reads from an image contains it. The text is matched as written, ignoring letter case; it is not a pattern. A new or changed rule leaves files already uploaded alone unless `apply_rule_to_existing_files` is true, which adds the tag to every existing file that matches and never removes it. Tag files by hand with tag_files.',
-  input: z.object({
+  input: z.strictObject({
     tag: tagReference
       .optional()
       .describe('The tag to change: its name or ID. Leave out to create a tag'),
@@ -180,7 +180,7 @@ const deleteTagTool = defineTool({
   name: 'delete_tag',
   description:
     'Delete a tag. Its files are kept and only lose the tag, and upload profiles that add it stop adding it. This cannot be undone: creating the tag again does not put it back on those files.',
-  input: z.object({ tag: tagReference.describe('The tag name or ID') }),
+  input: z.strictObject({ tag: tagReference.describe('The tag name or ID') }),
   output: z.object({
     id: z.string(),
     name: z.string(),

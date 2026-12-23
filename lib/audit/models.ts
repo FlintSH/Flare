@@ -229,8 +229,10 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
   SearchIndexFailure: null,
   // What indexing is doing this second, for Settings.
   SearchIndexActivity: null,
-  // Short-lived transfer URLs; the request that makes or uses one is audited.
+  // Short-lived transfer URLs and the files sent to them; the request that
+  // makes or uses one is audited, and so is each file.
   AgentTransfer: null,
+  AgentUpload: null,
   // A worker saves an export's progress every second; the requests that
   // start, cancel and download one are audited.
   DataExport: null,

@@ -22,6 +22,16 @@ function dateValue(value: string, name: string): Date {
   return date
 }
 
+/** What only agents' tools can narrow a list by; a request's query cannot. */
+export type AgentFileFilters = {
+  /** Files directly in any of these folders, by ID; in place of `folder`. */
+  folders?: string[]
+  /** Leaves out files with this tag, by ID. */
+  withoutTag?: string
+  /** Whether an agent uploaded the file through the MCP server. */
+  byAgent?: boolean
+}
+
 /**
  * Keep metadata pages and SQL timeline counts on exactly the same predicates.
  * `visualIds` are the files visual search found for `search`, which match it
@@ -30,7 +40,8 @@ function dateValue(value: string, name: string): Date {
 export function fileListFilters(
   userId: string,
   params: URLSearchParams,
-  visualIds: readonly string[] = []
+  visualIds: readonly string[] = [],
+  { folders, withoutTag, byAgent }: AgentFileFilters = {}
 ) {
   const conditions: Prisma.FileWhereInput[] = []
   const sqlConditions: Prisma.Sql[] = [Prisma.sql`f."userId" = ${userId}`]
@@ -68,6 +79,12 @@ export function fileListFilters(
       )
   }
 
+  if (folders)
+    add(
+      { folderId: { in: folders } },
+      Prisma.sql`f."vaultFolderId" = ANY(${folders}::text[])`
+    )
+
   const tag = params.get('tag')
   if (tag) {
     if (tag === UNTAGGED)
@@ -85,6 +102,20 @@ export function fileListFilters(
             AND ft.excluded = false AND tag."userId" = ${userId})`
       )
   }
+
+  if (withoutTag !== undefined)
+    add(
+      { tags: { none: { tagId: withoutTag, excluded: false } } },
+      Prisma.sql`NOT EXISTS (SELECT 1 FROM "VaultFileTag" ft
+        WHERE ft."fileId" = f.id AND ft."tagId" = ${withoutTag}
+          AND ft.excluded = false)`
+    )
+
+  if (byAgent !== undefined)
+    add(
+      { uploadedByAgent: byAgent },
+      Prisma.sql`f."uploadedByAgent" = ${byAgent}`
+    )
 
   const search = params.get('search') || ''
   if (search)

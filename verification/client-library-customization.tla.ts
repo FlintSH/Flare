@@ -13,6 +13,8 @@
  *    and `lib/files/bulk.ts` (`eachFile`, `sharedAccess`, `sharedExpiry`).
  * 4. `lib/customization/state.ts` (`transitionAppearance` optimistic concurrency
  *    revision monotonicity, restore symmetry, reset-theme draft preservation).
+ *    Who saves its result, and under which lock, is in
+ *    `customization-saves.tla.ts`.
  */
 import {
   onOpenSheet,

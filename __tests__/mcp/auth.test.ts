@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { auditContext } from '@/lib/audit/context'
+import { type AuditContext, auditContext } from '@/lib/audit/context'
 import { hashApiToken } from '@/lib/integrations/tokens'
 import { authenticateAgent, credentialPrincipal } from '@/lib/mcp/auth'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
@@ -261,16 +261,17 @@ describe('authenticateAgent', () => {
     expect(principal!.user).not.toHaveProperty('sessionVersion')
   })
 
-  it('names the account and the token as the audit actor', async () => {
-    const context: { actorId?: string; actorName?: string; tokenId?: string } =
-      {}
+  it('names the account, the token and its agent as the audit actor', async () => {
+    const context: AuditContext = {}
     await auditContext.run(context, () =>
       authenticateAgent(request('Bearer flr_AgentToken'))
     )
-    expect(context).toMatchObject({
+    expect(context).toEqual({
       actorId: 'user-1',
       actorName: 'Alex',
       tokenId: 'token-1',
+      // The name its owner gave the token.
+      agent: 'Agent',
     })
   })
 
@@ -578,14 +579,14 @@ describe('authenticateAgent with the access token of a sign-in', () => {
     expect(serialized).not.toContain('alex@example.com')
   })
 
-  it('names the account and the connection as the audit actor', async () => {
-    const context: { actorId?: string; actorName?: string; tokenId?: string } =
-      {}
+  it('names the account, the connection and its agent as the audit actor', async () => {
+    const context: AuditContext = {}
     await auditContext.run(context, () => authenticate())
     expect(context).toEqual({
       actorId: 'user-1',
       actorName: 'Alex',
       tokenId: 'connection:connection-1',
+      agent: 'Claude Code (flare)',
     })
   })
 

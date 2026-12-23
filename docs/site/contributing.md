@@ -656,15 +656,25 @@ It reads those pages and compares them to:
 
 A failure prints each missing or wrong table row as the page should have it; paste the rows, then rewrite the surrounding prose to match the change. The test needs no database. It does not cover tool arguments, error messages, redirect URI rules, or interface labels, so read the tools, the modules under `lib/oauth`, and the components you changed against the pages yourself.
 
-The MCP database suite needs its own disposable PostgreSQL database, named exactly `flare_mcp_test` on `localhost` or `127.0.0.1`. It deletes every account, role, saved setting, and event there before each case:
+Three MCP suites need a disposable PostgreSQL database each, on `localhost` or `127.0.0.1` and named exactly as below. Each deletes every account, role, saved setting, and event in its database before each case:
+
+| Suite                                      | Variable                           | Database                   | What it runs against real PostgreSQL                                                                                                                                                                                     |
+| ------------------------------------------ | ---------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `__tests__/mcp/database.test.ts`           | `FLARE_MCP_DATABASE_URL`           | `flare_mcp_test`           | Tokens, transfer URLs, search, and agent sign-in: registration, consent to a working connection, codes, refresh tokens, revocation, everything that ends an account's agents, pairs of operations that race, and cleanup |
+| `__tests__/mcp/tools-database.test.ts`     | `FLARE_MCP_TOOLS_DATABASE_URL`     | `flare_mcp_tools_test`     | What the tools read and change: files chosen by filter, profiles, tokens and webhooks, folder paths, logos, instance status, and the audit events of each                                                                |
+| `__tests__/mcp/transfers-database.test.ts` | `FLARE_MCP_TRANSFERS_DATABASE_URL` | `flare_mcp_transfers_test` | Upload and download URLs as an agent uses them: the commands it is given, run with `sh` and `curl` against the whole app, with folders, large files in parts, interrupted and repeated runs, and access lost meanwhile   |
 
 ```sh
-export FLARE_MCP_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_mcp_test'
-DATABASE_URL="$FLARE_MCP_DATABASE_URL" bun x prisma migrate deploy
-bun x vitest run __tests__/mcp/database.test.ts
+for suite in '' TOOLS_ TRANSFERS_; do
+  name="FLARE_MCP_${suite}DATABASE_URL"
+  database="flare_mcp_$(echo "$suite" | tr 'A-Z' 'a-z')test"
+  export "$name=postgresql://flare_test@127.0.0.1:5432/$database"
+  DATABASE_URL="postgresql://flare_test@127.0.0.1:5432/$database" bun x prisma migrate deploy
+done
+bun x vitest run __tests__/mcp/database.test.ts __tests__/mcp/tools-database.test.ts __tests__/mcp/transfers-database.test.ts
 ```
 
-Without `FLARE_MCP_DATABASE_URL` the suite is skipped; CI supplies it. Besides tokens, transfer URLs, and search, it runs agent sign-in against real PostgreSQL: registration, consent to a working connection, codes, refresh tokens, revocation, everything that ends an account's agents, pairs of operations that race, and cleanup. The other suites in `__tests__/mcp` and those in `__tests__/oauth` run without a database.
+A suite without its variable is skipped; CI supplies all three. The other suites in `__tests__/mcp` and those in `__tests__/oauth` run without a database.
 
 The screenshots under `docs/images/agents/` and the recording `.github/assets/agents/connect-agent.webm` come from a production build on a disposable instance, signed in as a demonstration account. They follow the conventions of the invite captures: dark scheme, a 1440×1000 window, 390×844 for the phone, dialogs and the sign-in cards photographed as elements, and the recording at 1440×1000. To refresh them:
 
@@ -675,7 +685,7 @@ The screenshots under `docs/images/agents/` and the recording `.github/assets/ag
 - **Hide the token before it is painted.** **Use a token instead** shows the new token once, inside the commands. Hide the entire token with an opaque mask before taking the screenshot. Another option uses capture-only CSS: a script installed before the app's own marks every `flr_` token on the page as a [CSS custom highlight](https://developer.mozilla.org/docs/Web/CSS/::highlight) and draws it transparent with a blur, without changing the app's markup. Signing in puts no token on screen, so the recording needs none of this.
 - **Leave nothing that works.** Delete the token `connect-steps.webp` created, sign the clients out or disconnect them when the pictures are done, and never photograph a token that still works. The recording disconnects its agent on screen.
 - **Mind the limits.** An account may sign in 20 times in 15 minutes, and one address may register 10 clients an hour for each redirect host. Keep the session cookies between browser contexts, and let each client register once.
-- **Make the audit events first.** `audit-mcp.webp` shows the `mcp` category after two demonstration tokens worked on the files: reads, an upload, a move, tagging, a sharing change, and one deletion the read-only token was refused.
+- **Make the audit events first.** `audit-mcp.webp` and `audit/audit-agent-event.webp` show what **Local demo** did. With **Everything in my account** it uploads a folder through an upload URL, tags the files, shares the folder, and saves an upload profile; put back on **Read only**, it is refused a deletion. `sharing/share-page-agent.webp` is the page of one of those files, with **Show AI agent** published.
 - **Review each image** for stale labels, clipped text, and anything private, and every frame of the recording, then update the transcript in [Demos](/demos#connect-an-agent) if the recorded steps change. `settings-mcp-server.webp` is the whole card, with the note under the **Server URL** that only an address that is not a public HTTPS one shows.
 
 ## Navigation browser checks

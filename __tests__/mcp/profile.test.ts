@@ -2309,7 +2309,7 @@ describe('save_upload_profile', () => {
           })
         ).message
       ).toBe(
-        'No upload profile matches "Ghost". Call get_account to see the upload profiles.'
+        'No upload profile matches "Ghost". Call get_account to see the upload profiles, or save_upload_profile to create it.'
       )
       profiles = [saved('p-a', 'Work'), saved('p-b', 'WORK')]
       expect(
@@ -2819,7 +2819,7 @@ describe('save_upload_profile', () => {
         folder: 'Elsewhere',
       })
       expect(error.message).toBe(
-        'No folder matches "Elsewhere". Call list_folders to see the folders and their paths.'
+        'No folder matches "Elsewhere". Call list_folders to see the folders and their paths, or save_folder to create it.'
       )
       expectNothingChanged()
     })
@@ -3017,7 +3017,7 @@ describe('delete_upload_profile', () => {
   it('deletes nothing for a name that matches no profile', async () => {
     const error = await refusal('delete_upload_profile', { profile: 'Ghost' })
     expect(error.message).toBe(
-      'No upload profile matches "Ghost". Call get_account to see the upload profiles.'
+      'No upload profile matches "Ghost". Call get_account to see the upload profiles, or save_upload_profile to create it.'
     )
     expect(mocks.profiles).toHaveBeenCalledWith(
       expect.objectContaining({ where: { userId: 'owner' } })

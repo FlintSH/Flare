@@ -1,10 +1,11 @@
 import { Prisma } from '@prisma/client'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setAuditTarget } from '@/lib/audit'
 import { type AuditContext, auditContext } from '@/lib/audit/context'
 import type { FolderView } from '@/lib/folders/schema'
 import { HttpError } from '@/lib/http/errors'
+import { BATCH_LIMIT } from '@/lib/library/contract'
 import { loggers } from '@/lib/logger'
 import {
   TOOL_CATALOG,
@@ -23,6 +24,12 @@ import type { TagView } from '@/lib/tags/schema'
 
 const mocks = vi.hoisted(() => ({
   files: vi.fn(),
+  count: vi.fn(),
+  find: vi.fn(),
+  stored: vi.fn(),
+  rename: vi.fn(),
+  types: vi.fn(),
+  visual: vi.fn(),
   folders: vi.fn(),
   move: vi.fn(),
   tags: vi.fn(),
@@ -34,13 +41,23 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
 }))
 vi.mock('@/lib/database/prisma', () => ({
-  prisma: { file: { findMany: mocks.files } },
+  prisma: {
+    file: {
+      findMany: mocks.files,
+      count: mocks.count,
+      findUnique: mocks.stored,
+      updateMany: mocks.rename,
+    },
+  },
 }))
-vi.mock('@/lib/files/delivery', () => ({ findFile: vi.fn() }))
+vi.mock('@/lib/files/delivery', () => ({ findFile: mocks.find }))
+vi.mock('@/lib/files/list', () => ({ accountFileTypes: mocks.types }))
+vi.mock('@/lib/search/visual/search', () => ({ visualMatchIds: mocks.visual }))
 vi.mock('@/lib/folders/service', () => ({
   listFolders: mocks.folders,
   moveFilesToFolder: mocks.move,
   createFolder: vi.fn(),
+  ensureFolderPaths: vi.fn(),
   updateFolder: vi.fn(),
   deleteFolder: vi.fn(),
 }))
@@ -61,7 +78,7 @@ vi.mock('@/lib/files/expiry', () => ({
   scheduleFileExpiration: mocks.schedule,
   cancelFileExpiration: mocks.cancel,
 }))
-// The real settings schema reads the arguments, as it reads the route's body.
+// The real schemas read the arguments, as they read the routes' bodies.
 vi.mock('@/lib/files/manage', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/files/manage')>()),
   updateFileSettings: mocks.settings,
@@ -169,15 +186,40 @@ const tag = (id: string, name: string): TagView => ({
 
 const missing = new HttpError(404, 'File not found')
 
+/** What the library finds for the filters of a call, whatever they are. */
+let matching: { id: string; name: string }[]
+
+const many = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `m${index + 1}`,
+    name: `${index + 1}.png`,
+  }))
+
 beforeEach(() => {
   vi.resetAllMocks()
   vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
+  matching = []
   mocks.files.mockImplementation(
-    async ({ where }: { where: { id: { in: string[] }; userId: string } }) =>
-      where.userId === 'owner'
-        ? library.filter((file) => where.id.in.includes(file.id))
+    async ({
+      where,
+      take,
+    }: {
+      where: { id: { in: string[] }; userId: string }
+      take?: number
+    }) => {
+      // Only a list found by filters is cut to a length.
+      if (take !== undefined)
+        return where.id?.in.length === 0 ? [] : matching.slice(0, take)
+      return where.userId === 'owner'
+        ? [...library, ...matching].filter((file) =>
+            where.id.in.includes(file.id)
+          )
         : []
+    }
   )
+  mocks.count.mockImplementation(async () => matching.length)
+  mocks.types.mockResolvedValue(['image/png', 'image/webp', 'text/plain'])
+  mocks.visual.mockResolvedValue([])
   mocks.folders.mockResolvedValue([
     folder('f-work', 'Work'),
     folder('f-reports', 'Reports', 'f-work'),
@@ -275,16 +317,250 @@ describe('move_files', () => {
     })
   })
 
-  it('takes at most 50 files and says the move is all or nothing', async () => {
-    const ids = Array.from({ length: 51 }, (_, index) => `f${index}`)
-    await expect(
-      call('move_files', { files: ids, folder: 'Work' })
-    ).rejects.toThrow()
-    await expect(
-      call('move_files', { files: [], folder: 'Work' })
-    ).rejects.toThrow()
+  it('takes as many files as one selection in the library, and says the move is all or nothing', async () => {
+    matching = many(BATCH_LIMIT + 1)
+    const ids = matching.map(({ id }) => id)
+    for (const files of [ids, []])
+      await expect(
+        call('move_files', { files, folder: 'Work' })
+      ).rejects.toMatchObject({ name: 'ZodError' })
     expect(mocks.move).not.toHaveBeenCalled()
-    expect(tool('move_files').description).toMatch(/All or nothing/)
+    mocks.move.mockResolvedValue(BATCH_LIMIT)
+    const { structured } = await call('move_files', {
+      files: ids.slice(1),
+      folder: 'Work',
+    })
+    expect(mocks.move).toHaveBeenCalledOnce()
+    expect(structured.moved).toBe(100)
+    expect(tool('move_files').description).toContain(
+      'If one ID is not a file of this account, no file moves.'
+    )
+  })
+})
+
+// What a batch does with the files it finds is in selection.test.ts.
+describe('files named by filters', () => {
+  it("reads the filters as search_files does, among the account's own files", async () => {
+    matching = many(2)
+    mocks.visual.mockResolvedValue(['seen'])
+    await call('delete_files', {
+      matching: {
+        query: 'invoice',
+        type: 'image',
+        folder: 'Work/Reports',
+        tag: 'Old',
+        without_tag: '2026',
+        visibility: 'password',
+        uploaded_after: '2026-01-01T00:00:00Z',
+        uploaded_before: '2026-06-30T12:00:00+02:00',
+        uploaded_by: 'agent',
+      },
+      expected_total: 2,
+    })
+    expect(mocks.visual).toHaveBeenCalledExactlyOnceWith('owner', 'invoice')
+    const [query] = mocks.files.mock.calls[0]
+    expect(query).toMatchObject({
+      orderBy: [{ uploadedAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+      where: { userId: 'owner' },
+    })
+    expect(query.where.AND).toHaveLength(8)
+    expect(query.where.AND).toEqual(
+      expect.arrayContaining([
+        { folderId: 'f-reports', folder: { userId: 'owner' } },
+        {
+          tags: {
+            some: { tagId: 't-old', excluded: false, tag: { userId: 'owner' } },
+          },
+        },
+        { tags: { none: { tagId: 't-2026', excluded: false } } },
+        { uploadedByAgent: true },
+        {
+          OR: [
+            { name: { contains: 'invoice', mode: 'insensitive' } },
+            { ocrText: { contains: 'invoice', mode: 'insensitive' } },
+            { id: { in: ['seen'] } },
+          ],
+        },
+        { mimeType: { in: ['image/png', 'image/webp'] } },
+        {
+          uploadedAt: {
+            gte: new Date('2026-01-01T00:00:00Z'),
+            lte: new Date('2026-06-30T10:00:00Z'),
+          },
+        },
+        { OR: [{ password: { not: null } }] },
+      ])
+    )
+  })
+
+  it('finds nothing for a type the account has not, and refuses a folder or tag that does not exist', async () => {
+    matching = many(3)
+    await expect(
+      call('delete_files', { matching: { type: 'video' }, expected_total: 3 })
+    ).rejects.toThrow(/these filters match 0 files, not 3/)
+    await expect(
+      call('delete_files', {
+        matching: { folder: 'Nowhere' },
+        expected_total: 3,
+      })
+    ).rejects.toThrow(/No folder matches "Nowhere"/)
+    await expect(
+      call('delete_files', {
+        matching: { without_tag: 'Nothing' },
+        expected_total: 3,
+      })
+    ).rejects.toThrow(/No tag matches "Nothing"/)
+    expect(mocks.remove).not.toHaveBeenCalled()
+  })
+})
+
+describe('a batch that takes long', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('stops before clients stop waiting, and says which files are left', async () => {
+    mocks.remove.mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + 30_000)
+    })
+    const { structured } = await call('delete_files', {
+      files: ['f1', 'f2', 'f3'],
+    })
+    expect(mocks.remove).toHaveBeenCalledTimes(2)
+    expect(structured.results).toEqual([
+      { id: 'f1', name: 'one.png', ok: true },
+      { id: 'f2', name: 'two.txt', ok: true },
+      {
+        id: 'f3',
+        name: 'three.pdf',
+        ok: false,
+        error: 'Not reached in time. Call again for this file.',
+      },
+    ])
+  })
+})
+
+describe('rename_file', () => {
+  /** The file the library has, and the name the last call saved. */
+  let file: { id: string; name: string; userId: string }
+
+  beforeEach(() => {
+    file = { id: 'f1', name: 'draft.pdf', userId: 'owner' }
+    mocks.find.mockImplementation(
+      async (where: { id?: string; userUrlId?: string; filename?: string }) =>
+        where.id === file.id ||
+        (where.userUrlId === 'alex' && where.filename === 'x7Yz.pdf')
+          ? file
+          : null
+    )
+    mocks.stored.mockImplementation(async () => ({ name: file.name }))
+    mocks.rename.mockResolvedValue({ count: 1 })
+  })
+
+  it.each([
+    ['its ID', 'f1'],
+    ['its share URL', 'https://flare.test/alex/x7Yz.pdf'],
+    ['its path', '/alex/x7Yz.pdf'],
+  ])('renames the file named by %s', async (_how, reference) => {
+    const { structured, audit } = await call('rename_file', {
+      file: reference,
+      name: ' Q3 report.pdf ',
+    })
+    expect(mocks.rename).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'f1', userId: 'owner' },
+      data: { name: 'Q3 report.pdf' },
+    })
+    expect(structured).toEqual({
+      id: 'f1',
+      name: 'Q3 report.pdf',
+      previous_name: 'draft.pdf',
+    })
+    expect(audit).toMatchObject({
+      targetType: 'file',
+      targetId: 'f1',
+      targetName: 'Q3 report.pdf',
+    })
+  })
+
+  it.each([
+    ['draft.pdf', 'Q3 report', 'Q3 report.pdf'],
+    ['backup.tar.gz', 'December', 'December.tar.gz'],
+    ['Makefile', 'Makefile.old', null],
+    ['draft.pdf', 'report.txt', null],
+    ['backup.tar.gz', 'December.gz', null],
+    ['notes', 'plans', 'plans'],
+  ])(
+    'takes %s to "%s" with the extension it has',
+    async (before, wanted, after) => {
+      file.name = before
+      const renamed = call('rename_file', { file: 'f1', name: wanted })
+      if (after === null) {
+        await expect(renamed).rejects.toMatchObject({
+          status: 400,
+          message: 'Keep the original file extension.',
+        })
+        expect(mocks.rename).not.toHaveBeenCalled()
+      } else expect((await renamed).structured.name).toBe(after)
+    }
+  )
+
+  it.each([
+    ['only spaces', '   ', 'Enter a file name.'],
+    [
+      'a slash',
+      'reports/q3',
+      'Remove slashes, control characters and trailing periods.',
+    ],
+    [
+      'a line break',
+      'q3\nreport',
+      'Remove slashes, control characters and trailing periods.',
+    ],
+    [
+      'a trailing period',
+      'q3.',
+      'Remove slashes, control characters and trailing periods.',
+    ],
+    [
+      'more characters than the route takes, once it has its extension',
+      'x'.repeat(252),
+      'Use 255 characters or fewer.',
+    ],
+  ])(
+    'refuses a name with %s, in the words of the route',
+    async (_what, name, message) => {
+      await expect(
+        call('rename_file', { file: 'f1', name })
+      ).rejects.toMatchObject({ name: 'ZodError', issues: [{ message }] })
+      expect(mocks.rename).not.toHaveBeenCalled()
+    }
+  )
+
+  it("takes the longest name the route takes, and never touches another account's file", async () => {
+    const name = 'x'.repeat(251)
+    const { structured } = await call('rename_file', { file: 'f1', name })
+    expect(structured.name).toBe(`${name}.pdf`)
+    mocks.rename.mockClear()
+
+    file.userId = 'stranger'
+    for (const reference of ['f1', 'ghost'])
+      await expect(
+        call('rename_file', { file: reference, name: 'mine.pdf' })
+      ).rejects.toThrow(
+        `No file of this account matches "${reference}". Use search_files to find it.`
+      )
+    expect(mocks.rename).not.toHaveBeenCalled()
+  })
+
+  it('says when the file was deleted before its name was saved', async () => {
+    mocks.rename.mockResolvedValue({ count: 0 })
+    await expect(
+      call('rename_file', { file: 'f1', name: 'late.pdf' })
+    ).rejects.toMatchObject({ status: 404, message: 'File not found' })
   })
 })
 

@@ -33,10 +33,12 @@ describe('audit log filters', () => {
       category: 'files',
       action: 'file.delete',
       outcome: 'denied',
+      via: 'mcp',
       range: 'custom',
       from: '2026-03-01T08:00',
       to: '2026-03-02T18:30',
       actorId: 'user-1',
+      agent: 'Claude Code',
       targetId: 'file-9',
       requestId: 'req-3',
     }
@@ -47,10 +49,20 @@ describe('audit log filters', () => {
     )
   })
 
+  it('reads an address that names an agent as what AI agents did', () => {
+    const agent = { ...emptyFilters, via: 'mcp', agent: 'Claude Code' }
+    expect(fromQuery('agent=Claude+Code')).toEqual(agent)
+    expect(fromQuery('via=mcp&agent=Claude+Code')).toEqual(agent)
+    // Whatever else the address says: no other source has agents.
+    expect(fromQuery('via=web&agent=Claude+Code')).toEqual(agent)
+    expect(filtersToAddress(agent).toString()).toBe('via=mcp&agent=Claude+Code')
+    expect(fromQuery('via=mcp')).toEqual({ ...emptyFilters, via: 'mcp' })
+  })
+
   it('shows the whole log for an address it does not understand', () => {
     expect(
       fromQuery(
-        'outcome=maybe&range=90&from=2026-03-01T08:00&to=yesterday&page=4'
+        'outcome=maybe&via=web&range=90&from=2026-03-01T08:00&to=yesterday&page=4'
       )
     ).toEqual(emptyFilters)
     // Dates count only with a custom range, and only as a local time.
@@ -99,6 +111,17 @@ describe('audit log filters', () => {
       page: '1',
       limit: '50',
     })
+
+    const agent = Object.fromEntries(
+      auditQuery({ ...emptyFilters, via: 'mcp', agent: 'Claude Code' }, 1, NOW)
+    )
+    expect(agent).toEqual({
+      page: '1',
+      limit: '50',
+      via: 'mcp',
+      agent: 'Claude Code',
+    })
+    expect(auditQuerySchema.safeParse(agent).success).toBe(true)
   })
 
   it('counts a date range once', () => {
@@ -111,6 +134,15 @@ describe('audit log filters', () => {
         from: '2026-03-01T08:00',
         to: '2026-03-02T18:30',
       })
+    ).toBe(2)
+  })
+
+  it('counts an agent and the source it implies once', () => {
+    const agents = { ...emptyFilters, via: 'mcp' }
+    expect(countActive(agents)).toBe(1)
+    expect(countActive({ ...agents, agent: 'Claude Code' })).toBe(1)
+    expect(
+      countActive({ ...agents, agent: 'Claude Code', outcome: 'denied' })
     ).toBe(2)
   })
 })

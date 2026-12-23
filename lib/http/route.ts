@@ -1,6 +1,7 @@
 import type { ZodError } from 'zod'
 
 import { auditRequest } from '@/lib/audit'
+import type { AuditVia } from '@/lib/audit/types'
 import { type Logger, loggers } from '@/lib/logger'
 
 import { type CorsKind, applyCors } from './cors'
@@ -36,6 +37,8 @@ export interface RouteContract {
     action?: string | ((request: Request) => string)
     category?: string
     skipSuccess?: boolean
+    /** Marks everything the request does as done through the MCP server. */
+    via?: AuditVia
   }
 }
 

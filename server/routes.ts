@@ -290,8 +290,8 @@ async function handleSpaPage(c: Context): Promise<Response> {
 }
 
 /**
- * Registers all 128 Web-Standard route modules (16 hot-path eager routes and
- * 112 code-split lazy routes), internal SPA bootstrap routes, pure server
+ * Registers all 131 Web-Standard route modules (16 hot-path eager routes and
+ * 115 code-split lazy routes), internal SPA bootstrap routes, pure server
  * redirects, SPA shell routes, Zero-JS public share pages, and 404 fallback
  * onto `app` in strict precedence order.
  */
@@ -664,6 +664,36 @@ export function registerRoutes(app: Hono): void {
   )
 
   // MCP & OAuth
+  mountLazy(
+    app,
+    '/api/mcp/transfer/:ticket/parts/:uploadId/:part',
+    lazyRoute(
+      () =>
+        import('@/app/api/mcp/transfer/[ticket]/parts/[uploadId]/[part]/route')
+    ),
+    (c) => ({
+      ticket: param(c, 'ticket'),
+      uploadId: param(c, 'uploadId'),
+      part: param(c, 'part'),
+    })
+  )
+  mountLazy(
+    app,
+    '/api/mcp/transfer/:ticket/parts',
+    lazyRoute(() => import('@/app/api/mcp/transfer/[ticket]/parts/route')),
+    (c) => ({
+      ticket: param(c, 'ticket'),
+    })
+  )
+  mountLazy(
+    app,
+    '/api/mcp/transfer/:ticket/files/:id',
+    lazyRoute(() => import('@/app/api/mcp/transfer/[ticket]/files/[id]/route')),
+    (c) => ({
+      ticket: param(c, 'ticket'),
+      id: param(c, 'id'),
+    })
+  )
   mountLazy(
     app,
     '/api/mcp/transfer/:ticket',

@@ -33,10 +33,13 @@ interface ParseUploadOptions {
   quotaLimitBytes: number
   // Resolves the destination once the multipart filename is known. The file is
   // never fully buffered, so this runs before the body is streamed to storage.
+  // `fields` holds the form's fields that came before the file. Null reads the
+  // file to its end and keeps nothing of it.
   resolveDestination: (info: {
     filename: string
     mimeType: string
-  }) => Promise<ResolvedDestination>
+    fields: Record<string, string>
+  }) => Promise<ResolvedDestination | null>
   // Called if an aborted or over-limit storage write finishes settling after
   // the bounded response grace window so late-opened files are still removed.
   onLateCleanup?: (filePath: string) => void
@@ -209,7 +212,12 @@ export async function parseSingleFileUpload({
           const destination = await resolveDestination({
             filename: uploadDisplayName(info.filename ?? '') ?? 'file',
             mimeType,
+            fields: { ...fields },
           })
+          if (!destination) {
+            fileStream.resume()
+            return
+          }
           resolvedFilePath = destination.filePath
           if (limitHit || settled || uploadAbort.signal.aborted) {
             fileStream.destroy()

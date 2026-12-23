@@ -79,6 +79,37 @@ describe('share-page footer', () => {
     expect(preview(true)).toContain('Expires in 3 days')
     expect(preview(false)).not.toContain('Expires in')
   })
+
+  it.each(['minimal', 'framed', 'delivery'] as const)(
+    'previews the line about AI agents under the uploader, in the %s style',
+    (defaultStyle) => {
+      const preview = (showAgent: boolean, showUploader = true) =>
+        renderToStaticMarkup(
+          React.createElement(AppearancePreview, {
+            document: {
+              ...DEFAULT_APPEARANCE,
+              sharing: {
+                ...DEFAULT_APPEARANCE.sharing,
+                defaultStyle,
+                showAgent,
+                showUploader,
+              },
+            },
+            creditsFooter: true,
+            mode: 'dark',
+            onModeChange: () => {},
+            protectedPreview: false,
+            onProtectedChange: () => {},
+          })
+        )
+      expect(preview(true)).toMatch(
+        /Uploaded by you<span[^>]*>via AI agent<\/span>/
+      )
+      expect(preview(false)).toContain('Uploaded by you')
+      expect(preview(false)).not.toContain('via AI agent')
+      expect(preview(true, false)).not.toContain('via AI agent')
+    }
+  )
 })
 
 describe('appearance studio links', () => {

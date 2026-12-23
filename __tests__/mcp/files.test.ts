@@ -9,10 +9,7 @@ import type { AgentPrincipal } from '@/lib/mcp/auth'
 import { decodeCursor, encodeCursor } from '@/lib/mcp/results'
 import { type ContentBlock, type ToolContext, ToolError } from '@/lib/mcp/tool'
 import { fileTools, utf8Window } from '@/lib/mcp/tools/files'
-import {
-  MAX_OUTSTANDING_TRANSFERS,
-  TransferLimitError,
-} from '@/lib/mcp/transfer'
+import { MAX_DOWNLOAD_LINKS, TransferLimitError } from '@/lib/mcp/transfer'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { PermissionError } from '@/lib/permissions/server'
 
@@ -21,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   readEntry: vi.fn(),
   entryUrl: vi.fn(),
   findFile: vi.fn(),
+  findFiles: vi.fn(),
   findUser: vi.fn(),
   fileListPage: vi.fn(),
   accountFileTypes: vi.fn(),
@@ -31,10 +29,12 @@ const mocks = vi.hoisted(() => ({
   thumbnail: vi.fn(),
   poster: vi.fn(),
   downloadUrl: vi.fn(),
+  readText: vi.fn(),
+  takeOcrRequest: vi.fn(),
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
-    file: { findUnique: mocks.findFile },
+    file: { findUnique: mocks.findFile, findMany: mocks.findFiles },
     user: { findUnique: mocks.findUser },
   },
 }))
@@ -70,6 +70,8 @@ vi.mock('@/lib/mcp/transfer', async (importOriginal) => ({
   createDownloadUrl: mocks.downloadUrl,
   createEntryUrl: mocks.entryUrl,
 }))
+vi.mock('@/lib/ocr', () => ({ ocrQueue: { request: mocks.readText } }))
+vi.mock('@/lib/ocr/limits', () => ({ takeOcrRequest: mocks.takeOcrRequest }))
 // The library's own archive reader, which the tool only calls.
 vi.mock('@/lib/archives/service', () => ({
   listArchive: mocks.listArchive,
@@ -181,6 +183,7 @@ const tag = (id: string, name: string) => ({
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.fileListPage.mockResolvedValue(pageOf([]))
+  mocks.findFiles.mockResolvedValue([])
   mocks.accountFileTypes.mockResolvedValue([
     'application/pdf',
     'application/zip',
@@ -307,6 +310,60 @@ describe('search_files', () => {
         tag: 'tag-invoice',
         types: 'application/pdf',
       })
+    })
+
+    it.each([
+      [
+        'without_tag',
+        { without_tag: 'invoice' },
+        { withoutTag: 'tag-invoice' },
+      ],
+      ['uploaded_by an agent', { uploaded_by: 'agent' }, { byAgent: true }],
+      [
+        'subfolders',
+        { folder: 'Work', subfolders: true },
+        { folders: ['folder-work', 'folder-reports'] },
+      ],
+      [
+        'subfolders of a folder without any',
+        { folder: 'Work/Reports', subfolders: true },
+        { folders: ['folder-reports'] },
+      ],
+      ['uploaded_by a person', { uploaded_by: 'person' }, { byAgent: false }],
+      ['neither', {}, {}],
+    ])(
+      'hands the file list what no request can ask it for: %s',
+      async (_what, args, filters) => {
+        // They stay out of the query, which only holds what the page sends.
+        expect(await queried(args)).toEqual({ page: '1', limit: '20' })
+        expect(mocks.fileListPage.mock.calls[0][2]).toEqual(filters)
+      }
+    )
+
+    it.each([
+      ['no folder', { subfolders: true }, /`subfolders` needs `folder`/],
+      [
+        'files in no folder',
+        { folder: 'None', subfolders: true },
+        /not with "none"/,
+      ],
+      [
+        'a folder that is not there',
+        { folder: 'Archive', subfolders: true },
+        /No folder matches "Archive"/,
+      ],
+    ])('refuses subfolders of %s', async (_what, args, message) => {
+      expect(await failure(run('search_files', args))).toMatch(message)
+      expect(mocks.fileListPage).not.toHaveBeenCalled()
+    })
+
+    it('refuses a tag to leave out that the account does not have', async () => {
+      expect(
+        await failure(run('search_files', { without_tag: 'Receipts' }))
+      ).toBe(
+        'No tag matches "Receipts". Call list_tags to see the tags, or save_tag to create it.'
+      )
+      expect(mocks.fileListPage).not.toHaveBeenCalled()
     })
 
     it('hands the file list only filters it understands', async () => {
@@ -449,7 +506,7 @@ describe('search_files', () => {
 
     it('refuses a folder the account does not have and says where to look', async () => {
       expect(await failure(run('search_files', { folder: 'Taxes' }))).toBe(
-        'No folder matches "Taxes". Call list_folders to see the folders and their paths.'
+        'No folder matches "Taxes". Call list_folders to see the folders and their paths, or save_folder to create it.'
       )
       expect(mocks.fileListPage).not.toHaveBeenCalled()
     })
@@ -472,7 +529,7 @@ describe('search_files', () => {
 
     it('refuses a tag the account does not have and says where to look', async () => {
       expect(await failure(run('search_files', { tag: 'Receipts' }))).toBe(
-        'No tag matches "Receipts". Call list_tags to see the tags.'
+        'No tag matches "Receipts". Call list_tags to see the tags, or save_tag to create it.'
       )
       expect(mocks.fileListPage).not.toHaveBeenCalled()
     })
@@ -628,6 +685,20 @@ describe('search_files', () => {
         ],
         total: 1,
       })
+    })
+
+    it('marks the files an agent uploaded, and says nothing about the rest', async () => {
+      mocks.fileListPage.mockResolvedValue(
+        pageOf([listed(), listed({ id: 'file-2' })])
+      )
+      mocks.findFiles.mockResolvedValue([{ id: 'file-2' }])
+      const files = (await run('search_files')).structured.files as object[]
+      expect(mocks.findFiles).toHaveBeenCalledExactlyOnceWith({
+        where: { id: { in: ['file-1', 'file-2'] }, uploadedByAgent: true },
+        select: { id: true },
+      })
+      expect(files[0]).not.toHaveProperty('uploaded_by_agent')
+      expect(files[1]).toMatchObject({ id: 'file-2', uploaded_by_agent: true })
     })
 
     it('leaves out what a file does not have', async () => {
@@ -909,6 +980,13 @@ describe('get_file', () => {
     expect(structured.file).not.toHaveProperty('path')
   })
 
+  it('marks a file an agent uploaded', async () => {
+    store(stored({ uploadedByAgent: true }))
+    expect(
+      (await run('get_file', { file: 'file-1' })).structured.file
+    ).toMatchObject({ uploaded_by_agent: true })
+  })
+
   it('marks a paste', async () => {
     store(stored({ isPaste: true, mimeType: 'text/plain', name: 'paste.txt' }))
     expect(
@@ -937,6 +1015,99 @@ describe('get_file', () => {
     const { structured } = await run('get_file', { file: 'file-1' })
     expect(structured.file).not.toHaveProperty('image_text')
     expect(JSON.stringify(structured)).not.toContain('left over')
+  })
+})
+
+describe('get_file with several `files`', () => {
+  const library = [
+    stored(),
+    stored({ id: 'file-2', name: 'two.png', urlPath: '/alex/two.png' }),
+    stored({ id: 'file-3', name: 'three.txt', urlPath: '/alex/three.txt' }),
+    stored({
+      id: 'file-other',
+      userId: 'user-2',
+      name: 'secret.pdf',
+      urlPath: '/sam/secret.pdf',
+    }),
+  ]
+  beforeEach(() => {
+    store(...library)
+    mocks.findFiles.mockImplementation(
+      async ({ where }: { where: { id: { in: string[] }; userId: string } }) =>
+        library.filter(
+          (file) =>
+            where.id.in.includes(file.id) && file.userId === where.userId
+        )
+    )
+  })
+  const ids = (files: unknown) =>
+    (files as { id: string }[]).map(({ id }) => id)
+
+  it('answers each once, in the order asked, reading those named by ID at once', async () => {
+    const audit: AuditContext = {}
+    const { structured } = await auditContext.run(audit, () =>
+      run('get_file', {
+        files: ['file-2', '/alex/three.txt', 'file-1', 'file-2'],
+      })
+    )
+    expect(ids(structured.files)).toEqual(['file-2', 'file-3', 'file-1'])
+    expect(structured).not.toHaveProperty('not_found')
+    expect(mocks.findFiles).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        where: {
+          id: { in: ['file-2', '/alex/three.txt', 'file-1'] },
+          userId: 'user-1',
+        },
+      })
+    )
+    // Only the path had to be looked up by itself.
+    expect(mocks.findFile).toHaveBeenCalledTimes(1)
+    expect(audit).toMatchObject({ targetType: 'file', targetName: '3 files' })
+  })
+
+  it('answers each as it answers one', async () => {
+    const one = await run('get_file', { file: 'file-2' })
+    const many = await run('get_file', { files: ['file-2'] })
+    expect(many.structured.files).toEqual([one.structured.file])
+  })
+
+  it("names those that are no file of the account, another account's among them", async () => {
+    const { structured } = await run('get_file', {
+      files: ['ghost', 'file-1', 'file-other', '/sam/secret.pdf'],
+    })
+    expect(ids(structured.files)).toEqual(['file-1'])
+    expect(structured.not_found).toEqual([
+      'ghost',
+      'file-other',
+      '/sam/secret.pdf',
+    ])
+  })
+
+  it('fails when it found none', async () => {
+    expect(
+      await failure(run('get_file', { files: ['ghost', 'file-other'] }))
+    ).toBe(
+      'None of these is a file of this account. Use search_files to find them.'
+    )
+  })
+
+  it('does not take a failed lookup for a missing file', async () => {
+    mocks.findFile.mockRejectedValue(new Error('connection reset'))
+    await expect(
+      run('get_file', { files: ['file-1', '/alex/three.txt'] })
+    ).rejects.toThrow('connection reset')
+  })
+
+  it('takes one way of naming files, and up to 100 of them', async () => {
+    for (const args of [{}, { file: 'file-1', files: ['file-2'] }])
+      expect(await failure(run('get_file', args))).toBe(
+        'Give one `file`, or several as `files`.'
+      )
+    const { input } = fileTools.find(({ name }) => name === 'get_file')!
+    const many = (count: number) => Array(count).fill('file-1')
+    expect(input.safeParse({ files: many(100) }).success).toBe(true)
+    expect(input.safeParse({ files: many(101) }).success).toBe(false)
+    expect(input.safeParse({ files: [] }).success).toBe(false)
   })
 })
 
@@ -1560,6 +1731,103 @@ describe('read_file', () => {
       expect(mocks.thumbnail).not.toHaveBeenCalled()
     })
 
+    describe('with `read_text`', () => {
+      const asked = { file: 'file-1', read_text: true }
+      beforeEach(() => {
+        mocks.thumbnail.mockResolvedValue(picture)
+      })
+
+      it('reads the text now, on the allowance the library spends for it', async () => {
+        image()
+        mocks.readText.mockResolvedValue({
+          status: 'done',
+          result: { success: true, text: 'TOTAL 42.00' },
+        })
+        const { structured, blocks } = await run('read_file', asked)
+        expect(mocks.readText).toHaveBeenCalledExactlyOnceWith(
+          { fileId: 'file-1', filePath: 'uploads/user-1/file-1/scan.png' },
+          { admit: expect.any(Function) }
+        )
+        await mocks.readText.mock.calls[0][1].admit()
+        expect(mocks.takeOcrRequest).toHaveBeenCalledExactlyOnceWith(
+          'user:user-1'
+        )
+        expect(structured).toMatchObject({ shown: 'image', offset: 0 })
+        expect(structured).not.toHaveProperty('note')
+        expect(untrusted(blocks![1]).text).toBe('TOTAL 42.00')
+      })
+
+      it('is not needed for text Flare has, nor read without being asked', async () => {
+        image()
+        await run('read_file', { file: 'file-1' })
+        image({ isOcrProcessed: true, ocrText: 'TOTAL 42.00' })
+        const known = await run('read_file', asked)
+        expect(untrusted(known.blocks![1]).text).toBe('TOTAL 42.00')
+        // The next page of that text is not read again either.
+        await run('read_file', { ...asked, offset: 6 })
+        expect(mocks.readText).not.toHaveBeenCalled()
+      })
+
+      it.each<[string, object, string]>([
+        [
+          'the image has none',
+          { status: 'done', result: { success: true, text: '' } },
+          'Flare found no text in this image.',
+        ],
+        [
+          'it cannot be read',
+          { status: 'done', result: { success: false } },
+          'Flare could not read text from this image.',
+        ],
+        [
+          'the reader is still loading',
+          { status: 'done', result: { success: false, waiting: true } },
+          'Flare is getting ready to read images. Try again in 60 seconds.',
+        ],
+        [
+          'it takes long',
+          { status: 'pending' },
+          'Flare is still reading this image. Call read_file again in half a minute.',
+        ],
+        [
+          'others wait for theirs',
+          { status: 'busy' },
+          'Flare is busy reading other images. Try again in 60 seconds.',
+        ],
+        [
+          'the allowance is spent',
+          { status: 'limited', retryAfterSeconds: 90 },
+          'This account has asked Flare to read many images in a short time. Try again in 90 seconds.',
+        ],
+        [
+          'it failed a moment ago',
+          { status: 'failed-recently', retryAfterMs: 61_500 },
+          'Flare could not read text from this image. Try again in 62 seconds.',
+        ],
+      ])(
+        'still shows the picture and says why there is no text when %s',
+        async (_why, outcome, note) => {
+          image()
+          mocks.readText.mockResolvedValue(outcome)
+          const { structured, blocks } = await run('read_file', asked)
+          expect(structured).toMatchObject({ shown: 'image', note })
+          expect(blocks).toHaveLength(1)
+        }
+      )
+
+      it('says so for an image read before that had none, and for SVG, which is never read', async () => {
+        image({ isOcrProcessed: true, ocrText: '' })
+        expect((await run('read_file', asked)).structured.note).toBe(
+          'Flare found no text in this image.'
+        )
+        image({ mimeType: 'image/svg+xml', name: 'logo.svg' })
+        expect((await run('read_file', asked)).structured.note).toBe(
+          'Text is not read from SVG images.'
+        )
+        expect(mocks.readText).not.toHaveBeenCalled()
+      })
+    })
+
     it('says so when no preview can be made, and never returns the original bytes', async () => {
       image()
       mocks.thumbnail.mockResolvedValue(null)
@@ -1813,8 +2081,8 @@ describe('read_file', () => {
     })
 
     describe('once the connection has as many download links waiting as it may', () => {
-      const LIMIT_NOTE = `This connection has ${MAX_OUTSTANDING_TRANSFERS} download links waiting, so none was made; call again with \`download_url: true\` in a few minutes.`
-      const REFUSAL = `This connection already has ${MAX_OUTSTANDING_TRANSFERS} download links waiting. Wait a few minutes for them to expire.`
+      const LIMIT_NOTE = `This connection has ${MAX_DOWNLOAD_LINKS} download links waiting, so none was made; call again with \`download_url: true\` in a few minutes.`
+      const REFUSAL = `This connection already has ${MAX_DOWNLOAD_LINKS} download links waiting. Wait up to 10 minutes for them to expire, or get many files through one URL with create_download_url.`
       beforeEach(() => {
         mocks.downloadUrl.mockRejectedValue(new TransferLimitError('download'))
       })
@@ -2087,6 +2355,8 @@ describe('read_file on an archive', () => {
   const actor = {
     user: principal.user,
     sessionVersion: 3,
+    // What it makes counts as an agent's.
+    byAgent: true,
     authorize: expect.any(Function),
   }
 
@@ -2817,7 +3087,7 @@ describe('read_file on an archive', () => {
           shown: 'nothing',
           entry: 'photo.png',
           entry_size_bytes: 7,
-          note: `This entry holds binary data, so it is not shown. This connection has ${MAX_OUTSTANDING_TRANSFERS} download links waiting, so none was made; call again with \`download_url: true\` in a few minutes.`,
+          note: `This entry holds binary data, so it is not shown. This connection has ${MAX_DOWNLOAD_LINKS} download links waiting, so none was made; call again with \`download_url: true\` in a few minutes.`,
         })
         // Asked for, the same link is a refusal.
         await expect(
@@ -3106,9 +3376,10 @@ describe('read_file on an archive', () => {
 })
 
 describe('the file tools', () => {
-  it('are the three the catalog lists for reading files', () => {
+  it('are the four the catalog lists for finding, counting and reading files', () => {
     expect(fileTools.map((tool) => tool.name)).toEqual([
       'search_files',
+      'summarize_files',
       'get_file',
       'read_file',
     ])

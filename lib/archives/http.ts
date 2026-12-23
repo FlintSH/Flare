@@ -29,6 +29,8 @@ export type ArchiveActor = {
    * Throw to refuse.
    */
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>
+  /** An agent acts for the account, so the files made are marked as its. */
+  byAgent?: boolean
 }
 
 export const createArchiveSchema = z

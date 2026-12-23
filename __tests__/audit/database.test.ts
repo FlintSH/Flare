@@ -442,6 +442,9 @@ suite.sequential('audit against disposable PostgreSQL', () => {
         method: 'DELETE',
         route: '/api/users/[id]',
         tokenId: 'token-1',
+        via: 'mcp',
+        agent: 'Claude Code',
+        tool: 'delete_user',
       },
       () => prisma.$transaction(write)
     )
@@ -461,10 +464,13 @@ suite.sequential('audit against disposable PostgreSQL', () => {
       method: 'DELETE',
       route: '/api/users/[id]',
       status: null,
+      via: 'mcp',
       details: {
         reason: 'Account deleted',
         ownerId: 'audit-actor',
         tokenId: 'token-1',
+        agent: 'Claude Code',
+        tool: 'delete_user',
       },
     })
     expect(
@@ -490,6 +496,57 @@ suite.sequential('audit against disposable PostgreSQL', () => {
         })
       )
     ).rejects.toThrow('Invite.token is not an audited field')
+  })
+
+  it('finds every change an AI agent made, or one agent’s, apart from what people did', async () => {
+    const { auditPage } = await import('@/lib/audit/page')
+    const { auditQuerySchema } = await import('@/lib/audit/query')
+    const { recordAudit } = await import('@/lib/audit')
+    async function rename(name: string) {
+      await prisma.user.update({ where: { id: 'audit-actor' }, data: { name } })
+    }
+    const as = (agent: string | undefined, work: () => Promise<void>) =>
+      auditContext.run(
+        {
+          requestId: `request-${agent ?? 'nameless'}`,
+          actorId: 'audit-actor',
+          actorName: 'Alex',
+          via: 'mcp',
+          agent,
+          tool: 'update_profile',
+        },
+        work
+      )
+    await rename('By hand')
+    await as('Claude Code', () => rename('By Claude Code'))
+    await as('Codex', () => rename('By Codex'))
+    await as(undefined, () =>
+      recordAudit({ action: 'mcp.request', category: 'mcp' })
+    )
+
+    const found = async (query: Record<string, string>) => {
+      const page = await auditPage(auditQuerySchema.parse(query))
+      expect(page.total).toBe(page.events.length)
+      return page.events
+        .map((event) => [event.action, event.via, event.details])
+        .reverse()
+    }
+    const claude = [
+      'user.update',
+      'mcp',
+      expect.objectContaining({ agent: 'Claude Code', tool: 'update_profile' }),
+    ]
+    expect(await found({ agent: 'Claude Code' })).toEqual([claude])
+    // A name is matched whole: another agent's may start the same way.
+    expect(await found({ agent: 'Claude' })).toEqual([])
+    expect(await found({ via: 'mcp' })).toEqual([
+      claude,
+      ['user.update', 'mcp', expect.objectContaining({ agent: 'Codex' })],
+      ['mcp.request', 'mcp', { tool: 'update_profile' }],
+    ])
+    const [byHand] = await found({})
+    expect(byHand.slice(0, 2)).toEqual(['user.update', null])
+    expect(byHand[2]).not.toHaveProperty('agent')
   })
 
   async function fixtureFile(

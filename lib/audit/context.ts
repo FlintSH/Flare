@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-import type { AuditInput, AuditOutcome } from './types'
+import type { AuditInput, AuditOutcome, AuditVia } from './types'
 
 export interface AuditContext {
   requestId?: string
@@ -9,6 +9,12 @@ export interface AuditContext {
   actorId?: string | null
   actorName?: string | null
   tokenId?: string
+  /** `mcp` for a request to the MCP server, so everything it does says so. */
+  via?: AuditVia
+  /** The agent behind it, by the name of its connection or token. */
+  agent?: string
+  /** The MCP tool it called, or the one its transfer URL came from. */
+  tool?: string
   targetType?: string
   targetId?: string
   targetName?: string
@@ -16,6 +22,8 @@ export interface AuditContext {
   transactionClient?: unknown
   prismaAuditDisabled?: boolean
   outcome?: AuditOutcome
+  /** The request turned out to be one step of something recorded later. */
+  skipSuccess?: boolean
   /** Capacity load-shedding: never fall back to synchronous per-request DB inserts. */
   deferOverload?: boolean
 }
@@ -31,13 +39,22 @@ export function setAuditActor(actor: {
   id: string
   name?: string | null
   tokenId?: string
+  /** The agent acting for the account, when the MCP server authenticated one. */
+  agent?: string
 }) {
   const context = auditContext.getStore()
   if (context) {
     context.actorId = actor.id
     context.actorName = actor.name ?? actor.id
     context.tokenId = actor.tokenId
+    context.agent = actor.agent
   }
+}
+
+/** The MCP tool the request is for, once it is known. */
+export function setAuditTool(tool: string) {
+  const context = auditContext.getStore()
+  if (context) context.tool = tool
 }
 
 export function setAuditTarget(target: {
@@ -57,6 +74,15 @@ export function setAuditTarget(target: {
 export function setAuditOutcome(outcome: AuditOutcome) {
   const context = auditContext.getStore()
   if (context) context.outcome = outcome
+}
+
+/**
+ * Leave a successful request out of the log: one step of something that is
+ * recorded when it finishes. A refusal or failure is still recorded.
+ */
+export function skipAuditSuccess() {
+  const context = auditContext.getStore()
+  if (context) context.skipSuccess = true
 }
 
 /** Mark a capacity-shed response so overload never floods PostgreSQL with synchronous inserts. */

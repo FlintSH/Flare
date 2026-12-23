@@ -791,13 +791,16 @@ describe('permission presets', () => {
     expect(upload).toEqual([...read, 'files:upload'])
     // Every Files, Short links and Account scope, in the catalog's order.
     expect(all).toEqual(groupScopes)
-    expect(all.at(-1)).toBe('account:write')
-    // Changing account settings comes with everything, and with nothing less.
-    expect(read).not.toContain('account:write')
-    expect(upload).not.toContain('account:write')
+    // Changing account settings and making tokens come with everything, and
+    // with nothing less.
+    expect(all.slice(-2)).toEqual(['account:write', 'integrations:write'])
+    for (const scope of all.slice(-2)) {
+      expect(read).not.toContain(scope)
+      expect(upload).not.toContain(scope)
+    }
   })
 
-  it('opens 8, 13 and 29 tools to a role that allows everything', () => {
+  it('opens 10, 15 and 36 tools to a role that allows everything', () => {
     const tools = (id: string, can: () => boolean = () => true) => {
       const { scopes } = AGENT_PRESETS.find((preset) => preset.id === id)!
       return TOOL_NAMES.filter((name) => toolAllowed(name, { scopes, can }))
@@ -806,7 +809,9 @@ describe('permission presets', () => {
       'get_account',
       'search_files',
       'get_file',
+      'summarize_files',
       'read_file',
+      'create_download_url',
       'list_folders',
       'list_tags',
       'list_short_links',
@@ -814,7 +819,7 @@ describe('permission presets', () => {
       'export_account',
     ]
     expect(tools('read')).toEqual(readTools)
-    expect(tools('read')).toHaveLength(8)
+    expect(tools('read')).toHaveLength(10)
     expect([...tools('upload')].sort()).toEqual(
       [
         ...readTools,
@@ -825,15 +830,17 @@ describe('permission presets', () => {
         'create_archive',
       ].sort()
     )
-    expect(tools('upload')).toHaveLength(13)
+    expect(tools('upload')).toHaveLength(15)
     expect(tools('all')).toEqual(
       TOOL_NAMES.slice(0, TOOL_NAMES.indexOf('list_invites'))
     )
-    expect(tools('all')).toHaveLength(29)
+    expect(tools('all')).toHaveLength(36)
     // The account tools are what Everything adds over the file scopes.
     const withoutAccount = TOOL_NAMES.filter((name) =>
       toolAllowed(name, {
-        scopes: groupScopes.filter((scope) => scope !== 'account:write'),
+        scopes: groupScopes.filter(
+          (scope) => scope !== 'account:write' && scope !== 'integrations:write'
+        ),
         can: () => true,
       })
     )
@@ -843,6 +850,10 @@ describe('permission presets', () => {
       'update_profile',
       'save_upload_profile',
       'delete_upload_profile',
+      'list_integrations',
+      'save_api_token',
+      'save_webhook',
+      'delete_integration',
     ])
     // A role that allows nothing is left with the tool that needs nothing.
     for (const { id } of AGENT_PRESETS)
@@ -860,10 +871,11 @@ describe('permission presets', () => {
       ],
       [
         'all',
-        'Read private file contents, manage and delete files and short links, and change account settings.',
+        'Read private file contents, delete files and short links, and change account settings and tokens.',
       ],
     ])
-    // Everything names each kind of scope it holds, account settings too.
+    // Everything names each kind of scope it holds, account settings and
+    // tokens too.
     const { scopes, description } = AGENT_PRESETS[2]
     const kinds = new Set(
       API_SCOPE_CATALOG.filter(({ scope }) =>
@@ -871,7 +883,7 @@ describe('permission presets', () => {
       ).map(({ group }) => group)
     )
     expect([...kinds]).toEqual(['files', 'links', 'account'])
-    for (const word of ['file', 'short link', 'account setting'])
+    for (const word of ['file', 'short link', 'account setting', 'token'])
       expect(description).toContain(word)
     for (const { description: sentence } of AGENT_PRESETS) {
       expect(sentence).toMatch(/^[A-Z][^.!?]*\.$/)

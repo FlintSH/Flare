@@ -17,7 +17,7 @@ const SEARCH_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 60_000 }
  * switch to a generic single-threaded index scan after five prepared calls on
  * skewed multi-user libraries.
  */
-function withSearchPlan<T>(
+export function withSearchPlan<T>(
   hasSearch: boolean,
   run: (db: Prisma.TransactionClient | typeof prisma) => Promise<T>
 ): Promise<T> {
@@ -26,6 +26,16 @@ function withSearchPlan<T>(
     await tx.$executeRaw`SET LOCAL plan_cache_mode = 'force_custom_plan'`
     return run(tx)
   }, SEARCH_TRANSACTION_OPTIONS)
+}
+
+/** Refuses anything but the name of a time zone, such as `Europe/Berlin`. */
+export function checkTimeZone(timezone: string) {
+  try {
+    if (/^[+-]/.test(timezone)) throw new Error('Expected IANA time zone')
+    new Intl.DateTimeFormat('en', { timeZone: timezone })
+  } catch {
+    throw new FileListInputError('timezone must be a valid IANA time zone')
+  }
 }
 
 /** A database-clock read plus one aggregate; no file metadata or IDs are loaded. */
@@ -37,12 +47,7 @@ export async function fileTimeline(
   if (!isGrouping(requestedGroup))
     throw new FileListInputError('groupBy must be none, month, week, or year')
   const timezone = params.get('timezone') || 'UTC'
-  try {
-    if (/^[+-]/.test(timezone)) throw new Error('Expected IANA time zone')
-    new Intl.DateTimeFormat('en', { timeZone: timezone })
-  } catch {
-    throw new FileListInputError('timezone must be a valid IANA time zone')
-  }
+  checkTimeZone(timezone)
   // Upload timestamps default to the database clock. Using that same clock
   // avoids hiding new files when a remote database is ahead of the app host.
   const [clock] = await prisma.$queryRaw<{ snapshot: Date }[]>(Prisma.sql`

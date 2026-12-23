@@ -12,14 +12,19 @@ import {
   fileListSelect,
   fileOrderBy,
 } from './gallery-navigation'
-import { fileListFilters } from './list-filters'
+import { type AgentFileFilters, fileListFilters } from './list-filters'
 
 /**
  * One page of an account's files as `GET /api/files` answers it: the query's
  * filters, order and paging, each file with its pending expiry. The route
- * and the MCP `search_files` tool both read from here, so they list alike.
+ * and the MCP `search_files` tool both read from here, so they list alike;
+ * the tool can narrow a list further with `filters`.
  */
-export async function fileListPage(userId: string, query: URLSearchParams) {
+export async function fileListPage(
+  userId: string,
+  query: URLSearchParams,
+  filters?: AgentFileFilters
+) {
   const page = Number(query.get('page') || '1')
   const requestedLimit = Number(query.get('limit') || DEFAULT_PAGE_SIZE)
   if (
@@ -49,7 +54,8 @@ export async function fileListPage(userId: string, query: URLSearchParams) {
   const { where } = fileListFilters(
     userId,
     query,
-    await visualMatchIds(userId, query.get('search'))
+    await visualMatchIds(userId, query.get('search')),
+    filters
   )
 
   let resultPage

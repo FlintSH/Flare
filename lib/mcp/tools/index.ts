@@ -1,9 +1,11 @@
 import type { ToolDefinition } from '../tool'
 import { accountTools } from './account'
 import { archivesTools } from './archives'
+import { downloadTools } from './downloads'
 import { fileTools } from './files'
 import { foldersTools } from './folders'
 import { instanceTools } from './instance'
+import { integrationTools } from './integrations'
 import { invitesTools } from './invites'
 import { linksTools } from './links'
 import { organizeTools } from './organize'
@@ -21,6 +23,7 @@ import { usersTools } from './users'
 export const TOOLS: ToolDefinition[] = [
   ...accountTools,
   ...fileTools,
+  ...downloadTools,
   ...foldersTools,
   ...tagsTools,
   ...linksTools,
@@ -29,6 +32,7 @@ export const TOOLS: ToolDefinition[] = [
   ...archivesTools,
   ...profileTools,
   ...uploadProfileTools,
+  ...integrationTools,
   ...invitesTools,
   ...usersTools,
   ...rolesTools,

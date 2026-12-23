@@ -4,7 +4,6 @@ import {
   type UploadOptions,
   type UploadResponse,
   type UploadTransferOptions,
-  WHOLE_FILE_MAX_BYTES,
   abandonUploadSession,
   isUploadCancelled,
   isUploadPaused,
@@ -16,6 +15,7 @@ import {
   uploadPaused,
 } from './client'
 import { folderSegmentsOf } from './drop-entries'
+import { WHOLE_FILE_MAX_BYTES } from './part-size'
 import { clearAccountResumeSessions } from './resume-store'
 import { createSpeedMeter } from './speed'
 

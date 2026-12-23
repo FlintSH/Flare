@@ -1,13 +1,17 @@
 /**
  * Formal model of:
- * 1. `lib/search/visual/indexer.ts`:
+ * 1. `lib/search/visual/indexer.ts` and `lib/search/manage-index.ts`:
  *    - Fixed `queueExistingFiles` taking `lockSettings(tx)` and calling
  *      `readConfig(tx)` inside the transaction (matching `dropSwitchedOff`
  *      and `release` lock order: `lockSettings -> File`), preventing stale
  *      enqueues after disabling OCR/visual search + `dropSwitchedOff`.
+ *    - An agent's `indexExistingFiles` and `pauseIndexing`: `check` runs in
+ *      the transaction that saves (`stillAllowed`), and holds the connection
+ *      from there to the commit.
  *    - Fixed `claim` sort comparator satisfying strict weak ordering
  *      (`a.id < b.id ? 1 : a.id > b.id ? -1 : 0`).
- *    - `release` lease fencing (`WHERE searchIndexPendingAt = held`).
+ *    - `release` lease fencing (`WHERE searchIndexPendingAt = held`): a run
+ *      that ends after `clearQueue` never puts its file back on the queue.
  * 2. `lib/search/visual/vectors.ts`:
  *    - Fixed `frameLengths` (`Number.isSafeInteger(width) && width > 0` +
  *      `Math.max(0, ...)` radicand) and `selectMatches` (`limit <= 0 || NaN`).
@@ -18,52 +22,85 @@
  *    - Single-slot concurrency, deduplication, and reservation accounting.
  */
 
-// Independent subsystem selector so TLC explores S1 + S2 + S3 cleanly.
-type Mode = 'init' | 'indexer' | 'ocr' | 'vectors'
+// Independent subsystem selector so TLC explores S1 + S2 cleanly.
+type Mode = 'init' | 'indexer' | 'ocr'
 let mode: Mode = 'init'
 
-export const selectMode = (next: 'indexer' | 'ocr' | 'vectors') => {
+export const selectMode = (next: 'indexer' | 'ocr') => {
   if (mode !== 'init') return
   mode = next
 }
 
 // --- Part 1: Visual Search Indexer (`lib/search/visual/indexer.ts`) ---
 let ocrEnabled = true
-let settingsLock: 'admin' | 'drop' | 'queue' | null = null
 
 let filePending = false
 let fileOcrQueued = false
 let fileLease: 0 | 1 | 2 = 0
 let droppedAfterDisable = false
-let comparatorOk = true
+let paused = false
 
-// Fixed `queueExistingFiles`: acquires `lockSettings(tx)`, calls `readConfig(tx)`,
-// and updates `File` rows atomically inside the same transaction.
-export const queueExistingFiles = () => {
-  if (mode !== 'indexer' || settingsLock !== null) return
-  settingsLock = 'queue'
-  if (ocrEnabled) {
+// The transaction of `queueExistingFiles` or `clearQueue`, from its locks to
+// its commit, and whether the settings it read had OCR on.
+let saving: 'no' | 'index' | 'pause' = 'no'
+let savingFor: 'screen' | 'agent' = 'screen'
+let sawOcrOn = false
+let connected = true
+let savedWhileDisconnected = false
+
+// `lockSettings` for indexing. A pause takes no lock for the screen, and
+// `lockRoleChangesShared`, which shares the settings lock, for an agent.
+const settingsHeld = () =>
+  saving === 'index' || (saving === 'pause' && savingFor === 'agent')
+
+// Locks, then an agent's `check`, then `readConfig(tx)`.
+export const startSaving = (
+  what: 'index' | 'pause',
+  by: 'screen' | 'agent'
+) => {
+  if (mode !== 'indexer' || saving !== 'no') return
+  if (by === 'agent' && !connected) return
+  saving = what
+  savingFor = by
+  sawOcrOn = ocrEnabled
+}
+
+// Updates the `File` rows and commits. A file already waiting keeps its place
+// and the run that has it.
+export const commitSaving = () => {
+  if (saving === 'no') return
+  if (savingFor === 'agent' && !connected) savedWhileDisconnected = true
+  if (saving === 'pause') {
+    filePending = false
+    fileOcrQueued = false
+    fileLease = 0
+    paused = true
+  } else if (sawOcrOn) {
     filePending = true
     fileOcrQueued = true
+    paused = false
   }
-  settingsLock = null
+  saving = 'no'
+  savingFor = 'screen'
+  sawOcrOn = false
+}
+
+// `revokeConnection` waits while the row is held (`FOR SHARE`).
+export const endConnection = () => {
+  if (mode !== 'indexer' || !connected) return
+  if (saving !== 'no' && savingFor === 'agent') return
+  connected = false
 }
 
 // Admin disables OCR under `lockSettings`, then `dropSwitchedOff` acquires
 // `lockSettings`, re-reads config, and clears queued flags.
 export const adminDisableAndDrop = () => {
-  if (mode !== 'indexer' || !ocrEnabled || settingsLock !== null) return
-  settingsLock = 'admin'
+  if (mode !== 'indexer' || !ocrEnabled || settingsHeld()) return
   ocrEnabled = false
-  settingsLock = null
-  settingsLock = 'drop'
-  if (!ocrEnabled) {
-    filePending = false
-    fileOcrQueued = false
-    fileLease = 0
-    droppedAfterDisable = true
-  }
-  settingsLock = null
+  filePending = false
+  fileOcrQueued = false
+  fileLease = 0
+  droppedAfterDisable = true
 }
 
 let w1Lease: 0 | 1 | 2 = 0
@@ -80,29 +117,30 @@ export const workerClaim = (w: 'w1' | 'w2') => {
   else w2Lease = leaseSeq
 }
 
-export const workerRelease = (w: 'w1' | 'w2') => {
+// The file is read, or failed and gets another try (`next`).
+export const workerRelease = (w: 'w1' | 'w2', retry: boolean) => {
   if (mode !== 'indexer') return
   const held = w === 'w1' ? w1Lease : w2Lease
   if (held === 0) return
   if (w === 'w1') w1Lease = 0
   else w2Lease = 0
-  // Fenced by `WHERE searchIndexPendingAt = held`.
+  // Fenced by `WHERE searchIndexPendingAt = held`. Taken off the queue since,
+  // it only records what this run found.
   if (fileLease === held) {
-    filePending = false
-    fileOcrQueued = false
+    filePending = retry
+    if (!retry) fileOcrQueued = false
     fileLease = 0
   }
 }
 
 // Fixed `claim` comparator in `lib/search/visual/indexer.ts`.
-export const checkClaimComparator = (idA: 'f1' | 'f2', idB: 'f1' | 'f2') => {
-  if (mode !== 'indexer') return
-  const cmp = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0)
-  const ab = cmp(idA, idB)
-  const ba = cmp(idB, idA)
-  if (idA === idB && ab !== 0) comparatorOk = false
-  if (ab !== -ba) comparatorOk = false
-}
+const _COMPARATOR_OK = ['f1', 'f2'].every((idA) =>
+  ['f1', 'f2'].every((idB) => {
+    const cmp = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0)
+    const ab = cmp(idA, idB)
+    return idA === idB ? ab === 0 : ab !== 0 && ab === -cmp(idB, idA)
+  })
+)
 
 // --- Part 2: OCR Queue (`lib/ocr/queue.ts`) ---
 let ocrSettingEnabled = true
@@ -194,23 +232,24 @@ export const ocrWorkerFinish = () => {
 }
 
 // --- Part 3: Visual Vectors (`lib/search/visual/vectors.ts`) ---
-let vectorsOk = true
 
 // Fixed `selectMatches` & `frameLengths` boundary checks.
-export const checkVectors = (limit: -1 | 0 | 1 | 5, width: -1 | 0 | 2) => {
-  if (mode !== 'vectors') return
+const vectorsHold = (limit: number, width: number): boolean => {
   const kept = [0.5, 0.48, 0.46]
   const selected = limit <= 0 || Number.isNaN(limit) ? [] : kept.slice(0, limit)
-  if (limit <= 0 && selected.length !== 0) vectorsOk = false
-  if (limit > 0 && selected.length > limit) vectorsOk = false
+  if (limit <= 0 && selected.length !== 0) return false
+  if (limit > 0 && selected.length > limit) return false
 
   const lengthsLen =
     !Number.isSafeInteger(width) || width <= 0 ? 0 : Math.floor(4 / width)
-  if (lengthsLen < 0 || !Number.isFinite(lengthsLen)) vectorsOk = false
+  if (lengthsLen < 0 || !Number.isFinite(lengthsLen)) return false
   // Clamped sqrt radicand never yields NaN even on tiny negative float noise.
   const norm = Math.sqrt(Math.max(0, -1e-16)) || 1
-  if (!Number.isFinite(norm) || norm <= 0) vectorsOk = false
+  return Number.isFinite(norm) && norm > 0
 }
+const _VECTORS_OK = [-1, 0, 1, 5].every((limit) =>
+  [-1, 0, 2].every((width) => vectorsHold(limit, width))
+)
 
 // --- Invariants ---
 
@@ -218,8 +257,14 @@ export const checkVectors = (limit: -1 | 0 | 1 | 5, width: -1 | 0 | 2) => {
 export const noQueuedWorkAfterDisableAndDrop = () =>
   !(droppedAfterDisable && !ocrEnabled && (filePending || fileOcrQueued))
 
+/** An agent's call that lost its connection neither queues nor clears anything. */
+export const savesOnlyWhileConnected = () => !savedWhileDisconnected
+
+/** What a pause took off the queue stays off until files are queued again, whatever its run comes back with. */
+export const pausedFileStaysOffTheQueue = () => !(paused && filePending)
+
 /** `claim` comparator satisfies strict weak ordering (reflexivity and antisymmetry). */
-export const claimComparatorStrictWeakOrder = () => comparatorOk
+export const claimComparatorStrictWeakOrder = () => _COMPARATOR_OK
 
 /** Stale worker release never clears a newer worker's active lease. */
 export const activeLeaseProtected = () => {
@@ -257,4 +302,4 @@ export const ocrQueueCountsValid = () =>
   waitingRequests <= 2
 
 /** Visual vector helpers handle non-positive limits, bad widths, and float noise cleanly. */
-export const visualVectorsSafe = () => vectorsOk
+export const visualVectorsSafe = () => _VECTORS_OK

@@ -1,5 +1,6 @@
-import type { Prisma } from '@prisma/client'
+import type { File, Prisma } from '@prisma/client'
 
+import { setAuditTarget } from '@/lib/audit'
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { getConfig } from '@/lib/config'
 import { parseSingleFileUpload } from '@/lib/files/streaming-upload'
@@ -24,19 +25,42 @@ import {
 import type { UploadRequestOptions } from './schema'
 
 /**
- * An upload whose caller decided everything before the bytes arrive, such as
- * an MCP tool or a transfer URL. Nothing in the request can change it.
+ * An upload an agent makes through the MCP server, where a tool or an upload
+ * URL decided everything before the bytes arrive. Nothing in the request can
+ * change it, and the file is marked as an agent's.
  */
 export type FixedUpload = {
   /** Every option, decided by the caller; the request's headers, query and form fields are ignored. */
   options: UploadRequestOptions
   /** Replaces the multipart part's filename. */
   filename?: string
+  /** Replaces the type the multipart part claims. */
+  mimeType?: string
   isPaste?: boolean
   /** A password hash prepared earlier, in place of `options.password`. */
   passwordHash?: string | null
   /** Runs inside the publishing transaction after the existing rechecks; throw to refuse. */
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>
+  /** Runs in that transaction once the file's row is there; throw to publish nothing. */
+  published?: (tx: Prisma.TransactionClient, file: File) => Promise<void>
+  /**
+   * Names the file and its folder as it starts to arrive, from the fields the
+   * form sent before it. What it leaves out stays as fixed above.
+   */
+  place?: (
+    fields: Record<string, string>
+  ) => Promise<{ filename?: string; folderId?: string | null }>
+}
+
+/**
+ * Thrown by `place` or `authorize` when an earlier request already stored
+ * this file: nothing is stored again, and that file is the answer.
+ */
+export class AlreadyStored extends Error {
+  constructor(readonly file: File) {
+    super('This file is already stored.')
+    this.name = 'AlreadyStored'
+  }
 }
 
 type UploadLinks = ReturnType<typeof uploadLinks>
@@ -83,6 +107,8 @@ export async function directUpload(
   if (!(capacity.quotaBytes > 0)) throw overCapacity('quota')
   const storage = await getStorageProvider()
   let filePath = ''
+  let placed: { filename?: string; folderId?: string | null } = {}
+  const earlier: { error?: AlreadyStored } = {}
   try {
     const { upload, fields, limitHit } = await parseSingleFileUpload({
       req: request,
@@ -92,16 +118,26 @@ export async function directUpload(
       onLateCleanup: (latePath) => {
         void cleanupUncommittedUpload(storage, latePath)
       },
-      resolveDestination: async ({ filename }) => {
+      resolveDestination: async ({ filename, fields }) => {
+        try {
+          placed = (await fixed?.place?.(fields)) ?? {}
+        } catch (error) {
+          if (!(error instanceof AlreadyStored)) throw error
+          // Its sender is still sending it: read it all, so the answer
+          // arrives instead of a broken connection.
+          earlier.error = error
+          return null
+        }
         const destination = await prepareUploadDestination(
           user,
-          fixedName ?? filename,
+          placed.filename ?? fixedName ?? filename,
           selected
         )
         filePath = destination.filePath
         return destination
       },
     })
+    if (earlier.error) throw earlier.error
     if (limitHit) throw overCapacity(limitHit)
     if (!upload) throw new UploadError('No file provided.')
     const file = await finalizeUpload({
@@ -109,14 +145,20 @@ export async function directUpload(
       storage,
       ...upload,
       signal: AbortSignal.timeout(60_000),
-      // Fixed options stand as resolved: the form's fields are never read.
+      // Fixed options stand as resolved: no field of the form changes them.
       options: fixed
-        ? selected
+        ? {
+            ...selected,
+            ...(placed.folderId !== undefined && { folderId: placed.folderId }),
+          }
         : applyUploadOverrides(user, selected, parseUploadFields(fields)),
       isPaste,
       ...(fixed && {
+        ...(fixed.mimeType && { mimeType: fixed.mimeType }),
         passwordHash: fixed.passwordHash,
         authorize: fixed.authorize,
+        published: fixed.published,
+        byAgent: true,
         // These callers hand people a curl command, which names no type.
         adoptDetectedType: true,
       }),
@@ -124,6 +166,11 @@ export async function directUpload(
     return uploadLinks(file, user)
   } catch (error) {
     await cleanupUncommittedUpload(storage, filePath)
+    if (error instanceof AlreadyStored) {
+      const { file } = error
+      setAuditTarget({ type: 'file', id: file.id, name: file.name })
+      return uploadLinks(file, user)
+    }
     throw error
   }
 }

@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   directUpload: vi.fn(),
   createTransfer: vi.fn(),
   outside: vi.fn(),
+  /** The instance's settings as the publishing transaction reads them. */
+  readConfig: vi.fn(),
 }))
 vi.mock('@/lib/uploads/direct', () => ({ directUpload: mocks.directUpload }))
 vi.mock('@/lib/security/rate-limit', () => ({
@@ -46,6 +48,7 @@ vi.mock('@/lib/database/prisma', () => ({
   },
 }))
 vi.mock('@/lib/config', () => ({
+  readConfig: mocks.readConfig,
   getConfig: async () => ({
     settings: {
       customization: { published: { sharing: { defaultStyle: 'framed' } } },
@@ -144,6 +147,54 @@ function transaction(
   }
 }
 
+/** The same for a named token, whose row the upload holds by then. */
+function tokenTransaction(
+  stored: {
+    revokedAt?: Date | null
+    expiresAt?: Date | null
+    scopes?: string[]
+  } | null = {}
+) {
+  const findUnique = vi.fn(async () =>
+    stored
+      ? {
+          revokedAt: null,
+          expiresAt: null,
+          scopes: ['mcp', 'files:upload'],
+          ...stored,
+        }
+      : null
+  )
+  return { tx: { apiToken: { findUnique } } as never, findUnique }
+}
+
+const settings = (mcp: { enabled: boolean; administration: boolean }) => ({
+  settings: { general: { mcp } },
+})
+const REFUSAL =
+  'This connection was disconnected, or lost upload access, while the file was being uploaded. Nothing was published.'
+
+/** The check a call handed the upload code. */
+async function publishCheck(
+  name: string,
+  args: Record<string, unknown>,
+  user: AuthenticatedUser
+) {
+  await call(name, args, user)
+  const fixed: FixedUpload = mocks.directUpload.mock.calls[0][2]
+  expect(fixed.authorize).toEqual(expect.any(Function))
+  return fixed.authorize!
+}
+
+async function refused(check: Promise<void>) {
+  const refusal = await check.then(
+    () => null,
+    (error: unknown) => error
+  )
+  expect(refusal).toBeInstanceOf(ToolError)
+  expect(refusal).toMatchObject({ outcome: 'denied', message: REFUSAL })
+}
+
 const inline = [
   ['upload_file', { filename: 'notes.txt', text: 'hello' }],
   ['create_paste', { content: 'hello' }],
@@ -153,17 +204,12 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.directUpload.mockResolvedValue(links)
   mocks.createTransfer.mockResolvedValue({})
+  mocks.readConfig.mockResolvedValue(
+    settings({ enabled: true, administration: false })
+  )
 })
 
 describe.each(inline)('%s by an agent that signed in', (name, args) => {
-  /** The check the tool handed the upload code. */
-  async function publishCheck() {
-    await call(name, args)
-    const fixed: FixedUpload = mocks.directUpload.mock.calls[0][2]
-    expect(fixed.authorize).toEqual(expect.any(Function))
-    return fixed.authorize!
-  }
-
   it('uploads as the account, with the connection as its credential', async () => {
     await call(name, args)
     const [, user] = mocks.directUpload.mock.calls[0]
@@ -176,13 +222,14 @@ describe.each(inline)('%s by an agent that signed in', (name, args) => {
   })
 
   it('reads the connection again in the transaction that publishes, and nowhere else', async () => {
-    const authorize = await publishCheck()
+    const authorize = await publishCheck(name, args, signedIn)
     const { tx, findUnique, lock } = transaction()
     await expect(authorize(tx)).resolves.toBeUndefined()
     expect(findUnique).toHaveBeenCalledExactlyOnceWith({
       where: { id: 'connection-1' },
       select: { revokedAt: true, scopes: true, createdAt: true },
     })
+    expect(mocks.readConfig).toHaveBeenCalledExactlyOnceWith(tx)
     expect(mocks.outside).not.toHaveBeenCalled()
     // Its row is held first, to the end of the transaction: disconnecting it
     // or taking uploading away waits for the file, or was seen by this read.
@@ -205,16 +252,16 @@ describe.each(inline)('%s by an agent that signed in', (name, args) => {
     ['its permissions lost uploading', { scopes: ['files:read'] }],
     ['its permissions were emptied', { scopes: [] }],
   ])('publishes nothing when %s meanwhile', async (_what, stored) => {
-    const authorize = await publishCheck()
-    const refusal = await authorize(transaction(stored).tx).then(
-      () => null,
-      (error: unknown) => error
+    const authorize = await publishCheck(name, args, signedIn)
+    await refused(authorize(transaction(stored).tx))
+  })
+
+  it('publishes nothing when the MCP server was turned off meanwhile', async () => {
+    const authorize = await publishCheck(name, args, signedIn)
+    mocks.readConfig.mockResolvedValue(
+      settings({ enabled: false, administration: false })
     )
-    expect(refusal).toBeInstanceOf(ToolError)
-    expect((refusal as ToolError).outcome).toBe('denied')
-    expect((refusal as ToolError).message).toBe(
-      'This connection was disconnected, or lost upload access, while the file was being uploaded. Nothing was published.'
-    )
+    await refused(authorize(transaction().tx))
   })
 
   it('fails the call when the publication is refused', async () => {
@@ -229,15 +276,45 @@ describe.each(inline)('%s by an agent that signed in', (name, args) => {
 })
 
 describe.each(inline)('%s by a named token', (name, args) => {
-  it('hands the upload code no check of its own: the upload reads the token again itself', async () => {
+  it('hands the upload code a name, options and the last check, and nothing else', async () => {
     await call(name, args, withToken)
     const fixed: FixedUpload = mocks.directUpload.mock.calls[0][2]
-    expect(fixed).not.toHaveProperty('authorize')
     expect(Object.keys(fixed).sort()).toEqual([
+      'authorize',
       'filename',
       'isPaste',
       'options',
     ])
+  })
+
+  it('reads the token again in the transaction that publishes, and nowhere else', async () => {
+    const authorize = await publishCheck(name, args, withToken)
+    const { tx, findUnique } = tokenTransaction()
+    await expect(authorize(tx)).resolves.toBeUndefined()
+    expect(findUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'token-1' },
+    })
+    expect(mocks.readConfig).toHaveBeenCalledExactlyOnceWith(tx)
+    expect(mocks.outside).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the token was revoked', { revokedAt: new Date('2026-11-21T12:00:00Z') }],
+    ['the token expired', { expiresAt: new Date('2026-11-21T12:00:00Z') }],
+    ['the token was deleted', null],
+    ['the token lost uploading', { scopes: ['mcp', 'files:read'] }],
+    ['the token lost Agent access', { scopes: ['files:upload'] }],
+  ])('publishes nothing when %s meanwhile', async (_what, stored) => {
+    const authorize = await publishCheck(name, args, withToken)
+    await refused(authorize(tokenTransaction(stored).tx))
+  })
+
+  it('publishes nothing when the MCP server was turned off meanwhile', async () => {
+    const authorize = await publishCheck(name, args, withToken)
+    mocks.readConfig.mockResolvedValue(
+      settings({ enabled: false, administration: false })
+    )
+    await refused(authorize(tokenTransaction().tx))
   })
 })
 

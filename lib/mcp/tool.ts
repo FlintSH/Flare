@@ -64,9 +64,14 @@ export type ToolContext = {
    * credential is still live, the server still on, and the credential and
    * the role still hold what the tool needs and what every effect the call
    * required needs. The credential's row is held from here to the commit,
-   * so nothing is saved after its end has committed.
+   * so nothing is saved after its end has committed. A call that gives
+   * scopes to a token names them as `giving`: the credential must still hold
+   * those too.
    */
-  recheck(tx: Prisma.TransactionClient): Promise<void>
+  recheck(
+    tx: Prisma.TransactionClient,
+    giving?: readonly string[]
+  ): Promise<void>
 }
 
 export type ToolDefinition<

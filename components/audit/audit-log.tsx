@@ -60,18 +60,18 @@ import {
 export type AuditPerson = { id: string; name: string }
 
 /** UI shortcuts use the same exact filters as the audit form and API. */
+const ALL = { category: '', action: '', outcome: '', via: '', agent: '' }
 const INVESTIGATIONS = [
-  { label: 'All activity', category: '', action: '', outcome: '' },
-  { label: 'Failed activity', category: '', action: '', outcome: 'failure' },
+  { label: 'All activity', filters: ALL },
+  { label: 'Failed activity', filters: { ...ALL, outcome: 'failure' } },
   {
     label: 'Sign-ins',
-    category: 'authentication',
-    action: 'auth.login',
-    outcome: '',
+    filters: { ...ALL, category: 'authentication', action: 'auth.login' },
   },
-  { label: 'Account changes', category: 'accounts', action: '', outcome: '' },
-  { label: 'Requests', category: 'requests', action: '', outcome: '' },
-] as const
+  { label: 'Account changes', filters: { ...ALL, category: 'accounts' } },
+  { label: 'AI agents', filters: { ...ALL, via: 'mcp' } },
+  { label: 'Requests', filters: { ...ALL, category: 'requests' } },
+]
 
 const OUTCOME_LABELS: Record<AuditOutcome, string> = {
   success: 'Success',
@@ -110,6 +110,20 @@ function describeAction(action: string) {
     })
     .join(' ')
 }
+
+/** The AI agent behind an event and the MCP tool it used, where there was one. */
+function agentOf({ via, details }: AuditEventView) {
+  if (via !== 'mcp') return null
+  const { agent, tool, ...rest } = details
+  return {
+    name: typeof agent === 'string' ? agent : null,
+    tool: typeof tool === 'string' ? tool : null,
+    rest,
+  }
+}
+
+/** What a click in an event's details filters by. */
+type AppliedField = 'actorId' | 'agent' | 'targetId' | 'requestId'
 
 /**
  * Lets request paths and member paths wrap after a slash instead of
@@ -157,11 +171,13 @@ function EventRow({
   apply,
 }: {
   event: AuditEventView
-  apply: (field: 'actorId' | 'targetId' | 'requestId', value: string) => void
+  apply: (field: AppliedField, value: string) => void
 }) {
   const request = event.category === 'requests'
   const actor =
     event.actorName ?? (event.actorId ? 'Deleted account' : 'System')
+  const agent = agentOf(event)
+  const through = agent && ` via ${agent.name ?? 'an AI agent'}`
   return (
     <details className="group border-b last:border-0">
       <summary
@@ -174,9 +190,9 @@ function EventRow({
         )}
       >
         {request ? (
-          <RequestSummary event={event} actor={actor} />
+          <RequestSummary event={event} actor={`${actor}${through ?? ''}`} />
         ) : (
-          <EventSummary event={event} actor={actor} />
+          <EventSummary event={event} actor={actor} through={through} />
         )}
       </summary>
       <EventDetails event={event} apply={apply} />
@@ -292,10 +308,14 @@ function RequestSummary({
 function EventSummary({
   event,
   actor,
+  through,
 }: {
   event: AuditEventView
   actor: string
+  /** The AI agent it was done through, as ` via Claude Code`. */
+  through: string | null
 }) {
+  const target = event.targetType ? describeAction(event.targetType) : null
   return (
     <>
       <div className="flex min-w-0 items-start gap-3">
@@ -323,25 +343,23 @@ function EventSummary({
       <div className="col-span-2 col-start-1 min-w-0 pl-11 md:col-span-1 md:col-start-auto md:pl-0">
         <p className="break-words text-xs md:text-sm">
           <span className="font-medium">{actor}</span>
+          {through && <span className="text-muted-foreground">{through}</span>}
           <span className="text-muted-foreground md:hidden"> · </span>
-          <span className="capitalize text-muted-foreground md:mt-1 md:block md:text-xs">
-            {event.category}
+          <span className="text-muted-foreground md:mt-1 md:block md:text-xs">
+            {describeAction(event.category)}
           </span>
         </p>
       </div>
       <div className="col-span-2 col-start-1 min-w-0 pl-11 md:col-span-1 md:col-start-auto md:pl-0">
         <p className="break-words text-xs md:text-sm">
           {wrapAfterSlashes(
-            event.targetName ??
-              event.targetType ??
-              event.route ??
-              'Instance activity'
+            event.targetName ?? target ?? event.route ?? 'Instance activity'
           )}
-          {event.targetName && (
+          {event.targetName && target && (
             <>
               <span className="text-muted-foreground md:hidden"> · </span>
-              <span className="capitalize text-muted-foreground md:mt-1 md:block md:text-xs">
-                {event.targetType}
+              <span className="text-muted-foreground md:mt-1 md:block md:text-xs">
+                {target}
               </span>
             </>
           )}
@@ -357,8 +375,16 @@ function EventDetails({
   apply,
 }: {
   event: AuditEventView
-  apply: (field: 'actorId' | 'targetId' | 'requestId', value: string) => void
+  apply: (field: AppliedField, value: string) => void
 }) {
+  const agent = agentOf(event)
+  const details = agent?.rest ?? event.details
+  const ids: [field: AppliedField, label: string, value: string | null][] = [
+    ['agent', 'AI agent', agent?.name ?? null],
+    ['actorId', 'Actor ID', event.actorId],
+    ['targetId', 'Target ID', event.targetId],
+    ['requestId', 'Request ID', event.requestId],
+  ]
   return (
     <div className="space-y-4 border-t bg-muted/20 px-6 py-5">
       <dl className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
@@ -393,15 +419,17 @@ function EventDetails({
             </dd>
           </div>
         )}
-        {(
-          [
-            ['actorId', 'Actor ID'],
-            ['targetId', 'Target ID'],
-            ['requestId', 'Request ID'],
-          ] as const
-        ).map(
-          ([field, label]) =>
-            event[field] && (
+        {agent?.tool && (
+          <div>
+            <dt className="text-xs font-semibold text-muted-foreground">
+              Tool
+            </dt>
+            <dd className="mt-1 break-all font-mono text-xs">{agent.tool}</dd>
+          </div>
+        )}
+        {ids.map(
+          ([field, label, value]) =>
+            value && (
               <div key={field}>
                 <dt className="text-xs font-semibold text-muted-foreground">
                   {label}
@@ -411,23 +439,23 @@ function EventDetails({
                     data-flare-control
                     type="button"
                     className="mt-1 break-all text-left font-mono text-xs text-primary underline underline-offset-4"
-                    onClick={() => apply(field, event[field]!)}
-                    title={`Filter by ${label.toLowerCase()}`}
+                    onClick={() => apply(field, value)}
+                    title={`Filter by ${label === 'AI agent' ? label : label.toLowerCase()}`}
                   >
-                    {event[field]}
+                    {value}
                   </button>
                 </dd>
               </div>
             )
         )}
       </dl>
-      {Object.keys(event.details).length > 0 && (
+      {Object.keys(details).length > 0 && (
         <div>
           <p className="mb-2 text-xs font-medium text-muted-foreground">
             Details
           </p>
           <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-background p-3 text-xs leading-relaxed">
-            {JSON.stringify(event.details, null, 2)}
+            {JSON.stringify(details, null, 2)}
           </pre>
         </div>
       )}
@@ -517,7 +545,12 @@ function AccountAuditLog({ initialPerson }: Parameters<typeof AuditLog>[0]) {
     null
 
   function update(field: keyof Filters, value: string) {
-    setDraft((previous) => ({ ...previous, [field]: value }))
+    setDraft((previous) => ({
+      ...previous,
+      [field]: value,
+      // An agent's name narrows the source, so choosing a source drops it.
+      ...(field === 'via' && { agent: '' }),
+    }))
   }
   function applyFilters(next: Filters) {
     setDraft(next)
@@ -530,8 +563,12 @@ function AccountAuditLog({ initialPerson }: Parameters<typeof AuditLog>[0]) {
       query ? `${AUDIT_PATH}?${query}` : AUDIT_PATH
     )
   }
-  function apply(field: 'actorId' | 'targetId' | 'requestId', value: string) {
-    applyFilters({ ...active, [field]: value })
+  function apply(field: AppliedField, value: string) {
+    applyFilters({
+      ...active,
+      [field]: value,
+      ...(field === 'agent' && { via: 'mcp' }),
+    })
   }
   const reload = () => setRefresh((value) => value + 1)
 
@@ -606,14 +643,12 @@ async function loadAudit(
   }
 }
 
-function matchesPreset(
-  active: Filters,
-  preset: (typeof INVESTIGATIONS)[number]
-) {
+function matchesPreset(active: Filters, preset: typeof ALL) {
   return (
     active.category === preset.category &&
     active.action === preset.action &&
-    active.outcome === preset.outcome
+    active.outcome === preset.outcome &&
+    active.via === preset.via
   )
 }
 
@@ -633,6 +668,9 @@ function describeCriteria(
     active.action && `Action: ${describeAction(active.action)}`,
     active.outcome &&
       `Outcome: ${OUTCOME_LABELS[active.outcome as AuditOutcome]}`,
+    active.agent
+      ? `AI agent: ${active.agent}`
+      : active.via && 'Source: AI agents',
     active.range === 'custom'
       ? `Time: ${active.from.replace('T', ' ') || 'any start'} to ${active.to.replace('T', ' ') || 'any end'}`
       : active.range !== 'all' &&
@@ -727,6 +765,14 @@ function AdvancedFilters({
           }}
         />
       )}
+      <FilterSelect
+        label="Source"
+        value={draft.via}
+        onChange={(value) => update('via', value)}
+      >
+        <option value="">All sources</option>
+        <option value="mcp">AI agents</option>
+      </FilterSelect>
       {draft.range === 'custom' &&
         (['from', 'to'] as const).map((field) => (
           <div className="space-y-2" key={field}>
@@ -812,24 +858,17 @@ function FilterForm({
         aria-label="Investigation presets"
         className="flex flex-wrap gap-2"
       >
-        {INVESTIGATIONS.map((preset) => (
+        {INVESTIGATIONS.map(({ label, filters }) => (
           <Button
-            key={preset.label}
+            key={label}
             type="button"
-            variant={matchesPreset(active, preset) ? 'secondary' : 'outline'}
-            aria-pressed={matchesPreset(active, preset)}
+            variant={matchesPreset(active, filters) ? 'secondary' : 'outline'}
+            aria-pressed={matchesPreset(active, filters)}
             disabled={loading}
-            onClick={() =>
-              onApply({
-                ...draft,
-                category: preset.category,
-                action: preset.action,
-                outcome: preset.outcome,
-              })
-            }
+            onClick={() => onApply({ ...draft, ...filters })}
             className="rounded-lg"
           >
-            {preset.label}
+            {label}
           </Button>
         ))}
       </div>
@@ -1029,7 +1068,7 @@ function ActivitySection({
   error: string | null
   active: Filters
   page: number
-  apply: (field: 'actorId' | 'targetId' | 'requestId', value: string) => void
+  apply: (field: AppliedField, value: string) => void
   onPage: (page: number) => void
   personName: (id: string) => string | null
 }) {

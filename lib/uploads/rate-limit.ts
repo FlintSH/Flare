@@ -21,6 +21,22 @@ function authenticatedUploadLimit(): number {
 }
 
 /**
+ * Counts one upload against the account's `FLARE_UPLOAD_RATE_LIMIT`, when the
+ * operator set one, and answers the 429 to send once it is spent. The web
+ * app, the REST API and agents all draw on the same count.
+ */
+export async function limitAccountUploads(
+  userId: string
+): Promise<Response | null> {
+  const perAccount = authenticatedUploadLimit()
+  if (!perAccount) return null
+  return rateLimitAccount(
+    userId,
+    requestLimit(`upload-account:${perAccount}`, perAccount)
+  )
+}
+
+/**
  * Protects upload start routes against unauthenticated floods without capping
  * authenticated multi-file or folder uploads:
  * 1. Consumes 1 point from the IP `uploadLimiter` (30/min) before touching the
@@ -45,14 +61,5 @@ export async function authorizeUploadRequest(
     await uploadLimiter.reward(ip, 1).catch(() => {})
   }
 
-  const perAccount = authenticatedUploadLimit()
-  if (perAccount > 0) {
-    const accountLimited = await rateLimitAccount(
-      user.id,
-      requestLimit(`upload-account:${perAccount}`, perAccount)
-    )
-    if (accountLimited) return accountLimited
-  }
-
-  return user
+  return (await limitAccountUploads(user.id)) ?? user
 }

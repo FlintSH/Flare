@@ -1,0 +1,259 @@
+import type { Prisma } from '@prisma/client'
+import * as z from 'zod'
+
+import { prisma } from '@/lib/database/prisma'
+import { accountFileTypes } from '@/lib/files/list'
+import {
+  type AgentFileFilters,
+  fileListFilters,
+} from '@/lib/files/list-filters'
+import type { AccountFileFilters } from '@/lib/files/manage'
+import { visualMatchIds } from '@/lib/search/visual/search'
+
+import type { ToolName } from '../catalog'
+import { ToolError } from '../tool'
+import {
+  fileIds,
+  folderFilter,
+  foldersFrom,
+  pickTag,
+  tagFilter,
+} from './shared'
+
+/** Type families the tools take besides an exact MIME type. */
+export const FAMILIES = [
+  'image',
+  'video',
+  'audio',
+  'text',
+  'application',
+] as const
+
+const isoMoment = z
+  .string()
+  .max(40)
+  .describe('A date (2026-11-21) or an ISO 8601 time with offset')
+
+/** What narrows a list of the account's own files, the same in every tool. */
+export const filterFields = {
+  query: z.string().max(200).optional(),
+  type: z
+    .string()
+    .max(120)
+    .optional()
+    .describe(
+      'A family (image, video, audio, text, application) or an exact MIME type such as application/pdf'
+    ),
+  folder: z
+    .string()
+    .max(1024)
+    .optional()
+    .describe(
+      'A folder path, name or ID, for the files directly in it; "none" for files in no folder'
+    ),
+  subfolders: z
+    .boolean()
+    .optional()
+    .describe('With `folder`: also the files in every folder below it'),
+  tag: z
+    .string()
+    .max(200)
+    .optional()
+    .describe('A tag name or ID; "none" for untagged files'),
+  without_tag: z
+    .string()
+    .max(200)
+    .optional()
+    .describe('A tag name or ID; leaves out the files that have it'),
+  visibility: z.enum(['public', 'private', 'password']).optional(),
+  uploaded_after: isoMoment.optional(),
+  uploaded_before: isoMoment.optional(),
+  uploaded_by: z
+    .enum(['agent', 'person'])
+    .optional()
+    .describe('Whether an AI agent uploaded the file, or its owner did'),
+}
+export type FileFilters = z.infer<z.ZodObject<typeof filterFields>>
+
+/** A list request as the library reads it, with what only tools can narrow by. */
+type ListRequest = { query: URLSearchParams; filters: AgentFileFilters }
+
+/**
+ * The list request these filters mean, or null when no file can match. Names
+ * of folders and tags are looked up here, so one that does not exist is
+ * refused rather than matching nothing.
+ */
+export async function listRequest(
+  userId: string,
+  args: FileFilters
+): Promise<ListRequest | null> {
+  for (const name of ['uploaded_after', 'uploaded_before'] as const)
+    if (args[name] && Number.isNaN(Date.parse(args[name])))
+      throw new ToolError(
+        `\`${name}\` must be a date, such as 2026-11-21, or an ISO 8601 time with an offset.`
+      )
+  const query = new URLSearchParams()
+  if (args.query) query.set('search', args.query)
+  if (args.uploaded_after) query.set('dateFrom', args.uploaded_after)
+  if (args.uploaded_before) query.set('dateTo', args.uploaded_before)
+  if (args.visibility)
+    query.set(
+      'visibility',
+      args.visibility === 'password' ? 'hasPassword' : args.visibility
+    )
+  if (args.subfolders && !args.folder)
+    throw new ToolError(
+      '`subfolders` needs `folder`, the one whose subfolders to include.'
+    )
+  if (args.folder && !args.subfolders)
+    query.set('folder', await folderFilter(userId, args.folder))
+  if (args.tag) query.set('tag', await tagFilter(userId, args.tag))
+  const filters: AgentFileFilters = {
+    ...(args.folder &&
+      args.subfolders && {
+        folders: await foldersFrom(userId, args.folder),
+      }),
+    ...(args.without_tag && {
+      withoutTag: (await pickTag(userId, args.without_tag)).id,
+    }),
+    ...(args.uploaded_by && { byAgent: args.uploaded_by === 'agent' }),
+  }
+  if (args.type) {
+    const wanted = args.type.trim().toLowerCase()
+    const family = FAMILIES.find((name) => name === wanted.replace(/\/$/, ''))
+    const types = (await accountFileTypes(userId)).filter((type) =>
+      family
+        ? type.toLowerCase().startsWith(`${family}/`)
+        : type.toLowerCase() === wanted
+    )
+    if (!types.length) return null
+    query.set('types', types.join(','))
+  }
+  return { query, filters }
+}
+
+/** The same files as conditions for a query of one's own; null when none can match. */
+export async function fileConditions(userId: string, args: FileFilters) {
+  const request = await listRequest(userId, args)
+  return (
+    request &&
+    fileListFilters(
+      userId,
+      request.query,
+      await visualMatchIds(userId, request.query.get('search')),
+      request.filters
+    )
+  )
+}
+
+/**
+ * What a moderator's listing of another account can narrow by: name and image
+ * text, type and stored visibility, as the REST moderation route does. The
+ * owner's own list also filters by folder, tag and date and sorts, and those
+ * are refused here, not dropped, so no answer looks narrower than it is.
+ */
+export function accountListing(
+  args: FileFilters & { sort?: string },
+  tool: ToolName
+): AccountFileFilters {
+  const unsupported = (
+    [
+      'folder',
+      'subfolders',
+      'tag',
+      'without_tag',
+      'uploaded_after',
+      'uploaded_before',
+      'uploaded_by',
+      'sort',
+    ] as const
+  ).filter((name) => args[name] !== undefined)
+  if (unsupported.length)
+    throw new ToolError(
+      `With \`account\`, ${tool} finds files only by \`query\`, \`type\` and \`visibility\` (public or private); leave out ${unsupported
+        .map((name) => `\`${name}\``)
+        .join(', ')}.`
+    )
+  if (args.visibility === 'password')
+    throw new ToolError(
+      'With `account`, `visibility` is "public" or "private". Each file says whether it has a password.'
+    )
+  const wanted = args.type?.trim().toLowerCase().replace(/\/$/, '')
+  const family = FAMILIES.find((name) => name === wanted)
+  return {
+    search: args.query ?? '',
+    visibility: args.visibility ?? '',
+    type: family ? `${family}/` : (wanted ?? ''),
+  }
+}
+
+/** The most files one call changes when it names them by filters. */
+export const MATCHING_LIMIT = 1000
+
+/**
+ * The files a batch tool acts on: by ID, or every file some filters match.
+ * Filters come with the number of files the caller expects, so a call can
+ * never reach more files than its caller has seen counted.
+ */
+export const selectionFields = {
+  files: fileIds.optional(),
+  matching: z
+    .strictObject(filterFields)
+    .optional()
+    .describe(
+      'In place of `files`: every file these filters match, as search_files takes them. Needs `expected_total`'
+    ),
+  expected_total: z
+    .number()
+    .int()
+    .min(1)
+    .max(MATCHING_LIMIT)
+    .optional()
+    .describe(
+      `With \`matching\`: the \`total\` search_files answered for the same filters, up to ${MATCHING_LIMIT}. If it is no longer right, nothing is changed`
+    ),
+}
+type Selection = z.infer<z.ZodObject<typeof selectionFields>>
+
+/** The files a call names, and whether it named them by filters. */
+export type Chosen = { ids: string[]; matched: boolean }
+
+/** The account's own files a call names. */
+export async function chosenFiles(
+  userId: string,
+  { files, matching, expected_total: expected }: Selection
+): Promise<Chosen> {
+  if (files && matching)
+    throw new ToolError('Give `files` or `matching`, not both.')
+  if (files) return { ids: [...new Set(files)], matched: false }
+  if (!matching)
+    throw new ToolError(
+      'Say which files: `files` with their IDs, or `matching` with filters and `expected_total`.'
+    )
+  // A blank filter narrows nothing.
+  if (!Object.values(matching).some(Boolean))
+    throw new ToolError(
+      '`matching` names no filter, which would mean every file. Give at least one, such as `type`, `folder` or `uploaded_before`.'
+    )
+  if (expected === undefined)
+    throw new ToolError(
+      '`matching` needs `expected_total`: call search_files with the same filters, check what it finds, and give its `total`.'
+    )
+  const conditions = await fileConditions(userId, matching)
+  const where: Prisma.FileWhereInput = conditions?.where ?? { id: { in: [] } }
+  const found = await prisma.file.findMany({
+    where,
+    orderBy: [{ uploadedAt: 'asc' }, { id: 'asc' }],
+    take: MATCHING_LIMIT + 1,
+    select: { id: true },
+  })
+  if (found.length > MATCHING_LIMIT)
+    throw new ToolError(
+      `Nothing was changed: these filters match ${await prisma.file.count({ where })} files, and one call takes up to ${MATCHING_LIMIT}. Narrow them, for example with upload dates, and make several calls.`
+    )
+  if (found.length !== expected)
+    throw new ToolError(
+      `Nothing was changed: these filters match ${found.length} files, not ${expected}. Look again with search_files, then give the number it answers.`
+    )
+  return { ids: found.map(({ id }) => id), matched: true }
+}

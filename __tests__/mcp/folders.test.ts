@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type AuditContext, auditContext } from '@/lib/audit/context'
-import type { FolderView } from '@/lib/folders/schema'
+import type { EnsureFoldersInput, FolderView } from '@/lib/folders/schema'
 import { HttpError } from '@/lib/http/errors'
 import {
   TOOL_CATALOG,
@@ -20,7 +20,7 @@ import { type Permission, hasPermission } from '@/lib/permissions/catalog'
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
-  create: vi.fn(),
+  ensure: vi.fn(),
   update: vi.fn(),
   remove: vi.fn(),
 }))
@@ -29,7 +29,7 @@ vi.mock('@/lib/files/delivery', () => ({ findFile: vi.fn() }))
 vi.mock('@/lib/tags/manage', () => ({ listTags: vi.fn() }))
 vi.mock('@/lib/folders/service', () => ({
   listFolders: mocks.list,
-  createFolder: mocks.create,
+  ensureFolderPaths: mocks.ensure,
   updateFolder: mocks.update,
   deleteFolder: mocks.remove,
 }))
@@ -130,6 +130,19 @@ const tree = [
   folder('f-taxes', 'Taxes', 'f-personal'),
 ]
 
+/** The service's answer to one path: each folder on it, under its path so far. */
+const ensured = (...folders: FolderView[]) =>
+  mocks.ensure.mockImplementation(
+    async (_userId: string, { paths: [segments] }: EnsureFoldersInput) => ({
+      folders: Object.fromEntries(
+        folders.map((found, depth) => [
+          segments.slice(0, depth + 1).join('/'),
+          found,
+        ])
+      ),
+    })
+  )
+
 const conflict = (code: string) =>
   new Prisma.PrismaClientKnownRequestError('Database error', {
     code,
@@ -204,15 +217,15 @@ describe('list_folders', () => {
 })
 
 describe('save_folder', () => {
-  it('creates a top-level folder with the body the route would read', async () => {
-    mocks.create.mockResolvedValue(folder('f-new', 'Tax 2026'))
+  it('creates a top-level folder under the name the route would save', async () => {
+    ensured(folder('f-new', 'Tax 2026'))
     const { structured, audit } = await call('save_folder', {
       name: '  Tax   2026 ',
     })
     // The route's schema trims and collapses spaces before the service runs.
-    expect(mocks.create).toHaveBeenCalledExactlyOnceWith('owner', {
-      name: 'Tax 2026',
+    expect(mocks.ensure).toHaveBeenCalledExactlyOnceWith('owner', {
       parentId: null,
+      paths: [['Tax 2026']],
     })
     expect(structured).toEqual({
       folder: {
@@ -221,6 +234,7 @@ describe('save_folder', () => {
         name: 'Tax 2026',
         file_count: 0,
       },
+      created: true,
     })
     expect(audit).toMatchObject({
       targetType: 'folder',
@@ -237,24 +251,83 @@ describe('save_folder', () => {
       '/work/reports/',
     ],
   ])('creates a subfolder in the parent named by %s', async (_how, parent) => {
-    mocks.create.mockResolvedValue(folder('f-new', '2026', 'f-reports'))
+    ensured(folder('f-new', '2026', 'f-reports'))
     const { structured } = await call('save_folder', { name: '2026', parent })
-    expect(mocks.create).toHaveBeenCalledExactlyOnceWith('owner', {
-      name: '2026',
+    expect(mocks.ensure).toHaveBeenCalledExactlyOnceWith('owner', {
       parentId: 'f-reports',
+      paths: [['2026']],
     })
-    expect(structured.folder).toMatchObject({ path: 'Work/Reports/2026' })
+    expect(structured).toMatchObject({
+      folder: { path: 'Work/Reports/2026' },
+      created: true,
+    })
+  })
+
+  it.each([
+    ['a path from the top', { name: 'Work/2026/Q1' }, null, 'Work/2026/Q1'],
+    [
+      'a path below a parent',
+      { name: '2026/Q1', parent: 'Work' },
+      'f-work',
+      'Work/2026/Q1',
+    ],
+    [
+      'a path with slashes around and between its names',
+      { name: '/2026// Q1 /', parent: 'Work' },
+      'f-work',
+      'Work/2026/Q1',
+    ],
+  ])(
+    'creates every missing folder of %s and answers the last',
+    async (_what, args, parentId, path) => {
+      const segments = parentId ? ['2026', 'Q1'] : ['Work', '2026', 'Q1']
+      ensured(
+        ...(parentId ? [] : [folder('f-work', 'Work')]),
+        folder('f-2026', '2026', 'f-work'),
+        folder('f-q1', 'Q1', 'f-2026')
+      )
+      const { structured, audit } = await call('save_folder', args)
+      expect(mocks.ensure).toHaveBeenCalledExactlyOnceWith('owner', {
+        parentId,
+        paths: [segments],
+      })
+      expect(structured).toEqual({
+        folder: { id: 'f-q1', path, name: 'Q1', file_count: 0 },
+        created: true,
+      })
+      expect(audit).toMatchObject({
+        targetType: 'folder',
+        targetId: 'f-q1',
+        targetName: 'Q1',
+      })
+    }
+  )
+
+  it('answers a folder that is there already as it is, and says it created nothing', async () => {
+    // The service finds names in any letter case and counts no files.
+    ensured(tree[0], { ...tree[1], fileCount: 0 })
+    const { structured } = await call('save_folder', { name: 'work/REPORTS' })
+    expect(structured).toEqual({
+      folder: {
+        id: 'f-reports',
+        path: 'Work/Reports',
+        name: 'Reports',
+        file_count: 12,
+        share_url: `https://flare.test/s/folders/${TOKEN}`,
+      },
+      created: false,
+    })
   })
 
   it('finds a parent by its name alone when one folder has it', async () => {
-    mocks.create.mockResolvedValue(folder('f-new', '2026', 'f-taxes'))
+    ensured(folder('f-new', '2026', 'f-taxes'))
     const { structured } = await call('save_folder', {
       name: '2026',
       parent: 'taxes',
     })
-    expect(mocks.create).toHaveBeenCalledExactlyOnceWith('owner', {
-      name: '2026',
+    expect(mocks.ensure).toHaveBeenCalledExactlyOnceWith('owner', {
       parentId: 'f-taxes',
+      paths: [['2026']],
     })
     expect(structured.folder).toMatchObject({ path: 'Personal/Taxes/2026' })
   })
@@ -266,7 +339,7 @@ describe('save_folder', () => {
     await expect(
       call('save_folder', { name: 'Archive', folder: 'reports' })
     ).rejects.toThrow(/Personal\/Reports, Work\/Reports/)
-    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.ensure).not.toHaveBeenCalled()
     expect(mocks.update).not.toHaveBeenCalled()
   })
 
@@ -326,7 +399,7 @@ describe('save_folder', () => {
       },
     })
     expect(audit).toMatchObject({ targetType: 'folder', targetId: 'f-taxes' })
-    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.ensure).not.toHaveBeenCalled()
   })
 
   it.each(['none', ' None '])(
@@ -386,7 +459,7 @@ describe('save_folder', () => {
       'Nothing to change. Give a new `name`, a new `parent`, or both.'
     )
     expect(mocks.update).not.toHaveBeenCalled()
-    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.ensure).not.toHaveBeenCalled()
   })
 
   it('needs a name for a new folder', async () => {
@@ -394,7 +467,7 @@ describe('save_folder', () => {
       await expect(call('save_folder', args)).rejects.toThrow(
         'Give the new folder a `name`, or say which `folder` to rename or move.'
       )
-    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.ensure).not.toHaveBeenCalled()
   })
 
   it('tells the model a folder can be moved, and where it cannot go', () => {
@@ -413,22 +486,49 @@ describe('save_folder', () => {
     ])
   })
 
-  it('refuses the names the route refuses, in its words', async () => {
+  it('refuses the names the route refuses, in its words, anywhere in a path', async () => {
+    const reserved = 'Choose a name without slashes; "." and ".." are reserved.'
     // The server answers a schema refusal with its first issue's message.
     for (const [name, message] of [
-      ['a/b', 'Choose a name without slashes; "." and ".." are reserved.'],
-      ['   ', 'Give your folder a name.'],
+      ['..', reserved],
+      ['Work/../Personal', reserved],
+      ['a\\b', reserved],
       ['x'.repeat(81), 'Folder names can be up to 80 characters.'],
+      [`${'x'.repeat(81)}/2026`, 'Folder names can be up to 80 characters.'],
     ])
-      await expect(call('save_folder', { name })).rejects.toMatchObject({
+      await expect(call('save_folder', { name }), name).rejects.toMatchObject({
         name: 'ZodError',
         issues: [{ message }],
       })
-    expect(mocks.create).not.toHaveBeenCalled()
+    // A rename takes one name, so a slash in it is no path.
+    await expect(
+      call('save_folder', { folder: 'Work', name: 'a/b' })
+    ).rejects.toMatchObject({
+      name: 'ZodError',
+      issues: [{ message: reserved }],
+    })
+    expect(mocks.ensure).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
   })
 
-  it('words a taken name as the folder routes do', async () => {
-    mocks.create.mockRejectedValue(conflict('P2002'))
+  it('refuses a path without a name in it, and one deeper than folders go', async () => {
+    for (const name of ['', '   ', '/', ' / / '])
+      await expect(call('save_folder', { name }), name).rejects.toThrow(
+        'Give the folder a `name`.'
+      )
+    const deep = (levels: number) => Array(levels).fill('x').join('/')
+    await expect(call('save_folder', { name: deep(33) })).rejects.toThrow(
+      'Folders can be at most 32 deep.'
+    )
+    expect(mocks.ensure).not.toHaveBeenCalled()
+    ensured(...Array.from({ length: 32 }, (_, at) => folder(`f-${at}`, 'x')))
+    await expect(
+      call('save_folder', { name: deep(32) })
+    ).resolves.toMatchObject({ structured: { folder: { id: 'f-31' } } })
+  })
+
+  it('words a name taken in the meantime as the folder routes do', async () => {
+    mocks.ensure.mockRejectedValue(conflict('P2002'))
     await expect(
       call('save_folder', { name: 'Reports', parent: 'Work' })
     ).rejects.toMatchObject({

@@ -1,16 +1,17 @@
+import type { Prisma } from '@prisma/client'
 import { fileTypeFromBuffer } from 'file-type'
 import * as z from 'zod'
 
 import { getConfig } from '@/lib/config'
 import { hashFilePassword } from '@/lib/files/password-hash'
 import { FILE_PASSWORD_MIN_LENGTH } from '@/lib/files/password-policy'
-import { connectionHolds } from '@/lib/oauth/connections'
-import { uploadLimiter } from '@/lib/security/rate-limit'
 import { uploadCapacity } from '@/lib/uploads/capacity'
 import { directUpload } from '@/lib/uploads/direct'
 import { uploadDisplayName } from '@/lib/uploads/display-name'
-import { TYPE_CHECK_BYTES } from '@/lib/uploads/finalize'
+import { TYPE_CHECK_BYTES, assertRoleAllows } from '@/lib/uploads/finalize'
 import { resolveUploadOptions, tokenFixesUploads } from '@/lib/uploads/options'
+import { PROXY_MAX_REQUEST_BYTES } from '@/lib/uploads/part-size'
+import { limitAccountUploads } from '@/lib/uploads/rate-limit'
 import {
   PROFILE_TAG_LIMIT,
   type UploadRequestOptions,
@@ -19,9 +20,11 @@ import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
 import type { AgentPrincipal } from '../auth'
 import { TOOL_CATALOG, type ToolName } from '../catalog'
+import { credentialHolds } from '../publish-check'
 import { compact, readableBytes } from '../results'
 import { type ToolContext, ToolError, defineTool } from '../tool'
-import { UPLOAD_MINUTES, createUploadUrl } from '../transfer'
+import { HOLD_HOURS, MAX_UPLOAD_FILES, createUploadUrl } from '../transfer'
+import { uploadCommand } from '../upload-command'
 import {
   NONE,
   accountFolders,
@@ -44,10 +47,7 @@ const EXPIRATIONS = {
   never: 'DISABLED',
 } as const
 
-/**
- * A bare MIME type. The characters are held to what real types use, because
- * `create_upload_url` writes the value into a shell command.
- */
+/** A bare MIME type. */
 const mimeType = z
   .string()
   .max(120)
@@ -107,6 +107,14 @@ const optionFields = {
     .describe(
       'An upload profile ID or name from get_account, or "none" to use no profile'
     ),
+  randomize_file_urls: z
+    .boolean()
+    .optional()
+    .describe('Give the file a random name in its links'),
+  share_style: z
+    .enum(['minimal', 'framed', 'delivery'])
+    .optional()
+    .describe('How its share page looks'),
 }
 type OptionArgs = z.infer<z.ZodObject<typeof optionFields>>
 
@@ -153,6 +161,9 @@ async function uploadOptions(
       ...new Set((await pickTags(userId, args.tags)).map((tag) => tag.id)),
     ]
   if (args.profile) options.profileId = await pickProfile(userId, args.profile)
+  if (args.randomize_file_urls !== undefined)
+    options.randomizeFileUrls = args.randomize_file_urls
+  if (args.share_style) options.shareStyle = args.share_style
   return options
 }
 
@@ -184,7 +195,7 @@ async function inlineType(bytes: Uint8Array, isText: boolean): Promise<string> {
 
 const tooLarge = (field: string, bytes: number, limit: number) =>
   new ToolError(
-    `\`${field}\` is ${bytes} bytes; this tool takes up to ${limit} (${readableBytes(limit)}). For anything larger, call create_upload_url and run the curl command it returns.`
+    `\`${field}\` is ${bytes} bytes; this tool takes up to ${limit} (${readableBytes(limit)}). For anything larger, call create_upload_url and run a command it returns.`
   )
 
 function utf8(field: string, text: string): Buffer {
@@ -216,22 +227,20 @@ function decodeBase64(value: string): Buffer {
 const INTERNAL_UPLOAD_URL = 'http://flare.internal/api/files'
 
 /**
- * For an agent that signed in: the last check on its upload, in the
- * transaction that publishes the file. The connection is read again there,
- * so one disconnected while the call was running publishes nothing. A named
- * token is read again by the upload itself.
+ * The last check on an upload, in the transaction that publishes the file.
+ * The credential is read again there, so one that was ended or edited while
+ * the call was running publishes nothing. The upload holds a named token's
+ * row by then.
  */
-function connectionCheck(principal: AgentPrincipal, tool: ToolName) {
-  const connection = principal.user.agentConnection
-  if (!connection) return undefined
-  return async (tx: Parameters<typeof connectionHolds>[0]) => {
-    if (!(await connectionHolds(tx, connection.id, TOOL_CATALOG[tool].scopes)))
+const stillUploads =
+  (principal: AgentPrincipal, tool: ToolName) =>
+  async (tx: Prisma.TransactionClient) => {
+    if (!(await credentialHolds(tx, principal, TOOL_CATALOG[tool].scopes)))
       throw new ToolError(
         'This connection was disconnected, or lost upload access, while the file was being uploaded. Nothing was published.',
         'denied'
       )
   }
-}
 
 /**
  * Publishes bytes held in memory through the upload path every client uses,
@@ -249,15 +258,12 @@ async function publishInline(
     isPaste?: boolean
   }
 ): Promise<{ structured: z.infer<typeof newFileSchema> }> {
-  try {
-    await uploadLimiter.consume(principal.credentialKey)
-  } catch {
+  const limited = await limitAccountUploads(principal.user.id)
+  if (limited)
     throw new ToolError(
-      `Too many uploads: this connection may make ${uploadLimiter.points} a minute. Wait a minute, then continue.`,
+      `This account may not start more uploads for now. Try again in ${limited.headers.get('Retry-After') ?? '60'} seconds.`,
       'denied'
     )
-  }
-  const authorize = connectionCheck(principal, upload.tool)
   const form = new FormData()
   form.set(
     'file',
@@ -279,7 +285,7 @@ async function publishInline(
       options: upload.options,
       filename: upload.name,
       isPaste: upload.isPaste,
-      ...(authorize && { authorize }),
+      authorize: stillUploads(principal, upload.tool),
     }
   )
   return {
@@ -300,7 +306,7 @@ async function publishInline(
 const uploadFile = defineTool({
   name: 'upload_file',
   description: `Upload a small file whose contents are in this conversation: \`text\` up to ${readableBytes(MAX_TEXT_BYTES)}, or \`base64\` up to ${readableBytes(MAX_BASE64_BYTES)} for binary data. Returns the new file's ID and links. ${DEFAULTS_NOTE} For a file on disk, or anything larger, call create_upload_url instead, so the bytes do not pass through this conversation.`,
-  input: z.object({
+  input: z.strictObject({
     filename,
     text: z.string().optional().describe('The contents as UTF-8 text'),
     base64: z
@@ -343,7 +349,7 @@ const uploadFile = defineTool({
 const createPaste = defineTool({
   name: 'create_paste',
   description: `Share text or code as a paste, up to ${readableBytes(MAX_TEXT_BYTES)}. The extension of \`filename\` picks the syntax highlighting, such as snippet.py. Returns the paste's ID and links. ${DEFAULTS_NOTE}`,
-  input: z.object({
+  input: z.strictObject({
     content: z.string().min(1).describe('The text or code to share'),
     filename: filename.optional().describe('Default paste.txt'),
     ...optionFields,
@@ -367,19 +373,46 @@ const createPaste = defineTool({
 
 const createUploadUrlTool = defineTool({
   name: 'create_upload_url',
-  description: `Get a one-time URL that uploads a file from disk, of any size the account allows, without its bytes passing through this conversation. The options are fixed now and the upload cannot change them. ${DEFAULTS_NOTE} Replace /path/to/file in the returned \`curl\` command with the file's path and run it once: the URL takes one upload and expires in ${UPLOAD_MINUTES} minutes. The command prints JSON with the new file's ID and links; an upload that fails can be retried with the same command until the URL expires. Flare works out the file's type from its bytes; pass \`mime_type\` only to state it yourself.`,
-  input: z.object({
+  description: `Get a URL that uploads files from disk, of any size the account allows, without their bytes passing through this conversation. The options are fixed now, for every file it takes, and an upload cannot change them. ${DEFAULTS_NOTE} For one file up to ${readableBytes(PROXY_MAX_REQUEST_BYTES)}, run \`curl\`. For anything larger, for several files or for whole folders, set \`files\` and run \`command\`: it sends large files in parts, so a proxy that limits requests does not stop them, and prints one line for each file. If it is cut off, run the same command again and it carries on where it stopped. Flare works out each file's type from its contents and its name.`,
+  input: z.strictObject({
+    files: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_UPLOAD_FILES)
+      .optional()
+      .describe(
+        `How many files the URL takes, up to ${MAX_UPLOAD_FILES}; default 1. A folder needs one for every file in it`
+      ),
+    keep_folders: z
+      .boolean()
+      .optional()
+      .describe(
+        'When `command` is given folders, create them in Flare as well, inside `folder`. The default wherever this connection may manage folders; false puts every file in one place'
+      ),
     filename: filename
       .optional()
-      .describe('The name the file gets, in place of its name on disk'),
+      .describe(
+        'The name the file gets, in place of its name on disk; for one file'
+      ),
     mime_type: mimeType
       .optional()
-      .describe('The type of the file, such as video/mp4 or application/zip'),
+      .describe(
+        'The type of the file, such as video/mp4, if you must state it yourself; for one file'
+      ),
     ...optionFields,
   }),
   output: z.object({
     upload_url: z.string(),
-    expires_at: z.string().describe('When the URL stops taking an upload'),
+    expires_at: z
+      .string()
+      .describe(
+        `When the URL stops working if it is not used before; each use keeps it for another ${HOLD_HOURS} hours`
+      ),
+    files: z.number().describe('How many files the URL takes'),
+    keeps_folders: z
+      .boolean()
+      .describe('Whether folders given to `command` are created in Flare'),
     max_file_bytes: z
       .number()
       .optional()
@@ -388,15 +421,29 @@ const createUploadUrlTool = defineTool({
       ),
     curl: z
       .string()
-      .describe('Run once, with /path/to/file replaced by the file to upload'),
+      .describe(
+        `Uploads one file of up to ${readableBytes(PROXY_MAX_REQUEST_BYTES)} and prints JSON with its ID and links. Replace /path/to/file`
+      ),
+    command: z
+      .string()
+      .describe(
+        'Uploads files and folders of any size. Replace /path/to/file with one or more paths and leave the rest as it is. For each file it prints "uploaded", its share page, its ID and its path, or "failed" and the reason; it exits with an error unless every file arrived'
+      ),
   }),
-  async run(args, { principal, origin }) {
+  async run(args, { principal, origin, allows, requireEffect }) {
     shellSafeOrigin(origin)
+    const files = args.files ?? 1
+    if (files > 1 && (args.filename || args.mime_type))
+      throw new ToolError(
+        '`filename` and `mime_type` are for a URL that takes one file. Leave them out: every file keeps its own name, and Flare works out its type.'
+      )
     const name = args.filename ? cleanName(args.filename) : undefined
     const requested = await uploadOptions(principal, args)
     // Refused now, not when the file arrives: a folder, tag or profile that is
-    // not the account's, a password the policy rejects, an expiry in the past.
+    // not the account's, a password the policy rejects, an expiry in the past,
+    // and what the role does not allow an upload to have.
     const resolved = await resolveUploadOptions(principal.user, requested)
+    assertRoleAllows(principal.user, resolved)
     // What the URL fixes is everything the upload will use, the account's
     // defaults and its profile's settings included, as they stand now. A
     // profile made public a minute later cannot publish a file this URL was
@@ -404,7 +451,8 @@ const createUploadUrlTool = defineTool({
     // profile it is bound to or by settings of its own, is the exception: its
     // uploads always follow those settings as they are when they happen, and
     // it may not state them itself.
-    const fixed: typeof requested = tokenFixesUploads(principal.user.apiToken)
+    const settled = tokenFixesUploads(principal.user.apiToken)
+    const fixed: typeof requested = settled
       ? requested
       : {
           ...requested,
@@ -420,6 +468,15 @@ const createUploadUrlTool = defineTool({
           // time, such as a week, stays a length, so it is counted from the
           // upload and not from the making of this URL.
         }
+    // Where its files go is among what such a token may not state.
+    if (args.keep_folders && settled)
+      throw new ToolError(
+        'The upload settings of this token are fixed, so its uploads cannot create folders. Leave out `keep_folders`.',
+        'denied'
+      )
+    if (args.keep_folders) requireEffect('keep_folders')
+    const keepFolders =
+      !settled && (args.keep_folders ?? allows('keep_folders'))
     const capacity = uploadCapacity(
       await getConfig(),
       principal.user,
@@ -437,20 +494,25 @@ const createUploadUrlTool = defineTool({
       origin,
       compact({
         filename: name,
+        mimeType: args.mime_type?.toLowerCase(),
+        files,
+        keepFolders,
         options,
         passwordHash: passwordHash ?? undefined,
       })
     )
-    const type = args.mime_type ? `;type=${args.mime_type.toLowerCase()}` : ''
     const maxBytes = Math.min(capacity.fileBytes, capacity.quotaBytes)
     return {
       structured: compact({
         upload_url: url,
         expires_at,
+        files,
+        keeps_folders: keepFolders,
         max_file_bytes: Number.isFinite(maxBytes)
           ? Math.floor(maxBytes)
           : undefined,
-        curl: `curl -sS -F "file=@/path/to/file${type}" "${url}"`,
+        curl: `curl -sS -F "file=@/path/to/file" "${url}"`,
+        command: uploadCommand(url),
       }),
     }
   },

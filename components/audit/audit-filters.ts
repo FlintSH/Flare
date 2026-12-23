@@ -1,5 +1,10 @@
 import type { AuditQuery } from '@/lib/audit/query'
-import { AUDIT_OUTCOMES, type AuditOutcome } from '@/lib/audit/types'
+import {
+  AUDIT_OUTCOMES,
+  AUDIT_VIA,
+  type AuditOutcome,
+  type AuditVia,
+} from '@/lib/audit/types'
 
 /**
  * The audit log's filters as the form holds them. Applied filters live in the
@@ -10,12 +15,16 @@ export type Filters = {
   category: string
   action: string
   outcome: string
+  /** `mcp` for what AI agents did. */
+  via: string
   /** `all`, a number of days back, or `custom` with `from` and `to`. */
   range: string
   /** Local date and time, as a `datetime-local` field holds it. */
   from: string
   to: string
   actorId: string
+  /** One AI agent, by name. It narrows `via: 'mcp'` and is never set without it. */
+  agent: string
   targetId: string
   requestId: string
 }
@@ -25,10 +34,12 @@ export const emptyFilters: Filters = {
   category: '',
   action: '',
   outcome: '',
+  via: '',
   range: 'all',
   from: '',
   to: '',
   actorId: '',
+  agent: '',
   targetId: '',
   requestId: '',
 }
@@ -41,7 +52,9 @@ const TEXT_FILTERS = [
   'category',
   'action',
   'outcome',
+  'via',
   'actorId',
+  'agent',
   'targetId',
   'requestId',
 ] as const satisfies readonly (keyof AuditQuery & keyof Filters)[]
@@ -64,6 +77,7 @@ export function filtersFromAddress(
   read: (name: string) => AddressValue
 ): Filters {
   const outcome = single(read('outcome'))
+  const via = single(read('agent')) ? 'mcp' : single(read('via'))
   const range = single(read('range'))
   const custom = range === 'custom'
   const local = (name: 'from' | 'to') => {
@@ -80,6 +94,7 @@ export function filtersFromAddress(
       TEXT_FILTERS.map((field) => [field, single(read(field))])
     ),
     outcome: AUDIT_OUTCOMES.includes(outcome as AuditOutcome) ? outcome : '',
+    via: AUDIT_VIA.includes(via as AuditVia) ? via : '',
     range: RANGES.has(range) ? range : 'all',
     from: local('from'),
     to: local('to'),
@@ -131,6 +146,7 @@ export function countActive(active: Filters) {
     ([key, value]) =>
       value &&
       !['from', 'to'].includes(key) &&
-      !(key === 'range' && value === 'all')
+      !(key === 'range' && value === 'all') &&
+      !(key === 'via' && active.agent)
   ).length
 }

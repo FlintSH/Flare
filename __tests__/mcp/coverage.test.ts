@@ -161,8 +161,6 @@ describe('the coverage contract', () => {
       'credentials',
       'sign-in',
       'full-control',
-      'mail-delivery',
-      'logos',
       'browser',
       'preflight',
       'mcp',
@@ -192,6 +190,120 @@ describe('the coverage contract', () => {
         .filter(([, coverage]) => 'reason' in coverage)
         .map(([, coverage]) => coverage)
     ).not.toContainEqual(expect.objectContaining({ reason: 'later' }))
+  })
+})
+
+describe('what stays in the browser', () => {
+  it('is signing in, the first upload token, writing every setting at once, and repairs', () => {
+    const left = entries.flatMap(([operation, coverage]) =>
+      'reason' in coverage &&
+      !['sign-in', 'browser', 'preflight', 'mcp'].includes(coverage.reason)
+        ? [[operation, coverage.reason]]
+        : []
+    )
+    expect(left).toEqual([
+      ['GET /api/profile/upload-token', 'credentials'],
+      ['POST /api/profile/upload-token', 'credentials'],
+      // The legacy write replaces every setting at once.
+      ['POST /api/settings', 'full-control'],
+      // Both ask an administrator to sign in again.
+      ['POST /api/settings/maintenance/scan', 'maintenance'],
+      ['POST /api/settings/maintenance/actions', 'maintenance'],
+    ])
+  })
+
+  it('is everything about how someone signs in', () => {
+    const signingIn = entries.filter(([operation]) =>
+      /^[A-Z]+ \/api\/(auth|setup)\b/.test(operation)
+    )
+    expect(signingIn.length).toBeGreaterThan(20)
+    for (const [operation, coverage] of signingIn)
+      expect(coverage, operation).toEqual({ reason: 'sign-in' })
+  })
+})
+
+describe('files, uploads, tokens and webhooks', () => {
+  const table = new Map<string, Coverage>(entries)
+
+  it.each<[string, string[]]>([
+    ['GET /api/files/types', ['summarize_files']],
+    ['GET /api/files/timeline', ['summarize_files']],
+    // Resumable uploads: the command a tool answers does the same.
+    ['GET /api/files/chunks', ['create_upload_url']],
+    ['POST /api/files/chunks', ['create_upload_url']],
+    ['PUT /api/files/chunks', ['create_upload_url']],
+    ['GET /api/files/chunks/{uploadId}', ['create_upload_url']],
+    ['DELETE /api/files/chunks/{uploadId}', ['create_upload_url']],
+    [
+      'GET /api/files/chunks/{uploadId}/part/{partNumber}',
+      ['create_upload_url'],
+    ],
+    [
+      'PUT /api/files/chunks/{uploadId}/part/{partNumber}',
+      ['create_upload_url'],
+    ],
+    ['POST /api/files/chunks/{uploadId}/complete', ['create_upload_url']],
+    ['GET /api/files/{path}', ['read_file', 'create_download_url']],
+    ['GET /api/files/{id}/download', ['read_file', 'create_download_url']],
+    ['POST /api/files/{id}/download', ['read_file', 'create_download_url']],
+    ['PATCH /api/files/{id}/name', ['rename_file']],
+    ['GET /api/files/{id}/ocr', ['read_file']],
+    ['POST /api/folders/ensure', ['save_folder']],
+    ['GET /api/integrations', ['list_integrations']],
+    [
+      'POST /api/integrations',
+      ['save_api_token', 'save_webhook', 'delete_integration'],
+    ],
+    // The files that set up a screenshot tool.
+    ['GET /api/profile/sharex', ['save_api_token']],
+    ['GET /api/profile/itake', ['save_api_token']],
+    ['GET /api/profile/bash', ['save_api_token']],
+    ['POST /api/profile/flameshot', ['save_api_token']],
+    ['POST /api/profile/spectacle', ['save_api_token']],
+  ])('%s is covered by %j', (operation, covering) => {
+    expect(toolsOf(table.get(operation)!)).toEqual(covering)
+  })
+
+  it.each([
+    // The addresses tools hand out, for a command to call.
+    'GET /api/mcp/transfer/{ticket}',
+    'POST /api/mcp/transfer/{ticket}',
+    'POST /api/mcp/transfer/{ticket}/parts',
+    'PUT /api/mcp/transfer/{ticket}/parts/{uploadId}/{part}',
+    'GET /api/mcp/transfer/{ticket}/files/{id}',
+  ])('%s belongs to the MCP server itself', (operation) => {
+    expect(table.get(operation)).toEqual({ reason: 'mcp' })
+  })
+
+  it('says where a tool does less than its route, or does it another way', () => {
+    const note = (operation: string) => table.get(operation)?.note ?? ''
+    expect(note('GET /api/files/types')).toMatch(/with `by: "type"`/)
+    expect(note('POST /api/files/chunks')).toMatch(
+      /in parts and carries on after an interruption/
+    )
+    expect(note('DELETE /api/files/chunks/{uploadId}')).toMatch(/has no cancel/)
+    expect(note('GET /api/files/{id}/ocr')).toMatch(/with `read_text`/)
+    expect(note('POST /api/folders/ensure')).toMatch(
+      /takes a path and creates the folders in it that are missing/
+    )
+    // A token never exceeds the connection that makes it, and its secret
+    // never passes through the conversation.
+    expect(note('POST /api/integrations')).toMatch(
+      /no permission the connection lacks and makes none for agents/
+    )
+    expect(note('POST /api/integrations')).toMatch(
+      /answered only by a one-time URL/
+    )
+    for (const file of [
+      'GET /api/profile/sharex',
+      'GET /api/profile/itake',
+      'GET /api/profile/bash',
+      'POST /api/profile/flameshot',
+      'POST /api/profile/spectacle',
+    ])
+      expect(note(file), file).toMatch(
+        /a token of its own, not with the account's upload token/
+      )
   })
 })
 
@@ -288,14 +400,27 @@ describe('invites, administration and moderation', () => {
     ['PATCH /api/settings', ['update_instance_settings']],
     ['GET /api/settings/invites', ['get_instance_settings']],
     ['PUT /api/settings/invites', ['update_instance_settings']],
-    ['GET /api/settings/email', ['get_instance_settings']],
+    ['GET /api/settings/search-index', ['get_instance_status']],
+    ['POST /api/settings/search-index', ['manage_search_index']],
+    ['DELETE /api/settings/search-index', ['manage_search_index']],
+    ['GET /api/settings/search-index/live', ['get_instance_status']],
+    ['GET /api/settings/maintenance', ['get_instance_status']],
+    ['GET /api/settings/maintenance/diagnostics', ['get_instance_status']],
+    [
+      'GET /api/settings/email',
+      ['get_instance_settings', 'get_instance_status'],
+    ],
     ['PUT /api/settings/email', ['update_email_settings']],
     ['GET /api/settings/email/impact', ['get_instance_settings']],
     ['POST /api/settings/email/impact', ['update_email_settings']],
     ['POST /api/settings/email/test', ['send_test_email']],
+    ['POST /api/settings/email/retry', ['retry_emails']],
     ['GET /api/updates/check', ['get_instance_settings']],
     ['GET /api/customization', ['get_instance_settings']],
     ['POST /api/customization', ['update_instance_appearance']],
+    ['POST /api/customization/assets', ['update_instance_appearance']],
+    ['POST /api/settings/favicon', ['update_instance_appearance']],
+    ['DELETE /api/settings/favicon', ['update_instance_appearance']],
     // Moderation: the account's own tools, given another account.
     ['GET /api/users/{id}/files', ['search_files']],
     ['PATCH /api/users/{id}/files/{fileId}', ['set_file_sharing']],
@@ -304,19 +429,6 @@ describe('invites, administration and moderation', () => {
     ['DELETE /api/users/{id}/urls/{urlId}', ['delete_short_link']],
   ])('%s is covered by %j', (operation, covering) => {
     expect(toolsOf(table.get(operation)!)).toEqual(covering)
-  })
-
-  it.each([
-    // The legacy write replaces every setting at once.
-    ['POST /api/settings', 'full-control'],
-    ['POST /api/settings/email/retry', 'mail-delivery'],
-    ['POST /api/customization/assets', 'logos'],
-    ['POST /api/settings/favicon', 'logos'],
-    ['DELETE /api/settings/favicon', 'logos'],
-    ['POST /api/settings/search-index', 'maintenance'],
-    ['DELETE /api/settings/search-index', 'maintenance'],
-  ])('%s stays without a tool: %s', (operation, reason) => {
-    expect(table.get(operation)).toEqual({ reason })
   })
 
   it('says the moderation routes take a tool with `account`', () => {
@@ -361,7 +473,20 @@ describe('invites, administration and moderation', () => {
     expect(note('PATCH /api/settings')).toMatch(/both S3 keys/)
     expect(note('POST /api/settings/email/test')).toMatch(/saved settings only/)
     expect(note('POST /api/customization')).toMatch(
-      /no appearance pack and takes no logo/
+      /no appearance pack, and takes a logo only as an image that is already in the library/
+    )
+    for (const image of [
+      'POST /api/customization/assets',
+      'POST /api/settings/favicon',
+    ])
+      expect(note(image), image).toMatch(
+        /already in the library; it takes no upload of its own/
+      )
+    expect(note('GET /api/settings/search-index/live')).toMatch(
+      /not which files are being read this moment/
+    )
+    expect(note('GET /api/settings/maintenance/diagnostics')).toMatch(
+      /no tool makes the report file/
     )
   })
 })

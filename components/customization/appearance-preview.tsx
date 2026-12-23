@@ -121,7 +121,7 @@ export function AppearancePreview({
                   <span className="w-5 h-5 rounded-full bg-primary/15 flex items-center justify-center text-foreground">
                     Y
                   </span>
-                  Uploaded by you
+                  <SampleUploader sharing={sharing} />
                 </span>
               )}
           </div>
@@ -270,7 +270,7 @@ function SampleFile({
         {sharing.defaultStyle === 'delivery' && (
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="uppercase tracking-widest">A file for you</span>
-            {sharing.showUploader && <span>Uploaded by you</span>}
+            {sharing.showUploader && <SampleUploader sharing={sharing} />}
           </div>
         )}
         <SampleFileRow sharing={sharing} codePreview={codePreview} />
@@ -288,6 +288,16 @@ function SampleFile({
         <SampleBody imageFit={sharing.imageFit} codePreview={codePreview} />
       </div>
     </div>
+  )
+}
+
+/** Shown as an agent's upload, so the switch for it has something to show. */
+function SampleUploader({ sharing }: { sharing: Sharing }) {
+  return (
+    <span>
+      Uploaded by you
+      {sharing.showAgent && <span className="block">via AI agent</span>}
+    </span>
   )
 }
 

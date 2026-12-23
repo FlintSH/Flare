@@ -114,6 +114,18 @@ const refusal = (promise: Promise<unknown>) =>
     },
     (error: unknown) => error as HttpError
   )
+/** The advisory locks the command took, in order. */
+const locks = () =>
+  db.tx.$executeRaw.mock.calls
+    .map(([statement]) => (statement as string[]).join('?'))
+    .filter((sql) => sql.includes('pg_advisory_xact_lock'))
+    .map((sql) =>
+      sql.includes('721150092')
+        ? 'settings'
+        : sql.includes('712347202')
+          ? 'roles'
+          : 'integrations'
+    )
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -292,6 +304,71 @@ describe('integration commands', () => {
       expect(db.tx.webhookDelivery.update).not.toHaveBeenCalled()
     }
   )
+})
+
+describe('a command an agent sends', () => {
+  beforeEach(() => {
+    db.tx.apiToken.count.mockResolvedValue(0)
+    db.tx.apiToken.create.mockResolvedValue({ id: 'token' })
+  })
+  /** What the check reads, the role and the account, cannot change until the command is saved. */
+  const expectEveryLock = () => {
+    expect(locks()).toEqual(['settings', 'roles', 'integrations'])
+    expect(db.tx.$queryRaw.mock.calls[0]?.[0].join('?')).toContain('"User"')
+  }
+
+  it('has its access checked once every lock is held, and answers what the agent may read', async () => {
+    const check = vi.fn(async (tx: unknown, run: () => Promise<unknown>) => {
+      expect(tx).toBe(db.tx)
+      expectEveryLock()
+      expect(db.tx.apiToken.create).not.toHaveBeenCalled()
+      const { secret, ...rest } = (await run()) as { secret: string }
+      expect(secret).toMatch(/^flr_/)
+      return rest
+    })
+    await expect(
+      runIntegrationCommand(owner, commands['create-token'], check)
+    ).resolves.toEqual({ token: { id: 'token' }, secretKind: 'token' })
+    expect(check).toHaveBeenCalledOnce()
+  })
+
+  it('holds every lock even for a command that takes only one when a person sends it', async () => {
+    db.tx.apiToken.updateMany.mockResolvedValue({ count: 1 })
+    await runIntegrationCommand(owner, commands['revoke-token'])
+    expect(locks()).toEqual(['integrations'])
+    expect(db.tx.$queryRaw).not.toHaveBeenCalled()
+
+    db.tx.$executeRaw.mockClear()
+    const check = vi.fn(async () => expectEveryLock())
+    await runIntegrationCommand(owner, commands['revoke-token'], check)
+    expect(check).toHaveBeenCalledOnce()
+  })
+
+  it('is not carried out when that check refuses it', async () => {
+    const lost = new HttpError(403, 'This connection was ended.')
+    expect(
+      await refusal(
+        runIntegrationCommand(owner, commands['create-token'], async () => {
+          throw lost
+        })
+      )
+    ).toBe(lost)
+    expect(db.tx.apiToken.create).not.toHaveBeenCalled()
+  })
+
+  it('needs the permission of the integrations screen before anything is checked', async () => {
+    const check = vi.fn()
+    const error = await refusal(
+      runIntegrationCommand(
+        { id: 'owner', permissions: ['webhooks.manage'] },
+        commands['create-token'],
+        check
+      )
+    )
+    expect(error.status).toBe(403)
+    expect(check).not.toHaveBeenCalled()
+    expect(db.transaction).not.toHaveBeenCalled()
+  })
 })
 
 describe('tokens for agents', () => {
@@ -483,19 +560,6 @@ describe('administration scopes on a token', () => {
       'admin:users',
     ])
   })
-
-  /** The advisory locks the command took, in order. */
-  const locks = () =>
-    db.tx.$executeRaw.mock.calls
-      .map(([statement]) => (statement as string[]).join('?'))
-      .filter((sql) => sql.includes('pg_advisory_xact_lock'))
-      .map((sql) =>
-        sql.includes('721150092')
-          ? 'settings'
-          : sql.includes('712347202')
-            ? 'roles'
-            : 'integrations'
-      )
 
   it('takes the shared settings and role lock before anything else, and reads the switch under it', async () => {
     settings(true)

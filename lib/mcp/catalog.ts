@@ -100,6 +100,12 @@ function route(method: string, path: string): readonly Permission[] {
   return permissions
 }
 
+/** What the integrations route asks of the session: either of these. */
+const MANAGES_INTEGRATIONS: readonly Permission[] = [
+  'tokens.manage',
+  'webhooks.manage',
+]
+
 const read: ToolAnnotations = {
   readOnly: true,
   destructive: false,
@@ -119,8 +125,30 @@ const destroy: ToolAnnotations = {
   idempotent: true,
   openWorld: false,
 }
-/** Every administration write is marked destructive, whatever it changes. */
+/**
+ * Every administration write is marked destructive, whatever it changes.
+ * Starting or pausing indexing and sending mail are not.
+ */
 const administer: ToolAnnotations = { ...add, destructive: true }
+
+/**
+ * What a change to how later uploads behave asks for, by what it makes them
+ * do: be deleted or made private when they expire, or be public.
+ */
+const UPLOAD_EFFECTS = {
+  expiry_delete: {
+    scopes: ['files:delete'],
+    permissions: action('deleteFiles'),
+  },
+  expiry_make_private: {
+    scopes: ['files:share'],
+    permissions: action('shareFiles'),
+  },
+  visibility_public: {
+    scopes: ['files:share'],
+    permissions: action('shareFiles'),
+  },
+} as const satisfies Record<string, ToolNeeds>
 
 export const TOOL_CATALOG = {
   get_account: {
@@ -167,9 +195,23 @@ export const TOOL_CATALOG = {
     moderation: moderate('content.read'),
     annotations: read,
   },
+  summarize_files: {
+    title: 'Summarize files',
+    scopes: ['files:read'],
+    permissions: action('viewFiles'),
+    annotations: read,
+  },
   read_file: {
     title: 'Read a file',
     scopes: ['files:content'],
+    permissions: action('viewFiles'),
+    moderation: moderate('content.read'),
+    annotations: read,
+  },
+  // It sends contents, as read_file does, and lists files, as search_files does.
+  create_download_url: {
+    title: 'Get a URL for many files',
+    scopes: ['files:read', 'files:content'],
     permissions: action('viewFiles'),
     moderation: moderate('content.read'),
     annotations: read,
@@ -209,7 +251,22 @@ export const TOOL_CATALOG = {
     title: 'Get an upload URL',
     scopes: ['files:upload'],
     permissions: action('uploadFiles'),
+    // Creating the folders above each file, as dropping a folder on the web
+    // app does.
+    effects: {
+      keep_folders: {
+        scopes: ['files:organize'],
+        permissions: action('manageFolders'),
+      },
+    },
     annotations: add,
+  },
+  rename_file: {
+    title: 'Rename a file',
+    scopes: ['files:organize'],
+    // As the rename route asks of the session.
+    permissions: ['files.update'],
+    annotations: arrange,
   },
   move_files: {
     title: 'Move files',
@@ -255,7 +312,7 @@ export const TOOL_CATALOG = {
     title: 'Create, rename, or move a folder',
     scopes: ['files:organize'],
     permissions: action('manageFolders'),
-    annotations: add,
+    annotations: arrange,
   },
   delete_folder: {
     title: 'Delete a folder',
@@ -359,20 +416,7 @@ export const TOOL_CATALOG = {
     permissions: ['uploadProfiles.manage'],
     // A profile's expiry and visibility act on every later upload that uses
     // it, so a change needs what it does to those uploads.
-    effects: {
-      expiry_delete: {
-        scopes: ['files:delete'],
-        permissions: action('deleteFiles'),
-      },
-      expiry_make_private: {
-        scopes: ['files:share'],
-        permissions: action('shareFiles'),
-      },
-      visibility_public: {
-        scopes: ['files:share'],
-        permissions: action('shareFiles'),
-      },
-    },
+    effects: UPLOAD_EFFECTS,
     annotations: { ...add, destructive: true },
   },
   delete_upload_profile: {
@@ -382,19 +426,43 @@ export const TOOL_CATALOG = {
     // Deleting the default profile hands uploads back to the account's own
     // settings: an expiry the profile was holding off, or public uploads
     // where it kept them private.
+    effects: UPLOAD_EFFECTS,
+    annotations: destroy,
+  },
+  // API tokens, webhooks and connected agents. No call can hand out more than the
+  // connection holds itself, which the tools check.
+  list_integrations: {
+    title: 'List API tokens, webhooks and agents',
+    scopes: ['integrations:write'],
+    permissions: [],
+    anyPermission: MANAGES_INTEGRATIONS,
+    annotations: read,
+  },
+  // Replacing a token's secret cuts off whatever uses it.
+  save_api_token: {
+    title: 'Create or change an API token',
+    scopes: ['integrations:write'],
+    permissions: ['tokens.manage'],
+    // Another upload profile changes what everything sent with the token does.
+    effects: UPLOAD_EFFECTS,
+    annotations: { ...add, destructive: true },
+  },
+  // A webhook sends what happens in the account to another address.
+  save_webhook: {
+    title: 'Create or change a webhook',
+    scopes: ['integrations:write'],
+    permissions: ['webhooks.manage'],
+    annotations: { ...add, destructive: true, openWorld: true },
+  },
+  delete_integration: {
+    title: 'Delete an API token, webhook or agent',
+    scopes: ['integrations:write'],
+    permissions: [],
+    anyPermission: MANAGES_INTEGRATIONS,
     effects: {
-      expiry_delete: {
-        scopes: ['files:delete'],
-        permissions: action('deleteFiles'),
-      },
-      expiry_make_private: {
-        scopes: ['files:share'],
-        permissions: action('shareFiles'),
-      },
-      visibility_public: {
-        scopes: ['files:share'],
-        permissions: action('shareFiles'),
-      },
+      token: { scopes: [], permissions: ['tokens.manage'] },
+      webhook: { scopes: [], permissions: ['webhooks.manage'] },
+      agent: { scopes: [], permissions: ['tokens.manage'] },
     },
     annotations: destroy,
   },
@@ -468,6 +536,22 @@ export const TOOL_CATALOG = {
     permissions: admin('readSettings'),
     effects: {
       email: { scopes: [], permissions: admin('manageEmailSettings') },
+    },
+    annotations: read,
+  },
+  get_instance_status: {
+    title: 'Instance status',
+    scopes: ['admin:read'],
+    permissions: admin('readMaintenance'),
+    effects: {
+      // Whose files wait or failed, for who may see accounts elsewhere, and
+      // what those files are called, for who may see other accounts' files.
+      accounts: { scopes: [], permissions: admin('getUser') },
+      files: moderate('content.read'),
+      email_deliveries: {
+        scopes: [],
+        permissions: admin('manageEmailSettings'),
+      },
     },
     annotations: read,
   },
@@ -558,6 +642,17 @@ export const TOOL_CATALOG = {
     },
     annotations: { ...administer, idempotent: true },
   },
+  // It answers with the status, so it names whose files wait as that does.
+  manage_search_index: {
+    title: 'Start or pause indexing',
+    scopes: ['admin:settings'],
+    permissions: admin('manageSearchIndex'),
+    effects: {
+      accounts: { scopes: ['admin:read'], permissions: admin('getUser') },
+      files: moderate('content.read'),
+    },
+    annotations: { ...administer, destructive: false, idempotent: true },
+  },
   update_email_settings: {
     title: 'Change email settings',
     scopes: ['admin:settings'],
@@ -571,10 +666,28 @@ export const TOOL_CATALOG = {
     permissions: admin('manageEmailSettings'),
     annotations: { ...add, openWorld: true },
   },
+  retry_emails: {
+    title: 'Send failed emails again',
+    scopes: ['admin:settings'],
+    permissions: admin('manageEmailSettings'),
+    annotations: { ...add, openWorld: true },
+  },
   update_instance_appearance: {
     title: 'Change the instance appearance',
     scopes: ['admin:settings'],
     permissions: admin('manageAppearance'),
+    effects: {
+      // Every visitor sees a logo or the favicon, so choosing one reads the
+      // file, and a file that is not public is published.
+      image_file: {
+        scopes: ['files:content'],
+        permissions: action('viewFiles'),
+      },
+      private_image: {
+        scopes: ['files:share'],
+        permissions: action('shareFiles'),
+      },
+    },
     annotations: administer,
   },
 } as const satisfies Record<string, ToolRow>

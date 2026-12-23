@@ -14,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AuditLog, type AuditPerson } from '@/components/audit/audit-log'
 
+import type { AuditEventView } from '@/lib/audit/types'
+
 vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
@@ -34,17 +36,20 @@ vi.mock('@/lib/router/navigation', () => ({
 
 /** The audit API queries asked for, in order. */
 let asked: URLSearchParams[]
+/** What the audit API answers to all of them. */
+let events: Partial<AuditEventView>[]
 
 beforeEach(() => {
   asked = []
+  events = []
   window.history.replaceState(null, '', '/dashboard/audit')
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       asked.push(new URL(String(input), 'http://flare.test').searchParams)
       return Response.json({
-        events: [],
-        total: 0,
+        events,
+        total: events.length,
         page: 1,
         limit: 50,
         pages: 1,
@@ -171,5 +176,126 @@ describe('audit log address', () => {
     expect(search().value).toBe('')
     await waitFor(() => expect(asked.at(-1)?.get('actorId')).toBe('user-7'))
     expect(asked.at(-1)?.get('q')).toBeNull()
+  })
+})
+
+describe('what AI agents did in the audit log', () => {
+  const event = (id: string, extra: Partial<AuditEventView> = {}) => ({
+    id,
+    action: 'file.delete',
+    category: 'files',
+    outcome: 'success' as const,
+    createdAt: '2026-12-20T10:00:00.000Z',
+    actorId: 'alex',
+    actorName: 'Alex',
+    targetType: 'file',
+    targetName: `${id}.pdf`,
+    via: null,
+    details: {},
+    ...extra,
+  })
+  const preset = (name: string) =>
+    within(
+      screen.getByRole('group', { name: 'Investigation presets' })
+    ).getByRole('button', { name })
+  const pressed = () =>
+    screen
+      .getAllByRole('button', { pressed: true })
+      .map((button) => button.textContent)
+
+  it('is one of the presets, beside the source the filters offer', async () => {
+    show()
+    await loaded()
+    expect(pressed()).toEqual(['All activity'])
+    fireEvent.click(preset('AI agents'))
+    expect(window.location.search).toBe('?via=mcp')
+    await loaded()
+    expect(asked.at(-1)?.get('via')).toBe('mcp')
+    expect(pressed()).toEqual(['AI agents'])
+    expect(applied()).toEqual(['Source: AI agents'])
+
+    // The same filter, from the form.
+    fireEvent.click(preset('All activity'))
+    await loaded()
+    expect(window.location.search).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Source' }), {
+      target: { value: 'mcp' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }))
+    await loaded()
+    expect(window.location.search).toBe('?via=mcp')
+    expect(pressed()).toEqual(['AI agents'])
+  })
+
+  it('names the agent beside the person and the tool in the details', async () => {
+    events = [
+      event('draft', {
+        via: 'mcp',
+        details: { agent: 'Claude Code', tool: 'delete_files', size: 12 },
+      }),
+      event('nameless', { via: 'mcp', actorId: null, actorName: null }),
+      // Only what came through MCP is an agent's, whatever its details say.
+      event('person', { details: { agent: 'Nobody' } }),
+    ]
+    show()
+    await loaded()
+    const row = (name: string) =>
+      screen.getByText(`${name}.pdf`).closest('details')!
+    expect(row('draft').textContent).toContain('Alex via Claude Code')
+    expect(row('nameless').textContent).toContain('System via an AI agent')
+    expect(row('person').textContent).not.toContain(' via ')
+
+    const tool = within(row('draft')).getByText('Tool')
+    expect(tool.nextElementSibling?.textContent).toBe('delete_files')
+    // Named above, so the details below don't repeat them.
+    const details = within(row('draft')).getByText('Details')
+    expect(JSON.parse(details.nextElementSibling!.textContent!)).toEqual({
+      size: 12,
+    })
+    expect(within(row('person')).queryByText('Tool')).toBeNull()
+  })
+
+  it('narrows to one agent from its name, counted once with the source it implies', async () => {
+    events = ['one', 'two'].map((id) =>
+      event(id, { via: 'mcp', details: { agent: 'Claude Code' } })
+    )
+    show('/dashboard/audit?outcome=success')
+    await loaded()
+    fireEvent.click(screen.getAllByTitle('Filter by AI agent')[0])
+    expect(window.location.search).toBe(
+      '?outcome=success&via=mcp&agent=Claude+Code'
+    )
+    await loaded()
+    expect(asked.at(-1)?.get('agent')).toBe('Claude Code')
+    expect(applied()).toEqual(['Outcome: Success', 'AI agent: Claude Code'])
+    expect(
+      screen.getByRole('button', { name: 'Filters (2 active)' })
+    ).toBeTruthy()
+
+    fireEvent.click(preset('AI agents'))
+    expect(window.location.search).toBe('?via=mcp')
+    await loaded()
+    expect(applied()).toEqual(['Source: AI agents'])
+  })
+
+  it('drops the agent when another source is chosen', async () => {
+    show('/dashboard/audit?agent=Claude+Code')
+    await loaded()
+    expect(applied()).toEqual(['AI agent: Claude Code'])
+    expect(asked[0].get('via')).toBe('mcp')
+    // Still what AI agents did, narrowed to one of them.
+    expect(pressed()).toEqual(['AI agents'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filters (1 active)' }))
+    const source = screen.getByRole('combobox', {
+      name: 'Source',
+    }) as HTMLSelectElement
+    expect(source.value).toBe('mcp')
+    fireEvent.change(source, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }))
+    expect(window.location.search).toBe('')
+    await loaded()
+    expect(asked.at(-1)?.get('agent')).toBeNull()
   })
 })

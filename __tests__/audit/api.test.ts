@@ -73,6 +73,7 @@ describe('session-only audit endpoint', () => {
     '?q=one&q=two',
     '?token=secret',
     '?from=invalid',
+    '?via=web',
     '?limit=101',
   ])('rejects invalid/repeated/unknown filters %s', async (query) => {
     expect(
@@ -107,6 +108,28 @@ describe('session-only audit endpoint', () => {
       pages: 4,
       filters: { categories: ['files'], actions: ['file.create'] },
     })
+  })
+
+  it('finds what one AI agent did, and says so of each event', async () => {
+    const event = {
+      id: 'event-1',
+      action: 'file.delete',
+      via: 'mcp',
+      details: { agent: 'Claude Code', tool: 'delete_files' },
+    }
+    mocks.findMany.mockResolvedValue([event])
+    const response = await GET(
+      new Request('http://localhost/api/audit?via=mcp&agent=Claude+Code')
+    )
+    const where = {
+      via: 'mcp',
+      details: { path: ['agent'], equals: 'Claude Code' },
+    }
+    expect(mocks.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where })
+    )
+    expect(mocks.count).toHaveBeenCalledWith({ where })
+    expect((await response.json()).events).toEqual([event])
   })
 
   it('returns a recoverable service error without raw database details', async () => {

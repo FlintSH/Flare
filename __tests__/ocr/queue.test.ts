@@ -102,4 +102,28 @@ describe('OCRQueue resilience', () => {
     })
     expect(refund).toHaveBeenCalledTimes(1)
   })
+
+  it('reads an image as whoever stored it, an agent included', async () => {
+    const queue = await freshQueue()
+    const { auditContext } = await import('@/lib/audit/context')
+    const read = new Promise((resolve) =>
+      mocks.processImageOCRTask.mockImplementation(async () => {
+        resolve(auditContext.getStore())
+        return { success: true, text: '', confidence: 0 }
+      })
+    )
+    const who = {
+      requestId: 'request',
+      actorId: 'alex',
+      actorName: 'Alex',
+      tokenId: 'token',
+      via: 'mcp' as const,
+      agent: 'Claude',
+      tool: 'create_upload_url',
+    }
+    await auditContext.run({ ...who, targetId: 'the upload' }, () =>
+      queue.add({ fileId: 'file', filePath: 'uploads/file.png' })
+    )
+    await expect(read).resolves.toEqual(who)
+  })
 })

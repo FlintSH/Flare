@@ -6,13 +6,15 @@ import { withRequestScope } from '@/lib/runtime/request-scope'
 import { auditContext } from './context'
 import { auditedModels } from './models'
 import { auditText, sanitizeAuditDetails } from './sanitize'
-import type { AuditInput } from './types'
+import type { AuditInput, AuditVia } from './types'
 
 export {
   markAuditOverload,
   setAuditActor,
   setAuditOutcome,
   setAuditTarget,
+  setAuditTool,
+  skipAuditSuccess,
 } from './context'
 export type { AuditInput, AuditOutcome } from './types'
 
@@ -103,10 +105,13 @@ function inRequest(input: AuditInput): AuditInput {
     targetType: context?.targetType,
     targetId: context?.targetId,
     targetName: context?.targetName,
+    via: context?.via,
     ...input,
     details: {
       // Capture absence too: a later flush must not inherit another token's identity.
       tokenId: context?.tokenId,
+      agent: context?.agent,
+      tool: context?.tool,
       ...input.details,
     },
   }
@@ -126,6 +131,7 @@ function auditRow(event: AuditInput): Prisma.AuditEventCreateManyInput {
     method: auditText(event.method, textLimits.method),
     route: auditText(event.route, textLimits.route),
     status: event.status,
+    via: event.via,
     details: sanitizeAuditDetails(event.details) as Prisma.InputJsonValue,
   }
 }
@@ -305,14 +311,14 @@ export async function recordCascadedDeletes(
   await tx.$executeRaw`
     INSERT INTO "AuditEvent"
       (id, action, category, outcome, "actorId", "actorName", "targetType",
-       "targetId", "targetName", "requestId", method, route, details)
+       "targetId", "targetName", "requestId", method, route, via, details)
     SELECT gen_random_uuid()::text, ${row.action}, ${row.category},
       ${row.outcome}, ${row.actorId ?? null}, ${row.actorName ?? null},
       ${row.targetType ?? null},
       LEFT(${column(keys?.[0] ?? 'id')}, ${textLimits.targetId}::int),
       NULLIF(LEFT(${column(name)}, ${textLimits.targetName}::int), ''),
       ${row.requestId ?? null}, ${row.method ?? null}, ${row.route ?? null},
-      ${JSON.stringify(row.details)}::jsonb ||
+      ${row.via ?? null}, ${JSON.stringify(row.details)}::jsonb ||
         ${copied.length ? Prisma.sql`jsonb_build_object(${Prisma.join(copied)})` : Prisma.sql`'{}'::jsonb`}
     FROM ${Prisma.raw(`"${model}"`)}
     WHERE ${Prisma.join(
@@ -341,6 +347,10 @@ export async function auditRequest(
      * that carries a read, such as an MCP tool call.
      */
     read?: boolean
+    /** Marks every event of the request, whatever it records, as an agent's. */
+    via?: AuditVia
+    /** The MCP tool the request calls. */
+    tool?: string
   },
   handle: () => Promise<Response>
 ): Promise<Response> {
@@ -349,7 +359,13 @@ export async function auditRequest(
   const action = options.action ?? `http.${method.toLowerCase()}`
   const category = options.category ?? 'requests'
   return auditContext.run(
-    { requestId: randomUUID(), method, route: options.route },
+    {
+      requestId: randomUUID(),
+      method,
+      route: options.route,
+      via: options.via,
+      tool: options.tool,
+    },
     () =>
       withRequestScope(async () => {
         try {
@@ -361,7 +377,11 @@ export async function auditRequest(
               : response.status >= 400
                 ? 'failure'
                 : 'success')
-          if (options.skipSuccess && outcome === 'success') return response
+          if (
+            outcome === 'success' &&
+            (options.skipSuccess ?? auditContext.getStore()?.skipSuccess)
+          )
+            return response
           const event = {
             action,
             category,

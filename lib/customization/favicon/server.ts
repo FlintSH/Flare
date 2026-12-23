@@ -19,6 +19,7 @@ import { queueStorageDeletion } from '@/lib/storage/deletion'
 import { isMissingObject } from '@/lib/storage/missing'
 import { captureStorageTarget } from '@/lib/storage/targets'
 
+import type { LastCheck } from '../store'
 import {
   FAVICON_MAX_BYTES,
   FAVICON_TYPE,
@@ -81,13 +82,14 @@ async function objectsOf(
  * the storage cleanup worker retries the deletion until storage accepts it.
  * Storage is read before the transaction, never while it holds the lock.
  */
-async function replaceSavedFavicon(next: string | null) {
+async function replaceSavedFavicon(next: string | null, check?: LastCheck) {
   const storage = await getStorageProvider()
   const target = captureStorageTarget(storage)
   const expected = (await getConfig()).settings.appearance.favicon
   const expectedObjects = await objectsOf(storage, expected)
   await prisma.$transaction(async (tx) => {
     await lockSettings(tx)
+    await check?.(tx)
     const previous = (await readConfig(tx)).settings.appearance.favicon
     await applyConfigUpdate(tx, { settings: { appearance: { favicon: next } } })
     if (!previous) return
@@ -101,13 +103,16 @@ async function replaceSavedFavicon(next: string | null) {
 }
 
 /** Returns the address pages now link to. */
-export async function saveFavicon(png: Buffer): Promise<string> {
+export async function saveFavicon(
+  png: Buffer,
+  check?: LastCheck
+): Promise<string> {
   const version = randomBytes(8).toString('hex')
   const key = uploadKey(version)
   const url = faviconAddress(version)
   await (await getStorageProvider()).uploadFile(png, key, FAVICON_TYPE)
   try {
-    await replaceSavedFavicon(url)
+    await replaceSavedFavicon(url, check)
   } catch (error) {
     // Never saved, so nothing links to it.
     await (await getStorageProvider()).deleteFile(key).catch((cleanup) => {
@@ -127,8 +132,8 @@ export async function saveFavicon(png: Buffer): Promise<string> {
  * queues its image for deletion. Removing a favicon that isn't there is no
  * error.
  */
-export async function removeFavicon(): Promise<void> {
-  await replaceSavedFavicon(null)
+export async function removeFavicon(check?: LastCheck): Promise<void> {
+  await replaceSavedFavicon(null, check)
 }
 
 type ReadIconResult =

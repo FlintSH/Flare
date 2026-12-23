@@ -11,6 +11,7 @@ import { lockRoleChanges, lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
 import { requiresEmailVerification } from '@/lib/email/policy'
+import { typeFromName } from '@/lib/files/name-types'
 import { folderNameSchema } from '@/lib/folders/schema'
 import { insertFolder, validateOwnedFolderId } from '@/lib/folders/service'
 import { loggers } from '@/lib/logger'
@@ -481,36 +482,7 @@ async function sniffType(diskPath: string, name = '') {
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
     const detected = await fileTypeFromBuffer(buffer.subarray(0, bytesRead))
     if (detected) return detected.mime
-    const textTypes: Record<string, string> = {
-      '.txt': 'text/plain',
-      '.md': 'text/markdown',
-      '.markdown': 'text/markdown',
-      '.csv': 'text/csv',
-      '.json': 'application/json',
-      '.xml': 'application/xml',
-      '.html': 'text/html',
-      '.htm': 'text/html',
-      '.css': 'text/css',
-      '.js': 'text/javascript',
-      '.mjs': 'text/javascript',
-      '.ts': 'text/plain',
-      '.tsx': 'text/plain',
-      '.jsx': 'text/plain',
-      '.py': 'text/plain',
-      '.sh': 'text/plain',
-      '.yml': 'text/plain',
-      '.yaml': 'text/plain',
-      '.toml': 'text/plain',
-      '.ini': 'text/plain',
-      '.log': 'text/plain',
-      '.sql': 'text/plain',
-      '.c': 'text/plain',
-      '.cpp': 'text/plain',
-      '.h': 'text/plain',
-      '.rs': 'text/plain',
-      '.go': 'text/plain',
-    }
-    return textTypes[extname(name).toLowerCase()] ?? 'application/octet-stream'
+    return typeFromName(name) ?? 'application/octet-stream'
   } finally {
     await file.close()
   }
@@ -563,6 +535,7 @@ async function stageOutput(
     size,
     options,
     passwordHash: null,
+    byAgent: actor.byAgent,
     signal: operation.signal,
   })
 }

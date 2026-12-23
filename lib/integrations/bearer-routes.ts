@@ -75,6 +75,13 @@ export const API_SCOPE_CATALOG = [
     surfaces: ['mcp'],
   },
   {
+    scope: 'integrations:write',
+    label: 'Manage tokens and webhooks',
+    description: 'Also screenshot tools and connected agents',
+    group: 'account',
+    surfaces: ['mcp'],
+  },
+  {
     scope: 'invites:write',
     label: 'Manage invites',
     description: 'List, create and revoke invite links',

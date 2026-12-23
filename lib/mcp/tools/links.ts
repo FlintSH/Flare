@@ -47,7 +47,7 @@ const listShortLinks = defineTool({
   moderation: true,
   description:
     "The short links of this account, newest first: each short URL, where it leads, how often it was followed and when it was made. `query` keeps only links whose code or target URL contains it. Returns one page; pass `next_cursor` back as `cursor`, with the same `query`, for the next. With `account`, that account's links, paged with the same `limit` throughout.",
-  input: z.object({
+  input: z.strictObject({
     query: z
       .string()
       .max(200)
@@ -118,7 +118,7 @@ const createShortLinkTool = defineTool({
   name: 'create_short_link',
   description:
     'Shorten an http or https URL. Returns a short URL on this Flare instance that redirects anyone who opens it to the target and counts the visit. Give `code` to choose what follows /u/ (letters, numbers, - and _); without it the code is random. A code another link uses in any letter case is refused. The code never changes later; update_short_link changes where the link leads.',
-  input: z.object({
+  input: z.strictObject({
     url: z.string().max(2048).describe('The http or https URL to shorten'),
     code: z
       .string()
@@ -179,7 +179,7 @@ const updateShortLink = defineTool({
   name: 'update_short_link',
   description:
     "Change where one of this account's short links leads, named by its ID, its code or its short URL. The short URL stays the same, so everyone who already has it goes to the new target from now on, and its click count is kept.",
-  input: z.object({
+  input: z.strictObject({
     link: z
       .string()
       .min(1)
@@ -211,7 +211,7 @@ const deleteShortLink = defineTool({
   moderation: true,
   description:
     "Delete one of this account's short links, named by its ID, its code or its short URL. The short URL stops working at once and its click count is lost for good. The code becomes free again, for any account: a new link gets a random code unless one is chosen. With `account`, a link of that account, deleted as a moderator.",
-  input: z.object({
+  input: z.strictObject({
     link: z
       .string()
       .min(1)

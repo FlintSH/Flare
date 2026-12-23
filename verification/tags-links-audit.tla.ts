@@ -7,9 +7,11 @@
  *    OCR auto-tagging, manual re-add clearing `excluded`, normalized tag name
  *    uniqueness per user, and `deleteTag` cleaning up upload profiles under
  *    `lockUploadProfiles`.
- * 3. `lib/audit/{retention,sanitize}.ts`: `tryLockAuditRetention` single-runner
- *    exclusion, retention cutoff safety, and `sanitizeAuditDetails` directly
- *    imported from production code.
+ * 3. `lib/audit/{index,retention,sanitize}.ts`: `tryLockAuditRetention`
+ *    single-runner exclusion, retention cutoff safety, `sanitizeAuditDetails`
+ *    directly imported from production code, and events that say they came
+ *    through an agent only when they did: `inRequest` captures that as an event
+ *    is recorded, because `drainDeferred` may write it for another request.
  */
 import { sanitizeAuditDetails } from '../lib/audit/sanitize'
 
@@ -142,7 +144,7 @@ export const deleteTag = () => {
   profileHasTag = false
 }
 
-// --- Part 3: Audit retention & sanitization (`lib/audit/{retention,sanitize}.ts`) ---
+// --- Part 3: Audit log (`lib/audit/{index,retention,sanitize}.ts`) ---
 type Pruner = 'p1' | 'p2'
 let retentionLock: Pruner | null = null
 let activePruners = 0
@@ -163,8 +165,32 @@ export const pruneStep = (p: Pruner) => {
   retentionLock = null
 }
 
+type Via = 'mcp' | 'nobody'
+// Events of finished requests that wait to be written, each with who sent the
+// request and what `inRequest` captured of it.
+let waitingEvents: { from: 'agent' | 'browser'; via: Via }[] = []
+// The request whose event started the write (`deferred.draining`).
+let drainStartedBy: 'nobody' | 'agent' | 'browser' = 'nobody'
+let mislabelledEvent = false
+
+export const recordEventLater = (from: 'agent' | 'browser') => {
+  if (mode !== 'audit' || waitingEvents.length >= 2) return
+  // Absence is captured too.
+  const via = from === 'agent' ? 'mcp' : 'nobody'
+  waitingEvents = [...waitingEvents, { from, via }]
+  if (drainStartedBy === 'nobody') drainStartedBy = from
+}
+
+export const drainDeferred = () => {
+  if (drainStartedBy === 'nobody') return
+  for (const { from, via } of waitingEvents)
+    if ((via === 'mcp') !== (from === 'agent')) mislabelledEvent = true
+  waitingEvents = []
+  drainStartedBy = 'nobody'
+}
+
 export const checkAuditSanitize = (
-  inputCase: 'invalidDate' | 'nonFiniteArray' | 'secretField'
+  inputCase: 'invalidDate' | 'nonFiniteArray' | 'secretField' | 'agentCall'
 ) => {
   if (mode !== 'audit') return
   if (inputCase === 'invalidDate') {
@@ -178,6 +204,18 @@ export const checkAuditSanitize = (
     if (
       !Array.isArray(arr) ||
       arr.some((v) => typeof v === 'number' && !Number.isFinite(v))
+    )
+      sanitizeOk = false
+  } else if (inputCase === 'agentCall') {
+    // The client chooses its name, and an argument can hold a secret.
+    const out = sanitizeAuditDetails({
+      agent: 'Claude\nCode',
+      tool: 'save_api_token',
+      arguments: { new_secret: true },
+      secret_url: 'https://flare.example/api/mcp/transfer/secret',
+    })
+    if (
+      JSON.stringify(out) !== '{"agent":"Claude Code","tool":"save_api_token"}'
     )
       sanitizeOk = false
   } else {
@@ -235,6 +273,9 @@ export const ocrNeverOverridesExcluded = (before: {
 
 /** At most one retention pruner runs at a time, and events inside retention are never pruned. */
 export const retentionSafe = () => activePruners <= 1 && freshEventExists
+
+/** An event is an agent's exactly when an agent's request recorded it, whoever's drain writes it. */
+export const agentEventsSaySo = () => !mislabelledEvent
 
 /** `sanitizeAuditDetails` never throws on invalid Dates and strips non-finite numbers and unallowlisted keys. */
 export const auditSanitizeSafe = () => sanitizeOk

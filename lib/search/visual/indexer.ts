@@ -718,14 +718,18 @@ const WITHOUT_VECTORS = Prisma.sql`NOT EXISTS (
 /**
  * Queues every existing file that the enabled kinds of search haven't read
  * yet. Files already waiting keep their place. Returns how many were added.
+ * `check` is a caller's last refusal, run under the settings lock.
  */
-export async function queueExistingFiles(): Promise<number> {
+export async function queueExistingFiles(
+  check?: (tx: Prisma.TransactionClient) => Promise<void>
+): Promise<number> {
   return prisma.$transaction(
     async (tx) => {
       // Take the settings lock before touching File rows, matching
       // `dropSwitchedOff` and `release`, so disabling a feature never races
       // with queueing work for it.
       await lockSettings(tx)
+      await check?.(tx)
       const config = await readConfig(tx)
       const parts: Prisma.Sql[] = []
       if (config.settings.general.visualSearch.enabled)
@@ -814,13 +818,21 @@ function dropped(on: { ocr: boolean; visual: boolean }) {
 }
 
 /** Takes every file off the queue. Files being indexed right now finish. */
-export async function clearQueue(): Promise<number> {
-  return prisma.file
-    .updateMany({
-      where: { searchIndexPendingAt: { not: null } },
-      data: { searchIndexPendingAt: null, ocrQueued: false },
-    })
-    .then(({ count }) => count)
+export async function clearQueue(
+  check?: (tx: Prisma.TransactionClient) => Promise<void>
+): Promise<number> {
+  return prisma.$transaction(
+    async (tx) => {
+      await check?.(tx)
+      const { count } = await tx.file.updateMany({
+        where: { searchIndexPendingAt: { not: null } },
+        data: { searchIndexPendingAt: null, ocrQueued: false },
+      })
+      return count
+    },
+    // A large queue takes a while to clear.
+    { maxWait: 10_000, timeout: 60_000 }
+  )
 }
 
 /** Queues one new upload, when visual search is on. */

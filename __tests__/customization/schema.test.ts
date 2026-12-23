@@ -225,15 +225,25 @@ describe('appearance publication', () => {
 })
 
 describe('share page details', () => {
+  const parse = (sharing: object) =>
+    appearanceDocumentSchema.parse({ ...DEFAULT_APPEARANCE, sharing }).sharing
+
   // Appearances and packs saved before the setting existed have no value
   // for it, and the notice is on unless an administrator turns it off.
   it('shows the expiration notice unless it is turned off', () => {
     expect(DEFAULT_APPEARANCE.sharing.showExpiry).toBe(true)
     const { showExpiry: _unset, ...earlier } = DEFAULT_APPEARANCE.sharing
-    const parse = (sharing: object) =>
-      appearanceDocumentSchema.parse({ ...DEFAULT_APPEARANCE, sharing }).sharing
     expect(parse(earlier).showExpiry).toBe(true)
     expect(parse({ ...earlier, showExpiry: false }).showExpiry).toBe(false)
+  })
+
+  // They have none for this one either, and it is off until an administrator
+  // turns it on, so an upgrade never says on its own who used an agent.
+  it('says that an AI agent uploaded a file only once that is turned on', () => {
+    expect(DEFAULT_APPEARANCE.sharing.showAgent).toBe(false)
+    const { showAgent: _unset, ...earlier } = DEFAULT_APPEARANCE.sharing
+    expect(parse(earlier).showAgent).toBe(false)
+    expect(parse({ ...earlier, showAgent: true }).showAgent).toBe(true)
   })
 })
 

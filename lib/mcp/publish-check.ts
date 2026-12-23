@@ -75,10 +75,11 @@ const ENDED =
 
 /**
  * Refuses a save whose call lost its access since it began. `needs` is what
- * the tool and every effect the call required ask for. Read through `tx`,
- * as things are now, the credential must be live and hold every scope among
- * them with the server on (and administration on, for an `admin:*` scope),
- * and the account's role every permission.
+ * the tool and every effect the call required ask for, and `giving` the
+ * scopes it gives to a token. Read through `tx`, as things are now, the
+ * credential must be live and hold every scope among them with the server on
+ * (and administration on, for an `admin:*` scope), and the account's role
+ * every permission.
  *
  * The caller holds the role lock and the account's row, in that order, so
  * the role cannot change before the commit, and the credential's row is
@@ -90,10 +91,13 @@ const ENDED =
 export async function stillAllowed(
   tx: Transaction,
   principal: AgentPrincipal,
-  needs: readonly ToolNeeds[]
+  needs: readonly ToolNeeds[],
+  giving: readonly string[] = []
 ): Promise<void> {
   await holdToken(tx, principal)
-  const scopes = [...new Set(needs.flatMap((need) => need.scopes))]
+  const scopes = [
+    ...new Set([...needs.flatMap((need) => need.scopes), ...giving]),
+  ]
   if (!(await credentialHolds(tx, principal, scopes)))
     throw new ToolError(ENDED, 'denied')
   const access = await getUserAccess(principal.user.id, tx)
@@ -140,6 +144,7 @@ export async function archiveActor(
   return {
     user: principal.user,
     sessionVersion: account.sessionVersion,
+    byAgent: true,
     async authorize(tx) {
       // An upload holds its token's row before it asks; nothing has here yet.
       await holdToken(tx, principal)

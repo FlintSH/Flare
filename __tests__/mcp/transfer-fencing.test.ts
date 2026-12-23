@@ -3,15 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   EXPORT_HOLD_HOURS,
   EXPORT_MINUTES,
-  UPLOAD_HOLD_HOURS,
-  UPLOAD_MINUTES,
+  HOLD_HOURS,
+  START_MINUTES,
   claimExport,
-  claimUpload,
-  consumeUpload,
   deleteExpiredTransfers,
   endExport,
+  keepTransfer,
   releaseExport,
-  releaseUpload,
 } from '@/lib/mcp/transfer'
 
 type Row = {
@@ -24,13 +22,14 @@ type Row = {
   options: unknown
   expiresAt: Date
   claimedAt: Date | null
+  filesLeft: number
   createdAt: Date
 }
 
 type Where = {
   id?: string
   claimedAt?: Date | null
-  expiresAt?: { gt?: Date; lte?: Date }
+  expiresAt?: { gt?: Date; lte?: Date; lt?: Date }
 }
 
 const table = vi.hoisted(() => ({ rows: [] as Row[] }))
@@ -51,6 +50,7 @@ function matches(row: Row, where: Where): boolean {
   if (where.expiresAt?.gt && !(row.expiresAt > where.expiresAt.gt)) return false
   if (where.expiresAt?.lte && !(row.expiresAt <= where.expiresAt.lte))
     return false
+  if (where.expiresAt?.lt && !(row.expiresAt < where.expiresAt.lt)) return false
   return true
 }
 
@@ -83,8 +83,9 @@ function seed(kind: 'upload' | 'export'): Row {
     kind,
     fileId: null,
     options: kind === 'upload' ? { options: {} } : null,
-    expiresAt: minutes(kind === 'upload' ? UPLOAD_MINUTES : EXPORT_MINUTES),
+    expiresAt: minutes(kind === 'upload' ? START_MINUTES : EXPORT_MINUTES),
     claimedAt: null,
+    filesLeft: 1,
     createdAt: BASE,
   }
   table.rows.push(row)
@@ -126,66 +127,15 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('fenced MCP transfer ticket claim/release/consume lifecycle', () => {
-  it('prevents a delayed or duplicate releaseUpload from clearing a newer active upload claim or rewinding its expiry', async () => {
-    const row = seed('upload')
-
-    // Request 1 claims at t=0, fails, and releases with its own claim timestamp.
-    const claim1 = minutes(0)
-    expect(await claimUpload(row.id, claim1)).toBe(true)
-    await releaseUpload(row.id, claim1)
-    expect(row.claimedAt).toBeNull()
-    expect(row.expiresAt).toEqual(minutes(UPLOAD_MINUTES))
-
-    // Request 2 claims at t=1m -> holds the ticket for 24h.
-    const claim2 = minutes(1)
-    vi.setSystemTime(claim2)
-    expect(await claimUpload(row.id, claim2)).toBe(true)
-    const holdExpiry = new Date(
-      claim2.getTime() + UPLOAD_HOLD_HOURS * 60 * 60_000
-    )
-    expect(row.claimedAt).toEqual(claim2)
-    expect(row.expiresAt).toEqual(holdExpiry)
-
-    // Advance past the original 15-minute window while Request 2 is still uploading.
-    vi.setSystemTime(minutes(UPLOAD_MINUTES + 5))
-
-    // A delayed/duplicate release carrying Request 1's stale claim timestamp arrives!
-    await releaseUpload(row.id, claim1)
-
-    // Request 2's active claim and 24h hold MUST stay untouched:
-    // neither a third request can dual-claim nor can the sweep delete it mid-upload.
-    expect(row.claimedAt).toEqual(claim2)
-    expect(row.expiresAt).toEqual(holdExpiry)
-    expect(await claimUpload(row.id, minutes(UPLOAD_MINUTES + 6))).toBe(false)
-    expect(await deleteExpiredTransfers()).toBe(0)
-    expect(table.rows).toHaveLength(1)
-  })
-
-  it('fences consumeUpload by claimedAt so a stale caller cannot consume a newer claim', async () => {
-    const row = seed('upload')
-    const claim1 = minutes(0)
-    expect(await claimUpload(row.id, claim1)).toBe(true)
-    await releaseUpload(row.id, claim1)
-
-    const claim2 = minutes(2)
-    vi.setSystemTime(claim2)
-    expect(await claimUpload(row.id, claim2)).toBe(true)
-
-    const tx = { agentTransfer: mockAgentTransfer } as never
-    expect(await consumeUpload(tx, row.id, claim1)).toBe(false)
-    expect(table.rows).toHaveLength(1)
-
-    expect(await consumeUpload(tx, row.id, claim2)).toBe(true)
-    expect(table.rows).toHaveLength(0)
-  })
-
+describe('a transfer URL whose request takes longer than the URL had', () => {
   it('prevents a stale releaseExport or endExport from disrupting a newer active export claim', async () => {
     const row = seed('export')
 
     const claim1 = minutes(0)
     expect(await claimExport(row.id, claim1)).toBe(true)
     await releaseExport(row.id, claim1)
+    expect(row.claimedAt).toBeNull()
+    expect(row.expiresAt).toEqual(minutes(EXPORT_MINUTES))
 
     const claim2 = minutes(2)
     vi.setSystemTime(claim2)
@@ -210,18 +160,35 @@ describe('fenced MCP transfer ticket claim/release/consume lifecycle', () => {
     expect(table.rows).toHaveLength(0)
   })
 
-  it('ignores releaseUpload and releaseExport when the ticket is already unclaimed', async () => {
-    const uploadRow = seed('upload')
+  it('ignores releaseExport when the ticket is already unclaimed', async () => {
+    const row = seed('export')
     const customExpiry = minutes(30)
-    uploadRow.expiresAt = customExpiry
-    await releaseUpload(uploadRow.id)
-    expect(uploadRow.claimedAt).toBeNull()
-    expect(uploadRow.expiresAt).toEqual(customExpiry)
+    row.expiresAt = customExpiry
+    await releaseExport(row.id)
+    expect(row.claimedAt).toBeNull()
+    expect(row.expiresAt).toEqual(customExpiry)
+  })
 
-    const exportRow = seed('export')
-    exportRow.expiresAt = customExpiry
-    await releaseExport(exportRow.id)
-    expect(exportRow.claimedAt).toBeNull()
-    expect(exportRow.expiresAt).toEqual(customExpiry)
+  it('keeps an upload URL from the sweep while its first file arrives, and never claims it', async () => {
+    const row = seed('upload')
+    // The file starts to arrive in the last minute the URL had.
+    const start = minutes(START_MINUTES - 1)
+    vi.setSystemTime(start)
+    await keepTransfer({ ...row } as never)
+    const held = new Date(start.getTime() + HOLD_HOURS * 60 * 60_000)
+    expect(row.expiresAt).toEqual(held)
+
+    // Still arriving long after, with nothing swept under it.
+    vi.setSystemTime(minutes(START_MINUTES + 600))
+    expect(await deleteExpiredTransfers()).toBe(0)
+    // A request that read the row before the first one kept it.
+    await keepTransfer({ ...row, expiresAt: minutes(START_MINUTES) } as never)
+    expect(row.expiresAt.getTime()).toBeGreaterThan(held.getTime())
+    expect(row.claimedAt).toBeNull()
+
+    // A day without a use, and it goes.
+    vi.setSystemTime(new Date(row.expiresAt.getTime()))
+    expect(await deleteExpiredTransfers()).toBe(1)
+    expect(table.rows).toHaveLength(0)
   })
 })

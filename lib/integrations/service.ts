@@ -316,12 +316,15 @@ type Command = z.infer<typeof integrationCommand>
  * - `update-token` with `profileId` or `uploadOptions` writes or clears upload
  *   settings, which must serialize with profile/tag/folder deletions on the
  *   account's row lock (`lockUploadProfiles` = `lockUserRow`).
+ * - `rotate-token` waits for transfer URLs others hold. Deleting the account
+ *   takes those in an order of its own, but only after the account's row.
  */
 function locksUserRow(command: Command): boolean {
   if (
     command.action === 'create-token' ||
     command.action === 'connect-tool' ||
-    command.action === 'create-webhook'
+    command.action === 'create-webhook' ||
+    command.action === 'rotate-token'
   )
     return true
   return (
@@ -348,13 +351,38 @@ function checksRoleAuthority(command: Command): boolean {
   )
 }
 
+type CommandResult = Awaited<ReturnType<typeof execute>>
+
 /**
  * Run one command from the integrations screen. A created token or webhook
  * comes back with its secret, as does one whose secret was replaced; a
  * screenshot tool's connection comes back as the tool's file, which holds
  * the secret. Neither is ever shown again.
+ *
+ * An agent's call passes `within`, which gets the transaction once every lock
+ * is held: it checks the agent's access again, runs the command, and turns
+ * the result into its own answer before anything is saved.
  */
-export async function runIntegrationCommand(account: Account, body: unknown) {
+export function runIntegrationCommand(
+  account: Account,
+  body: unknown
+): Promise<CommandResult>
+export function runIntegrationCommand<Answer>(
+  account: Account,
+  body: unknown,
+  within: (
+    tx: Transaction,
+    run: () => Promise<CommandResult>
+  ) => Promise<Answer>
+): Promise<Answer>
+export async function runIntegrationCommand<Answer>(
+  account: Account,
+  body: unknown,
+  within?: (
+    tx: Transaction,
+    run: () => Promise<CommandResult>
+  ) => Promise<Answer>
+): Promise<CommandResult | Answer> {
   const parsed = integrationCommand.safeParse(body)
   if (!parsed.success) throw invalidCommand()
   const command = parsed.data
@@ -379,51 +407,58 @@ export async function runIntegrationCommand(account: Account, body: unknown) {
     // (`lockRoleChanges`) both take exclusive locks on those keys, so they
     // either commit before this read, and are seen by it, or wait until this
     // transaction commits.
-    if (checksRoleAuthority(command)) await lockRoleChangesShared(tx)
+    if (within || checksRoleAuthority(command)) await lockRoleChangesShared(tx)
     // Take the account's `"User"` row lock before `lockIntegrationChanges`
     // whenever the command inserts a row referencing `"User"` (`create-token`,
-    // `connect-tool`, `create-webhook`) or modifies token upload settings
-    // (`update-token` with `profileId`/`uploadOptions`). This matches
+    // `connect-tool`, `create-webhook`), modifies token upload settings
+    // (`update-token` with `profileId`/`uploadOptions`) or waits for transfer
+    // URLs (`rotate-token`). This matches
     // `lib/database/locks.ts` order (`User -> IntegrationChanges`) so an
     // implicit PostgreSQL FK `FOR KEY SHARE` on `"User"` never deadlocks
     // against a concurrent transaction holding `"User" FOR UPDATE` while
     // waiting on `lockIntegrationChanges`.
-    if (locksUserRow(command)) await lockUserRow(tx, userId)
+    if (within || locksUserRow(command)) await lockUserRow(tx, userId)
     // Bound management changes across replicas, including test/retry admission.
     await lockIntegrationChanges(tx, userId)
-    switch (command.action) {
-      case 'create-token':
-        return createToken(tx, userId, command)
-      case 'update-token':
-        return updateToken(tx, userId, command)
-      case 'revoke-token':
-        return revokeToken(tx, userId, command.id)
-      case 'delete-token':
-        return deleteToken(tx, userId, command.id)
-      case 'rotate-token':
-        return rotateToken(tx, userId, command)
-      case 'connect-tool':
-        return connectTool(tx, userId, command)
-      case 'create-webhook':
-        return createWebhook(tx, userId, command)
-      case 'update-webhook':
-        return updateWebhook(tx, userId, command)
-      case 'rotate-webhook-secret':
-        return rotateWebhookSecret(tx, userId, command.id)
-      case 'toggle-webhook':
-        return toggleWebhook(tx, userId, command.id, command.enabled)
-      case 'delete-webhook':
-        return deleteWebhook(tx, userId, command.id)
-      case 'test-webhook':
-        return testWebhook(tx, userId, command.id)
-      case 'retry-delivery':
-        return retryDelivery(tx, userId, command.id)
-      case 'disconnect-agent':
-        return disconnectAgent(tx, userId, command.id)
-      case 'update-agent':
-        return updateAgent(tx, userId, command)
-    }
+    const run = () => execute(tx, userId, command)
+    return within ? within(tx, run) : run()
   })
+}
+
+/** Carries out a command for the account. The caller holds its locks. */
+async function execute(tx: Transaction, userId: string, command: Command) {
+  switch (command.action) {
+    case 'create-token':
+      return createToken(tx, userId, command)
+    case 'update-token':
+      return updateToken(tx, userId, command)
+    case 'revoke-token':
+      return revokeToken(tx, userId, command.id)
+    case 'delete-token':
+      return deleteToken(tx, userId, command.id)
+    case 'rotate-token':
+      return rotateToken(tx, userId, command)
+    case 'connect-tool':
+      return connectTool(tx, userId, command)
+    case 'create-webhook':
+      return createWebhook(tx, userId, command)
+    case 'update-webhook':
+      return updateWebhook(tx, userId, command)
+    case 'rotate-webhook-secret':
+      return rotateWebhookSecret(tx, userId, command.id)
+    case 'toggle-webhook':
+      return toggleWebhook(tx, userId, command.id, command.enabled)
+    case 'delete-webhook':
+      return deleteWebhook(tx, userId, command.id)
+    case 'test-webhook':
+      return testWebhook(tx, userId, command.id)
+    case 'retry-delivery':
+      return retryDelivery(tx, userId, command.id)
+    case 'disconnect-agent':
+      return disconnectAgent(tx, userId, command.id)
+    case 'update-agent':
+      return updateAgent(tx, userId, command)
+  }
 }
 
 const scopeLabels = (scopes: readonly ApiScope[]) =>
@@ -730,10 +765,10 @@ async function revokeToken(tx: Transaction, userId: string, id: string) {
 }
 
 /**
- * Deletes the transfer URLs an agent made with a token, so nothing made with
- * a secret that was replaced, or with a token that is gone, opens anything.
- * A URL another transaction holds at that moment is passed over, as when a
+ * Deletes the transfer URLs an agent made with a token that is gone. One that
+ * another transaction holds at that moment is passed over, as when a
  * connection ends: it is being deleted, or an upload is starting with it.
+ * Left behind it opens nothing, because every use reads the token again.
  */
 async function endTokenTransfers(tx: Transaction, userId: string, id: string) {
   await tx.$executeRaw`
@@ -827,7 +862,11 @@ async function rotateToken(
     data: { hash: generated.hash },
     select: tokenSelect,
   })
-  await endTokenTransfers(tx, userId, current.id)
+  // The token lives on, and a URL made with the old secret would with it. So
+  // each is waited for, also one an upload is starting with.
+  await tx.agentTransfer.deleteMany({
+    where: { userId, credential: `token:${current.id}` },
+  })
   return download
     ? { token: tokenRow(token), download }
     : { token: tokenRow(token), secret: generated.token, secretKind: 'token' }

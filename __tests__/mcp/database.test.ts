@@ -1,4 +1,8 @@
 import type { Prisma } from '@prisma/client'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   afterAll,
   afterEach,
@@ -9,6 +13,9 @@ import {
   it,
   vi,
 } from 'vitest'
+
+import type { AgentPrincipal } from '@/lib/mcp/auth'
+import type { TransferKind } from '@/lib/mcp/transfer'
 
 // The MCP endpoint never asks for a browser session; this proves it.
 const session = vi.hoisted(() => ({ read: vi.fn(async () => null) }))
@@ -51,6 +58,8 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
   let config: typeof import('@/lib/config')
   let audit: typeof import('@/lib/audit')
   const events: Prisma.AuditEventCreateManyInput[] = []
+  const checkout = process.cwd()
+  let directory: string
 
   beforeAll(async () => {
     const url = new URL(databaseUrl!)
@@ -62,6 +71,10 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       !/^\/flare_mcp\d*_test(_[a-z])?$/.test(url.pathname)
     )
       throw new Error('Use the disposable local flare_mcp_test database')
+    // Uploads in parts keep their sessions under the working directory, found
+    // when the module is loaded.
+    directory = await mkdtemp(join(tmpdir(), 'mcp-suite-'))
+    process.chdir(directory)
     vi.stubEnv('DATABASE_URL', url.toString())
     vi.stubEnv('NEXTAUTH_URL', ORIGIN)
     vi.stubEnv(
@@ -139,6 +152,8 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     await audit?.auditSettled()
     await prisma?.$disconnect()
     vi.unstubAllEnvs()
+    process.chdir(checkout)
+    if (directory) await rm(directory, { recursive: true, force: true })
   })
 
   const bearer = (token: string, cookie?: string) =>
@@ -341,214 +356,283 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       ).toBeNull()
     })
 
-    it('give an upload URL to exactly one of several simultaneous claims', async () => {
+    /** An upload URL for `files` files, and an upload through it. */
+    async function uploadUrl(files = 1) {
       const principal = await principalOf()
-      for (let round = 0; round < 10; round++) {
-        const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
-          options: {},
+      const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
+        files,
+        options: {},
+      })
+      const row = await rowOf(url)
+      /**
+       * Publishes a file as an upload does, in one transaction: counted,
+       * written, recorded. Answers its ID, or that of the file stored under
+       * the key before, or why there is none.
+       */
+      const publish = (key?: string, failure?: Error) =>
+        prisma.$transaction(async (tx) => {
+          const count = await transfer.takeUpload(tx, row, key)
+          if (!count.taken)
+            return 'stored' in count ? count.stored.id : count.reason
+          const id = randomUUID()
+          await tx.file.create({
+            data: {
+              id,
+              userId: 'mcp-alex',
+              name: 'notes.txt',
+              urlPath: `/mcp-alex/${id}.txt`,
+              path: `uploads/mcp-alex/${id}/notes.txt`,
+              mimeType: 'text/plain',
+              size: 0.5,
+            },
+          })
+          await transfer.recordUpload(tx, row.id, key, id)
+          if (failure) throw failure
+          return id
         })
-        const { id } = await rowOf(url)
-        const claims = await Promise.all(
-          Array.from({ length: 8 }, () => transfer.claimUpload(id))
+      return {
+        url,
+        row,
+        publish,
+        left: async () => (await rowOf(url)).filesLeft,
+      }
+    }
+
+    it('take as many files as they were made for and no more, however many finish at once', async () => {
+      for (let round = 0; round < 5; round++) {
+        const { publish, left } = await uploadUrl(3)
+        const answers = await Promise.all(
+          Array.from({ length: 8 }, () => publish())
         )
         expect(
-          claims.filter(Boolean),
-          `round ${round}: ${claims.join(', ')}`
-        ).toHaveLength(1)
-        expect((await rowOf(url)).claimedAt).toBeInstanceOf(Date)
-        // Later claims are refused too.
-        expect(await transfer.claimUpload(id)).toBe(false)
+          answers.filter((answer) => answer === 'full'),
+          `round ${round}: ${answers.join(', ')}`
+        ).toHaveLength(5)
+        expect(await left()).toBe(0)
+        expect(await prisma.file.count()).toBe(3 * (round + 1))
+        // Later ones are refused too.
+        expect(await publish()).toBe('full')
       }
     })
 
-    it('give exactly one of two simultaneous claims the URL', async () => {
-      const principal = await principalOf()
-      const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
-        options: {},
-      })
-      const { id } = await rowOf(url)
-      const claims = await Promise.all([
-        transfer.claimUpload(id),
-        transfer.claimUpload(id),
-      ])
-      expect(claims.sort()).toEqual([false, true])
+    it('store a file sent with a key once, though it is sent several times at once', async () => {
+      for (let round = 0; round < 5; round++) {
+        await prisma.file.deleteMany()
+        const { publish, left } = await uploadUrl(5)
+        const answers = await Promise.all(
+          Array.from({ length: 6 }, () => publish('report'))
+        )
+        expect(new Set(answers).size, answers.join(', ')).toBe(1)
+        expect(await prisma.file.findMany({ select: { id: true } })).toEqual([
+          { id: answers[0] },
+        ])
+        expect(await left()).toBe(4)
+        // Another key is another file.
+        expect(await publish('photo')).not.toBe(answers[0])
+        expect(await left()).toBe(3)
+      }
     })
 
-    it('let a released upload URL be claimed again, once', async () => {
-      const principal = await principalOf()
-      const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
-        options: {},
-      })
-      const { id } = await rowOf(url)
-      expect(await transfer.claimUpload(id)).toBe(true)
-      await transfer.releaseUpload(id)
-      expect((await rowOf(url)).claimedAt).toBeNull()
-      const again = await Promise.all([
-        transfer.claimUpload(id),
-        transfer.claimUpload(id),
-        transfer.claimUpload(id),
-      ])
-      expect(again.filter(Boolean)).toHaveLength(1)
-    })
-
-    it('refuse to claim an expired upload URL, or one that does not exist', async () => {
-      const principal = await principalOf()
-      const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
-        options: {},
-      })
-      const { id } = await rowOf(url)
-      await expire({ id })
-      expect(await transfer.claimUpload(id)).toBe(false)
-      expect(await transfer.claimUpload('no-such-transfer')).toBe(false)
-      // Releasing or using up something that is gone is not an error.
-      await transfer.releaseUpload('no-such-transfer')
-      await prisma.$transaction((tx) =>
-        transfer.consumeUpload(tx, 'no-such-transfer')
-      )
-    })
-
-    it('remove an upload URL with the transaction that publishes its file, or not at all', async () => {
-      const principal = await principalOf()
-      const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
-        options: {},
-      })
-      const { id } = await rowOf(url)
-      await transfer.claimUpload(id)
-      // A publication that rolls back leaves the URL to be released.
+    it('count nothing for a publication that is rolled back', async () => {
+      const { publish, left } = await uploadUrl()
       await expect(
-        prisma.$transaction(async (tx) => {
-          await transfer.consumeUpload(tx, id)
-          throw new Error('publication failed')
-        })
+        publish('report', new Error('publication failed'))
       ).rejects.toThrow('publication failed')
-      expect((await rowOf(url)).claimedAt).toBeInstanceOf(Date)
-      await transfer.releaseUpload(id)
-      expect(await transfer.claimUpload(id)).toBe(true)
-
-      // Published: the URL is gone with the same commit, so it names nothing
-      // and no later request can claim it and publish a second file.
-      await prisma.$transaction((tx) => transfer.consumeUpload(tx, id))
-      expect(await prisma.agentTransfer.count()).toBe(0)
-      expect(await transfer.findTransfer(secretOf(url), 'upload')).toBeNull()
-      expect(await transfer.claimUpload(id)).toBe(false)
-      // Releasing it afterwards, as a late failure path might, brings nothing back.
-      await transfer.releaseUpload(id)
-      expect(await prisma.agentTransfer.count()).toBe(0)
-      expect(await transfer.claimUpload(id)).toBe(false)
+      expect(await left()).toBe(1)
+      expect(await prisma.file.count()).toBe(0)
+      expect(await prisma.agentUpload.count()).toBe(0)
+      // The URL still takes its file, and the key is still free.
+      const stored = await publish('report')
+      expect(await prisma.file.findMany({ select: { id: true } })).toEqual([
+        { id: stored },
+      ])
+      expect(await left()).toBe(0)
     })
 
-    it('let only the request that claimed an upload URL publish with it', async () => {
-      const principal = await principalOf()
-      const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
-        options: {},
+    it('answer for what they stored once they are used up, and take a file again that was deleted', async () => {
+      const { publish, left } = await uploadUrl(3)
+      const report = await publish('report')
+      await prisma.file.delete({ where: { id: report } })
+      const again = await publish('report')
+      expect(again).not.toBe(report)
+      expect(await left()).toBe(1)
+
+      await publish('photo')
+      expect(await left()).toBe(0)
+      expect(await publish('report')).toBe(again)
+      expect(await publish('notes')).toBe('full')
+      expect(await prisma.file.count()).toBe(2)
+    })
+
+    it('publish nothing once they are gone, and are not brought back by a request that found them before', async () => {
+      const { row, publish } = await uploadUrl(2)
+      await prisma.agentTransfer.delete({ where: { id: row.id } })
+      expect(await publish('report')).toBe('gone')
+      await transfer.keepTransfer(row)
+      expect(await prisma.agentTransfer.count()).toBe(0)
+      expect(await prisma.file.count()).toBe(0)
+    })
+
+    it('last a day from their last use, but not once they have expired', async () => {
+      const { url, row } = await uploadUrl()
+      const day = 24 * 3_600_000
+      await transfer.keepTransfer(row)
+      const kept = await rowOf(url)
+      expect(
+        Math.abs(kept.expiresAt.getTime() - Date.now() - day)
+      ).toBeLessThan(5_000)
+      // Used again within the hour, the row is not written again.
+      await transfer.keepTransfer(kept)
+      expect(await rowOf(url)).toEqual(kept)
+
+      await expire({ id: row.id })
+      expect(await transfer.findTransfer(secretOf(url), 'upload')).toBeNull()
+      await transfer.keepTransfer(await rowOf(url))
+      expect(await transfer.findTransfer(secretOf(url), 'upload')).toBeNull()
+    })
+
+    /** How many of each kind may wait, and what one more is told. */
+    const LIMITS = {
+      download: {
+        limit: 200,
+        advice:
+          'download links waiting. Wait up to 10 minutes for them to expire, or get many files through one URL with create_download_url.',
+      },
+      'archive-entry': {
+        limit: 200,
+        advice:
+          'download links waiting. Wait up to 10 minutes for them to expire.',
+      },
+      'download-set': {
+        limit: 50,
+        advice:
+          'URLs for several files waiting. Use one of them again, or wait: one that was never used expires 15 minutes after it was made, and one that was 24 hours after its last use.',
+      },
+      upload: {
+        limit: 50,
+        advice:
+          'upload URLs waiting. Use them, or wait: one that was never used expires 15 minutes after it was made, and one that was 24 hours after its last use. One URL can take up to 10000 files: set `files`.',
+      },
+      export: {
+        limit: 20,
+        advice:
+          'export URLs waiting. Use one, or wait: one that was never used expires 15 minutes after it was made.',
+      },
+      secret: {
+        limit: 20,
+        advice:
+          'secrets waiting to be fetched. Fetch them, or wait up to 15 minutes for them to expire.',
+      },
+    } satisfies Record<TransferKind, { limit: number; advice: string }>
+    const KINDS = Object.keys(LIMITS) as TransferKind[]
+    /** The kinds that are counted together: a link is a link. */
+    const LINKS: TransferKind[] = ['download', 'archive-entry']
+    const FULL = (kind: TransferKind) =>
+      `This connection already has ${LIMITS[kind].limit} ${LIMITS[kind].advice}`
+
+    /** One more URL of a kind, made as its tool makes it. */
+    const make = (kind: TransferKind, principal: AgentPrincipal) =>
+      ({
+        download: () => transfer.createDownloadUrl(principal, ORIGIN, 'file-1'),
+        'archive-entry': () =>
+          transfer.createEntryUrl(principal, ORIGIN, 'file-1', { position: 1 }),
+        'download-set': () =>
+          transfer.createDownloadSetUrl(principal, ORIGIN, { ids: ['file-1'] }),
+        upload: () =>
+          transfer.createUploadUrl(principal, ORIGIN, { options: {} }),
+        export: () => transfer.createExportUrl(principal, ORIGIN),
+        secret: () =>
+          prisma.$transaction((tx) =>
+            transfer.createSecretUrl(tx, principal, ORIGIN, 'save_api_token', {
+              content: 'flr_shown-once',
+              contentType: 'text/plain',
+              filename: 'token.txt',
+            })
+          ),
+      })[kind]()
+    /** So many URLs of a kind that wait to be used, without making each. */
+    const wait = (
+      kind: TransferKind,
+      count: number,
+      credential = 'token:token-agent'
+    ) =>
+      prisma.agentTransfer.createMany({
+        data: Array.from({ length: count }, () => ({
+          userId: 'mcp-alex',
+          credential,
+          kind,
+          secretHash: `waiting-${randomUUID()}`,
+          expiresAt: new Date(Date.now() + 10 * 60_000),
+        })),
       })
-      const { id } = await rowOf(url)
-      // Two uploads arrive together; one wins the claim and publishes.
-      const [first, second] = await Promise.all([
-        transfer.claimUpload(id),
-        transfer.claimUpload(id),
-      ])
-      expect([first, second].filter(Boolean)).toHaveLength(1)
-      await prisma.$transaction((tx) => transfer.consumeUpload(tx, id))
-      // The loser, retrying after the winner is done, finds no URL at all.
-      expect(await transfer.findTransfer(secretOf(url), 'upload')).toBeNull()
-      expect(await transfer.claimUpload(id)).toBe(false)
-    })
+    /** What became of URLs asked for at once: those made, and why others were not. */
+    async function settle(asked: Promise<{ url: string }>[]) {
+      const made: string[] = []
+      const refused = new Set<string>()
+      for (const answer of await Promise.allSettled(asked))
+        if (answer.status === 'fulfilled') made.push(answer.value.url)
+        else refused.add(String(answer.reason?.message))
+      return { made, refused }
+    }
 
-    const LINKS_FULL = (cap: number) =>
-      `This connection already has ${cap} download links waiting. Wait a few minutes for them to expire.`
-    const UPLOADS_FULL = (cap: number) =>
-      `This connection already has ${cap} upload URLs waiting. Use them, or wait: one that was never used expires 15 minutes after it was made, and one whose upload never finished after 24 hours.`
-
-    it('refuse another download link once a credential has the most it may have waiting, and still make upload URLs', async () => {
-      const principal = await principalOf()
-      const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      // The number the design gives a credential.
-      expect(cap).toBe(20)
-      for (let made = 0; made < cap; made++)
-        await transfer.createDownloadUrl(principal, ORIGIN, `file-${made}`)
-      await expect(
-        transfer.createDownloadUrl(principal, ORIGIN, 'one-too-many')
-      ).rejects.toThrow(LINKS_FULL(cap))
-      expect(await prisma.agentTransfer.count()).toBe(cap)
-
-      // Uploads are counted apart: all twenty are still to be had.
-      for (let made = 0; made < cap; made++)
-        await transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-      await expect(
-        transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-      ).rejects.toThrow(UPLOADS_FULL(cap))
-      await expect(
-        transfer.createDownloadUrl(principal, ORIGIN, 'one-too-many')
-      ).rejects.toThrow(LINKS_FULL(cap))
-      expect(
-        await prisma.agentTransfer.groupBy({
-          by: ['kind'],
-          _count: true,
-          orderBy: { kind: 'asc' },
+    it.each(KINDS)(
+      'refuse one more once a credential has as many as may wait of the kind %s, and still make the others',
+      async (kind) => {
+        const principal = await principalOf()
+        const { limit } = LIMITS[kind]
+        await wait(kind, limit - 1)
+        // There is room for one.
+        await make(kind, principal)
+        await expect(make(kind, principal)).rejects.toMatchObject({
+          name: 'TransferLimitError',
+          message: FULL(kind),
         })
-      ).toEqual([
-        { kind: 'download', _count: cap },
-        { kind: 'upload', _count: cap },
-      ])
+        expect(await prisma.agentTransfer.count()).toBe(limit)
 
-      // The cap is each credential's own: the account's other token is free.
-      const other = await principalOf(OTHER_TOKEN)
-      expect(other.credentialKey).toBe('token:token-other')
-      await transfer.createDownloadUrl(other, ORIGIN, 'file-1')
-      await transfer.createUploadUrl(other, ORIGIN, { options: {} })
-      expect(
-        await prisma.agentTransfer.count({
-          where: { credential: 'token:token-other' },
-        })
-      ).toBe(2)
-    })
+        // Each kind is counted apart, but for the two kinds of link.
+        for (const other of KINDS)
+          if (LINKS.includes(kind) && LINKS.includes(other))
+            await expect(make(other, principal)).rejects.toThrow(FULL(other))
+          else if (other !== kind) await make(other, principal)
+        await expect(make(kind, principal)).rejects.toThrow(FULL(kind))
 
-    it('refuse another upload URL at the cap, and still make download links', async () => {
-      const principal = await principalOf()
-      const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      for (let made = 0; made < cap; made++)
-        await transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-      await expect(
-        transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-      ).rejects.toThrow(UPLOADS_FULL(cap))
-      // Reading files is not held up by upload URLs that wait.
-      const link = await transfer.createDownloadUrl(principal, ORIGIN, 'file-1')
-      expect(
-        await transfer.findTransfer(secretOf(link.url), 'download')
-      ).not.toBeNull()
-      expect(await prisma.agentTransfer.count()).toBe(cap + 1)
-    })
+        // The limit is each credential's own: the account's other token is free.
+        await make(kind, await principalOf(OTHER_TOKEN))
+        expect(
+          await prisma.agentTransfer.count({
+            where: { credential: 'token:token-other' },
+          })
+        ).toBe(1)
+      }
+    )
 
     it('make room again as URLs are used up or expire, clearing the expired rows', async () => {
       const principal = await principalOf()
       const other = await principalOf(OTHER_TOKEN)
-      const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      const urls: string[] = []
-      for (let made = 0; made < cap; made++)
-        urls.push(
-          (await transfer.createUploadUrl(principal, ORIGIN, { options: {} }))
-            .url
-        )
-      await transfer.createUploadUrl(other, ORIGIN, { options: {} })
-      await expect(
-        transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-      ).rejects.toThrow(UPLOADS_FULL(cap))
+      const { limit } = LIMITS.upload
+      const used = await uploadUrl()
+      const several = await uploadUrl(2)
+      await wait('upload', limit - 2)
+      await make('upload', other)
+      await expect(make('upload', principal)).rejects.toThrow(FULL('upload'))
 
-      // An upload URL that published its file frees one place.
-      const used = await rowOf(urls[0])
-      await transfer.claimUpload(used.id)
-      await prisma.$transaction((tx) => transfer.consumeUpload(tx, used.id))
-      await transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-      await expect(
-        transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-      ).rejects.toThrow(UPLOADS_FULL(cap))
+      // One that has taken all its files no longer waits. One that has taken
+      // some of them does.
+      await used.publish()
+      await several.publish()
+      await make('upload', principal)
+      await expect(make('upload', principal)).rejects.toThrow(FULL('upload'))
+      // It is still there, to answer for what it stored.
+      expect(await used.left()).toBe(0)
 
       // Three expire, and so does the other credential's.
-      const expired = await Promise.all(urls.slice(1, 4).map(rowOf))
+      const expired = await prisma.agentTransfer.findMany({
+        where: { secretHash: { startsWith: 'waiting-' } },
+        take: 3,
+      })
       await expire({ id: { in: expired.map((row) => row.id) } })
       await expire({ credential: 'token:token-other' })
-      await transfer.createUploadUrl(principal, ORIGIN, { options: {} })
+      await make('upload', principal)
       // Making one cleared this credential's expired rows, and only its own.
       expect(
         await prisma.agentTransfer.count({
@@ -557,9 +641,9 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       ).toBe(0)
       expect(
         await prisma.agentTransfer.count({
-          where: { credential: 'token:token-agent' },
+          where: { credential: 'token:token-agent', filesLeft: { gt: 0 } },
         })
-      ).toBe(cap - 2)
+      ).toBe(limit - 2)
       expect(
         await prisma.agentTransfer.count({
           where: { credential: 'token:token-other' },
@@ -586,99 +670,73 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       ).toBeNull()
     })
 
-    it('never go past the cap of either kind, however many are asked for at once', async () => {
+    it.each(KINDS)(
+      'never go past the limit of the kind %s, however many are asked for at once',
+      async (kind) => {
+        const principal = await principalOf()
+        const { limit } = LIMITS[kind]
+        await wait(kind, limit - 10)
+        const { made, refused } = await settle(
+          Array.from({ length: 30 }, () => make(kind, principal))
+        )
+        expect(made).toHaveLength(10)
+        expect(await prisma.agentTransfer.count()).toBe(limit)
+        // Every other call was refused for the limit, not by a lock or a timeout.
+        expect(refused).toEqual(new Set([FULL(kind)]))
+        // Each URL that was handed out names a row of its own.
+        const rows = await Promise.all(made.map((url) => rowOf(url)))
+        expect(new Set(rows.map((row) => row.id)).size).toBe(10)
+      }
+    )
+
+    it('never go past the limit of either kind when two are asked for at once', async () => {
       const principal = await principalOf()
-      const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      // Thirty of each kind, interleaved.
-      const asked = await Promise.allSettled(
-        Array.from({ length: cap * 3 }, (_, index) =>
-          index % 2
-            ? transfer.createDownloadUrl(principal, ORIGIN, `file-${index}`)
-            : transfer.createUploadUrl(principal, ORIGIN, { options: {} })
+      const kinds = ['download', 'upload'] as const
+      for (const kind of kinds) await wait(kind, LIMITS[kind].limit - 10)
+      const { made, refused } = await settle(
+        Array.from({ length: 40 }, (_, index) =>
+          make(kinds[index % 2], principal)
         )
       )
-      const made = asked.flatMap((result) =>
-        result.status === 'fulfilled' ? [result.value] : []
-      )
-      const refused = asked.flatMap((result) =>
-        result.status === 'rejected' ? [String(result.reason?.message)] : []
-      )
-      expect(made).toHaveLength(cap * 2)
-      for (const kind of ['download', 'upload'])
+      expect(made).toHaveLength(20)
+      for (const kind of kinds)
         expect(
           await prisma.agentTransfer.count({ where: { kind } }),
           kind
-        ).toBe(cap)
-      // Every other call was refused for its cap, not by a lock or a timeout.
-      expect(refused).toHaveLength(cap)
-      expect(new Set(refused)).toEqual(
-        new Set([LINKS_FULL(cap), UPLOADS_FULL(cap)])
-      )
-      // Each URL that was handed out names a row of its own.
-      const rows = await Promise.all(made.map(({ url }) => rowOf(url)))
-      expect(new Set(rows.map((row) => row.id)).size).toBe(cap * 2)
-    })
-
-    it('never go past the cap when sixty download links are asked for at once', async () => {
-      const principal = await principalOf()
-      const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      const asked = await Promise.allSettled(
-        Array.from({ length: cap * 3 }, (_, index) =>
-          transfer.createDownloadUrl(principal, ORIGIN, `file-${index}`)
-        )
-      )
-      expect(
-        asked.filter((result) => result.status === 'fulfilled')
-      ).toHaveLength(cap)
-      expect(await prisma.agentTransfer.count()).toBe(cap)
-      const reasons = new Set(
-        asked.flatMap((result) =>
-          result.status === 'rejected' ? [String(result.reason?.message)] : []
-        )
-      )
-      expect(reasons).toEqual(new Set([LINKS_FULL(cap)]))
+        ).toBe(LIMITS[kind].limit)
+      expect(refused).toEqual(new Set(kinds.map(FULL)))
     })
 
     it('count each credential on its own when two ask at once', async () => {
-      const principal = await principalOf()
-      const other = await principalOf(OTHER_TOKEN)
-      const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      const asked = await Promise.allSettled(
-        Array.from({ length: cap * 3 }, (_, index) =>
-          transfer.createDownloadUrl(
-            index % 2 ? principal : other,
-            ORIGIN,
-            `file-${index}`
-          )
+      const principals = [await principalOf(), await principalOf(OTHER_TOKEN)]
+      const { limit } = LIMITS.download
+      for (const { credentialKey } of principals)
+        await wait('download', limit - 10, credentialKey)
+      const { made } = await settle(
+        Array.from({ length: 40 }, (_, index) =>
+          make('download', principals[index % 2])
         )
       )
-      // Thirty calls each: twenty succeed for each credential.
-      expect(
-        asked.filter((result) => result.status === 'fulfilled')
-      ).toHaveLength(cap * 2)
-      for (const credential of ['token:token-agent', 'token:token-other'])
+      // Twenty calls each: ten succeed for each credential.
+      expect(made).toHaveLength(20)
+      for (const { credentialKey: credential } of principals)
         expect(
           await prisma.agentTransfer.count({ where: { credential } }),
           credential
-        ).toBe(cap)
+        ).toBe(limit)
     })
 
     it('make room for exactly as many as expired when many are asked for at once', async () => {
       const principal = await principalOf()
-      const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      for (let made = 0; made < cap; made++)
-        await transfer.createDownloadUrl(principal, ORIGIN, `file-${made}`)
+      const { limit } = LIMITS.download
+      await wait('download', limit)
       const some = await prisma.agentTransfer.findMany({ take: 5 })
       await expire({ id: { in: some.map((row) => row.id) } })
-      const asked = await Promise.allSettled(
-        Array.from({ length: 15 }, (_, index) =>
-          transfer.createDownloadUrl(principal, ORIGIN, `again-${index}`)
-        )
+      const { made } = await settle(
+        Array.from({ length: 15 }, () => make('download', principal))
       )
-      expect(
-        asked.filter((result) => result.status === 'fulfilled')
-      ).toHaveLength(5)
-      expect(await prisma.agentTransfer.count()).toBe(cap)
+      expect(made).toHaveLength(5)
+      expect(await prisma.agentTransfer.count()).toBe(limit)
       expect(
         await prisma.agentTransfer.count({
           where: { id: { in: some.map((row) => row.id) } },
@@ -717,9 +775,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     })
 
     describe('for an entry of an archive', () => {
-      const LINKS_FULL = (cap: number) =>
-        `This connection already has ${cap} download links waiting. Wait a few minutes for them to expire.`
-
       it('keep the archive and the entry, and are found only as an entry link', async () => {
         const principal = await principalOf()
         const byPath = await transfer.createEntryUrl(
@@ -783,85 +838,93 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         expect(await prisma.agentTransfer.count()).toBe(0)
       })
 
-      it('share the count of download links with links to files, and leave uploads and exports theirs', async () => {
+      it('share the count of download links with links to files, half of either', async () => {
         const principal = await principalOf()
-        const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-        for (let made = 0; made < cap; made++)
-          await (made % 2
-            ? transfer.createDownloadUrl(principal, ORIGIN, `file-${made}`)
-            : transfer.createEntryUrl(principal, ORIGIN, 'file-1', {
-                position: made,
-              }))
-        // Twenty in all, ten of each: neither kind has another to give.
-        await expect(
-          transfer.createEntryUrl(principal, ORIGIN, 'file-1', { path: 'a' })
-        ).rejects.toThrow(LINKS_FULL(cap))
-        await expect(
-          transfer.createDownloadUrl(principal, ORIGIN, 'one-too-many')
-        ).rejects.toThrow(LINKS_FULL(cap))
-        expect(
-          await prisma.agentTransfer.groupBy({
-            by: ['kind'],
-            _count: true,
-            orderBy: { kind: 'asc' },
-          })
-        ).toEqual([
-          { kind: 'archive-entry', _count: cap / 2 },
-          { kind: 'download', _count: cap / 2 },
-        ])
-        // Upload URLs and export URLs are counted apart from them.
-        await transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-        await transfer.createExportUrl(principal, ORIGIN)
-        // And the account's other token has its own twenty.
-        const other = await principalOf(OTHER_TOKEN)
-        await transfer.createEntryUrl(other, ORIGIN, 'file-1', { path: 'a' })
+        const { limit } = LIMITS['archive-entry']
+        for (const kind of LINKS) await wait(kind, limit / 2)
+        // Neither kind has another to give.
+        for (const kind of LINKS)
+          await expect(make(kind, principal)).rejects.toThrow(FULL(kind))
         // An expired link of either kind makes room for one of either.
         const [first] = await prisma.agentTransfer.findMany({
-          where: { kind: 'download', credential: 'token:token-agent' },
+          where: { kind: 'download' },
           take: 1,
         })
         await expire({ id: first.id })
-        await transfer.createEntryUrl(principal, ORIGIN, 'file-1', {
-          path: 'a',
-        })
-        await expect(
-          transfer.createDownloadUrl(principal, ORIGIN, 'one-too-many')
-        ).rejects.toThrow(LINKS_FULL(cap))
+        await make('archive-entry', principal)
+        await expect(make('download', principal)).rejects.toThrow(
+          FULL('download')
+        )
       })
 
-      it('never go past the shared cap when links to files and to entries are asked for at once', async () => {
+      it('never go past the shared limit when links to files and to entries are asked for at once', async () => {
         const principal = await principalOf()
-        const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-        const asked = await Promise.allSettled(
-          Array.from({ length: cap * 3 }, (_, index) =>
-            index % 2
-              ? transfer.createDownloadUrl(principal, ORIGIN, `file-${index}`)
-              : transfer.createEntryUrl(principal, ORIGIN, 'file-1', {
-                  position: index,
-                })
+        const { limit } = LIMITS['archive-entry']
+        for (const kind of LINKS) await wait(kind, limit / 2 - 5)
+        const { made, refused } = await settle(
+          Array.from({ length: 30 }, (_, index) =>
+            make(LINKS[index % 2], principal)
           )
         )
-        expect(
-          asked.filter((result) => result.status === 'fulfilled')
-        ).toHaveLength(cap)
-        expect(
-          await prisma.agentTransfer.count({
-            where: { kind: { in: ['download', 'archive-entry'] } },
+        expect(made).toHaveLength(10)
+        expect(await prisma.agentTransfer.count()).toBe(limit)
+        for (const reason of refused) expect(LINKS.map(FULL)).toContain(reason)
+      })
+    })
+
+    describe('for a secret shown once', () => {
+      const SHOWN = {
+        content: 'flr_shown-once-0123456789abcdefghijklmnopqrstuvwxy',
+        contentType: 'text/plain',
+        filename: 'token.txt',
+      }
+
+      it('give it to exactly one of several simultaneous requests, and hold it encrypted until then', async () => {
+        const principal = await principalOf()
+        for (let round = 0; round < 5; round++) {
+          const { url } = await prisma.$transaction((tx) =>
+            transfer.createSecretUrl(
+              tx,
+              principal,
+              ORIGIN,
+              'save_api_token',
+              SHOWN
+            )
+          )
+          const row = await rowOf(url)
+          expect(row).toMatchObject({
+            kind: 'secret',
+            options: { tool: 'save_api_token', sealed: expect.any(String) },
           })
-        ).toBe(cap)
-        const reasons = new Set(
-          asked.flatMap((result) =>
-            result.status === 'rejected' ? [String(result.reason?.message)] : []
+          expect(JSON.stringify(row)).not.toContain(SHOWN.content)
+          const answers = await Promise.all(
+            Array.from({ length: 8 }, () => transfer.takeSecret(row))
           )
-        )
-        expect(reasons).toEqual(new Set([LINKS_FULL(cap)]))
+          expect(answers.filter(Boolean), `round ${round}`).toEqual([SHOWN])
+          expect(await prisma.agentTransfer.count()).toBe(0)
+          expect(await transfer.takeSecret(row)).toBeNull()
+        }
+      })
+
+      it('are made with the token they show, or not at all', async () => {
+        const principal = await principalOf()
+        await expect(
+          prisma.$transaction(async (tx) => {
+            await transfer.createSecretUrl(
+              tx,
+              principal,
+              ORIGIN,
+              'save_api_token',
+              SHOWN
+            )
+            throw new Error('the token was not saved')
+          })
+        ).rejects.toThrow('the token was not saved')
+        expect(await prisma.agentTransfer.count()).toBe(0)
       })
     })
 
     describe('for the account export', () => {
-      const EXPORTS_FULL = (cap: number) =>
-        `This connection already has ${cap} export URLs waiting. Use one, or wait: one that was never used expires 15 minutes after it was made.`
-
       it('name nothing but the account, wait 15 minutes, and are found only as an export URL', async () => {
         const principal = await principalOf()
         const made = await transfer.createExportUrl(principal, ORIGIN)
@@ -886,34 +949,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           expect(
             await transfer.findTransfer(secretOf(made.url), kind)
           ).toBeNull()
-      })
-
-      it('stop at twenty waiting, on a count of their own, however many are asked for at once', async () => {
-        const principal = await principalOf()
-        const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-        const asked = await Promise.allSettled(
-          Array.from({ length: cap + 10 }, () =>
-            transfer.createExportUrl(principal, ORIGIN)
-          )
-        )
-        expect(
-          asked.filter((result) => result.status === 'fulfilled')
-        ).toHaveLength(cap)
-        expect(
-          new Set(
-            asked.flatMap((result) =>
-              result.status === 'rejected'
-                ? [String(result.reason?.message)]
-                : []
-            )
-          )
-        ).toEqual(new Set([EXPORTS_FULL(cap)]))
-        expect(
-          await prisma.agentTransfer.count({ where: { kind: 'export' } })
-        ).toBe(cap)
-        // Reading and uploading are not held up by exports that wait.
-        await transfer.createDownloadUrl(principal, ORIGIN, 'file-1')
-        await transfer.createUploadUrl(principal, ORIGIN, { options: {} })
       })
 
       it('go to exactly one of several simultaneous claims, and stay taken while the export is sent', async () => {
@@ -1353,13 +1388,20 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       expect(await prisma.agentTransfer.count()).toBe(1)
     })
 
-    it('answers read_file without a link once twenty download links wait, and refuses one that is asked for', async () => {
+    it('answers read_file without a link once as many download links wait as may, and refuses one that is asked for', async () => {
       await enable(true)
       await seedLibrary()
-      const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      const principal = await principalOf()
-      for (let made = 0; made < cap; made++)
-        await transfer.createDownloadUrl(principal, ORIGIN, `file-${made}`)
+      const limit = transfer.MAX_DOWNLOAD_LINKS
+      await prisma.agentTransfer.createMany({
+        data: Array.from({ length: limit }, (_, index) => ({
+          userId: 'mcp-alex',
+          credential: 'token:token-agent',
+          kind: 'download',
+          fileId: `file-${index}`,
+          secretHash: `waiting-${index}`,
+          expiresAt: new Date(Date.now() + 10 * 60_000),
+        })),
+      })
 
       // A file that cannot be shown: the link is a courtesy, so it is skipped.
       const answer = await callTool('read_file', { file: 'alex-report' })
@@ -1368,10 +1410,10 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       expect(data).toMatchObject({
         id: 'alex-report',
         shown: 'nothing',
-        note: `Files of type application/pdf are not shown here. This connection has ${cap} download links waiting, so none was made; call again with \`download_url: true\` in a few minutes.`,
+        note: `Files of type application/pdf are not shown here. This connection has ${limit} download links waiting, so none was made; call again with \`download_url: true\` in a few minutes.`,
       })
       expect(data).not.toHaveProperty('download_url')
-      expect(await prisma.agentTransfer.count()).toBe(cap)
+      expect(await prisma.agentTransfer.count()).toBe(limit)
 
       // Asked for, the same link is a refusal the agent can read.
       events.length = 0
@@ -1383,10 +1425,10 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       expect(asked.body.result.content).toEqual([
         {
           type: 'text',
-          text: `This connection already has ${cap} download links waiting. Wait a few minutes for them to expire.`,
+          text: `This connection already has ${limit} download links waiting. Wait up to 10 minutes for them to expire, or get many files through one URL with create_download_url.`,
         },
       ])
-      expect(await prisma.agentTransfer.count()).toBe(cap)
+      expect(await prisma.agentTransfer.count()).toBe(limit)
       await audit.auditSettled()
       expect(events.filter((event) => event.category === 'mcp')).toEqual([
         expect.objectContaining({
@@ -3211,7 +3253,9 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           'get_account',
           'search_files',
           'get_file',
+          'summarize_files',
           'read_file',
+          'create_download_url',
           'list_folders',
           'list_tags',
           'list_short_links',
@@ -4630,6 +4674,8 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     describe('two things at once, in a set order', () => {
       let authorizeRoute: typeof import('@/app/api/oauth/authorize/route')
       let transferRoute: typeof import('@/app/api/mcp/transfer/[ticket]/route')
+      let partsRoute: typeof import('@/app/api/mcp/transfer/[ticket]/parts/route')
+      let partRoute: typeof import('@/app/api/mcp/transfer/[ticket]/parts/[uploadId]/[part]/route')
       let uploads: typeof import('@/lib/mcp/tools/uploads')
       let storageModule: typeof import('@/lib/storage')
       let webhooks: typeof import('@/lib/integrations/webhooks')
@@ -4637,6 +4683,9 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       beforeAll(async () => {
         authorizeRoute = await import('@/app/api/oauth/authorize/route')
         transferRoute = await import('@/app/api/mcp/transfer/[ticket]/route')
+        partsRoute = await import('@/app/api/mcp/transfer/[ticket]/parts/route')
+        partRoute =
+          await import('@/app/api/mcp/transfer/[ticket]/parts/[uploadId]/[part]/route')
         uploads = await import('@/lib/mcp/tools/uploads')
         storageModule = await import('@/lib/storage')
         webhooks = await import('@/lib/integrations/webhooks')
@@ -4877,6 +4926,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         /** Storage that keeps bytes in memory, and can hold a file back while it arrives. */
         function useStorage(arriving?: Promise<void>) {
           const objects = new Map<string, Buffer>()
+          const parts = new Map<number, Buffer>()
           const started = door()
           vi.spyOn(storageModule, 'getStorageProvider').mockResolvedValue({
             kind: 'local',
@@ -4892,6 +4942,22 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               objects.set(path, Buffer.concat(chunks))
               return { size: objects.get(path)!.length }
             },
+            initializeMultipartUpload: async () => 'multipart',
+            async uploadPart(
+              _path: string,
+              _id: string,
+              part: number,
+              data: Buffer
+            ) {
+              parts.set(part, data)
+              return { ETag: `"${part}"` }
+            },
+            async completeMultipartUpload(path: string) {
+              started.open()
+              await arriving
+              objects.set(path, Buffer.concat([...parts.values()]))
+            },
+            getFileSize: async (path: string) => objects.get(path)!.length,
             async getFileStream(
               path: string,
               range?: { start: number; end: number }
@@ -4991,7 +5057,52 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               { params: Promise.resolve({ ticket: secret }) }
             )
           }
-          return { url, send, row: () => rowOf(url).catch(() => null) }
+          /** The same file in parts: opened, sent, and then finished. */
+          const sendParts = async () => {
+            const context = { params: Promise.resolve({ ticket: secret }) }
+            const step = () => {
+              const form = new FormData()
+              form.set('path', 'notes.txt')
+              form.set('key', 'checksum')
+              form.set('size', '5')
+              return partsRoute.POST(
+                new Request(`${url}/parts`, { method: 'POST', body: form }),
+                context
+              )
+            }
+            const { data } = await (await step()).json()
+            const [uploadId, part] = data.parts[0].split('/')
+            const stored = await partRoute.PUT(
+              new Request(`${url}/parts/${uploadId}/${part}`, {
+                method: 'PUT',
+                body: 'hello',
+              }),
+              { params: Promise.resolve({ ticket: secret, uploadId, part }) }
+            )
+            expect(stored.status).toBe(204)
+            return step()
+          }
+          return {
+            url,
+            send,
+            sendParts,
+            row: () => rowOf(url).catch(() => null),
+          }
+        }
+        /** Every way a file arrives. */
+        const PATHS = [
+          ['upload_file', 'inline'],
+          ['an upload URL', 'whole'],
+          ['an upload URL in parts', 'parts'],
+        ] as const
+        /** Readies an upload with this credential, to be sent later. */
+        async function prepare(
+          path: (typeof PATHS)[number][1],
+          accessToken: string
+        ): Promise<() => Promise<unknown>> {
+          if (path === 'inline') return () => inlineUpload(accessToken)
+          const { send, sendParts } = await uploadUrl(accessToken)
+          return path === 'parts' ? sendParts : send
         }
         const uploader = () =>
           connect({ scopes: ['files:read', 'files:upload'] })
@@ -5054,16 +5165,8 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           },
         ]
 
-        describe.each([
-          ['upload_file', 'inline'],
-          ['an upload URL', 'transfer'],
-        ] as const)('through %s', (_what, path) => {
-          const start = async (
-            agent: Agent
-          ): Promise<() => Promise<unknown>> =>
-            path === 'inline'
-              ? () => inlineUpload(agent.pair.access_token)
-              : (await uploadUrl(agent.pair.access_token)).send
+        describe.each(PATHS)('through %s', (_what, path) => {
+          const start = (agent: Agent) => prepare(path, agent.pair.access_token)
           /** Whether the upload was answered as published. */
           const published = (answer: unknown) =>
             path === 'inline'
@@ -5091,7 +5194,8 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               // Checked, written, and holding its locks; not yet committed.
               await publication.reached
               expect(await files()).toEqual([])
-              const ending = track('ending', end(agent))
+              // What there was once the ending had committed.
+              const ending = track('ending', end(agent).then(files))
               // The ending is behind the row the publication holds.
               await untilWaiting()
               expect(
@@ -5100,11 +5204,9 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               expect(order).toEqual([])
               publication.release()
 
-              const answer = await uploading
-              await ending
-              expect(published(answer)).toBe(true)
               // The file first, then the ending: never the other way round.
-              expect(order).toEqual(['upload', 'ending'])
+              expect(await ending).toHaveLength(1)
+              expect(published(await uploading)).toBe(true)
               expect(await files()).toHaveLength(1)
               await after(agent)
             }
@@ -5187,7 +5289,11 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             const storage = useStorage(arriving.opened)
             const uploading = send()
             await storage.started
-            expect((await row())!.claimedAt).toBeInstanceOf(Date)
+            // Kept a day for the upload using it, and nothing taken from it yet.
+            expect(await row()).toMatchObject({ filesLeft: 1 })
+            expect(
+              (await row())!.expiresAt.getTime() - Date.now()
+            ).toBeGreaterThan(23 * 60 * MINUTE)
             await integrations.runIntegrationCommand(alex(), {
               action: 'disconnect-agent',
               id: agent.connectionId,
@@ -5232,14 +5338,14 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             arriving.open()
             expect((await uploading).status).toBe(200)
             expect(await files()).toHaveLength(1)
-            expect(await row()).toBeNull()
+            // Used up, it stays to answer for the file it stored.
+            expect(await row()).toMatchObject({ filesLeft: 0 })
           })
 
-          it('sweeps a URL whose upload never finished, a day on', async () => {
+          it('sweeps a URL a day after its last use, whatever became of its upload', async () => {
             const agent = await uploader()
             const { url, row } = await uploadUrl(agent.pair.access_token)
-            const { id } = await rowOf(url)
-            expect(await transfer.claimUpload(id)).toBe(true)
+            await transfer.keepTransfer(await rowOf(url))
             const day = 24 * 60 * MINUTE
             expect(
               await transfer.deleteExpiredTransfers(
@@ -5254,23 +5360,22 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             expect(await row()).toBeNull()
           })
 
-          it('gives a failed upload its URL back with the time it had', async () => {
+          it('takes nothing from a URL for an upload that failed, so the same URL takes the file next time', async () => {
             const agent = await uploader()
-            const { url } = await uploadUrl(agent.pair.access_token)
-            const before = await rowOf(url)
-            await transfer.claimUpload(before.id)
-            const held = await rowOf(url)
-            expect(held.expiresAt.getTime() - Date.now()).toBeGreaterThan(
-              23 * 60 * MINUTE
+            const { send, row } = await uploadUrl(agent.pair.access_token)
+            const storage = useStorage()
+            // The last thing the publishing transaction does goes wrong.
+            vi.spyOn(webhooks, 'enqueueFileReady').mockRejectedValueOnce(
+              new Error('publication failed')
             )
-            await transfer.releaseUpload(before.id)
-            const after = await rowOf(url)
-            expect(after.claimedAt).toBeNull()
-            // Fifteen minutes from when it was made, give or take the clocks.
-            expect(
-              Math.abs(after.expiresAt.getTime() - before.expiresAt.getTime())
-            ).toBeLessThan(5_000)
-            expect(await transfer.claimUpload(before.id)).toBe(true)
+            expect((await send()).status).toBe(500)
+            expect(await files()).toEqual([])
+            expect(storage.objects.size).toBe(0)
+            expect(await row()).toMatchObject({ filesLeft: 1 })
+
+            expect((await send()).status).toBe(200)
+            expect(await files()).toHaveLength(1)
+            expect(await row()).toMatchObject({ filesLeft: 0 })
           })
         })
 
@@ -5287,20 +5392,16 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             })
           })
 
-          it.each([
-            ['upload_file', () => () => inlineUpload(TOKEN), true],
-            ['an upload URL', async () => (await uploadUrl(TOKEN)).send, false],
-          ] as const)(
+          it.each(PATHS)(
             'makes revoking it wait until the file is published, through %s',
-            async (_what, prepare, inline) => {
-              const send: () => Promise<unknown> = await prepare()
+            async (_what, path) => {
+              const send = await prepare(path, TOKEN)
               useStorage()
               const publication = pausePublication()
-              const { order, track } = settling()
-              const uploading = track('upload', send())
+              const uploading = quiet(send())
               await publication.reached
               expect(await files()).toEqual([])
-              const revoking = track('revocation', revokeToken())
+              const revoking = quiet(revokeToken().then(files))
               // Behind the token's row, which the publication holds.
               await untilWaiting()
               expect(
@@ -5311,10 +5412,11 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
                 ).revokedAt
               ).toBeNull()
               publication.release()
+              // The file was there when the revocation had committed.
+              expect(await revoking).toHaveLength(1)
               const answer = await uploading
-              await revoking
-              expect(order).toEqual(['upload', 'revocation'])
-              if (!inline) expect((answer as Response).status).toBe(200)
+              if (path !== 'inline')
+                expect((answer as Response).status).toBe(200)
               expect(await files()).toHaveLength(1)
               expect(
                 (
@@ -5326,13 +5428,10 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             }
           )
 
-          it.each([
-            ['upload_file', () => () => inlineUpload(TOKEN), true],
-            ['an upload URL', async () => (await uploadUrl(TOKEN)).send, false],
-          ] as const)(
+          it.each(PATHS)(
             'publishes nothing after it was revoked, though the upload had started, through %s',
-            async (_what, prepare, inline) => {
-              const send: () => Promise<unknown> = await prepare()
+            async (_what, path) => {
+              const send = await prepare(path, TOKEN)
               const arriving = door()
               const storage = useStorage(arriving.opened)
               const uploading = quiet(send())
@@ -5341,7 +5440,8 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               arriving.open()
               // The upload reads the token again itself, and says so.
               const refused = 'Upload token has expired or been revoked.'
-              if (inline) await expect(uploading).rejects.toThrow(refused)
+              if (path === 'inline')
+                await expect(uploading).rejects.toThrow(refused)
               else {
                 const response = (await uploading) as Response
                 expect(response.status).toBe(403)
@@ -5351,6 +5451,33 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               expect(storage.objects.size).toBe(0)
             }
           )
+
+          describe.each([
+            ['uploading', ['mcp', 'files:read']],
+            ['the MCP server', ['files:read', 'files:upload']],
+          ])('after %s was taken away from it', (_lost, scopes) => {
+            it.each(PATHS)(
+              'publishes nothing, though the upload had started, through %s',
+              async (_what, path) => {
+                const send = await prepare(path, TOKEN)
+                const arriving = door()
+                const storage = useStorage(arriving.opened)
+                const uploading = quiet(send())
+                await storage.started
+                await integrations.runIntegrationCommand(alex(), {
+                  action: 'update-token',
+                  id: 'token-agent',
+                  scopes,
+                })
+                arriving.open()
+                if (path === 'inline')
+                  await expect(uploading).rejects.toThrow(CALL_REFUSED)
+                else await expectUrlRefused(await uploading)
+                expect(await files()).toEqual([])
+                expect(storage.objects.size).toBe(0)
+              }
+            )
+          })
         })
       })
 
@@ -7010,7 +7137,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         )
         expect(response.status).toBe(404)
         expect(await prisma.file.count()).toBe(0)
-        expect((await rowOf(urls[0].url)).claimedAt).toBeNull()
+        expect((await rowOf(urls[0].url)).filesLeft).toBe(1)
         // The sweep takes it when its time is up.
         expect(
           await transfer.deleteExpiredTransfers(
@@ -7019,15 +7146,16 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         ).toBe(1)
       })
 
-      it('gives back nothing, quietly, for an upload whose URL went with its connection', async () => {
+      it('publishes nothing for an upload whose URL went with its connection, and does not bring the URL back', async () => {
         const { agent, rows } = await agentWithUrls()
-        expect(await transfer.claimUpload(rows[0].id)).toBe(true)
         await disconnect(agent.connectionId)
         expect(await prisma.agentTransfer.count()).toBe(0)
-        // What the upload route does when the upload then fails.
-        await expect(
-          transfer.releaseUpload(rows[0].id)
-        ).resolves.toBeUndefined()
+        // What an upload that found the URL before does as its file arrives,
+        // and then in the transaction that would publish it.
+        await transfer.keepTransfer(rows[0])
+        expect(
+          await prisma.$transaction((tx) => transfer.takeUpload(tx, rows[0]))
+        ).toEqual({ taken: false, reason: 'gone' })
         expect(await prisma.agentTransfer.count()).toBe(0)
       })
 

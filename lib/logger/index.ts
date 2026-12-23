@@ -1,5 +1,7 @@
 import pino, { Logger as PinoLogger } from 'pino'
 
+import { auditContext } from '@/lib/audit/context'
+
 import { sanitizeLogUrl } from './url'
 
 export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace'
@@ -59,10 +61,22 @@ const transport = isDevelopment
     }
   : undefined
 
+/**
+ * Names the agent on every line a request to the MCP server causes, with the
+ * tool and the request, so a line can be matched to its audit events.
+ */
+function agentContext() {
+  const context = auditContext.getStore()
+  if (!context?.via) return {}
+  const { via, agent, tool, requestId } = context
+  return { via, agent, tool, requestId }
+}
+
 const baseLogger = pino(
   {
     level: defaultLevel,
     formatters,
+    mixin: agentContext,
     timestamp: pino.stdTimeFunctions.isoTime,
     serializers: {
       error: pino.stdSerializers.err,

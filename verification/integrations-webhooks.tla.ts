@@ -1,35 +1,20 @@
 /**
- * Formal TLA-ts model of Flare Integrations & Webhooks:
- * - `lib/integrations/service.ts` (`createToken`, `updateToken`, `updateAgent`, `toggleWebhook`, `retryDelivery`, lock ordering against `lockRoleChanges`)
+ * Formal TLA-ts model of Flare's webhooks:
+ * - `lib/integrations/service.ts` (`toggleWebhook`, `retryDelivery`)
  * - `lib/integrations/webhooks.ts` (`enqueueFileReady`, `webhooksWithQueueRoom`, `claimWebhookDeliveries`, `deliverWebhook`, `retryDelayMs`)
- * - `lib/integrations/admin-scopes.ts` (`stripAdminScopes`)
  *
- * Verifies three independent exhaustive slices without Cartesian blowup:
- * 1. `integrations`: FIXED `lib/integrations/service.ts` acquiring
- *    `lockRoleChangesShared(tx)` before `lockUploadProfiles`/`lockIntegrationChanges`
- *    and re-reading live roles via `getUserAccess(userId, tx)`, blocking
- *    concurrent role demotions and MCP admin switch changes.
- * 2. `webhook-queue`: `enqueueFileReady` / `webhooksWithQueueRoom` enforcing
+ * Verifies two independent exhaustive slices without Cartesian blowup:
+ * 1. `webhook-queue`: `enqueueFileReady` / `webhooksWithQueueRoom` enforcing
  *    per-webhook (`WEBHOOK_MAX_PENDING`) and per-user (`WEBHOOK_MAX_PENDING_PER_USER`)
  *    ceilings, `toggleWebhook` cancellation, and `retryDelivery` cooldown & queue checks.
- * 3. `webhook-delivery`: `claimWebhookDeliveries` global `CONCURRENCY` cap,
+ *    `save_webhook` sends an agent's retries one by one through the same checks.
+ * 2. `webhook-delivery`: `claimWebhookDeliveries` global `CONCURRENCY` cap,
  *    `WEBHOOK_MAX_ATTEMPTS`, stale lease expiration & takeover, `deliverWebhook`
  *    ownership fencing (`where: { id, status: 'processing', leaseId }`),
  *    disabled-webhook / mutated-source cancellation, permanent vs transient retry.
+ *
+ * Who may send the commands is in `integrations-commands.tla.ts`.
  */
-import {
-  MCP_SCOPE,
-  holdsAdminScope,
-  isAdminScope,
-  scopeWorksOverApi,
-} from '../lib/integrations/bearer-routes'
-
-const _SCOPE_HELPERS_OK =
-  MCP_SCOPE === 'mcp' &&
-  holdsAdminScope(['mcp', 'admin:read']) &&
-  isAdminScope('admin:users') &&
-  !scopeWorksOverApi('files:delete') &&
-  scopeWorksOverApi('files:upload')
 
 // Scaled bounds for fast exhaustive BFS (<5s)
 const MAX_PENDING_PER_HOOK = 2 // WEBHOOK_MAX_PENDING = 1000
@@ -76,37 +61,13 @@ const IDLE_WORKER: WorkerState = {
   leaseId: 0,
 }
 
-type IntegrationTxKind =
-  'none' | 'create-agent-delete' | 'create-agent-admin' | 'update-agent'
-type IntegrationTxPhase = 'idle' | 'snapshot' | 'in_tx'
-type VerificationSlice =
-  'unset' | 'integrations' | 'webhook-queue' | 'webhook-delivery'
+type VerificationSlice = 'unset' | 'webhook-queue' | 'webhook-delivery'
 
 // --- Global state ---
 let slice: VerificationSlice = 'unset'
 let now = 0
 
-// Slice 1: Role & settings authority state
-let dbHasTokensManage = true
-let dbHasDeletePerm = true
-let dbHasAdminPerm = true
-let mcpEnabled = true
-let mcpAdminOn = true
-
-let settingsSharedLocks = 0
-let roleSharedLocks = 0
-
-let intTxKind: IntegrationTxKind = 'none'
-let intTxPhase: IntegrationTxPhase = 'idle'
-let snapTokensManage = false
-let snapDeletePerm = false
-let snapAdminPerm = false
-
-let persistedAdminToken = false
-let mintedWithoutCurrentRole = false
-let mintedAdminWhileOff = false
-
-// Slices 2 & 3: Webhook queue & worker state
+// Webhook queue & worker state
 let hook1Enabled = true
 let hook2Enabled = true
 let sourceFileValid = true
@@ -184,9 +145,7 @@ function freeDeliverySlot(): -1 | 0 | 1 | 2 {
   return -1
 }
 
-export function chooseSlice(
-  next: 'integrations' | 'webhook-queue' | 'webhook-delivery'
-) {
+export function chooseSlice(next: 'webhook-queue' | 'webhook-delivery') {
   if (slice !== 'unset') return
   slice = next
   if (next === 'webhook-delivery') {
@@ -221,103 +180,7 @@ export function tick() {
 }
 
 // =========================================================================
-// SLICE 1: Integration Commands vs Role Demotion & MCP Administration Switch
-// =========================================================================
-
-/** Step 1: `requireSession` reads pre-transaction permissions snapshot. */
-export function startIntegrationCommand(
-  kind: 'create-agent-delete' | 'create-agent-admin' | 'update-agent'
-) {
-  if (slice !== 'integrations') return
-  if (intTxPhase !== 'idle') return
-  if (!dbHasTokensManage) return
-  intTxKind = kind
-  intTxPhase = 'snapshot'
-  snapTokensManage = dbHasTokensManage
-  snapDeletePerm = dbHasDeletePerm
-  snapAdminPerm = dbHasAdminPerm
-}
-
-/** Step 2: FIXED `runIntegrationCommand` acquires `lockRoleChangesShared(tx)`. */
-export function enterIntegrationTx() {
-  if (slice !== 'integrations') return
-  if (intTxPhase !== 'snapshot') return
-  settingsSharedLocks += 1
-  roleSharedLocks += 1
-  intTxPhase = 'in_tx'
-}
-
-/** Step 3: FIXED `createToken` / `updateToken` / `updateAgent` re-reads `getUserAccess(userId, tx)`. */
-export function commitIntegrationTx() {
-  if (slice !== 'integrations') return
-  if (intTxPhase !== 'in_tx') return
-  const kind = intTxKind
-
-  const releaseLocks = () => {
-    settingsSharedLocks -= 1
-    roleSharedLocks -= 1
-    intTxKind = 'none'
-    intTxPhase = 'idle'
-    snapTokensManage = false
-    snapDeletePerm = false
-    snapAdminPerm = false
-  }
-
-  if (!mcpEnabled) {
-    releaseLocks()
-    return
-  }
-  if (kind === 'create-agent-admin' && !mcpAdminOn) {
-    releaseLocks()
-    return
-  }
-
-  // FIXED: re-read current DB role permissions under `lockRoleChangesShared`!
-  const allowedByCurrentDb =
-    kind === 'create-agent-admin'
-      ? dbHasTokensManage && dbHasAdminPerm
-      : dbHasTokensManage && dbHasDeletePerm
-
-  if (!allowedByCurrentDb) {
-    releaseLocks()
-    return
-  }
-
-  if (
-    kind === 'create-agent-admin'
-      ? !(dbHasTokensManage && dbHasAdminPerm)
-      : !(dbHasTokensManage && dbHasDeletePerm)
-  ) {
-    mintedWithoutCurrentRole = true
-  }
-  if (kind === 'create-agent-admin') {
-    if (!mcpAdminOn) mintedAdminWhileOff = true
-    persistedAdminToken = true
-  }
-  releaseLocks()
-}
-
-/** Concurrent admin demotes user's role under `lockRoleChanges` (exclusive settings + role locks). */
-export function demoteUserRole() {
-  if (slice !== 'integrations') return
-  if (!dbHasDeletePerm && !dbHasAdminPerm && !dbHasTokensManage) return
-  if (settingsSharedLocks > 0 || roleSharedLocks > 0) return
-  dbHasDeletePerm = false
-  dbHasAdminPerm = false
-  dbHasTokensManage = false
-}
-
-/** Concurrent admin turns MCP administration off & runs `stripAdminScopes` under `lockSettings`. */
-export function disableMcpAdministration() {
-  if (slice !== 'integrations') return
-  if (!mcpAdminOn) return
-  if (settingsSharedLocks > 0) return
-  mcpAdminOn = false
-  persistedAdminToken = false
-}
-
-// =========================================================================
-// SLICE 2: Webhook Queue Admission, Per-Hook / Per-User Caps, Toggle & Retry
+// SLICE 1: Webhook Queue Admission, Per-Hook / Per-User Caps, Toggle & Retry
 // =========================================================================
 
 /** `enqueueFileReady` + `webhooksWithQueueRoom` under `lockWebhookQueue`. */
@@ -357,7 +220,7 @@ export function queueDeliveryFails(idx: 0 | 1 | 2) {
 }
 
 // =========================================================================
-// SLICE 3: Delivery Worker Claiming, Concurrency, Lease Takeover & Fencing
+// SLICE 2: Delivery Worker Claiming, Concurrency, Lease Takeover & Fencing
 // =========================================================================
 
 /** `claimWebhookDeliveries` under `lockWebhookDeliveryClaims`. */
@@ -550,20 +413,6 @@ export function mutateSourceFile() {
 }
 
 // --- Invariants ---
-
-export function scopeHelpersValid(): boolean {
-  return _SCOPE_HELPERS_OK
-}
-
-/** A demoted user never mints/edits agent scopes their current DB role does not hold. */
-export function noMintAfterRoleDemotion(): boolean {
-  return !mintedWithoutCurrentRole
-}
-
-/** No admin scope survives or is minted when administration through MCP is off. */
-export function noAdminScopeWhenSwitchOff(): boolean {
-  return !mintedAdminWhileOff && (mcpAdminOn || !persistedAdminToken)
-}
 
 /** Webhook queue counts always obey per-webhook and per-user ceilings. */
 export function webhookQueueBounded(): boolean {

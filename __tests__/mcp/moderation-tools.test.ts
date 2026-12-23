@@ -11,7 +11,7 @@ import { TOOL_CATALOG, type ToolName, type ToolRow } from '@/lib/mcp/catalog'
 import { type McpRequestExtra, mcpHandler } from '@/lib/mcp/server'
 import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/permissions/catalog'
 
-// The seven tools that act on another account's content, run through the
+// The eight tools that act on another account's content, run through the
 // real server and access rule, over stand-ins for the services under them.
 type Account = {
   id: string
@@ -34,6 +34,11 @@ type StoredFile = {
   isOcrProcessed: boolean
   ocrText: string | null
   storageTarget: null
+  // What only the owner's own view reads.
+  folderId: string | null
+  tags: { tag: { id: string; name: string } }[]
+  views: number
+  downloads: number
 }
 
 const world = vi.hoisted(() => ({
@@ -57,6 +62,7 @@ const mocks = vi.hoisted(() => ({
   stream: vi.fn(),
   thumbnail: vi.fn(),
   downloadUrl: vi.fn(),
+  downloadSet: vi.fn(),
   entryUrl: vi.fn(),
 }))
 
@@ -123,6 +129,19 @@ vi.mock('@/lib/database/prisma', () => {
                 where.id.in.includes(file.id) && file.userId === where.userId
             )
             .map(({ id, name }) => ({ id, name })),
+        aggregate: async ({ where }: { where: Where }) => {
+          const ids = where.id as { in: string[] } | undefined
+          const found = world.files.filter(
+            (file) =>
+              file.userId === where.userId &&
+              (!ids || ids.in.includes(file.id)) &&
+              (!where.visibility || file.visibility === where.visibility)
+          )
+          return {
+            _count: found.length,
+            _sum: { size: found.reduce((sum, { size }) => sum + size, 0) },
+          }
+        },
       },
     },
   }
@@ -178,6 +197,7 @@ vi.mock('@/lib/tags/manage', async (importOriginal) => ({
 vi.mock('@/lib/mcp/transfer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/mcp/transfer')>()),
   createDownloadUrl: mocks.downloadUrl,
+  createDownloadSetUrl: mocks.downloadSet,
   createEntryUrl: mocks.entryUrl,
 }))
 // Only the tools of this stage, whatever else the index is still gaining.
@@ -185,6 +205,7 @@ vi.mock('@/lib/mcp/tools', async () => ({
   TOOLS: [
     ...(await import('@/lib/mcp/tools/account')).accountTools,
     ...(await import('@/lib/mcp/tools/files')).fileTools,
+    ...(await import('@/lib/mcp/tools/downloads')).downloadTools,
     ...(await import('@/lib/mcp/tools/links')).linksTools,
     ...(await import('@/lib/mcp/tools/organize')).organizeTools,
   ],
@@ -195,6 +216,7 @@ const MODERATED: ToolName[] = [
   'search_files',
   'get_file',
   'read_file',
+  'create_download_url',
   'list_short_links',
   'set_file_sharing',
   'delete_files',
@@ -324,6 +346,10 @@ const file = (override: Partial<StoredFile>): StoredFile => ({
   isOcrProcessed: false,
   ocrText: null,
   storageTarget: null,
+  folderId: null,
+  tags: [],
+  views: 0,
+  downloads: 0,
   ...override,
 })
 
@@ -346,6 +372,7 @@ const services = () =>
     mocks.stream,
     mocks.thumbnail,
     mocks.downloadUrl,
+    mocks.downloadSet,
     mocks.entryUrl,
   ].filter((mock) => mock.mock.calls.length)
 
@@ -448,6 +475,10 @@ beforeEach(() => {
     url: 'https://flare.test/api/mcp/transfer/secret',
     expires_at: '2026-11-21T12:10:00.000Z',
   })
+  mocks.downloadSet.mockResolvedValue({
+    url: 'https://flare.test/api/mcp/transfer/set',
+    expires_at: '2026-11-21T12:15:00.000Z',
+  })
   mocks.entryUrl.mockResolvedValue({
     url: 'https://flare.test/api/mcp/transfer/entry',
     expires_at: '2026-11-21T12:10:00.000Z',
@@ -462,6 +493,10 @@ const cases: Record<
   search_files: { args: { query: 'secret' } },
   get_file: { args: { file: 'file-sam' }, foreign: { file: 'file-tess' } },
   read_file: { args: { file: 'file-sam' }, foreign: { file: 'file-tess' } },
+  create_download_url: {
+    args: { files: ['file-sam'] },
+    foreign: { files: ['file-tess'] },
+  },
   list_short_links: { args: { query: 'sam' } },
   set_file_sharing: {
     args: { files: ['file-sam'], visibility: 'public' },
@@ -478,7 +513,7 @@ const cases: Record<
 } as never
 
 describe('the account argument in listed schemas', () => {
-  it('is in exactly the seven moderating tools, for a connection that may moderate them all', async () => {
+  it('is in exactly the eight moderating tools, for a connection that may moderate them all', async () => {
     const who = principal(
       [
         'files:read',
@@ -552,6 +587,18 @@ describe.each(MODERATED)('%s in moderator mode', (name) => {
           targetId: 'file-sam',
         })
         break
+      case 'create_download_url':
+        expect(mocks.downloadSet).toHaveBeenCalledWith(
+          expect.objectContaining({ name: 'Mo' }),
+          'https://flare.test',
+          { ids: ['file-sam'] },
+          'sam'
+        )
+        expect(answer.audit).toMatchObject({
+          targetType: 'user',
+          targetId: 'sam',
+        })
+        break
       case 'list_short_links':
         expect(mocks.listAccountShortLinks).toHaveBeenCalledWith('sam', {
           page: 1,
@@ -615,6 +662,7 @@ describe.each(MODERATED)('%s in moderator mode', (name) => {
       expect(mocks.deleteAccountShortLink).not.toHaveBeenCalled()
       expect(mocks.stream).not.toHaveBeenCalled()
       expect(mocks.downloadUrl).not.toHaveBeenCalled()
+      expect(mocks.downloadSet).not.toHaveBeenCalled()
     })
 
   const refusals: [string, AgentPrincipal][] = [
@@ -677,7 +725,7 @@ describe.each(MODERATED)('%s in moderator mode', (name) => {
       ...mocks.deleteFile.mock.calls,
     ])
       expect(authority).toEqual({ as: 'owner', userId: 'sam' })
-    expect(own.text).not.toMatch(/^Not allowed/)
+    expect(own.text).not.toMatch(/^Not allowed|could not complete this call/)
   })
 
   it.each([
@@ -762,8 +810,11 @@ describe('what a moderator sees and may do', () => {
   it.each([
     [{ folder: 'Work' }, '`folder`'],
     [{ tag: 'tax' }, '`tag`'],
+    [{ without_tag: 'tax' }, '`without_tag`'],
     [{ uploaded_after: '2026-01-01' }, '`uploaded_after`'],
+    [{ uploaded_by: 'agent' }, '`uploaded_by`'],
     [{ sort: 'oldest' }, '`sort`'],
+    [{ tag: 'tax', sort: 'oldest' }, '`tag`, `sort`'],
   ])(
     "refuses the owner's own filters, %j, rather than ignore them",
     async (filter, named) => {
@@ -773,7 +824,7 @@ describe('what a moderator sees and may do', () => {
       })
       expect(answer.refused).toBe(true)
       expect(answer.text).toBe(
-        `With \`account\`, search_files takes only \`query\`, \`type\`, \`visibility\` (public or private), \`limit\` and \`cursor\`; leave out ${named}.`
+        `With \`account\`, search_files finds files only by \`query\`, \`type\` and \`visibility\` (public or private); leave out ${named}.`
       )
       expect(mocks.accountFilesPage).not.toHaveBeenCalled()
     }
@@ -818,6 +869,77 @@ describe('what a moderator sees and may do', () => {
     })
     expect(other.refused).toBe(true)
   })
+
+  it('gets many files at once, and names those that are not files of the account', async () => {
+    const answer = await call(reader(), 'get_file', {
+      files: [
+        'file-sam',
+        'file-tess',
+        'https://flare.test/sam/locked.txt',
+        'missing',
+      ],
+      account: 'sam',
+    })
+    expect(answer.refused, answer.text).toBe(false)
+    expect(answer.data).toMatchObject({
+      files: [{ id: 'file-sam' }, { id: 'file-sam-locked' }],
+      not_found: ['file-tess', 'missing'],
+    })
+    for (const found of answer.data?.files as object[])
+      expect(found).not.toHaveProperty('uploaded_by_agent')
+    expect(answer.audit).toMatchObject({
+      targetType: 'file',
+      targetName: '2 files',
+    })
+  })
+
+  it('downloads what a listing with the same filters shows, and refuses the filters it has not', async () => {
+    const who = reader()
+    const answer = await call(who, 'create_download_url', {
+      matching: { query: 'secret', type: 'text', visibility: 'private' },
+      account: 'sam',
+    })
+    expect(answer.data).toMatchObject({ files: 1, size_bytes: 10 })
+    expect(mocks.downloadSet).toHaveBeenCalledWith(
+      who,
+      'https://flare.test',
+      { listing: { search: 'secret', visibility: 'private', type: 'text/' } },
+      'sam'
+    )
+    mocks.downloadSet.mockClear()
+    const refused = await call(who, 'create_download_url', {
+      matching: { folder: 'Work' },
+      account: 'sam',
+    })
+    expect(refused.text).toBe(
+      'With `account`, create_download_url finds files only by `query`, `type` and `visibility` (public or private); leave out `folder`.'
+    )
+    expect(mocks.downloadSet).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['set_file_sharing', 'content.update', { visibility: 'public' }],
+    ['delete_files', 'content.delete', {}],
+  ])(
+    '%s takes files by ID and never by filters, which are the owner’s',
+    async (tool, permission, args) => {
+      const answer = await call(
+        principal(['admin:content'], [permission, 'content.read']),
+        tool,
+        {
+          ...args,
+          matching: { type: 'text' },
+          expected_total: 3,
+          account: 'sam',
+        }
+      )
+      expect(answer.refused).toBe(true)
+      expect(answer.text).toBe(
+        'With `account`, name the files by ID in `files`; `matching` works only on your own.'
+      )
+      expect(services()).toEqual([])
+    }
+  )
 
   it('lists an archive through the reader share pages use, as the moderator', async () => {
     const answer = await call(reader(), 'read_file', {

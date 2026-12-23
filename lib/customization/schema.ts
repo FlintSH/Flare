@@ -97,6 +97,8 @@ export const appearanceDocumentSchema = z.strictObject({
     z.strictObject({
       defaultStyle: z.enum(['minimal', 'framed', 'delivery']),
       showUploader: z.boolean(),
+      /** Say under the uploader that a file came from an AI agent. */
+      showAgent: z.boolean().default(false),
       showFilename: z.boolean(),
       showSize: z.boolean(),
       /** Tell visitors how long a file with a scheduled expiry has left. */

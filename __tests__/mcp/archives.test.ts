@@ -22,10 +22,7 @@ import {
 } from '@/lib/mcp/tool'
 import { archivesTools } from '@/lib/mcp/tools/archives'
 import { uploadsTools } from '@/lib/mcp/tools/uploads'
-import {
-  MAX_OUTSTANDING_TRANSFERS,
-  TransferLimitError,
-} from '@/lib/mcp/transfer'
+import { MAX_EXPORT_URLS, TransferLimitError } from '@/lib/mcp/transfer'
 import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/permissions/catalog'
 import { PermissionError } from '@/lib/permissions/server'
 import { StorageTargetChangedError } from '@/lib/storage/target-provider'
@@ -359,7 +356,7 @@ describe('extract_archive', () => {
       call('extract_archive', { ...EXTRACT, parent_folder: 'Nowhere' })
     )
     expect(error.message).toBe(
-      'No folder matches "Nowhere". Call list_folders to see the folders and their paths.'
+      'No folder matches "Nowhere". Call list_folders to see the folders and their paths, or save_folder to create it.'
     )
     expect(mocks.extract).not.toHaveBeenCalled()
   })
@@ -692,7 +689,7 @@ describe.each([
       expect(
         (await refused(call(name, { ...args, profile: 'Nope' }))).message
       ).toBe(
-        'No upload profile matches "Nope". Call get_account to see the upload profiles.'
+        'No upload profile matches "Nope". Call get_account to see the upload profiles, or save_upload_profile to create it.'
       )
       expect(mocks[service]).not.toHaveBeenCalled()
     })
@@ -1115,16 +1112,22 @@ describe('export_account', () => {
   })
 
   it('stops at the number of export URLs one connection may have waiting', async () => {
-    mocks.countTransfers.mockResolvedValue(MAX_OUTSTANDING_TRANSFERS)
+    expect(MAX_EXPORT_URLS).toBe(20)
+    mocks.countTransfers.mockResolvedValue(MAX_EXPORT_URLS)
     const error = await refused(call('export_account', {}))
     expect(error).toBeInstanceOf(TransferLimitError)
     expect(error.message).toBe(
-      `This connection already has ${MAX_OUTSTANDING_TRANSFERS} export URLs waiting. Use one, or wait: one that was never used expires 15 minutes after it was made.`
+      'This connection already has 20 export URLs waiting. Use one, or wait: one that was never used expires 15 minutes after it was made.'
     )
     expect(mocks.createTransfer).not.toHaveBeenCalled()
     // Counted on their own, apart from download links and upload URLs.
     expect(mocks.countTransfers).toHaveBeenCalledWith({
-      where: { userId: 'owner', credential: 'token:token-1', kind: 'export' },
+      where: {
+        userId: 'owner',
+        credential: 'token:token-1',
+        kind: 'export',
+        filesLeft: { gt: 0 },
+      },
     })
   })
 
@@ -1249,10 +1252,11 @@ describe('the last check on an archive call', () => {
 
   afterEach(() => vi.useRealTimers())
 
-  it('is built for the account as it stands when the call starts', async () => {
+  it('is built for the account as it stands when the call starts, and marks what it stores as an agent’s', async () => {
     const principal = principalOf()
     const actor = await archiveActor(principal, 'extract_archive')
     expect(actor.user).toBe(principal.user)
+    expect(actor.byAgent).toBe(true)
     expect(actor.sessionVersion).toBe(4)
     expect(mocks.account).toHaveBeenCalledExactlyOnceWith({
       where: { id: 'owner' },
