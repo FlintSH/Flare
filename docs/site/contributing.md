@@ -793,7 +793,7 @@ Replace `BASE_COMMIT_SHA` with the actual hexadecimal commit SHA you are compari
 
 ## Publish an application release
 
-A release is one video, the [changelog](./changelog), and the ways to deploy it. The changelog is the only place that describes a release in words. Its notes on GitHub are made from there.
+A release is one video, the [changelog](./changelog), and the ways to deploy it. The changelog is the only place that describes a release in words. Its notes on GitHub are made from there and link to it under the video.
 
 1. **List the changes.** Add a section for the version at the top of `docs/site/changelog.md`, in the commit that raises the version in the root `package.json`:
 

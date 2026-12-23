@@ -100,13 +100,17 @@ export function findProblems(section, version) {
 }
 
 export function writeNotes(section, version) {
+  const changelog = `${docs}/changelog.html#${anchor(version)}`
+  const links = section.links.map(({ link }) => link)
   return [
     section.video,
+    section.video &&
+      `We do video release notes because they're more fun :], but full notes here: [${version} changelog](${changelog})`,
     section.before.join('\n'),
-    [
-      `**[Full changelog](${docs}/changelog.html#${anchor(version)})**`,
-      ...section.links.map(({ link }) => link),
-    ].join(' · '),
+    (section.video
+      ? links
+      : [`**[Full changelog](${changelog})**`, ...links]
+    ).join(' · '),
     [
       '```bash',
       `docker pull docker.io/flintsh/flare:${version}`,

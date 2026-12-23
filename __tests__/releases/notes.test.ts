@@ -65,10 +65,12 @@ describe('release notes', () => {
     expect(findProblems(section, '4.1.0')).toEqual([])
     expect(writeNotes(section!, '4.1.0')).toBe(`${video}
 
+We do video release notes because they're more fun :], but full notes here: [4.1.0 changelog](https://flintsh.github.io/Flare/changelog.html#_4-1-0)
+
 > [!IMPORTANT]
 > Back up first.
 
-**[Full changelog](https://flintsh.github.io/Flare/changelog.html#_4-1-0)** · [Updating from 4.0.0](${guide}#rollback) · ${film}
+[Updating from 4.0.0](${guide}#rollback) · ${film}
 
 \`\`\`bash
 docker pull docker.io/flintsh/flare:4.1.0
