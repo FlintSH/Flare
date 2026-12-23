@@ -31,7 +31,10 @@ January 1, 2027
 - Something older.
 `
 
-const about = `February 3, 2027 · [Video](${video}) · [4K](https://cdn.example.com/a.mp4) · [Updating from 4.0.0](${guide}#rollback)`
+const film = '[Video in 4K](https://flare.example.com/a.mp4)'
+const about = `February 3, 2027 · [Updating from 4.0.0](${guide}#rollback) · ${film}
+
+<!-- plays on GitHub: ${video} -->`
 const problems = (section: string) =>
   findProblems(readSection(changelog(section), '4.1.0'), '4.1.0')
 
@@ -65,7 +68,7 @@ describe('release notes', () => {
 > [!IMPORTANT]
 > Back up first.
 
-**[Full changelog](https://flintsh.github.io/Flare/changelog.html#_4-1-0)** · [Updating from 4.0.0](${guide}#rollback) · [Video in 4K](https://cdn.example.com/a.mp4)
+**[Full changelog](https://flintsh.github.io/Flare/changelog.html#_4-1-0)** · [Updating from 4.0.0](${guide}#rollback) · ${film}
 
 \`\`\`bash
 docker pull docker.io/flintsh/flare:4.1.0
@@ -86,7 +89,11 @@ docker pull ghcr.io/flintsh/flare:4.1.0
   })
 
   it.each([
-    ['no date', `[Video](${video})\n\n- A fix.`, /starts with its date/],
+    [
+      'no date',
+      `[Updating from 4.0.0](${guide}#rollback)\n\n- A fix.`,
+      /starts with its date/,
+    ],
     ['no changes', about, /lists no changes/],
     [
       'an introduction',
@@ -100,9 +107,19 @@ docker pull ghcr.io/flintsh/flare:4.1.0
     ['excitement', `${about}\n\n- Search is so fast!`, /exclamation marks/],
     ['a paragraph', `${about}\n\n- ${'Long. '.repeat(30)}`, /at most 160/],
     [
-      'a video that GitHub only links to',
-      'February 3, 2027 · [Video](https://cdn.example.com/a.mp4)\n\n- A fix.',
-      /can't play it/,
+      'a video without a copy on GitHub',
+      `February 3, 2027 · ${film}\n\n- A fix.`,
+      /Attach a copy/,
+    ],
+    [
+      'a copy that GitHub only links to',
+      `February 3, 2027 · ${film}\n\n<!-- plays on GitHub: https://flare.example.com/a.mp4 -->\n\n- A fix.`,
+      /only its own attachments/,
+    ],
+    [
+      'a video the changelog has no link to',
+      `February 3, 2027\n\n<!-- plays on GitHub: ${video} -->\n\n- A fix.`,
+      /no link to the video/,
     ],
     [
       'a relative link',

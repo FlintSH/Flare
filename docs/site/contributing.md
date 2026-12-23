@@ -800,7 +800,9 @@ A release is one video, the [changelog](./changelog), and the ways to deploy it.
    ```md
    ## 3.2.2
 
-   December 23, 2026 · [Video](https://github.com/user-attachments/assets/…) · [4K](https://cdn.example.com/….mp4) · [Updating from 3.2.1](https://flintsh.github.io/Flare/versions/v3.2.2/hosting/maintenance.html#upgrading-from-3-2-1-to-3-2-2)
+   December 23, 2026 · [Updating from 3.2.1](https://flintsh.github.io/Flare/versions/v3.2.2/hosting/maintenance.html#upgrading-from-3-2-1-to-3-2-2) · [Video in 4K](https://flare.example.com/….mp4)
+
+   <!-- plays on GitHub: https://github.com/user-attachments/assets/… -->
 
    > [!WARNING]
    > What people have to do before they update, or the security hole this fixes.
@@ -813,7 +815,7 @@ A release is one video, the [changelog](./changelog), and the ways to deploy it.
 
 2. **Write the upgrade steps** in [Upgrade Flare](./hosting/maintenance#upgrade-flare) when updating takes more than pulling the image, and link them as **Updating from**.
 
-3. **Attach the video** to the pull request of the release with `gh pr comment NUMBER --attach film.mp4`. GitHub plays a video inside release notes only from its own attachments, so use the address it gets there as **Video**. Attachments can be H.264 MP4 files of up to 10 MB. **4K** can link to a better copy anywhere else. Every release gets a video. Only an urgent fix goes out without one, and then both links are left out.
+3. **Host the video** on a Flare instance and link it as **Video in 4K**. GitHub plays a video inside release notes only from its own attachments, so attach a copy to the pull request of the release with `gh pr comment NUMBER --attach film.mp4`, and put the address it gets there into the comment under the date. That copy can be an H.264 MP4 file of up to 10 MB. Every release gets a video. Only an urgent fix goes out without one, and then both are left out.
 
 Links in a section need their full address, with the version in it for pages of the handbook. The changelog on the website comes from `main`, so it's there before the release's own handbook, and a correction shows up without another release.
 

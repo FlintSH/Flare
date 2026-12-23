@@ -13,9 +13,12 @@ import { fileURLToPath } from 'node:url'
 const site = resolve(import.meta.dirname, '../../docs/site')
 const docs = 'https://flintsh.github.io/Flare'
 const longestChange = 160
-// GitHub plays a video inside the notes only from its own attachments.
+// GitHub plays a video inside the notes only from its own attachments. A video
+// from anywhere else, Flare included, comes out as a link. So the changelog
+// links the film where it's hosted, and names GitHub's copy in a comment.
 const attachment =
   /^https:\/\/github\.com\/user-attachments\/assets\/[\da-f-]+$/
+const player = /^<!-- plays on GitHub: (\S+) -->$/
 
 /** The id VitePress gives a heading. */
 export const anchor = (heading) =>
@@ -37,9 +40,10 @@ export function readSection(changelog, version) {
   const links = [...about.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)]
   return {
     date: about.split(' · ')[0],
-    links: Object.fromEntries(links.map(([, text, url]) => [text, url])),
+    links: links.map(([link, text, url]) => ({ link, text, url })),
+    video: lines.map((line) => line.match(player)?.[1]).find(Boolean),
     before: lines.filter((line) => line.startsWith('>')),
-    changes: lines.filter((line) => !line.startsWith('>')),
+    changes: lines.filter((line) => !/^>|^<!-- plays/.test(line)),
     text: [about, ...lines].join('\n'),
   }
 }
@@ -65,11 +69,17 @@ export function findProblems(section, version) {
         `${change.length - 2} characters, at most ${longestChange}: "${line}"`
       )
   }
-  const { Video: video } = section.links
-  if (video && !attachment.test(video))
+  const film = section.links.find(({ text }) => text.startsWith('Video'))
+  if (section.video && !attachment.test(section.video))
     problems.push(
-      `[Video] has to be the address GitHub gives an attached video, or the notes can't play it: ${video}`
+      `GitHub plays only its own attachments, so the notes can't play ${section.video}`
     )
+  if (film && !section.video)
+    problems.push(
+      `The notes can't play ${film.url}. Attach a copy to the pull request and add its address as "<!-- plays on GitHub: https://… -->".`
+    )
+  if (section.video && !film)
+    problems.push('The date line has no link to the video.')
   for (const [, url] of section.text.matchAll(/\]\(([^)]+)\)/g)) {
     // The changelog goes live before the release's own handbook does, so a
     // relative link could point at a page that isn't there yet.
@@ -90,20 +100,13 @@ export function findProblems(section, version) {
 }
 
 export function writeNotes(section, version) {
-  const { Video: video, '4K': best } = section.links
-  const updating = Object.entries(section.links).find(([text]) =>
-    text.startsWith('Updating')
-  )
   return [
-    video,
+    section.video,
     section.before.join('\n'),
     [
       `**[Full changelog](${docs}/changelog.html#${anchor(version)})**`,
-      updating && `[${updating[0]}](${updating[1]})`,
-      best && `[Video in 4K](${best})`,
-    ]
-      .filter(Boolean)
-      .join(' · '),
+      ...section.links.map(({ link }) => link),
+    ].join(' · '),
     [
       '```bash',
       `docker pull docker.io/flintsh/flare:${version}`,
