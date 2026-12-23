@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   settings: vi.fn(),
   remove: vi.fn(),
   account: vi.fn(),
+  /** Whether a file still matches the filters when its turn comes. */
+  matches: vi.fn(),
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -39,8 +41,15 @@ vi.mock('@/lib/database/prisma', () => ({
         mocks.counted()
         return mocks.library.slice(0, take)
       },
-      count: async () => mocks.library.length,
+      count: async ({ where }: { where: { AND?: object[] } }) => {
+        // One file is asked for with the filters of the call around it.
+        const [filters, one] = (where.AND ?? []) as [object, { id?: string }?]
+        return one?.id
+          ? Number(mocks.matches(one.id, filters))
+          : mocks.library.length
+      },
     },
+    $transaction: (work: (tx: object) => unknown) => work({}),
   },
 }))
 vi.mock('@/lib/search/visual/search', () => ({
@@ -104,6 +113,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
   mocks.library = files(3)
+  mocks.matches.mockReturnValue(true)
   mocks.move.mockImplementation(async (_user, { fileIds }) => fileIds.length)
   mocks.schedule.mockImplementation(
     async (_user, _id, { expiresAt }) => new Date(expiresAt)
@@ -141,7 +151,7 @@ describe.each(CHANGES)('%s on files named by filters', (name, rest) => {
     ['no filter', {}],
     [
       'only blank ones',
-      { query: '', type: '', folder: '', uploaded_after: '' },
+      { query: '', type: ' ', folder: '', uploaded_after: '' },
     ],
   ])('refuses %s, which would mean every file', async (_what, matching) => {
     expect(
@@ -201,48 +211,79 @@ describe.each(CHANGES)('%s on files named by filters', (name, rest) => {
 describe('a batch of files named by filters', () => {
   const matching = { query: 'log' }
 
-  it('reaches each file once, in lists as long as the services take', async () => {
+  it('moves all of them at once, and gives or takes each tag for all of them at once', async () => {
     mocks.library = files(230)
-    await call('tag_files', {
+    const fileIds = mocks.library.map(({ id }) => id)
+    const tagged = await call('tag_files', {
       matching,
       expected_total: 230,
       add: ['New'],
       remove: ['Old'],
     })
-    const lists = mocks.changeTags.mock.calls.map(([, input]) => input)
-    expect(lists.map(({ fileIds }) => fileIds.length)).toEqual([
-      100, 100, 30, 100, 100, 30,
+    expect(tagged.structured).toEqual({ matched: { ok: 230 } })
+    expect(mocks.changeTags.mock.calls).toEqual([
+      ['owner', { fileIds, tagId: 't-new', action: 'add' }],
+      ['owner', { fileIds, tagId: 't-old', action: 'remove' }],
     ])
-    for (const action of ['add', 'remove'])
-      expect(
-        lists
-          .filter((list) => list.action === action)
-          .flatMap(({ fileIds }) => fileIds)
-      ).toEqual(mocks.library.map(({ id }) => id))
-    const { structured } = await call('move_files', {
+    const moved = await call('move_files', {
       matching,
       expected_total: 230,
       folder: 'Work',
     })
-    expect(structured).toEqual({ moved: 230, folder: 'Work' })
+    expect(moved.structured).toEqual({ moved: 230, folder: 'Work' })
+    expect(mocks.move).toHaveBeenCalledExactlyOnceWith('owner', {
+      fileIds,
+      folderId: 'f-work',
+    })
   })
 
-  it('says that some files may be tagged when a later list is refused', async () => {
+  it('says which tags were changed when a later one is refused', async () => {
     mocks.library = files(150)
     mocks.changeTags
-      .mockResolvedValueOnce(100)
+      .mockResolvedValueOnce(150)
       .mockRejectedValue(new HttpError(409, 'Try again.'))
-    const change = { matching, expected_total: 150 }
+    const change = { matching, expected_total: 150, add: ['New'] }
     expect(
-      await refused(call('tag_files', { ...change, add: ['New'] }))
-    ).toContain('Some files may have been changed.')
-    mocks.library = files(100)
-    expect(
-      await refused(
-        call('tag_files', { ...change, expected_total: 100, add: ['New'] })
-      )
-    ).toContain('No file was changed.')
+      await refused(call('tag_files', { ...change, remove: ['Old'] }))
+    ).toContain('Already done in this call: added "New".')
+    expect(await refused(call('tag_files', change))).toContain(
+      'No file was changed.'
+    )
   })
+
+  it.each([
+    ['delete_files', {}, mocks.remove],
+    ['set_file_sharing', { visibility: 'private' }, mocks.settings],
+    ['set_file_expiry', { expires_at: null }, mocks.cancel],
+  ] as const)(
+    '%s leaves a file that no longer matches when its turn comes',
+    async (name, rest, service) => {
+      mocks.matches.mockImplementation((id: string) => id !== 'f2')
+      const { structured } = await call(name, {
+        matching,
+        expected_total: 3,
+        ...rest,
+      })
+      expect(structured.matched).toEqual({
+        ok: 2,
+        failed: 1,
+        failures: [
+          {
+            id: 'f2',
+            name: '2.png',
+            ok: false,
+            error: 'It no longer matched the filters when its turn came.',
+          },
+        ],
+      })
+      expect(service.mock.calls.map(([, id]) => id)).toEqual(['f1', 'f3'])
+      // By the filters of the call, and only the files it named by them.
+      expect(JSON.stringify(mocks.matches.mock.calls[0][1])).toContain('log')
+      mocks.matches.mockClear()
+      await call(name, { files: ['f1'], ...rest })
+      expect(mocks.matches).not.toHaveBeenCalled()
+    }
+  )
 
   it('answers how many it changed, and the first failures with their reasons', async () => {
     mocks.library = files(30)
@@ -253,7 +294,7 @@ describe('a batch of files named by filters', () => {
       matching,
       expected_total: 30,
     })
-    expect(structured.matched).toMatchObject({ changed: 5, failed: 25 })
+    expect(structured.matched).toMatchObject({ ok: 5, failed: 25 })
     const { failures } = structured.matched as { failures: unknown[] }
     expect(failures).toHaveLength(20)
     expect(failures[0]).toEqual({
@@ -289,7 +330,7 @@ describe('a batch of files named by filters', () => {
         matching,
         expected_total: 10,
       })
-      expect(structured).toEqual({ matched: { changed: 5, not_reached: 5 } })
+      expect(structured).toEqual({ matched: { ok: 5, not_reached: 5 } })
       expect(mocks.remove).toHaveBeenCalledTimes(5)
     })
 

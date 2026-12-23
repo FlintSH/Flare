@@ -2,10 +2,11 @@ import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
+import { lockRoleChangesShared, lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { emailDiagnostics } from '@/lib/email/admin'
 import { getEmailConfig } from '@/lib/email/config'
-import { retryMail } from '@/lib/email/outbox'
+import { retryMails } from '@/lib/email/outbox'
 import { getMaintenanceSnapshot } from '@/lib/maintenance/health'
 import { indexExistingFiles, pauseIndexing } from '@/lib/search/manage-index'
 import { searchIndexStatus } from '@/lib/search/visual/indexer'
@@ -339,14 +340,16 @@ const manageSearchIndexTool = defineTool({
 
 const retryEmailsTool = defineTool({
   name: 'retry_emails',
-  description: `Send account emails that failed again, with the email settings as they are now. Give the IDs from get_instance_status, or leave them out for every failed message, up to ${RETRY_LIMIT}. A message whose link expired or was replaced is refused: the person has to ask for a new one. Fix what made them fail first; send_test_email shows whether sending works.`,
+  description: `Send account emails that failed again, with the email settings as they are now. Give the IDs from get_instance_status, or leave them out for every failed message that can still be sent, ${RETRY_LIMIT} at a time. One whose link expired or was replaced can't: the person has to ask for a new one. Fix what made them fail first; send_test_email shows whether sending works.`,
   input: z.strictObject({
     messages: z
       .array(z.string().min(1).max(100))
       .min(1)
       .max(RETRY_LIMIT)
       .optional()
-      .describe('IDs from get_instance_status. Leave out for every failed one'),
+      .describe(
+        'IDs from get_instance_status. Leave out for all that can still be sent'
+      ),
   }),
   output: z.object({
     queued: z.array(z.string()),
@@ -354,38 +357,39 @@ const retryEmailsTool = defineTool({
       .array(z.string())
       .optional()
       .describe(
-        'Not sent again: no such failed message, or its link expired or was replaced'
+        'Of the IDs given, those not sent again: no such failed message, or its link expired or was replaced'
       ),
     more: z
       .boolean()
       .optional()
-      .describe('More failed messages are left; call again'),
+      .describe('More messages can be sent again; repeat the call'),
   }),
-  async run(args) {
+  async run(args, { principal, recheck }) {
     setAuditTarget({ type: 'settings', name: 'email' })
-    let ids = args.messages && [...new Set(args.messages)]
-    let more = false
-    if (!ids) {
-      const failed = await prisma.mailOutbox.findMany({
-        where: { status: 'failed' },
-        orderBy: { createdAt: 'desc' },
-        take: RETRY_LIMIT + 1,
-        select: { id: true },
-      })
-      more = failed.length > RETRY_LIMIT
-      ids = failed.slice(0, RETRY_LIMIT).map(({ id }) => id)
-      if (!ids.length) throw new ToolError('No email has failed.')
-    }
-    const queued: string[] = []
-    const refused: string[] = []
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one after another, so a long list never takes the whole connection pool
-    for (const id of ids)
-      if (await retryMail(id)) queued.push(id)
-      else refused.push(id)
-    if (!queued.length)
-      throw new ToolError(
-        `None of these can be sent again: ${refused.join(', ')}. Each is not a failed message, or its link expired or was replaced, and the person has to ask for a new one.`
+    const ids = args.messages && [...new Set(args.messages)]
+    // One step, so nothing is sent once this connection has lost its access.
+    const { queued, more } = await retryMails(
+      { ids, limit: RETRY_LIMIT },
+      async (tx) => {
+        await lockRoleChangesShared(tx)
+        await lockUserRow(tx, principal.user.id)
+        await recheck(tx)
+      }
+    )
+    const sent = new Set(queued)
+    const refused = ids?.filter((id) => !sent.has(id)) ?? []
+    if (!queued.length) {
+      if (
+        !ids &&
+        !(await prisma.mailOutbox.count({ where: { status: 'failed' } }))
       )
+        throw new ToolError('No email has failed.')
+      throw new ToolError(
+        ids
+          ? `None of these can be sent again: ${refused.join(', ')}. Each is not a failed message, or its link expired or was replaced, and the person has to ask for a new one.`
+          : 'No failed email can be sent again: their links expired or were replaced, and the people they were for have to ask for new ones.'
+      )
+    }
     return {
       structured: compact({
         queued,

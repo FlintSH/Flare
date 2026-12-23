@@ -223,6 +223,19 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     return { chunks, metadata }
   }
 
+  /** The row a finished upload leaves. */
+  const rowFor = (
+    metadata: import('@/lib/uploads/chunks').UploadMetadata,
+    id: string
+  ) => ({
+    id,
+    urlPath: metadata.urlPath,
+    name: metadata.filename,
+    mimeType: metadata.mimeType,
+    size: metadata.totalSize / 1024 ** 2,
+    path: metadata.fileKey,
+  })
+
   it('never deletes an in-flight completion object when a concurrent completion times out waiting on the lock (Bug 1B)', async () => {
     const { chunks, metadata } = await seedSession('race1')
 
@@ -256,10 +269,14 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     await enteredFinalizePromise
     expect(mocks.completeMultipartUpload).toHaveBeenCalledTimes(1)
 
-    // Simulate Request 2 timing out waiting on `withUploadLock` while Request 1 is between assembly and DB commit
+    // Simulate Request 2, in another process, timing out waiting on `withUploadLock`
+    // while Request 1 is between assembly and DB commit
+    vi.resetModules()
+    const elsewhere = await import('@/lib/uploads/chunks')
+    expect(elsewhere).not.toBe(chunks)
     mocks.lockFailNext = new Error('Transaction maxWait timeout')
     await expect(
-      chunks.completeChunkUpload(user, 'race1', {
+      elsewhere.completeChunkUpload(user, 'race1', {
         parts: [{ ETag: '"e1"', PartNumber: 1 }],
       })
     ).rejects.toThrow('Transaction maxWait timeout')
@@ -270,6 +287,113 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     releaseFinalize()
     const completed = await req1
     expect(completed.id).toBe('file-race-1')
+    expect(mocks.deleteFile).not.toHaveBeenCalled()
+  })
+
+  it('answers every request that comes while a file is put together with that file, on one connection', async () => {
+    const { chunks, metadata } = await seedSession('waiting1')
+    const { prisma } = await import('@/lib/database/prisma')
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const row = rowFor(metadata, 'file-waiting-1')
+    mocks.finalizeUpload.mockImplementation(async () => {
+      await gate
+      mocks.committedFile = row
+      return row
+    })
+    vi.mocked(prisma.$transaction).mockClear()
+    const complete = () =>
+      chunks.completeChunkUpload(user, 'waiting1', {
+        parts: [{ ETag: '"e1"', PartNumber: 1 }],
+      })
+    // A proxy that gives up waiting makes its client ask again and again.
+    const asked = Array.from({ length: 12 }, complete)
+    await vi.waitFor(() => expect(mocks.finalizeUpload).toHaveBeenCalledOnce())
+    asked.push(complete())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(prisma.$transaction).toHaveBeenCalledOnce()
+    release()
+    for (const answer of await Promise.all(asked))
+      expect(answer.id).toBe('file-waiting-1')
+    expect(prisma.$transaction).toHaveBeenCalledOnce()
+    expect(mocks.completeMultipartUpload).toHaveBeenCalledOnce()
+    expect(mocks.enqueueUploadProcessing).toHaveBeenCalledOnce()
+
+    // Asked once more, it finds the file that is there by now.
+    expect((await complete()).id).toBe('file-waiting-1')
+    expect(mocks.completeMultipartUpload).toHaveBeenCalledOnce()
+  })
+
+  it('fails every request that waited for the same try, and lets a later one try again', async () => {
+    const { chunks, metadata } = await seedSession('waiting2')
+    const complete = () =>
+      chunks.completeChunkUpload(user, 'waiting2', {
+        parts: [{ ETag: '"e1"', PartNumber: 1 }],
+      })
+    mocks.completeMultipartUpload.mockRejectedValueOnce(new Error('SlowDown'))
+    const answers = await Promise.allSettled([complete(), complete()])
+    expect(answers.map(({ status }) => status)).toEqual([
+      'rejected',
+      'rejected',
+    ])
+    mocks.finalizeUpload.mockResolvedValue(rowFor(metadata, 'file-waiting-2'))
+    expect((await complete()).id).toBe('file-waiting-2')
+  })
+
+  it.each([
+    ['a small file', 1024 ** 2, 120.1],
+    // Local storage copies every byte of it.
+    ['10 GiB', 10 * 1024 ** 3, 120 + 1024],
+    ['300 GiB', 300 * 1024 ** 3, 120 + 30 * 1024],
+  ])(
+    'holds the lock long enough to put %s together',
+    async (_what, totalSize, seconds) => {
+      const { chunks, metadata } = await seedSession('long1', { totalSize })
+      const { prisma } = await import('@/lib/database/prisma')
+      vi.mocked(prisma.$transaction).mockClear()
+      mocks.getFileSize.mockResolvedValue(totalSize)
+      mocks.finalizeUpload.mockResolvedValue(rowFor(metadata, 'file-long-1'))
+      await chunks.completeChunkUpload(user, 'long1', {
+        parts: [{ ETag: '"e1"', PartNumber: 1 }],
+      })
+      expect(vi.mocked(prisma.$transaction).mock.calls[0][1]).toEqual({
+        timeout: seconds * 1000,
+        maxWait: 10_000,
+      })
+    }
+  )
+
+  it('leaves a file alone that another request published once this one lost its lock', async () => {
+    const { chunks, metadata } = await seedSession('lost1')
+    const row = rowFor(metadata, 'file-lost-1')
+    mocks.finalizeUpload.mockRejectedValueOnce(
+      new Error('Transaction already closed')
+    )
+    // The other request commits between the first look for the file and the
+    // lock taken to clean up.
+    const { prisma } = await import('@/lib/database/prisma')
+    vi.mocked(prisma.file.findFirst).mockImplementationOnce((async () => {
+      mocks.committedFile = row
+      return null
+    }) as never)
+    const answer = await chunks.completeChunkUpload(user, 'lost1', {
+      parts: [{ ETag: '"e1"', PartNumber: 1 }],
+    })
+    expect(answer.id).toBe('file-lost-1')
+    expect(mocks.deleteFile).not.toHaveBeenCalled()
+  })
+
+  it('deletes nothing when it cannot be sure that no other request is at the file', async () => {
+    const { chunks } = await seedSession('unsure1')
+    mocks.finalizeUpload.mockImplementationOnce(async () => {
+      mocks.lockFailNext = new Error('No connection is free')
+      throw new Error('Quota exceeded')
+    })
+    await expect(
+      chunks.completeChunkUpload(user, 'unsure1', {
+        parts: [{ ETag: '"e1"', PartNumber: 1 }],
+      })
+    ).rejects.toThrow('Quota exceeded')
     expect(mocks.deleteFile).not.toHaveBeenCalled()
   })
 

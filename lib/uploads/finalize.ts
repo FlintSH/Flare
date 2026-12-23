@@ -31,10 +31,7 @@ import {
 } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
 import { queueUpload } from '@/lib/search/visual/indexer'
-import {
-  mimeTypesMatch,
-  validateFileType,
-} from '@/lib/security/file-validation'
+import { validateFileType } from '@/lib/security/file-validation'
 import type { StorageProvider } from '@/lib/storage'
 import { captureStorageTarget } from '@/lib/storage/targets'
 import { applyAutomaticTags, applyProfileTags } from '@/lib/tags/service'
@@ -85,6 +82,15 @@ type UploadInput = {
    * account, role and token have been read again. Throw to refuse the upload.
    */
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>
+  /**
+   * The folder the file goes into, given the chosen one, asked after
+   * `authorize` in the publishing transaction. So a folder it creates is
+   * there only if the file is.
+   */
+  fileInto?: (
+    tx: Prisma.TransactionClient,
+    chosen: string | null
+  ) => Promise<string | null>
   /**
    * A caller's own record of the new file, written with it in the publishing
    * transaction. Throw to publish nothing.
@@ -156,15 +162,9 @@ export async function prepareUpload(
     throw new UploadError(
       `${TYPE_MISMATCH}: detected ${type.detectedType}, claimed ${mimeType}`
     )
-  // A name counts where the bytes are not another type. They can say less
-  // than the name does: an SVG may be recognized as no more than XML.
-  const named =
-    input.byAgent && normalizedClaim === UNNAMED_TYPE
-      ? typeFromName(input.displayName)
-      : undefined
   const namedType =
-    named && (!type.detectedType || mimeTypesMatch(type.detectedType, named))
-      ? named
+    input.byAgent && normalizedClaim === UNNAMED_TYPE
+      ? typeFromName(input.displayName, type.detectedType)
       : undefined
   const resolvedMimeType =
     namedType || adoptUnnamed || type.preferredType || mimeType
@@ -240,7 +240,7 @@ export async function publishPreparedUpload(input: PreparedUpload) {
     if (existing) return { file: existing, created: false }
     // Folder mutations take the same user lock, keeping this ownership check
     // and file publication atomic with folder removal.
-    const folderId = await validateOwnedFolderId(
+    const chosen = await validateOwnedFolderId(
       user.id,
       options.folderId ?? null,
       tx
@@ -270,6 +270,7 @@ export async function publishPreparedUpload(input: PreparedUpload) {
         )
     }
     await input.authorize?.(tx)
+    const folderId = input.fileInto ? await input.fileInto(tx, chosen) : chosen
     assertFits(uploadCapacity(config, access, fresh.storageUsed), size)
     const sizeMB = bytesToMB(size)
     if (expiry && expiry.expiresAt <= new Date())

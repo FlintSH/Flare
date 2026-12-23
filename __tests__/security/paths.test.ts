@@ -52,5 +52,8 @@ describe('security path guards', () => {
   it('sanitizeDisplayName strips control characters and traversal dots', () => {
     expect(sanitizeDisplayName('hello\x00world.txt')).toBe('helloworld.txt')
     expect(sanitizeDisplayName('../../')).toBe('download')
+    for (const folder of ['', '.', '..', '...'])
+      expect(sanitizeDisplayName(folder)).toBe('download')
+    expect(sanitizeDisplayName('.env')).toBe('.env')
   })
 })

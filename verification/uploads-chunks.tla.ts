@@ -1,9 +1,10 @@
 /**
  * Formal model of Flare's fixed chunked upload protocol (`lib/uploads/chunks.ts`),
- * modeling concurrent completion retries (`assembleChunkUpload`), commit
- * rollbacks, expiry sweeps (`forgetExpiredSession`), abandonment
- * (`abandonChunkUpload`), and late local part uploads (`receiveUploadPart` in
- * `lib/uploads/parts.ts`, then `recordUploadedPart`).
+ * modeling concurrent completion retries (`assembleChunkUpload`/`joinParts`),
+ * commit rollbacks, a lock that ends before storage is done, expiry sweeps
+ * (`forgetExpiredSession`), abandonment (`abandonChunkUpload`), and late local
+ * part uploads (`receiveUploadPart` in `lib/uploads/parts.ts`, then
+ * `recordUploadedPart`).
  *
  * This is one session of an account's own client. Its ID is random and never
  * opened again, so the session stays after the file is published or lost
@@ -27,23 +28,24 @@ let commitCount = 0
 // PostgreSQL advisory lock `withUploadLock(id)`
 let lockHolder: 'none' | 'c1' = 'none'
 
-// Actor 1: `completeChunkUpload` and its `assembleChunkUpload` (full step-by-step lifecycle including inner & commit failures)
+// Actor 1: `completeChunkUpload` and its `joinParts` (full step-by-step lifecycle including every way to fail)
 type Complete1PC =
   | 'idle'
   | 'prechecked'
   | 'locked'
   | 'assembled'
-  | 'commitFailed'
+  | 'rolledBack'
   | 'done'
   | 'failed'
 let c1: Complete1PC = 'idle'
 
 // Actor 2 (nondeterministically acts as either a concurrent `completeChunkUpload`
-// retry OR `abandonChunkUpload` so both race against `c1`, `sweep`, and `part`)
+// retry on another server OR `abandonChunkUpload` so both race against `c1`,
+// `sweep`, and `part`)
 type PeerPC =
   | 'idle'
   | 'c2Prechecked'
-  | 'c2CatchCheck'
+  | 'c2RolledBack'
   | 'abandonPrechecked'
   | 'abandonUnlinked'
   | 'done'
@@ -69,7 +71,7 @@ export function clockExpiresSession() {
   metaFresh = false
 }
 
-// --- Completer 1 (`completeChunkUpload`, then `assembleChunkUpload`) ---
+// --- Completer 1 (`completeChunkUpload`, then `joinParts`) ---
 export function c1Precheck() {
   if (c1 !== 'idle' || !metaExists || !metaFresh) return
   c1 = 'prechecked'
@@ -96,19 +98,31 @@ export function c1AcquireLock() {
   c1 = 'locked'
 }
 
+function c1HoldsLock(): boolean {
+  return lockHolder === 'c1'
+}
+
+/** The transaction runs out of time while its storage is still at it, and the lock goes with it. */
+export function c1LockEnds() {
+  if (c1HoldsLock()) lockHolder = 'none'
+}
+
+/** Its transaction is over: rolled back, and the lock with it unless that had ended before. */
+function c1RollBack() {
+  if (c1HoldsLock()) lockHolder = 'none'
+  c1 = 'rolledBack'
+}
+
 /** @fair */
 export function c1Assemble() {
-  if (c1 !== 'locked' || lockHolder !== 'c1') return
-  if (dbCommitted) {
+  if (c1 !== 'locked') return
+  if (dbCommitted && lockHolder === 'c1') {
     lockHolder = 'none'
     c1 = 'done'
     return
   }
-  if (!multipartActive) {
-    lockHolder = 'none'
-    c1 = 'failed'
-    return
-  }
+  // The parts are gone: joined by another, or by a server that stopped.
+  if (!multipartActive) return c1RollBack()
   multipartActive = false
   localPartsDir = false
   finalObjectExists = true
@@ -124,26 +138,16 @@ export function c1Commit() {
   c1 = 'done'
 }
 
-/** Inner failure (size/type/quota): deletes object while STILL holding lock. */
+/** The file is refused (size/type/quota), the commit fails, or the lock ended before it. */
 /** @fair */
-export function c1FailInnerUnderLock() {
-  if (c1 !== 'assembled' || lockHolder !== 'c1') return
-  finalObjectExists = false
-  lockHolder = 'none'
-  c1 = 'failed'
+export function c1Refuse() {
+  if (c1 !== 'assembled') return
+  c1RollBack()
 }
 
-/** Commit-time failure after inner callback returned: lock released, tx rolled back. */
-/** @fair */
-export function c1CommitRollback() {
-  if (c1 !== 'assembled' || lockHolder !== 'c1') return
-  lockHolder = 'none'
-  c1 = 'commitFailed'
-}
-
-/** Post-commit-failure recovery: re-acquires `withUploadLock(id)` before deleting. */
-export function c1CleanupAfterCommitFailure() {
-  if (c1 !== 'commitFailed' || lockHolder !== 'none') return
+/** Whatever failed, it re-acquires `withUploadLock(id)` and looks for a published file before deleting. */
+export function c1CleanUp() {
+  if (c1 !== 'rolledBack' || lockHolder !== 'none') return
   if (dbCommitted) {
     c1 = 'done'
     return
@@ -158,9 +162,10 @@ export function c2Precheck() {
   peer = 'c2Prechecked'
 }
 
+/** It never got the lock, so it has put nothing in storage and deletes nothing. */
 export function c2LockTimeout() {
   if (peer !== 'c2Prechecked' || lockHolder === 'none') return
-  peer = 'c2CatchCheck'
+  peer = 'done'
 }
 
 export function c2AcquireLockAndFinish() {
@@ -173,7 +178,7 @@ export function c2AcquireLockAndFinish() {
         localPartsDir = false
       }
     }
-    peer = 'c2CatchCheck'
+    peer = 'done'
     return
   }
   if (dbCommitted) {
@@ -181,7 +186,7 @@ export function c2AcquireLockAndFinish() {
     return
   }
   if (!multipartActive) {
-    peer = 'c2CatchCheck'
+    peer = 'c2RolledBack'
     return
   }
   multipartActive = false
@@ -192,9 +197,10 @@ export function c2AcquireLockAndFinish() {
   peer = 'done'
 }
 
-export function c2CatchCleanup() {
-  if (peer !== 'c2CatchCheck') return
-  // FIX 1B: `c2` never set `assembled = true`, so it NEVER deletes `finalObjectExists`!
+/** FIX 1B: `c2` found the parts gone, and deletes the object only under the lock and with no file published. */
+export function c2CleanUp() {
+  if (peer !== 'c2RolledBack' || lockHolder !== 'none') return
+  if (!dbCommitted) finalObjectExists = false
   peer = 'done'
 }
 
@@ -233,9 +239,7 @@ export function sweepLockAndUnlink() {
     sweep = 'done'
     return
   }
-  if (c1 === 'locked' || c1 === 'assembled') {
-    sweepAbortedInFlight = true
-  }
+  if (c1HoldsLock()) sweepAbortedInFlight = true
   const finished = dbCommitted
   metaExists = false
   sweep = finished ? 'done' : 'needAbort'
@@ -243,9 +247,7 @@ export function sweepLockAndUnlink() {
 
 export function sweepPostLockAbort() {
   if (sweep !== 'needAbort') return
-  if (c1 === 'locked' || c1 === 'assembled') {
-    sweepAbortedInFlight = true
-  }
+  if (c1HoldsLock()) sweepAbortedInFlight = true
   if (metaFresh && metaExists) {
     sweepDestroyedFresh = true
   }
@@ -317,7 +319,7 @@ export function noFalse404OnCompletedUpload(): boolean {
   return !(dbCommitted && statusProbe === 'notFound')
 }
 
-/** Expiry sweep must never abort or unlink an in-flight completion. */
+/** Expiry sweep must never abort or unlink a completion that holds its lock. */
 export function noSweepAbortDuringCompletion(): boolean {
   return !sweepAbortedInFlight
 }

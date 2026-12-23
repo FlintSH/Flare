@@ -6,10 +6,11 @@ import { uploadDisplayName } from '@/lib/uploads/display-name'
  * numbered before the extension when that name is already taken there, as in
  * `report (2).pdf`. Extraction on Windows and macOS is case-insensitive, so
  * `Report.PDF` and `report.pdf` also count as a clash. An empty folder is the
- * top one.
+ * top one. `taken` are paths no file may have, such as the folders themselves.
  */
-export function folderNamer() {
+export function folderNamer(taken: Iterable<string> = []) {
   const used = new Set<string>()
+  for (const path of taken) used.add(path.toLowerCase())
   // Where the search for a free copy number resumes, per folder and name.
   // Every number below it is taken, so each repeat costs one lookup rather
   // than one per earlier copy. `used` still catches a literal file named

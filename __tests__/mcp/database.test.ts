@@ -278,7 +278,21 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     })
   })
 
+  /** Turns the MCP server on or off, with every other setting as shipped. */
+  const enable = (enabled: boolean) => {
+    const value = structuredClone(config.DEFAULT_CONFIG)
+    value.settings.general.mcp.enabled = enabled
+    return prisma.config.upsert({
+      where: { key: 'flare_config' },
+      create: { key: 'flare_config', value: value as Prisma.InputJsonValue },
+      update: { value: value as Prisma.InputJsonValue },
+    })
+  }
+
   describe('transfer URLs', () => {
+    // A URL is made only while the server is on.
+    beforeEach(() => enable(true))
+
     it('store a digest of the secret, never the secret', async () => {
       const principal = await principalOf()
       const made = await transfer.createDownloadUrl(principal, ORIGIN, 'file-1')
@@ -543,11 +557,18 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         export: () => transfer.createExportUrl(principal, ORIGIN),
         secret: () =>
           prisma.$transaction((tx) =>
-            transfer.createSecretUrl(tx, principal, ORIGIN, 'save_api_token', {
-              content: 'flr_shown-once',
-              contentType: 'text/plain',
-              filename: 'token.txt',
-            })
+            transfer.createSecretUrl(
+              tx,
+              principal,
+              ORIGIN,
+              'save_api_token',
+              {
+                content: 'flr_shown-once',
+                contentType: 'text/plain',
+                filename: 'token.txt',
+              },
+              'token-shown'
+            )
           ),
       })[kind]()
     /** So many URLs of a kind that wait to be used, without making each. */
@@ -888,7 +909,8 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               principal,
               ORIGIN,
               'save_api_token',
-              SHOWN
+              SHOWN,
+              'token-shown'
             )
           )
           const row = await rowOf(url)
@@ -915,7 +937,8 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               principal,
               ORIGIN,
               'save_api_token',
-              SHOWN
+              SHOWN,
+              'token-shown'
             )
             throw new Error('the token was not saved')
           })
@@ -1071,16 +1094,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
   })
 
   describe('end to end', () => {
-    const enable = (enabled: boolean) => {
-      const value = structuredClone(config.DEFAULT_CONFIG)
-      value.settings.general.mcp.enabled = enabled
-      return prisma.config.upsert({
-        where: { key: 'flare_config' },
-        create: { key: 'flare_config', value: value as Prisma.InputJsonValue },
-        update: { value: value as Prisma.InputJsonValue },
-      })
-    }
-
     async function seedLibrary() {
       const folder = await prisma.vaultFolder.create({
         data: {
@@ -2940,16 +2953,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       locks = await import('@/lib/database/locks')
       context = await import('@/lib/audit/context')
     })
-
-    const enable = (enabled: boolean) => {
-      const value = structuredClone(config.DEFAULT_CONFIG)
-      value.settings.general.mcp.enabled = enabled
-      return prisma.config.upsert({
-        where: { key: 'flare_config' },
-        create: { key: 'flare_config', value: value as Prisma.InputJsonValue },
-        update: { value: value as Prisma.InputJsonValue },
-      })
-    }
 
     beforeEach(async () => {
       await enable(true)

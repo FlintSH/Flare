@@ -1,7 +1,8 @@
 import { ExpiryAction } from '@/types/events'
 import * as z from 'zod'
 
-import { setAuditTarget } from '@/lib/audit'
+import { setAuditOutcome, setAuditTarget } from '@/lib/audit'
+import { prisma } from '@/lib/database/prisma'
 import {
   cancelFileExpiration,
   scheduleFileExpiration,
@@ -15,18 +16,15 @@ import {
   updateFileSettings,
 } from '@/lib/files/manage'
 import { renameExtension } from '@/lib/files/name'
+import { hashFilePassword } from '@/lib/files/password-hash'
 import { FILE_PASSWORD_MIN_LENGTH } from '@/lib/files/password-policy'
 import { fileUrls } from '@/lib/files/urls'
-import { fileFoldersInputSchema } from '@/lib/folders/schema'
 import { moveFilesToFolder } from '@/lib/folders/service'
 import { HttpError } from '@/lib/http/errors'
-import { BATCH_LIMIT } from '@/lib/library/contract'
 import { loggers } from '@/lib/logger'
 import { fileTagMembership } from '@/lib/tags/membership'
-import { fileTagsInputSchema } from '@/lib/tags/schema'
 import { changeFileTags } from '@/lib/tags/service'
 
-import type { AgentPrincipal } from '../auth'
 import { compact } from '../results'
 import { type ToolContext, ToolError, defineTool } from '../tool'
 import { folderChange } from './folders'
@@ -67,13 +65,18 @@ type NamedFile = { id: string; name: string }
  * to them stop waiting for an answer after about a minute.
  */
 const BATCH_TIME_MS = 45_000
+/** How often it asks again whether the connection may still do this. */
+const RECHECK_MS = 250
 const NOT_REACHED = 'Not reached in time. Call again for this file.'
+const NO_LONGER = 'It no longer matched the filters when its turn came.'
 /** The failures an answer about files named by filters lists. */
 const LISTED_FAILURES = 20
 
 /** What a batch answers about files named by filters, in place of a row for each. */
 const matchedSchema = z.object({
-  changed: z.number().describe('Files this call changed'),
+  ok: z
+    .number()
+    .describe('Files that are now as asked, whether or not they were before'),
   failed: z.number().optional().describe('Files left as they were'),
   failures: z
     .array(fileResult)
@@ -140,6 +143,7 @@ function auditFiles(files: readonly NamedFile[]) {
 
 /** Why one file of a batch failed, worded for the agent. */
 function failureText(error: unknown): string {
+  if (error instanceof ToolError) return error.message
   // The services word these for the person calling them.
   if (error instanceof HttpError) {
     if (error.status >= 500)
@@ -155,7 +159,11 @@ function failureText(error: unknown): string {
  * error and the audit log a failure, where a list of refusals would be
  * recorded as a success.
  */
-function settled<Row extends FileResult>(results: Row[], nothing: string) {
+function settled<Row extends FileResult>(
+  results: Row[],
+  nothing: string,
+  outcome?: ToolError['outcome']
+) {
   if (results.some((result) => result.ok)) return results
   const reasons = new Map<string, string[]>()
   for (const { id, error = '' } of results)
@@ -163,19 +171,24 @@ function settled<Row extends FileResult>(results: Row[], nothing: string) {
   throw new ToolError(
     `${nothing} ${[...reasons]
       .map(([error, ids]) => `${ids.join(', ')}: ${error}`)
-      .join(' ')}`
+      .join(' ')}`,
+    outcome
   )
 }
 
 /** The rows of a batch that named its files by filters, as counts. */
-function summed(results: readonly FileResult[], nothing: string): Matched {
+function summed(
+  results: readonly FileResult[],
+  nothing: string,
+  outcome: ToolError['outcome']
+): Matched {
   // Nothing at all succeeded: a failed call, as for files named by ID.
   if (!results.some(({ ok }) => ok))
-    settled(results.slice(0, LISTED_FAILURES), nothing)
+    settled(results.slice(0, LISTED_FAILURES), nothing, outcome)
   const late = results.filter(({ error }) => error === NOT_REACHED)
   const failed = results.filter(({ ok, error }) => !ok && error !== NOT_REACHED)
   return compact({
-    changed: results.length - failed.length - late.length,
+    ok: results.length - failed.length - late.length,
     failed: failed.length || undefined,
     failures: failed.length ? failed.slice(0, LISTED_FAILURES) : undefined,
     not_reached: late.length || undefined,
@@ -187,60 +200,65 @@ function summed(results: readonly FileResult[], nothing: string): Matched {
  * change locks the same account. A file that fails is reported and the rest
  * still run. IDs that are not files of the account acted on (the caller's,
  * or the moderated one's) never reach the service.
+ *
+ * A batch can run for the better part of a minute, so it asks again what a
+ * call is otherwise asked once: a few times a second whether the connection
+ * may still do this, which ends the batch when it may not, and before each
+ * file named by filters whether it still matches them.
  */
 async function eachFile<Extra extends object = object>(
-  owner: AgentPrincipal | { userId: string; missing: string },
-  { ids, matched }: Chosen,
+  { principal, recheck }: Pick<ToolContext, 'principal' | 'recheck'>,
+  { ids, matching }: Chosen,
   nothing: string,
-  change: (file: NamedFile) => Promise<Extra | void>
+  change: (file: NamedFile) => Promise<Extra | void>,
+  { userId, missing } = { userId: principal.user.id, missing: NOT_OWN }
 ) {
   type Row = FileResult & Partial<Extra>
   const deadline = Date.now() + BATCH_TIME_MS
-  const { userId, missing } =
-    'user' in owner ? { userId: owner.user.id, missing: NOT_OWN } : owner
   const { unique, found } = await filesById(userId, ids)
+  let asked = -Infinity
+  const stillDue = async ({ id }: NamedFile) => {
+    if (Date.now() - asked >= RECHECK_MS) {
+      await prisma.$transaction((tx) => recheck(tx))
+      asked = Date.now()
+    }
+    if (
+      matching &&
+      !(await prisma.file.count({ where: { AND: [matching, { id }] } }))
+    )
+      throw new ToolError(NO_LONGER)
+  }
   const results: Row[] = []
+  let ended: string | undefined
   for (const id of unique) {
     const file = found.get(id)
-    if (!file) {
-      results.push({ id, ok: false, error: missing } as Row)
-      continue
-    }
-    if (Date.now() > deadline) {
-      results.push({ ...file, ok: false, error: NOT_REACHED } as Row)
+    const over = !file
+      ? missing
+      : (ended ?? (Date.now() > deadline ? NOT_REACHED : undefined))
+    if (!file || over) {
+      results.push({ id, ...file, ok: false, error: over } as Row)
       continue
     }
     try {
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- every change locks the same account, so they run one after another
-      const extra = await change(file)
-      results.push({ id, name: file.name, ok: true, ...extra } as Row)
+      await stillDue(file)
+      results.push({ ...file, ok: true, ...(await change(file)) } as Row)
     } catch (error) {
-      results.push({
-        id,
-        name: file.name,
-        ok: false,
-        error: failureText(error),
-      } as Row)
+      const reason = failureText(error)
+      if (error instanceof ToolError && error.outcome === 'denied')
+        ended = reason
+      results.push({ ...file, ok: false, error: reason } as Row)
     }
   }
   // Set after the changes, because the delete service names each file it
   // deletes as the target and a batch is not about its last file.
   auditFiles([...found.values()])
-  return matched
-    ? { matched: summed(results, nothing) }
-    : { results: settled(results, nothing) }
-}
-
-/** Runs `change` for these IDs in lists as long as the services take. */
-async function inLists<Value>(
-  ids: readonly string[],
-  change: (ids: string[]) => Promise<Value>
-): Promise<Value[]> {
-  const values: Value[] = []
-  for (let at = 0; at < ids.length; at += BATCH_LIMIT)
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- every list locks the same account, so they run one after another
-    values.push(await change(ids.slice(at, at + BATCH_LIMIT)))
-  return values
+  const outcome = ended ? 'denied' : 'failure'
+  const answer = matching
+    ? { matched: summed(results, nothing, outcome) }
+    : { results: settled(results, nothing, outcome) }
+  if (ended) setAuditOutcome(outcome)
+  return answer
 }
 
 const isNone = (value: string) => value.trim().toLowerCase() === NONE
@@ -281,19 +299,13 @@ const moveFiles = defineTool({
       throw new ToolError(
         `Nothing was moved: no file of this account has the ID ${missing.join(', ')}. Use search_files to find the files, then move them again.`
       )
-    const moved = await inLists(unique, (list) => {
-      const input = fileFoldersInputSchema.parse({
-        fileIds: list,
+    const moved = await folderChange(() =>
+      moveFilesToFolder(userId, {
+        fileIds: unique,
         folderId: folder?.id ?? null,
       })
-      return folderChange(() => moveFilesToFolder(userId, input))
-    })
-    return {
-      structured: compact({
-        moved: moved.reduce((total, count) => total + count, 0),
-        folder: folder?.path,
-      }),
-    }
+    )
+    return { structured: compact({ moved, folder: folder?.path }) }
   },
 })
 
@@ -364,7 +376,7 @@ const tagFiles = defineTool({
       })
     )
   ),
-  async run(args, { principal }) {
+  async run(args, { principal, recheck }) {
     const userId = principal.user.id
     const add = await distinctTags(userId, args.add)
     // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- tags to add are resolved first so their refusal comes before those to remove
@@ -379,7 +391,7 @@ const tagFiles = defineTool({
         `The tag "${twice.name}" is in both \`add\` and \`remove\`. Name it in one of them.`
       )
 
-    const { ids, matched } = await chosenFiles(userId, args)
+    const { ids, matching } = await chosenFiles(userId, args)
     const { unique, found } = await ownFilesById(principal, ids)
     auditFiles([...found.values()])
     const owned = unique.filter((id) => found.has(id))
@@ -395,29 +407,25 @@ const tagFiles = defineTool({
         for (const tag of list) {
           try {
             // react-doctor-disable-next-line react-doctor/async-await-in-loop -- tag changes lock the same account and stop at the first failure
-            await inLists(owned, (fileIds) => {
-              const input = fileTagsInputSchema.parse({
-                fileIds,
-                tagId: tag.id,
-                action,
-              })
-              return tagChange(() => changeFileTags(userId, input))
-            })
+            await prisma.$transaction((tx) => recheck(tx))
+            await tagChange(() =>
+              changeFileTags(userId, { fileIds: owned, tagId: tag.id, action })
+            )
           } catch (error) {
-            if (!(error instanceof HttpError)) throw error
+            const denied = error instanceof ToolError
+            if (!denied && !(error instanceof HttpError)) throw error
             throw new ToolError(
               `Could not ${action} the tag "${tag.name}": ${error.message} ${
                 done.length
                   ? `Already done in this call: ${done.join(', ')}.`
-                  : owned.length > BATCH_LIMIT
-                    ? 'Some files may have been changed.'
-                    : 'No file was changed.'
-              } Check the files with search_files, then try again.`
+                  : 'No file was changed.'
+              } Check the files with search_files, then try again.`,
+              denied ? error.outcome : undefined
             )
           }
           done.push(`${action === 'add' ? 'added' : 'removed'} "${tag.name}"`)
         }
-      if (matched) return { structured: { matched: { changed: owned.length } } }
+      if (matching) return { structured: { matched: { ok: owned.length } } }
       try {
         for (const file of await fileTagMembership(userId, owned))
           tags.set(
@@ -483,8 +491,8 @@ const setFileExpiry = defineTool({
       })
     ),
   }),
-  async run(args, { principal, requireEffect }) {
-    const { user } = principal
+  async run(args, context) {
+    const { user } = context.principal
     const { expires_at: expiresAt, action } = args
     if (expiresAt === null) {
       if (action)
@@ -493,7 +501,7 @@ const setFileExpiry = defineTool({
         )
       return {
         structured: await eachFile(
-          principal,
+          context,
           await chosenFiles(user.id, args),
           'No expiry was cancelled.',
           async (file) => ({
@@ -508,10 +516,10 @@ const setFileExpiry = defineTool({
       )
     // What the expiry does when it runs must be allowed now, before any
     // file is scheduled.
-    requireEffect(action)
+    context.requireEffect(action)
     const scheduled: Date[] = []
     const answer = await eachFile(
-      principal,
+      context,
       await chosenFiles(user.id, args),
       'No expiry was scheduled.',
       async (file) => {
@@ -573,14 +581,20 @@ const setFileSharing = defineTool({
       )
     // Checked once, as the route checks its body, so a password that is too
     // short changes no file.
-    const settings = fileSettingsSchema.parse({
+    const { password, ...rest } = fileSettingsSchema.parse({
       ...(args.visibility && { visibility: VISIBILITY[args.visibility] }),
       ...(args.password !== undefined && { password: args.password }),
     })
     const { authority, ...owner } = await batchAuthority(context, args)
+    const chosen = await chosenFiles(owner.userId, args)
+    // Hashed once for all of them: it takes longer than the rest by far.
+    const settings =
+      password === undefined
+        ? rest
+        : { ...rest, passwordHash: await hashFilePassword(password) }
     const answer = await eachFile(
-      owner,
-      await chosenFiles(owner.userId, args),
+      context,
+      chosen,
       'No file was changed.',
       async ({ id }) => {
         const file = await updateFileSettings(authority, id, settings)
@@ -592,7 +606,8 @@ const setFileSharing = defineTool({
           has_password: file.hasPassword,
           url: fileUrls(file, { origin }).page,
         }
-      }
+      },
+      owner
     )
     return { structured: answer }
   },
@@ -608,10 +623,11 @@ const deleteFiles = defineTool({
     const { authority, ...owner } = await batchAuthority(context, args)
     return {
       structured: await eachFile(
-        owner,
+        context,
         await chosenFiles(owner.userId, args),
         'No file was deleted.',
-        async ({ id }) => deleteFile(authority, id)
+        async ({ id }) => deleteFile(authority, id),
+        owner
       ),
     }
   },

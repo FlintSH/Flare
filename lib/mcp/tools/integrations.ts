@@ -1,6 +1,7 @@
+import type { Prisma } from '@prisma/client'
 import * as z from 'zod'
 
-import { setAuditTarget } from '@/lib/audit'
+import { setAuditOutcome, setAuditTarget } from '@/lib/audit'
 import { HttpError } from '@/lib/http/errors'
 import {
   API_SCOPES,
@@ -13,6 +14,7 @@ import {
   listIntegrations,
   runIntegrationCommand,
 } from '@/lib/integrations/service'
+import { loggers } from '@/lib/logger'
 import type { ProfileCheck } from '@/lib/uploads/profiles'
 import {
   UPLOADER_CLIENT_IDS,
@@ -31,6 +33,8 @@ import {
 import { profileProof } from './profile'
 import { pickProfile, shellSafeOrigin } from './shared'
 import { refuseFixedToken } from './upload-profiles'
+
+const logger = loggers.api
 
 type Integrations = Awaited<ReturnType<typeof listIntegrations>>
 type StoredToken = Integrations['tokens'][number]
@@ -219,10 +223,12 @@ const SECRET_RULE = `Its secret never passes through this conversation: \`secret
  * The permissions this connection can't give a token. A token outlives the
  * call and works without it, so it may do no more than the connection.
  */
-const lacking = (principal: AgentPrincipal, scopes: readonly string[]) =>
-  [...new Set(scopes)].filter(
-    (scope) => !scopeWorksOverApi(scope) || !principal.scopes.includes(scope)
+function lacking(principal: AgentPrincipal, scopes: readonly string[]) {
+  const held = new Set(principal.scopes)
+  return [...new Set(scopes)].filter(
+    (scope) => !scopeWorksOverApi(scope) || !held.has(scope)
   )
+}
 
 /** Refuses to touch a token that can do more than this connection may give. */
 function refuseBeyond(principal: AgentPrincipal, scopes: readonly string[]) {
@@ -233,6 +239,12 @@ function refuseBeyond(principal: AgentPrincipal, scopes: readonly string[]) {
       'denied'
     )
 }
+
+/** What a token whose own uploads are fixed may not do: make one whose are not. */
+const refuseFixed = (
+  principal: AgentPrincipal,
+  tx?: Prisma.TransactionClient
+) => refuseFixedToken(principal, 'create or change API tokens', tx)
 
 /**
  * Runs a command of the integrations screen for an agent: with its access
@@ -248,9 +260,11 @@ async function command(
 ) {
   return runIntegrationCommand(principal.user, body, async (tx, run) => {
     await allowed(tx)
+    if (tool === 'save_api_token') await refuseFixed(principal, tx)
     const result = await run()
     const made = result as Partial<{
       token: StoredToken
+      webhook: StoredWebhook
       download: OneTimeSecret
       secret: string
       secretKind: string
@@ -268,14 +282,16 @@ async function command(
         contentType: 'text/plain',
         filename: `flare-${made.secretKind}.txt`,
       })
-    if (!secret || tool === 'delete_integration')
+    const of = made.token ?? made.webhook
+    if (!secret || !of || tool === 'delete_integration')
       return { result, fetch: undefined }
     const { url, expires_at } = await createSecretUrl(
       tx,
       principal,
       origin,
       tool,
-      secret
+      secret,
+      of.id
     )
     return {
       result,
@@ -365,7 +381,7 @@ const saveApiToken = defineTool({
     const { principal, origin } = context
     const { user } = principal
     shellSafeOrigin(origin)
-    await refuseFixedToken(principal, 'create or change API tokens')
+    await refuseFixed(principal)
     const { tokens, profiles } = await listIntegrations(user)
     const profileId =
       args.profile === undefined
@@ -486,9 +502,19 @@ const saveApiToken = defineTool({
   },
 })
 
+const PART_FAILED =
+  'Flare could not do part of this. Call list_integrations to see how the webhook stands before trying again.'
+
+/** Whether the audit log shows this refusal as a denial, as for a whole call. */
+const isDenial = (error: unknown) =>
+  error instanceof ToolError
+    ? error.outcome === 'denied'
+    : error instanceof HttpError &&
+      (error.status === 401 || error.status === 403)
+
 const saveWebhook = defineTool({
   name: 'save_webhook',
-  description: `Create a webhook, or change one named as \`webhook\`. Flare sends it a signed request each time an upload to this account is finished. Creating one makes its signing secret. ${SECRET_RULE.replace('Its secret', 'That secret')}. \`enabled: false\` pauses it and drops what is waiting. \`test: true\` sends a test event, and \`retry_failed: true\` sends the last failed deliveries again. An address of a private network is refused.`,
+  description: `Create a webhook, or change one named as \`webhook\`. Flare sends it a signed request each time an upload to this account is finished. Creating one makes its signing secret. ${SECRET_RULE.replace('Its secret', 'That secret')}. \`enabled: false\` pauses it and drops what is waiting. \`test: true\` sends a test event, and \`retry_failed: true\` sends the last failed deliveries again. An address of a private network is refused. It is told about every upload, so creating one, changing its \`url\` or setting \`enabled: true\` needs a connection that may read files.`,
   input: z.strictObject({
     webhook: z
       .string()
@@ -532,6 +558,8 @@ const saveWebhook = defineTool({
       throw new ToolError(
         'Nothing to change. Give a `name`, `url`, `enabled`, `new_secret`, `test` or `retry_failed`.'
       )
+    if (args.url !== undefined || args.enabled)
+      context.requireEffect('report_uploads')
     const run = (body: { action: string } & Record<string, unknown>) =>
       command(context, 'save_webhook', body)
 
@@ -560,7 +588,7 @@ const saveWebhook = defineTool({
     // Each of these is a change of its own. One that is refused does not undo
     // the ones before it, whose answer may hold the only link to a secret.
     let done = creating || args.name !== undefined || args.url !== undefined
-    const problems: string[] = []
+    const problems: { error: unknown; says: string }[] = []
     const attempt = async (step: () => Promise<unknown>) => {
       try {
         await step()
@@ -570,8 +598,9 @@ const saveWebhook = defineTool({
         const refused =
           error instanceof ToolError ||
           (error instanceof HttpError && error.status < 500)
-        if (!refused) throw error
-        problems.push(error.message)
+        if (!refused)
+          logger.error('Part of save_webhook failed', error as Error)
+        problems.push({ error, says: refused ? error.message : PART_FAILED })
         return false
       }
     }
@@ -603,7 +632,8 @@ const saveWebhook = defineTool({
         )
           retried++
     }
-    if (problems.length && !done) throw new ToolError(problems[0])
+    if (problems.length && !done) throw problems[0].error
+    if (problems.some(({ error }) => isDenial(error))) setAuditOutcome('denied')
     return {
       structured: compact({
         webhook: webhookRow(current),
@@ -611,7 +641,9 @@ const saveWebhook = defineTool({
         ...fetch,
         test_sent: args.test ? Boolean(tested) : undefined,
         retried,
-        note: problems.length ? [...new Set(problems)].join(' ') : undefined,
+        note: problems.length
+          ? [...new Set(problems.map(({ says }) => says))].join(' ')
+          : undefined,
       }),
     }
   },

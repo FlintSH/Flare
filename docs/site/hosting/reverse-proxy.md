@@ -83,6 +83,8 @@ Builds before this fix cut every API request body off at 10 MB inside Flare itse
 
 Flare doesn't limit how long it works on an answer: a slow one keeps its connection until it is ready, within Flare's own deadlines, such as 120 seconds for [archive work](/guide/archives), which then answers `408`. Your proxy's read timeout has to wait as long; the nginx example above sets 300 seconds.
 
+The last request of an upload in parts is answered once the file is put together, and local storage copies all of it for that. Flare finishes the file even if your proxy stops waiting, and [the command an agent uploads with](/api/mcp#uploading) asks again.
+
 Flare closes a connection when:
 
 - its request headers haven't all arrived after about 10 seconds;

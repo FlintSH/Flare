@@ -58,6 +58,7 @@ const state = vi.hoisted(() => ({
   saved: [] as FlareConfig[],
   /** The token the call is made with, as the saving transaction finds it. */
   token: null as {
+    hash: string
     scopes: string[]
     revokedAt: Date | null
     expiresAt: Date | null
@@ -291,6 +292,9 @@ function savedEmail(): EmailConfig {
   })
 }
 
+/** What identifies the secret the call signed in with. */
+const DIGEST = 'digest of its secret'
+
 const EVERY_PERMISSION = [
   'settings.read',
   'settings.security',
@@ -307,7 +311,12 @@ function principal(
   scopes: readonly string[] = ['admin:read', 'admin:settings']
 ): AgentPrincipal {
   state.permissions = [...permissions]
-  state.token = { scopes: [...scopes, 'mcp'], revokedAt: null, expiresAt: null }
+  state.token = {
+    hash: DIGEST,
+    scopes: [...scopes, 'mcp'],
+    revokedAt: null,
+    expiresAt: null,
+  }
   return {
     user: {
       // Each its own account, so the administration write limit never adds up.
@@ -324,6 +333,7 @@ function principal(
     name: 'Admin',
     scopes,
     credentialKey: `token:${randomUUID()}`,
+    sameSecret: (hash) => hash === DIGEST,
     can: (permission) => hasPermission({ permissions }, permission),
   }
 }
@@ -1686,6 +1696,9 @@ describe('update_instance_appearance', () => {
         ).toContain(ended)
         expect(
           await refused(() => (state.token!.revokedAt = new Date()))
+        ).toContain(ended)
+        expect(
+          await refused(() => (state.token!.hash = 'digest of another one'))
         ).toContain(ended)
         expect(await refused(() => (state.token = null))).toContain(ended)
         const settings = savedConfig()

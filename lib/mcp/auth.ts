@@ -37,6 +37,12 @@ export type AgentPrincipal = {
   scopes: readonly string[]
   /** What identifies the credential in rate limits and transfer URLs. */
   credentialKey: string
+  /**
+   * Whether a named token whose secret has this digest is still the one this
+   * was read from. Once a token is given another secret, whatever signed in
+   * with the earlier one is over.
+   */
+  sameSecret?: (hash: string) => boolean
 } & ToolSubject
 
 type Policy = Awaited<ReturnType<typeof accountPolicy>>
@@ -86,6 +92,8 @@ async function tokenPrincipal(
     name: account.name,
     scopes: scopes.filter((scope) => scope !== MCP_SCOPE),
     credentialKey: `token:${token.id}`,
+    // A function, so the digest is not in what gets logged or answered.
+    sameSecret: (hash) => hash === token.hash,
     can: (permission: Permission) => hasPermission(user, permission),
   }
 }

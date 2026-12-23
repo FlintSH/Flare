@@ -4,14 +4,17 @@ import * as z from 'zod'
 
 import { setAuditOutcome, setAuditTarget, skipAuditSuccess } from '@/lib/audit'
 import { ENSURE_FOLDERS_MAX_DEPTH } from '@/lib/folders/constants'
-import { ensureFolderPaths } from '@/lib/folders/service'
+import { ensureFolderPath } from '@/lib/folders/service'
 import { HttpError } from '@/lib/http/errors'
 import { parseInput } from '@/lib/http/request'
 import { apiResponse } from '@/lib/http/response'
 import { type RouteContract, errorResponse } from '@/lib/http/route'
+import { hasPermission } from '@/lib/permissions/catalog'
+import { getUserAccess } from '@/lib/permissions/server'
 import {
   type UploadMetadata,
   assembleChunkUpload,
+  chunkUploadEnded,
   forgetChunkUpload,
   getUploadMetadata,
   prepareChunkUpload,
@@ -45,6 +48,7 @@ import {
   uploadOf,
 } from './transfer'
 import {
+  TRANSFER_HEADERS,
   type Transfer,
   holder,
   notFound,
@@ -73,6 +77,47 @@ function usedUp({ fixed }: UploadUrl) {
   )
 }
 
+/** What a sender says of one file, beside its contents. */
+type Sent = { key?: string; path?: string }
+
+/** A file's own name and the folders above it, from the path it was sent under. */
+function placeOf(path: string) {
+  const segments = path
+    .split('/')
+    .filter((segment) => segment && segment !== '.' && segment !== '..')
+  const name = uploadDisplayName(segments.pop() ?? '')
+  return { name, folders: segments }
+}
+
+/** The folders a file goes into beneath the URL's own, when it keeps them. */
+const foldersAbove = ({ fixed }: UploadUrl, path: string | undefined) =>
+  fixed.keepFolders && path ? placeOf(path).folders : []
+
+const FOLDER_NEEDS = TOOL_CATALOG.create_upload_url.effects.keep_folders
+
+const mayNotCreateFolders = () =>
+  new HttpError(
+    403,
+    'This connection may no longer create folders, so the folder structure cannot be kept.'
+  )
+
+/**
+ * The name a file gets, from the path it was sent under unless the URL fixed
+ * one. What would keep it out of its folders is refused here, before it is
+ * sent; `publishing` creates them.
+ */
+function nameFor(url: UploadUrl, path: string): string | undefined {
+  const above = foldersAbove(url, path)
+  if (above.length && !needsMet(FOLDER_NEEDS, url.principal))
+    throw mayNotCreateFolders()
+  if (above.length > ENSURE_FOLDERS_MAX_DEPTH)
+    throw new HttpError(
+      400,
+      `Folders can be at most ${ENSURE_FOLDERS_MAX_DEPTH} deep.`
+    )
+  return url.fixed.filename ?? placeOf(path).name ?? undefined
+}
+
 /**
  * What the transaction that publishes a file adds for an upload URL.
  *
@@ -88,11 +133,14 @@ function usedUp({ fixed }: UploadUrl) {
  * The file is counted in the same transaction, so a URL never publishes more
  * than it was made for. A file its sender names with a `key` is stored once:
  * sending it again, or twice at once, answers the first.
+ *
+ * The folders above a file are created there too, by a connection that may
+ * still do so. An upload that is refused or never finishes leaves none.
  */
 function publishing(
   url: UploadUrl,
-  sent: { key?: string }
-): Required<Pick<FixedUpload, 'authorize' | 'published'>> {
+  sent: Sent
+): Required<Pick<FixedUpload, 'authorize' | 'fileInto' | 'published'>> {
   const { transfer, principal } = url
   const { scopes } = TOOL_CATALOG.create_upload_url
   const ended = () =>
@@ -107,6 +155,17 @@ function publishing(
       if (count.taken) return
       if ('stored' in count) throw new AlreadyStored(count.stored)
       throw count.reason === 'gone' ? ended() : usedUp(url)
+    },
+    async fileInto(tx, chosen) {
+      const above = foldersAbove(url, sent.path)
+      if (!above.length) return chosen
+      const access = await getUserAccess(principal.user.id, tx)
+      if (
+        !(await credentialHolds(tx, principal, FOLDER_NEEDS.scopes)) ||
+        !FOLDER_NEEDS.permissions.every((need) => hasPermission(access, need))
+      )
+        throw mayNotCreateFolders()
+      return ensureFolderPath(tx, principal.user.id, chosen, above)
     },
     async published(tx: Prisma.TransactionClient, file) {
       await recordUpload(tx, transfer.id, sent.key, file.id)
@@ -123,42 +182,6 @@ const digest = (...parts: unknown[]) =>
 
 /** One file of one URL: the same contents under the same path. */
 const fileKey = (key: string, path?: string) => digest(key, path)
-
-/** A file's own name and the folders above it, from the path it was sent under. */
-function placeOf(path: string) {
-  const segments = path
-    .split('/')
-    .filter((segment) => segment && segment !== '.' && segment !== '..')
-  const name = uploadDisplayName(segments.pop() ?? '')
-  return { name, folders: segments }
-}
-
-/**
- * Where a file goes: under the name its path ends in, unless the URL fixed
- * one, and, when the URL keeps folders, in the folders above it, which are
- * created where they are missing.
- */
-async function place({ fixed, principal }: UploadUrl, path: string) {
-  const { name, folders } = placeOf(path)
-  const filename = fixed.filename ?? name ?? undefined
-  if (!fixed.keepFolders || !folders.length) return { filename }
-  // Read again now: the role or the grant may have changed since.
-  if (!needsMet(TOOL_CATALOG.create_upload_url.effects.keep_folders, principal))
-    throw new HttpError(
-      403,
-      'This connection may no longer create folders, so the folder structure cannot be kept.'
-    )
-  if (folders.length > ENSURE_FOLDERS_MAX_DEPTH)
-    throw new HttpError(
-      400,
-      `Folders can be at most ${ENSURE_FOLDERS_MAX_DEPTH} deep.`
-    )
-  const { folders: found } = await ensureFolderPaths(principal.user.id, {
-    parentId: fixed.options.folderId ?? null,
-    paths: [folders],
-  })
-  return { filename, folderId: found[folders.join('/')].id }
-}
 
 /** One upload against the account's own limit, as every way to upload counts. */
 async function countUpload(principal: AgentPrincipal) {
@@ -199,8 +222,7 @@ export async function receiveWhole(
     arriving.set(transfer.id, arrivals() + 1)
     reserved = true
   }
-  const sent: { key?: string } = {}
-  await countUpload(principal)
+  const sent: Sent = {}
   await keepTransfer(transfer)
   try {
     return await directUpload(request, principal.user, {
@@ -210,14 +232,16 @@ export async function receiveWhole(
       passwordHash: fixed.passwordHash,
       ...publishing(url, sent),
       async place(fields) {
-        const path = sentPath.safeParse(fields.path).data
+        sent.path = sentPath.safeParse(fields.path).data
         const key = sentKey.safeParse(fields.key).data
-        if (key) sent.key = fileKey(key, path)
+        if (key) sent.key = fileKey(key, sent.path)
         const stored = await storedUpload(transfer, sent.key)
         if (stored) throw new AlreadyStored(stored)
         if (transfer.filesLeft < 1) throw usedUp(url)
+        const filename = sent.path && nameFor(url, sent.path)
+        await countUpload(principal)
         if (!key) reserve()
-        return path ? place(url, path) : {}
+        return { filename: filename || undefined }
       },
     })
   } finally {
@@ -257,8 +281,8 @@ const passesParts = (session: UploadMetadata) =>
 export type NextStep =
   | {
       done: false
-      /** How much of the file has arrived, from 0 to 99. */
-      percent: number
+      /** How much of the file has arrived. */
+      receivedBytes: number
       partBytes: number
       /** Where each part goes, under the URL's `/parts/`. */
       parts: string[]
@@ -302,6 +326,22 @@ export async function continueParts(
   }
 }
 
+/**
+ * The IDs one file of a URL is sent under: with the usual parts, and with the
+ * smallest ones. The same file gets the same two, however often it is started.
+ */
+const sessionsOf = (transferId: string, key: string) =>
+  ['usual', 'smallest'].map((parts) => digest(transferId, key, parts))
+
+/** Refuses a key that already names a file of another size: one key, one file. */
+function assertSize({ totalSize }: UploadMetadata, size: number) {
+  if (totalSize !== size)
+    throw new HttpError(
+      409,
+      `This \`key\` already names a file of ${totalSize} bytes. Give every file a key of its own, such as a checksum of its contents.`
+    )
+}
+
 /** The next step of a file that no request had stored when this one came. */
 async function nextStep(
   url: UploadUrl,
@@ -311,18 +351,16 @@ async function nextStep(
   const { transfer, principal, fixed } = url
   const { user } = principal
   await keepTransfer(transfer)
-  // The same file gets the same session, however often it is started. When
-  // its parts do not get through it starts over with the smallest ones, and a
-  // sender that comes back later finds it there.
-  const [usual, smallest] = ['usual', 'smallest'].map((parts) =>
-    digest(transfer.id, key, size, parts)
-  )
+  // When a file's parts do not get through it starts over with the smallest
+  // ones, and a sender that comes back later finds it there.
+  const [usual, smallest] = sessionsOf(transfer.id, key)
   let id = smallest
   let session = await getUploadMetadata(id)
   const partSize =
     (small && partSizeFor(size, MIN_PART_BYTES)) || partSizeFor(size)
   if (!session) {
     session = await getUploadMetadata(usual)
+    if (session) assertSize(session, size)
     if (small && session && !passesParts(session)) session = null
     else id = usual
   }
@@ -332,20 +370,15 @@ async function nextStep(
         413,
         'This file is too large to be sent in parts through a transfer URL.'
       )
-    await countUpload(principal)
-    const placed = await place(url, path)
-    const options = await resolveUploadOptions(user, fixed.options)
-    const filename = placed.filename && uploadDisplayName(placed.filename)
+    const filename = uploadDisplayName(nameFor(url, path) ?? '')
     if (!filename) throw new HttpError(400, 'Invalid filename.')
+    await countUpload(principal)
     const open = await prepareChunkUpload(user, {
       filename,
       mimeType: fixed.mimeType ?? 'application/octet-stream',
       size,
       partSize,
-      options: {
-        ...options,
-        ...(placed.folderId !== undefined && { folderId: placed.folderId }),
-      },
+      options: await resolveUploadOptions(user, fixed.options),
       passwordHash: fixed.passwordHash ?? null,
       transfer: transfer.id,
     })
@@ -353,7 +386,13 @@ async function nextStep(
       // Started twice at once: the second joins the first.
       const opened = await getUploadMetadata(id, tx)
       if (opened) return opened
-      const started = await startUpload(tx, transfer, key)
+      const started = await startUpload(tx, transfer, key, async (other) =>
+        (
+          await Promise.all(
+            sessionsOf(transfer.id, other).map(chunkUploadEnded)
+          )
+        ).every(Boolean)
+      )
       if (!started)
         throw new HttpError(
           409,
@@ -364,6 +403,7 @@ async function nextStep(
     })
   }
   session = await requireUploadMetadata(user, id, undefined, transfer.id)
+  assertSize(session, size)
 
   const partBytes = session.partSize ?? size
   const count = Math.ceil(size / partBytes)
@@ -381,7 +421,7 @@ async function nextStep(
     skipAuditSuccess()
     return {
       done: false,
-      percent: Math.min(99, Math.floor((arrived / size) * 100)),
+      receivedBytes: arrived,
       partBytes,
       parts: missing,
     }
@@ -390,10 +430,12 @@ async function nextStep(
     parts: Object.entries(session.parts ?? {})
       .map(([part, { etag }]) => ({ PartNumber: Number(part), ETag: etag }))
       .filter(({ PartNumber }) => PartNumber <= count),
-    options: session.options!,
+    // Read again, as for a file sent whole: a length of time counts from now,
+    // and a token's own settings are those it has now.
+    options: await resolveUploadOptions(user, fixed.options),
     passwordHash: session.passwordHash,
     byAgent: true,
-    ...publishing(url, { key }),
+    ...publishing(url, { key, path }),
   })
   // The key answers for the file from here on. Were the file deleted, its
   // parts would be gone, and sending it again must start from nothing.
@@ -418,7 +460,7 @@ const GONE = `This upload URL has expired or its connection ended: ${ANOTHER}.`
 const stepLine = (step: NextStep) =>
   step.done
     ? `uploaded ${step.file.pageUrl} ${step.file.id}`
-    : ['parts', step.percent, step.partBytes, ...step.parts].join(' ')
+    : ['parts', step.receivedBytes, step.partBytes, ...step.parts].join(' ')
 
 /**
  * A route of an upload URL: it finds the URL and whoever it acts for, and
@@ -436,6 +478,10 @@ export function uploadUrlRoute<Params extends { ticket: string }>(
   ) => Promise<NextStep | Response>
 ) {
   const contract = { ...uploadRoutes, audit }
+  const gone = (request: Request) =>
+    wantsLine(request)
+      ? lineAnswer(`failed (${GONE})`, 404, TRANSFER_HEADERS)
+      : notFound()
   return whileOn(
     transferRoutes(
       template,
@@ -449,7 +495,7 @@ export function uploadUrlRoute<Params extends { ticket: string }>(
           transfer && (await holder(transfer, 'create_upload_url'))
         if (!principal) {
           if (transfer) setAuditOutcome('denied')
-          return lines ? lineAnswer(`failed (${GONE})`, 404) : notFound()
+          return gone(request)
         }
         const answer = await handle(
           request,
@@ -469,6 +515,7 @@ export function uploadUrlRoute<Params extends { ticket: string }>(
         const { error: reason } = (await answer.json()) as { error: string }
         return lineAnswer(`failed (${reason})`, answer.status, answer.headers)
       }
-    })
+    }),
+    gone
   )
 }

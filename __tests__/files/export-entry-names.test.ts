@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { exportEntryNamer } from '@/lib/files/export-entry-names'
+import { exportEntryNamer, folderNamer } from '@/lib/files/export-entry-names'
 
 const day = (date: string) => new Date(`${date}T12:00:00Z`)
 
@@ -8,6 +8,54 @@ function nameAll(names: string[], date = '2026-10-01') {
   const next = exportEntryNamer()
   return names.map((name) => next({ name, uploadedAt: day(date) }))
 }
+
+describe('names for files in folders', () => {
+  it('counts a repeated name in each folder by itself', () => {
+    const place = folderNamer()
+    expect([
+      place('', 'a.txt'),
+      place('Work', 'a.txt'),
+      place('Work', 'A.txt'),
+      place('Work/2026', 'a.txt'),
+      place('', 'a.txt'),
+    ]).toEqual([
+      'a.txt',
+      'Work/a.txt',
+      'Work/A (2).txt',
+      'Work/2026/a.txt',
+      'a (2).txt',
+    ])
+  })
+
+  it('gives no file the path of a folder', () => {
+    const place = folderNamer(['Trip', 'Trip/notes.v1', 'Trip/notes (2).v1'])
+    expect([
+      place('', 'trip'),
+      place('Trip', 'Notes.v1'),
+      place('Trip', 'trip'),
+      place('Trip', 'notes.v1'),
+    ]).toEqual([
+      'trip (2)',
+      'Trip/Notes (3).v1',
+      'Trip/trip',
+      'Trip/notes (4).v1',
+    ])
+  })
+
+  it('gives every file a name that can lie in a folder', () => {
+    const place = folderNamer()
+    expect(
+      ['.', '..', '...', 'a/b\\c.txt', '\n', ' '].map((name) => place('', name))
+    ).toEqual([
+      'download',
+      'download (2)',
+      'download (3)',
+      'c.txt',
+      'download (4)',
+      ' ',
+    ])
+  })
+})
 
 describe('data export entry names', () => {
   it('numbers repeated names per day, ignoring case', () => {

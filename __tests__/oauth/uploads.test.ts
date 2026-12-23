@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   directUpload: vi.fn(),
   createTransfer: vi.fn(),
   outside: vi.fn(),
+  /** The connection as the transaction that makes a URL reads it. */
+  inside: vi.fn(),
   /** The instance's settings as the publishing transaction reads them. */
   readConfig: vi.fn(),
 }))
@@ -39,6 +41,7 @@ vi.mock('@/lib/database/prisma', () => ({
     $transaction: async (run: (tx: unknown) => Promise<unknown>) =>
       run({
         $queryRaw: async () => [],
+        agentConnection: { findUnique: mocks.inside },
         agentTransfer: {
           deleteMany: async () => ({ count: 0 }),
           count: async () => 0,
@@ -100,6 +103,9 @@ function context(user: AuthenticatedUser): ToolContext {
     credentialKey: user.agentConnection
       ? `connection:${user.agentConnection.id}`
       : 'token:token-1',
+    ...(user.apiToken && {
+      sameSecret: (hash: string) => hash === 'digest of its secret',
+    }),
     can: (permission) => hasPermission(user, permission),
   }
   return {
@@ -153,11 +159,13 @@ function tokenTransaction(
     revokedAt?: Date | null
     expiresAt?: Date | null
     scopes?: string[]
+    hash?: string
   } | null = {}
 ) {
   const findUnique = vi.fn(async () =>
     stored
       ? {
+          hash: 'digest of its secret',
           revokedAt: null,
           expiresAt: null,
           scopes: ['mcp', 'files:upload'],
@@ -302,6 +310,10 @@ describe.each(inline)('%s by a named token', (name, args) => {
     ['the token was revoked', { revokedAt: new Date('2026-11-21T12:00:00Z') }],
     ['the token expired', { expiresAt: new Date('2026-11-21T12:00:00Z') }],
     ['the token was deleted', null],
+    [
+      'the token was given another secret',
+      { hash: 'digest of another secret' },
+    ],
     ['the token lost uploading', { scopes: ['mcp', 'files:read'] }],
     ['the token lost Agent access', { scopes: ['files:upload'] }],
   ])('publishes nothing when %s meanwhile', async (_what, stored) => {
@@ -319,6 +331,14 @@ describe.each(inline)('%s by a named token', (name, args) => {
 })
 
 describe('create_upload_url by an agent that signed in', () => {
+  beforeEach(() => {
+    mocks.inside.mockResolvedValue({
+      revokedAt: null,
+      scopes: ['files:upload'],
+      createdAt: new Date(),
+    })
+  })
+
   it('makes the URL for the connection, so it outlives a refresh and dies with a disconnect', async () => {
     const answer = await call('create_upload_url', {})
     expect(mocks.createTransfer).toHaveBeenCalledExactlyOnceWith({
@@ -331,5 +351,30 @@ describe('create_upload_url by an agent that signed in', () => {
     expect((answer.structured as { upload_url: string }).upload_url).toMatch(
       /^https:\/\/flare\.test\/api\/mcp\/transfer\/[A-Za-z0-9_-]{43}$/
     )
+  })
+
+  it.each([
+    ['disconnected', { revokedAt: new Date(), scopes: ['files:upload'] }],
+    ['removed', null],
+  ])(
+    'makes none once the agent was %s while the call ran',
+    async (_what, now) => {
+      mocks.inside.mockResolvedValue(now)
+      await expect(call('create_upload_url', {})).rejects.toMatchObject({
+        outcome: 'denied',
+        message: expect.stringContaining('This connection was disconnected'),
+      })
+      expect(mocks.createTransfer).not.toHaveBeenCalled()
+    }
+  )
+
+  it('makes none once the MCP server was turned off while the call ran', async () => {
+    mocks.readConfig.mockResolvedValue(
+      settings({ enabled: false, administration: false })
+    )
+    await expect(call('create_upload_url', {})).rejects.toMatchObject({
+      outcome: 'denied',
+    })
+    expect(mocks.createTransfer).not.toHaveBeenCalled()
   })
 })

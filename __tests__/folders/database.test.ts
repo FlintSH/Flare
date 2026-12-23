@@ -892,6 +892,50 @@ suite('vault folders against disposable PostgreSQL', () => {
     expect(foreign.status).toBe(404)
   })
 
+  it('makes one path of folders in the caller’s transaction, with what is there already', async () => {
+    const photos = await newFolder('Photos')
+    // The same names elsewhere are other folders.
+    await newFolder('2026')
+    await prisma.vaultFolder.create({
+      data: {
+        userId: 'folder-other',
+        name: 'Photos',
+        normalizedName: 'photos',
+      },
+    })
+    const before = await prisma.vaultFolder.count()
+    const make = (parentId: string | null, ...segments: string[]) =>
+      prisma.$transaction((tx) =>
+        service.ensureFolderPath(tx, 'folder-owner', parentId, segments)
+      )
+    const at = async (id: string | null): Promise<string> => {
+      if (!id) return ''
+      const { userId, name, parentId } =
+        await prisma.vaultFolder.findUniqueOrThrow({ where: { id } })
+      expect(userId).toBe('folder-owner')
+      return `${await at(parentId)}/${name}`
+    }
+
+    const summer = await make(null, 'photos', ' 2026 ', 'Summer')
+    expect(await at(summer)).toBe('/Photos/2026/Summer')
+    expect(await prisma.vaultFolder.count()).toBe(before + 2)
+    // Again, from above or from the folder it is in: the same one.
+    expect(await make(null, 'PHOTOS', '2026', 'summer')).toBe(summer)
+    expect(await make(photos.id, '2026', 'Summer')).toBe(summer)
+    expect(await make(photos.id)).toBe(photos.id)
+    expect(await make(null)).toBeNull()
+    expect(await prisma.vaultFolder.count()).toBe(before + 2)
+
+    // What the caller gives up is not there.
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await service.ensureFolderPath(tx, 'folder-owner', null, ['a', 'b'])
+        throw new Error('The file was refused.')
+      })
+    ).rejects.toThrow('The file was refused.')
+    expect(await prisma.vaultFolder.count()).toBe(before + 2)
+  })
+
   it('migrates alongside retired Folder tables and File.folderId without changing legacy data', async () => {
     const schema = `flare_folders_test_legacy_${randomUUID().replaceAll('-', '')}`
     const migration = await readFile(

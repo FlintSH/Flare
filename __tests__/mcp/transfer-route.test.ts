@@ -546,7 +546,13 @@ beforeEach(() => {
   vi.stubEnv('FLARE_UPLOAD_RATE_LIMIT', '60')
   vi.stubEnv('NEXTAUTH_SECRET', 'a-test-secret-of-at-least-32-characters')
   mocks.countUpload.mockResolvedValue(null)
-  mocks.directUpload.mockResolvedValue(links)
+  // It asks about a file as that starts to arrive, before it stores any of it.
+  mocks.directUpload.mockImplementation(
+    async (_request: Request, _user: unknown, fixed: FixedUpload) => {
+      await fixed.place?.({})
+      return links
+    }
+  )
   mocks.session.mockResolvedValue({ user: { id: 'admin' } })
   mocks.serverSession.mockResolvedValue({ user: { id: 'admin' } })
   mocks.countFile.mockResolvedValue(undefined)
@@ -1849,6 +1855,7 @@ describe('uploading through a transfer URL', () => {
       ...fixedUpload,
       place: expect.any(Function),
       authorize: expect.any(Function),
+      fileInto: expect.any(Function),
       published: expect.any(Function),
     })
     // Nothing is taken before a file is published.
@@ -1898,6 +1905,7 @@ describe('uploading through a transfer URL', () => {
     // Exactly the row's values and the URL's own checks: no paste, no extras.
     expect(Object.keys(fixed).sort()).toEqual([
       'authorize',
+      'fileInto',
       'filename',
       'mimeType',
       'options',
@@ -1919,6 +1927,7 @@ describe('uploading through a transfer URL', () => {
       options: {},
       place: expect.any(Function),
       authorize: expect.any(Function),
+      fileInto: expect.any(Function),
       published: expect.any(Function),
     })
   })
@@ -2077,13 +2086,60 @@ describe('uploading through a transfer URL', () => {
       error:
         'This account may not start more uploads for now. Try again in 30 seconds.',
     })
-    expect(mocks.directUpload).not.toHaveBeenCalled()
     expect(row.filesLeft).toBe(1)
     expect((await upload(secret)).status).toBe(200)
     expect(mocks.countUpload.mock.calls.map(([account]) => account)).toEqual([
       'owner',
       'owner',
     ])
+  })
+
+  it('counts no upload that stores nothing', async () => {
+    const { secret, row } = transfer('upload', {
+      filesLeft: 5,
+      options: { files: 5, keepFolders: true, options: {} },
+    })
+    const send = (fields: Record<string, string>) => {
+      mocks.directUpload.mockImplementationOnce(
+        async (_request: Request, _user: unknown, fixed: FixedUpload) => {
+          await fixed.place!(fields).catch((error) => {
+            if (!(error instanceof AlreadyStored)) throw error
+          })
+          return links
+        }
+      )
+      return upload(secret)
+    }
+    const sent = { path: 'a.txt', key: 'checksum' }
+    expect((await send(sent)).status).toBe(200)
+    expect(mocks.countUpload).toHaveBeenCalledOnce()
+
+    // Stored by now: running the same command again costs nothing.
+    const { createHash } = await import('node:crypto')
+    state.files.push({ ...file, id: 'file-stored' })
+    state.uploads.push({
+      transferId: row.id,
+      key: createHash('sha256')
+        .update(JSON.stringify([sent.key, sent.path]))
+        .digest('hex'),
+      fileId: 'file-stored',
+    })
+    expect((await send(sent)).status).toBe(200)
+
+    // Neither does a file that is refused before it is sent.
+    withToken({ scopes: [...token.scopes, 'files:organize'] })
+    const deep = `${Array.from({ length: 33 }, () => 'a').join('/')}/b.txt`
+    expect((await send({ path: deep, key: 'deep' })).status).toBe(400)
+    withToken({})
+    const refused = await send({ path: 'folder/b.txt', key: 'other' })
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toEqual({
+      error:
+        'This connection may no longer create folders, so the folder structure cannot be kept.',
+    })
+    row.filesLeft = 0
+    expect((await send({ path: 'c.txt', key: 'full' })).status).toBe(409)
+    expect(mocks.countUpload).toHaveBeenCalledOnce()
   })
 
   it('counts nothing where the operator set no limit', async () => {
@@ -2135,6 +2191,9 @@ describe('uploading through a transfer URL', () => {
     it('gives every URL that cannot be used the same line', async () => {
       const { secret } = transfer('upload')
       const unknown = await shape(await upload(newLinkToken(), asLine))
+      state.enabled = false
+      expect(await shape(await upload(secret, asLine))).toEqual(unknown)
+      state.enabled = true
       withToken({ revokedAt: new Date() })
       expect(await shape(await upload(secret, asLine))).toEqual(unknown)
       expect(unknown).toEqual({
@@ -2437,6 +2496,7 @@ describe('a transfer URL made for an agent that signed in', () => {
       ...fixedUpload,
       place: expect.any(Function),
       authorize: expect.any(Function),
+      fileInto: expect.any(Function),
       published: expect.any(Function),
     })
   })

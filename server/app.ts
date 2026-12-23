@@ -13,6 +13,10 @@ function isApiPath(pathname: string) {
   return pathname.startsWith('/api/') || pathname.startsWith('/_flare/')
 }
 
+/** A path as the log may hold it. A transfer URL works for whoever has it. */
+const loggedPath = (pathname: string) =>
+  pathname.replace(/^(\/api\/mcp\/transfer\/)[^/]+/, '$1...')
+
 /**
  * Creates Flare's Hono application with request-context middleware, security
  * headers, static assets, all 131 Web-Standard route handlers, SPA shell
@@ -52,7 +56,7 @@ export function createApp(): Hono {
   app.onError(async (error, c) => {
     const pathname = new URL(c.req.raw.url).pathname
     loggers.api.error(
-      `Unhandled server error on ${c.req.method} ${pathname}`,
+      `Unhandled server error on ${c.req.method} ${loggedPath(pathname)}`,
       error
     )
 

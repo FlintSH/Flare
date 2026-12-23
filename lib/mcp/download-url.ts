@@ -5,11 +5,11 @@ import { prisma } from '@/lib/database/prisma'
 import { checkFileAccess } from '@/lib/files/access'
 import { type DeliveredFile, findFile, serveFile } from '@/lib/files/delivery'
 import { folderNamer } from '@/lib/files/export-entry-names'
-import { fileListFilters } from '@/lib/files/list-filters'
 import { accountFilesWhere } from '@/lib/files/manage'
 import { sanitizeDisplayName } from '@/lib/security/paths'
 
 import type { AgentPrincipal } from './auth'
+import { listLine } from './download-command'
 import { instanceOrigin } from './origin'
 import {
   folderPaths,
@@ -18,6 +18,8 @@ import {
   ownDetails,
   ownSelect,
 } from './tools/details'
+import { listConditions } from './tools/selection'
+import { sizeBytes } from './tools/shared'
 import {
   type FileSet,
   TRANSFER_PATH,
@@ -89,18 +91,14 @@ export async function sendFile(request: Request, transfer: Transfer) {
 }
 
 /** The files a set holds now, among those of the account it was made for. */
-export function setConditions(
+export async function setConditions(
   accountId: string,
   set: FileSet
-): Prisma.FileWhereInput {
+): Promise<Prisma.FileWhereInput> {
   if ('ids' in set) return { userId: accountId, id: { in: set.ids } }
   if ('listing' in set) return accountFilesWhere(accountId, set.listing)
-  return fileListFilters(
-    accountId,
-    new URLSearchParams(set.query),
-    set.seen,
-    set.filters
-  ).where
+  const found = await listConditions(accountId, set.list, set.seen)
+  return found?.where ?? { id: { in: [] } }
 }
 
 /** A `download-set` URL in use, or null when it may no longer be used. */
@@ -114,7 +112,7 @@ async function openSet(transfer: Transfer) {
   return {
     mode,
     principal,
-    where: setConditions(fileOwner(transfer, mode), set),
+    where: await setConditions(fileOwner(transfer, mode), set),
   }
 }
 
@@ -183,9 +181,10 @@ function textStream(chunks: AsyncGenerator<string>) {
 
 /**
  * The files of a set: as JSON Lines, one file each with everything Flare
- * records about it, or, for the command that saves them, as lines of text
- * with an ID and a path. Paths are the account's own folders and names, made
- * safe for any computer.
+ * records about it, or, for the command that saves them, as the lines it
+ * reads (`listLine`). Paths are the account's own folders and names, made
+ * safe for any computer. A file named like one of the folders is numbered, as
+ * a second file of one name is: a disk has room for one of them.
  */
 export async function listSet(
   request: Request,
@@ -202,30 +201,40 @@ export async function listSet(
   const folders: ReadonlyMap<string, string> = own
     ? await folderPaths(transfer.userId)
     : new Map()
-  const place = folderNamer()
+  const safeFolders = new Map(
+    [...folders].map(([id, path]) => [
+      id,
+      path.split('/').filter(Boolean).map(sanitizeDisplayName).join('/'),
+    ])
+  )
+  const place = folderNamer(safeFolders.values())
   const pathOf = (name: string, folderId?: string | null) =>
-    place(
-      ((folderId && folders.get(folderId)) || '')
-        .split('/')
-        .filter(Boolean)
-        .map(sanitizeDisplayName)
-        .join('/'),
-      name
-    )
+    place((folderId && safeFolders.get(folderId)) || '', name)
 
   async function* named() {
     const read = pages(where, (query) =>
       prisma.file.findMany({
         ...query,
-        select: { id: true, name: true, folderId: true },
+        select: {
+          id: true,
+          name: true,
+          folderId: true,
+          size: true,
+          uploadedAt: true,
+        },
       })
     )
     // Blank lines are skipped: one keeps the list off a proxy's last line.
     yield '\n'
     for await (const files of read)
       yield files
-        .map(
-          ({ id, name, folderId }) => `file ${id} ${pathOf(name, folderId)}\n`
+        .map(({ id, name, folderId, size, uploadedAt }) =>
+          listLine({
+            id,
+            bytes: sizeBytes(size),
+            uploadedAt,
+            path: pathOf(name, folderId),
+          })
         )
         .join('')
     yield 'end\n'

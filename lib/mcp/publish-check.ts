@@ -26,9 +26,10 @@ type Transaction = Prisma.TransactionClient
 /**
  * Whether the credential behind `principal`, read through `tx` as it is now,
  * may still use `scopes` over MCP: the token or connection is live (a
- * connection with an administration scope lasts 30 days) and holds every one
- * of them, and the server is still on, with administration on as well when
- * one of them is an `admin:*` scope.
+ * connection with an administration scope lasts 30 days, and a token must
+ * still have the secret it was read with) and holds every one of them, and
+ * the server is still on, with administration on as well when one of them is
+ * an `admin:*` scope.
  *
  * It is asked in the transaction that makes an agent's work take effect, and
  * the answer cannot go stale before that transaction ends. For an agent that
@@ -53,6 +54,7 @@ export async function credentialHolds(
     const held = new Set(token?.scopes)
     live = Boolean(
       token &&
+      principal.sameSecret?.(token.hash) &&
       tokenUsable(token) &&
       [MCP_SCOPE, ...scopes].every((scope) => held.has(scope))
     )
@@ -72,6 +74,21 @@ async function holdToken(tx: Transaction, principal: AgentPrincipal) {
 
 const ENDED =
   'This connection was disconnected, lost the access this call needs, or the MCP server was turned off while the call was running.'
+
+/**
+ * Refuses a call whose credential has ended, or been given a new secret,
+ * since it signed in. For what outlives the call and is not itself a save,
+ * such as a transfer URL. The caller holds the account's row; the
+ * credential's is taken here and held to the commit, as above.
+ */
+export async function stillSignedIn(
+  tx: Transaction,
+  principal: AgentPrincipal
+): Promise<void> {
+  await holdToken(tx, principal)
+  if (!(await credentialHolds(tx, principal, [])))
+    throw new ToolError(ENDED, 'denied')
+}
 
 /**
  * Refuses a save whose call lost its access since it began. `needs` is what

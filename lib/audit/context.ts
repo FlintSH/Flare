@@ -34,7 +34,11 @@ const globalAudit = globalThis as typeof globalThis & {
 export const auditContext = (globalAudit.flareAuditContext ??=
   new AsyncLocalStorage<AuditContext>())
 
-/** Called only after authenticating the identity, never from request parameters. */
+/**
+ * Called only after authenticating the identity, never from request
+ * parameters. What names the credential again without its agent, such as a
+ * share page's reader, leaves the agent as it was.
+ */
 export function setAuditActor(actor: {
   id: string
   name?: string | null
@@ -44,10 +48,12 @@ export function setAuditActor(actor: {
 }) {
   const context = auditContext.getStore()
   if (context) {
+    const same =
+      actor.tokenId !== undefined && actor.tokenId === context.tokenId
     context.actorId = actor.id
     context.actorName = actor.name ?? actor.id
     context.tokenId = actor.tokenId
-    context.agent = actor.agent
+    context.agent = actor.agent ?? (same ? context.agent : undefined)
   }
 }
 

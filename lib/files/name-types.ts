@@ -1,5 +1,7 @@
 import { extname } from 'node:path'
 
+import { mimeTypesMatch } from '@/lib/security/file-validation'
+
 const NAMED_TYPES = new Map([
   ['.txt', 'text/plain'],
   ['.md', 'text/markdown'],
@@ -34,8 +36,16 @@ const NAMED_TYPES = new Map([
 /**
  * The type a text format's name gives it, for bytes that nobody named the
  * type of. Text can't be told apart by its bytes, as images, video, archives
- * and documents can, so ask this only once those were not recognized.
+ * and documents can. `detected` is what the bytes were recognized as, and a
+ * name counts only where that is not another type. It can say less than the
+ * name does: an SVG may be recognized as no more than XML.
  */
-export function typeFromName(name: string): string | undefined {
-  return NAMED_TYPES.get(extname(name).toLowerCase())
+export function typeFromName(
+  name: string,
+  detected?: string | null
+): string | undefined {
+  const named = NAMED_TYPES.get(extname(name).toLowerCase())
+  return named && (!detected || mimeTypesMatch(detected, named))
+    ? named
+    : undefined
 }

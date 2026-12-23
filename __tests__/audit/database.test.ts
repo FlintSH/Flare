@@ -1,4 +1,6 @@
 import { type Prisma, PrismaClient } from '@prisma/client'
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import {
   afterAll,
@@ -566,6 +568,57 @@ suite.sequential('audit against disposable PostgreSQL', () => {
       },
     })
   }
+
+  it('marks what agents did before events said so, and nothing a person did', async () => {
+    const migration = await readFile(
+      'prisma/migrations/20261223000000_agent_uploads/migration.sql',
+      'utf8'
+    )
+    const schema = `flare_audit_test_agents_${randomUUID().replaceAll('-', '')}`
+    await base.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`)
+    try {
+      await base.$transaction(async (tx) => {
+        for (const statement of [
+          `SET LOCAL search_path TO "${schema}"`,
+          'CREATE TABLE "AuditEvent" (id TEXT PRIMARY KEY, action TEXT, category TEXT, "requestId" TEXT, "targetId" TEXT, "createdAt" TIMESTAMP(3) DEFAULT now())',
+          'CREATE TABLE "File" (id TEXT PRIMARY KEY)',
+          'CREATE TABLE "AgentTransfer" (id TEXT PRIMARY KEY)',
+          `INSERT INTO "File" VALUES ('sent'), ('dragged'), ('forgotten')`,
+          `INSERT INTO "AgentTransfer" VALUES ('made-before')`,
+          `INSERT INTO "AuditEvent" (id, action, category, "requestId", "targetId") VALUES
+            ('call', 'mcp.upload_file', 'mcp', 'agent-1', 'sent'),
+            ('its-file', 'file.create', 'files', 'agent-1', 'sent'),
+            ('call-without-request', 'mcp.get_account', 'mcp', NULL, NULL),
+            ('in-the-browser', 'mcp.administration.scopesRemoved', 'mcp', 'person-1', NULL),
+            ('its-settings', 'settings.update', 'settings', 'person-1', NULL),
+            ('a-drop', 'file.create', 'files', 'person-2', 'dragged'),
+            ('a-job', 'file.expire', 'files', NULL, 'dragged')`,
+          ...migration.split(';').flatMap((part) => part.trim() || []),
+        ])
+          await tx.$executeRawUnsafe(statement)
+        expect(
+          await tx.$queryRawUnsafe(
+            'SELECT id, via FROM "AuditEvent" WHERE via IS NOT NULL ORDER BY id'
+          )
+        ).toEqual([
+          { id: 'call', via: 'mcp' },
+          { id: 'call-without-request', via: 'mcp' },
+          { id: 'its-file', via: 'mcp' },
+        ])
+        expect(
+          await tx.$queryRawUnsafe(
+            'SELECT id FROM "File" WHERE "uploadedByAgent"'
+          )
+        ).toEqual([{ id: 'sent' }])
+        // An upload URL that is out there takes the one file it was made for.
+        expect(
+          await tx.$queryRawUnsafe('SELECT "filesLeft" FROM "AgentTransfer"')
+        ).toEqual([{ filesLeft: 1 }])
+      })
+    } finally {
+      await base.$executeRawUnsafe(`DROP SCHEMA "${schema}" CASCADE`)
+    }
+  })
 
   it('uses the actual mutation result when another writer changes visibility immediately afterwards, including partial projections', async () => {
     await fixtureFile('interleaved')

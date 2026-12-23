@@ -20,6 +20,7 @@ import {
 } from '@/lib/mcp/tool'
 import { organizeTools } from '@/lib/mcp/tools/organize'
 import { type Permission, hasPermission } from '@/lib/permissions/catalog'
+import { verifyPassword } from '@/lib/security/password-hash'
 import type { TagView } from '@/lib/tags/schema'
 
 const mocks = vi.hoisted(() => ({
@@ -39,17 +40,22 @@ const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
   settings: vi.fn(),
   remove: vi.fn(),
+  recheck: vi.fn(),
 }))
-vi.mock('@/lib/database/prisma', () => ({
-  prisma: {
-    file: {
-      findMany: mocks.files,
-      count: mocks.count,
-      findUnique: mocks.stored,
-      updateMany: mocks.rename,
+vi.mock('@/lib/database/prisma', () => {
+  const file = {
+    findMany: mocks.files,
+    count: mocks.count,
+    findUnique: mocks.stored,
+    updateMany: mocks.rename,
+  }
+  return {
+    prisma: {
+      file,
+      $transaction: (work: (tx: object) => unknown) => work({ file }),
     },
-  },
-}))
+  }
+})
 vi.mock('@/lib/files/delivery', () => ({ findFile: mocks.find }))
 vi.mock('@/lib/files/list', () => ({ accountFileTypes: mocks.types }))
 vi.mock('@/lib/search/visual/search', () => ({ visualMatchIds: mocks.visual }))
@@ -123,7 +129,7 @@ function contextFor(
     mayModerate: false,
     requireModeration: () => {},
     allows: (effectName) => needsMet(effect(effectName), principal),
-    recheck: async () => {},
+    recheck: mocks.recheck,
     requireEffect(effectName) {
       if (!needsMet(effect(effectName), principal))
         throw new ToolError(`Not allowed: ${effectName}`, 'denied')
@@ -386,7 +392,8 @@ describe('files named by filters', () => {
         {
           uploadedAt: {
             gte: new Date('2026-01-01T00:00:00Z'),
-            lte: new Date('2026-06-30T10:00:00Z'),
+            // Before that time, so without it.
+            lte: new Date('2026-06-30T09:59:59.999Z'),
           },
         },
         { OR: [{ password: { not: null } }] },
@@ -441,6 +448,87 @@ describe('a batch that takes long', () => {
         error: 'Not reached in time. Call again for this file.',
       },
     ])
+  })
+})
+
+describe('a batch that loses its access while it runs', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const ENDED = 'This connection was disconnected.'
+  /** Each file takes this long to delete. */
+  const taking = (ms: number) =>
+    mocks.remove.mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + ms)
+    })
+  /** The access check agrees this many times, and says no from then on. */
+  const allowed = (times: number) =>
+    mocks.recheck.mockImplementation(async () => {
+      if (mocks.recheck.mock.calls.length > times)
+        throw new ToolError(ENDED, 'denied')
+    })
+
+  it('leaves the rest and says why, on a denied call', async () => {
+    allowed(1)
+    taking(250)
+    const { structured, audit } = await call('delete_files', {
+      files: ['f1', 'f2', 'f3'],
+    })
+    expect(mocks.remove.mock.calls.map(([, id]) => id)).toEqual(['f1'])
+    expect(structured.results).toEqual([
+      { id: 'f1', name: 'one.png', ok: true },
+      { id: 'f2', name: 'two.txt', ok: false, error: ENDED },
+      { id: 'f3', name: 'three.pdf', ok: false, error: ENDED },
+    ])
+    // It asked twice: once for the file it changed and once to learn of this.
+    expect(mocks.recheck).toHaveBeenCalledTimes(2)
+    expect(audit.outcome).toBe('denied')
+  })
+
+  it('asks a few times a second, not for each file', async () => {
+    matching = many(50)
+    taking(20)
+    await call('delete_files', { files: matching.map(({ id }) => id) })
+    expect(mocks.remove).toHaveBeenCalledTimes(50)
+    // A second of work: at 0, 260, 520 and 780 ms.
+    expect(mocks.recheck).toHaveBeenCalledTimes(4)
+  })
+
+  it.each([
+    ['delete_files', {}, mocks.remove],
+    ['set_file_sharing', { visibility: 'private' }, mocks.settings],
+    ['set_file_expiry', { expires_at: null }, mocks.cancel],
+    ['tag_files', { add: ['Work'] }, mocks.changeTags],
+  ] as const)(
+    '%s is refused when it was over before the first file',
+    async (name, rest, service) => {
+      allowed(0)
+      const refusal = call(name, { files: ['f1', 'f2'], ...rest })
+      await expect(refusal).rejects.toBeInstanceOf(ToolError)
+      await expect(refusal).rejects.toMatchObject({
+        outcome: 'denied',
+        message: expect.stringContaining(ENDED),
+      })
+      expect(service).not.toHaveBeenCalled()
+    }
+  )
+
+  it('asks before each tag, and says which it changed until then', async () => {
+    allowed(1)
+    const refusal = call('tag_files', {
+      files: ['f1', 'f2'],
+      add: ['Work'],
+      remove: ['Old'],
+    })
+    await expect(refusal).rejects.toMatchObject({
+      name: 'ToolError',
+      outcome: 'denied',
+      message: `Could not remove the tag "Old": ${ENDED} Already done in this call: added "Work". Check the files with search_files, then try again.`,
+    })
+    expect(mocks.changeTags).toHaveBeenCalledOnce()
   })
 })
 
@@ -877,7 +965,7 @@ describe('set_file_sharing', () => {
     ...fields,
   })
 
-  it('changes visibility and password with the body the route reads', async () => {
+  it('changes visibility and password, which it hashes once for all the files', async () => {
     mocks.settings.mockImplementation(async (_authority, id: string) =>
       stored(id, { visibility: 'PRIVATE', hasPassword: true })
     )
@@ -886,7 +974,14 @@ describe('set_file_sharing', () => {
       visibility: 'private',
       password: 'correct horse',
     })
-    const settings = { visibility: 'PRIVATE', password: 'correct horse' }
+    const settings = mocks.settings.mock.calls[0][2]
+    expect(settings).toStrictEqual({
+      visibility: 'PRIVATE',
+      passwordHash: expect.any(String),
+    })
+    expect(await verifyPassword('correct horse', settings.passwordHash)).toBe(
+      true
+    )
     expect(mocks.settings.mock.calls).toEqual([
       [{ as: 'owner', userId: 'owner' }, 'f1', settings],
       [{ as: 'owner', userId: 'owner' }, 'f2', settings],
@@ -940,7 +1035,9 @@ describe('set_file_sharing', () => {
       stored(id)
     )
     await call('set_file_sharing', { files: ['f1'], password: null })
-    expect(mocks.settings.mock.calls[0][2]).toStrictEqual({ password: null })
+    expect(mocks.settings.mock.calls[0][2]).toStrictEqual({
+      passwordHash: null,
+    })
     await call('set_file_sharing', { files: ['f1'], visibility: 'public' })
     expect(mocks.settings.mock.calls[1][2]).toStrictEqual({
       visibility: 'PUBLIC',

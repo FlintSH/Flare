@@ -23,6 +23,7 @@ const db = vi.hoisted(() => ({
     apiToken: { count: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
     agentConnection: { updateMany: vi.fn(), findFirst: vi.fn() },
     agentToken: { deleteMany: vi.fn() },
+    agentTransfer: { deleteMany: vi.fn() },
     config: { findUnique: vi.fn() },
     role: { findUnique: vi.fn() },
     uploadProfile: { findFirst: vi.fn() },

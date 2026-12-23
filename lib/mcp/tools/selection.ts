@@ -9,13 +9,15 @@ import {
 } from '@/lib/files/list-filters'
 import type { AccountFileFilters } from '@/lib/files/manage'
 import { visualMatchIds } from '@/lib/search/visual/search'
+import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
 import type { ToolName } from '../catalog'
 import { ToolError } from '../tool'
 import {
   fileIds,
   folderFilter,
-  foldersFrom,
+  folderRoot,
+  foldersBelow,
   pickTag,
   tagFilter,
 } from './shared'
@@ -32,7 +34,21 @@ export const FAMILIES = [
 const isoMoment = z
   .string()
   .max(40)
-  .describe('A date (2026-11-21) or an ISO 8601 time with offset')
+  .describe(
+    'A date (2026-11-21), which means 00:00 UTC, or an ISO 8601 time with offset'
+  )
+
+/** The moment a tool's argument names. A date by itself is its start in UTC. */
+function moment(name: string, value: string): Date {
+  if (
+    !z.iso.date().safeParse(value).success &&
+    !isoDateTimeWithOffset.safeParse(value).success
+  )
+    throw new ToolError(
+      `\`${name}\` must be a date, such as 2026-11-21, or an ISO 8601 time with an offset.`
+    )
+  return new Date(value)
+}
 
 /** What narrows a list of the account's own files, the same in every tool. */
 export const filterFields = {
@@ -75,27 +91,41 @@ export const filterFields = {
 }
 export type FileFilters = z.infer<z.ZodObject<typeof filterFields>>
 
-/** A list request as the library reads it, with what only tools can narrow by. */
-type ListRequest = { query: URLSearchParams; filters: AgentFileFilters }
+/**
+ * What filters mean, with folders and tags by ID, so it can be kept and read
+ * again later (`readList`).
+ */
+export type ListRequest = {
+  /** What the library itself narrows by, as its query string. */
+  query: string
+  /** What only tools can narrow by. */
+  filters: Pick<AgentFileFilters, 'withoutTag' | 'byAgent'>
+  /** An exact MIME type, or a family of them, ending in `/`. */
+  type?: string
+  /** A folder whose subfolders count as well. */
+  root?: string
+}
 
 /**
- * The list request these filters mean, or null when no file can match. Names
- * of folders and tags are looked up here, so one that does not exist is
- * refused rather than matching nothing.
+ * The list request these filters mean. Names of folders and tags are looked
+ * up here, so one that does not exist is refused rather than matching nothing.
  */
 export async function listRequest(
   userId: string,
   args: FileFilters
-): Promise<ListRequest | null> {
-  for (const name of ['uploaded_after', 'uploaded_before'] as const)
-    if (args[name] && Number.isNaN(Date.parse(args[name])))
-      throw new ToolError(
-        `\`${name}\` must be a date, such as 2026-11-21, or an ISO 8601 time with an offset.`
-      )
+): Promise<ListRequest> {
   const query = new URLSearchParams()
   if (args.query) query.set('search', args.query)
-  if (args.uploaded_after) query.set('dateFrom', args.uploaded_after)
-  if (args.uploaded_before) query.set('dateTo', args.uploaded_before)
+  if (args.uploaded_after)
+    query.set(
+      'dateFrom',
+      moment('uploaded_after', args.uploaded_after).toISOString()
+    )
+  if (args.uploaded_before) {
+    // `dateTo` is the last moment that counts; times have whole milliseconds.
+    const end = moment('uploaded_before', args.uploaded_before).getTime() - 1
+    query.set('dateTo', new Date(end).toISOString())
+  }
   if (args.visibility)
     query.set(
       'visibility',
@@ -108,43 +138,72 @@ export async function listRequest(
   if (args.folder && !args.subfolders)
     query.set('folder', await folderFilter(userId, args.folder))
   if (args.tag) query.set('tag', await tagFilter(userId, args.tag))
-  const filters: AgentFileFilters = {
-    ...(args.folder &&
-      args.subfolders && {
-        folders: await foldersFrom(userId, args.folder),
+  const root =
+    args.folder && args.subfolders
+      ? await folderRoot(userId, args.folder)
+      : undefined
+  const type = args.type?.trim().toLowerCase().replace(/\/$/, '')
+  return {
+    filters: {
+      ...(args.without_tag && {
+        withoutTag: (await pickTag(userId, args.without_tag)).id,
       }),
-    ...(args.without_tag && {
-      withoutTag: (await pickTag(userId, args.without_tag)).id,
+      ...(args.uploaded_by && { byAgent: args.uploaded_by === 'agent' }),
+    },
+    ...(type && {
+      type: FAMILIES.some((family) => family === type) ? `${type}/` : type,
     }),
-    ...(args.uploaded_by && { byAgent: args.uploaded_by === 'agent' }),
+    ...(root && { root }),
+    query: query.toString(),
   }
-  if (args.type) {
-    const wanted = args.type.trim().toLowerCase()
-    const family = FAMILIES.find((name) => name === wanted.replace(/\/$/, ''))
-    const types = (await accountFileTypes(userId)).filter((type) =>
-      family
-        ? type.toLowerCase().startsWith(`${family}/`)
-        : type.toLowerCase() === wanted
-    )
-    if (!types.length) return null
-    query.set('types', types.join(','))
-  }
-  return { query, filters }
 }
 
-/** The same files as conditions for a query of one's own; null when none can match. */
-export async function fileConditions(userId: string, args: FileFilters) {
-  const request = await listRequest(userId, args)
-  return (
-    request &&
-    fileListFilters(
-      userId,
-      request.query,
-      await visualMatchIds(userId, request.query.get('search')),
-      request.filters
+/**
+ * A list request as the library reads it, with the types and subfolders the
+ * account has now; null when no file can match.
+ */
+export async function readList(
+  userId: string,
+  { query, filters, type, root }: ListRequest
+): Promise<{ query: URLSearchParams; filters: AgentFileFilters } | null> {
+  const params = new URLSearchParams(query)
+  if (type) {
+    const types = (await accountFileTypes(userId)).filter((held) =>
+      type.endsWith('/')
+        ? held.toLowerCase().startsWith(type)
+        : held.toLowerCase() === type
     )
-  )
+    if (!types.length) return null
+    params.set('types', types.join(','))
+  }
+  return {
+    query: params,
+    filters: {
+      ...filters,
+      ...(root && { folders: await foldersBelow(userId, root) }),
+    },
+  }
 }
+
+/**
+ * The files of a list request as conditions for a query of one's own; null
+ * when none can match. `seen` is what visual search found for its words.
+ */
+export async function listConditions(
+  userId: string,
+  request: ListRequest,
+  seen?: readonly string[]
+) {
+  const list = await readList(userId, request)
+  if (!list) return null
+  const visual =
+    seen ?? (await visualMatchIds(userId, list.query.get('search')))
+  return fileListFilters(userId, list.query, visual, list.filters)
+}
+
+/** The files some filters match, as such conditions. */
+export const fileConditions = async (userId: string, args: FileFilters) =>
+  listConditions(userId, await listRequest(userId, args))
 
 /**
  * What a moderator's listing of another account can narrow by: name and image
@@ -215,8 +274,8 @@ export const selectionFields = {
 }
 type Selection = z.infer<z.ZodObject<typeof selectionFields>>
 
-/** The files a call names, and whether it named them by filters. */
-export type Chosen = { ids: string[]; matched: boolean }
+/** The files a call names, and what they had to match when it named them by filters. */
+export type Chosen = { ids: string[]; matching?: Prisma.FileWhereInput }
 
 /** The account's own files a call names. */
 export async function chosenFiles(
@@ -225,13 +284,17 @@ export async function chosenFiles(
 ): Promise<Chosen> {
   if (files && matching)
     throw new ToolError('Give `files` or `matching`, not both.')
-  if (files) return { ids: [...new Set(files)], matched: false }
+  if (files) return { ids: [...new Set(files)] }
   if (!matching)
     throw new ToolError(
       'Say which files: `files` with their IDs, or `matching` with filters and `expected_total`.'
     )
   // A blank filter narrows nothing.
-  if (!Object.values(matching).some(Boolean))
+  if (
+    !Object.values(matching).some((value) =>
+      typeof value === 'string' ? value.trim() : value
+    )
+  )
     throw new ToolError(
       '`matching` names no filter, which would mean every file. Give at least one, such as `type`, `folder` or `uploaded_before`.'
     )
@@ -255,5 +318,5 @@ export async function chosenFiles(
     throw new ToolError(
       `Nothing was changed: these filters match ${found.length} files, not ${expected}. Look again with search_files, then give the number it answers.`
     )
-  return { ids: found.map(({ id }) => id), matched: true }
+  return { ids: found.map(({ id }) => id), matching: where }
 }

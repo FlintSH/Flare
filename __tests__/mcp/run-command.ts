@@ -1,5 +1,13 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 const runs = (program: string, ...args: string[]) =>
@@ -29,17 +37,20 @@ const quoted = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`
 /**
  * Runs a command as an agent does: copied from an answer, with these paths
  * in place of the one it ends in. Nothing of this computer's own settings
- * for `curl` reaches it.
+ * for `curl` reaches it; its home is `folder`.
  */
 export async function runCommand(
   command: string,
   paths: string[],
   folder: string
 ) {
-  const line = command.replace(/\/path\/to\/\w+$/, () =>
-    paths.map(quoted).join(' ')
+  const notes = await mkdtemp(join(tmpdir(), 'run-command-'))
+  const copied = join(notes, 'command.sh')
+  await writeFile(
+    copied,
+    command.replace(/\/path\/to\/\w+$/, () => paths.map(quoted).join(' '))
   )
-  const child = spawn('sh', ['-c', line], {
+  const child = spawn('sh', [copied], {
     cwd: folder,
     env: { NODE_ENV: 'test', PATH: process.env.PATH, HOME: folder },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -51,7 +62,7 @@ export async function runCommand(
   const code = await new Promise<number | null>((resolve, reject) => {
     child.once('error', reject)
     child.once('close', resolve)
-  })
+  }).finally(() => rm(notes, { recursive: true, force: true }))
   const lines = out.split('\n').filter(Boolean)
   return {
     code,

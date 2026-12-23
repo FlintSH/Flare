@@ -44,6 +44,8 @@ type StoredFile = {
 const world = vi.hoisted(() => ({
   accounts: [] as Account[],
   files: [] as StoredFile[],
+  /** What a batch reads before each file, when it asks again for its access. */
+  tx: {} as object,
 }))
 const mocks = vi.hoisted(() => ({
   accountFilesPage: vi.fn(),
@@ -82,6 +84,7 @@ vi.mock('@/lib/database/prisma', () => {
   })
   return {
     prisma: {
+      $transaction: (work: (tx: object) => unknown) => work(world.tx),
       user: {
         findUnique: async ({ where }: { where: Where }) => {
           const account = world.accounts.find(
@@ -223,6 +226,9 @@ const MODERATED: ToolName[] = [
   'delete_short_link',
 ]
 
+/** The digest of the secret every moderator's token has. */
+const DIGEST = 'digest of its secret'
+
 function principal(
   scopes: string[],
   permissions: readonly string[],
@@ -243,6 +249,7 @@ function principal(
     name: 'Mo',
     scopes,
     credentialKey: `token:${randomUUID()}`,
+    sameSecret: (hash) => hash === DIGEST,
     can: (permission) => hasPermission({ permissions }, permission),
   }
 }
@@ -331,6 +338,71 @@ async function call(
   }
 }
 
+type Held = {
+  token?: Record<string, unknown> | null
+  connection?: Record<string, unknown> | null
+  enabled?: boolean
+  administration?: boolean
+  permissions?: string[]
+}
+/** What the last access check reads through its transaction, as things stand then. */
+function transaction(held: Held = {}) {
+  const {
+    enabled = true,
+    administration = true,
+    permissions = ['content.read'],
+  } = held
+  const value = structuredClone(DEFAULT_CONFIG)
+  value.settings.general.mcp = { enabled, administration }
+  const raw = {
+    $queryRaw: vi.fn(async () => []),
+    apiToken: {
+      findUnique: vi.fn(async () =>
+        held.token === null
+          ? null
+          : {
+              id: 't1',
+              hash: DIGEST,
+              scopes: ['mcp', 'admin:content'],
+              revokedAt: null,
+              expiresAt: null,
+              ...held.token,
+            }
+      ),
+    },
+    agentConnection: {
+      findUnique: vi.fn(async () =>
+        held.connection === null
+          ? null
+          : {
+              revokedAt: null,
+              scopes: ['admin:content'],
+              createdAt: new Date(),
+              ...held.connection,
+            }
+      ),
+    },
+    config: { findUnique: vi.fn(async () => ({ value })) },
+    user: {
+      findUnique: vi.fn(async () => ({
+        roles: [
+          {
+            id: 'mods',
+            name: 'Moderators',
+            description: '',
+            color: '#000000',
+            position: 1,
+            systemKey: null,
+            permissions,
+          },
+        ],
+      })),
+    },
+    role: { findUnique: vi.fn(async () => null) },
+  }
+  return { tx: raw as unknown as Prisma.TransactionClient, raw }
+}
+
 const file = (override: Partial<StoredFile>): StoredFile => ({
   id: 'file-x',
   name: 'notes.txt',
@@ -386,6 +458,9 @@ const samLink = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  world.tx = transaction({
+    permissions: ['content.read', 'content.update', 'content.delete'],
+  }).tx
   world.accounts = [
     {
       id: 'moderator',
@@ -1050,6 +1125,37 @@ describe('what a moderator sees and may do', () => {
     expect(mocks.deleteFile).toHaveBeenCalledTimes(1)
   })
 
+  it.each<[string, string, object, Held, string]>([
+    [
+      'delete_files',
+      'content.delete',
+      {},
+      { permissions: ['content.read', 'content.update'] },
+      "The account's role stopped holding content.delete while the call was running.",
+    ],
+    [
+      'set_file_sharing',
+      'content.update',
+      { visibility: 'public' },
+      { administration: false },
+      'This connection was disconnected, lost the access this call needs',
+    ],
+  ])(
+    '%s ends when the moderator loses its access before a file',
+    async (tool, permission, args, held, reason) => {
+      world.tx = transaction(held).tx
+      const answer = await call(
+        principal(['admin:content'], [permission]),
+        tool,
+        { files: ['file-sam', 'file-sam-locked'], account: 'sam', ...args }
+      )
+      expect(answer.refused).toBe(true)
+      expect(answer.text).toContain(reason)
+      expect(answer.audit.outcome).toBe('denied')
+      expect(services()).toEqual([])
+    }
+  )
+
   it.each([
     ['move_files', { files: ['file-sam'], folder: 'none' }],
     ['tag_files', { files: ['file-sam'], add: ['x'] }],
@@ -1082,69 +1188,6 @@ describe('what a moderator sees and may do', () => {
 })
 
 describe('a slow moderator archive read, rechecked against what moderating needs', () => {
-  type Held = {
-    token?: Record<string, unknown> | null
-    connection?: Record<string, unknown> | null
-    enabled?: boolean
-    administration?: boolean
-    permissions?: string[]
-  }
-  /** The transaction the reader's locked recheck hands the hook, as things stand then. */
-  function transaction(held: Held = {}) {
-    const {
-      enabled = true,
-      administration = true,
-      permissions = ['content.read'],
-    } = held
-    const value = structuredClone(DEFAULT_CONFIG)
-    value.settings.general.mcp = { enabled, administration }
-    const raw = {
-      $queryRaw: vi.fn(async () => []),
-      apiToken: {
-        findUnique: vi.fn(async () =>
-          held.token === null
-            ? null
-            : {
-                id: 't1',
-                scopes: ['mcp', 'admin:content'],
-                revokedAt: null,
-                expiresAt: null,
-                ...held.token,
-              }
-        ),
-      },
-      agentConnection: {
-        findUnique: vi.fn(async () =>
-          held.connection === null
-            ? null
-            : {
-                revokedAt: null,
-                scopes: ['admin:content'],
-                createdAt: new Date(),
-                ...held.connection,
-              }
-        ),
-      },
-      config: { findUnique: vi.fn(async () => ({ value })) },
-      user: {
-        findUnique: vi.fn(async () => ({
-          roles: [
-            {
-              id: 'mods',
-              name: 'Moderators',
-              description: '',
-              color: '#000000',
-              position: 1,
-              systemKey: null,
-              permissions,
-            },
-          ],
-        })),
-      },
-      role: { findUnique: vi.fn(async () => null) },
-    }
-    return { tx: raw as unknown as Prisma.TransactionClient, raw }
-  }
   const ENDED =
     "This connection was disconnected, lost the access to other accounts' content this call needs, or administration through MCP was turned off while the call was running."
 
@@ -1206,6 +1249,11 @@ describe('a slow moderator archive read, rechecked against what moderating needs
         'its token was revoked',
         () => principal(['admin:content'], ['content.read']),
         { token: { revokedAt: new Date() } },
+      ],
+      [
+        'its token was given another secret',
+        () => principal(['admin:content'], ['content.read']),
+        { token: { hash: 'digest of the new one' } },
       ],
       [
         'its token lost the moderation scope',

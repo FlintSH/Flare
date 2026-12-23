@@ -6,42 +6,56 @@ import { WHOLE_FILE_MAX_BYTES } from '@/lib/uploads/part-size'
  *
  * A small file goes in one request. A larger one goes in parts, four side by
  * side, each small enough for the proxies the web app works behind, and only
- * the parts Flare is missing. So running the command again carries on where
- * it stopped, and answers what is stored already without sending it again. A
- * file is known by its path and a checksum of its contents: one that changed
- * in between is another file. It prints one line for each file and fails
- * unless every one arrived.
+ * the parts Flare is missing, so running the command again carries on where
+ * it stopped. A file is known by its path and a checksum of its contents: one
+ * that changed in between is another file. It prints one line for each file
+ * and fails unless every one arrived.
+ *
+ * What it sends lies in the folders it was given. A link in one of them is
+ * skipped, and so is a name with a line break in it, which would read as the
+ * path of another file; both say so.
  *
  * An agent copies this out of a JSON answer, so it holds no backslash and no
  * line break, which JSON would escape, and no single quote, which would end
  * the quotes around it.
  */
 const SEND_SCRIPT = [
-  'u=$1; shift;',
+  // What an answer names is never expanded into file names.
+  'u=$1; shift; set -f;',
   // `echo` may read a backslash in a name, and `printf` needs one for a line
   // break, so the break is taken from what `echo` prints.
   'e=$(echo; echo .); e=${e%.}; say() { printf %s "$*$e"; };',
+  // What runs in the background ignores Ctrl-C, so it is passed on.
+  '[ -t 2 ] && trap "kill 0" INT;',
+  // Flare answers in one line. A proxy may answer something else around it.
+  'ask() { curl "$@" | grep -E "^(uploaded|failed|parts) " | tail -n 1; };',
   // send FILE NAME: one file, and one line saying what became of it.
-  'send() { f=$1 n=$2 t=0 l= r="failed (this file cannot be read)"; k=$(cksum <"$f") && r= s=$((${k#* }));',
+  'send() { f=$1 n=$2 t=0 h=-1 r="failed (this file cannot be read)"; k=$(cksum <"$f") && r= s=$((${k#* }));',
   'set -- -sS --retry 4 -H Expect: -H Accept:text/plain --form-string "path=$n" --form-string "size=$s" --form-string "key=$k";',
   // Read from standard input, a file has no name for curl to tell its type by.
   // Saying so lets Flare go by the bytes and by the name in `path`.
-  `[ "$r" ] || [ $s -gt ${WHOLE_FILE_MAX_BYTES} ] || r=$(curl "$@" -F "file=@-;filename=file;type=application/octet-stream" "$u" <"$f" | tail -n 1);`,
-  // Without an answer yet: ask which parts to send, send them, ask again. If
-  // nothing arrived in between, say that smaller ones may be needed.
+  `[ "$r" ] || [ $s -gt ${WHOLE_FILE_MAX_BYTES} ] || r=$(ask "$@" -F "file=@-;filename=file;type=application/octet-stream" "$u" <"$f");`,
+  // Without an answer yet: ask which parts to send, send them, ask again. Only
+  // more of the file than ever before counts as progress, so this ends.
   'until case $r in uploaded*|failed*) ;; *) [ $t -gt 4 ] && r="failed (it did not get through: try the same command again)" ;; esac; do',
-  'r=$(curl "$@" "$u/parts" | tail -n 1);',
-  'if [ "$r" = "$l" ]; then t=$((t+1)); set -- "$@" --form-string small=1; else t=0; fi;',
-  'l=$r p=${r#* } b=${r#* * } i=0; case $r in uploaded*|failed*) ;;',
-  'parts*) say "$n: ${p%% *}%" >&2; for q in ${b#* }; do',
-  'dd if="$f" bs="${b%% *}" skip=$((${q#*/}-1)) count=1 2>/dev/null |',
-  'curl -fsS --retry 4 -H Expect: -H Content-Type:application/octet-stream -X PUT --data-binary @- "$u/parts/$q" &',
+  't=$((t+1)); r=$(ask "$@" "$u/parts"); case $r in uploaded*|failed*) ;; parts*) b=${r#* }; a=${b%% *}; b=${b#* }; z=${b%% *};',
+  // What bash computes it also runs, so only digits get there.
+  'case $a$z in *[!0-9]*) a=0 z=0 ;; esac; if [ $a -gt $h ]; then t=0 h=$a; fi;',
+  // Nothing arrived since the last time: smaller parts may be needed.
+  'if [ $t = 1 ]; then set -- "$@" --form-string small=1; fi;',
+  'say "$n: $((a*100/s))%" >&2; i=0; for q in ${b#* }; do case ${q##*/} in *[!0-9]*) continue ;; esac;',
+  'dd if="$f" bs=$z skip=$((${q##*/}-1)) count=1 2>/dev/null |',
+  'curl -fsS --retry 4 -H Expect: -H Content-Type:application/octet-stream -X PUT --data-binary @- "$u/parts/$q" >/dev/null &',
   'i=$((i+1)); [ $((i%4)) -gt 0 ] || wait; done; wait ;; *) sleep 5 ;; esac; done; say "$r $n"; };',
-  // Every file under every path, named from the path's own folder.
-  'for p do d=$(cd "$(dirname -- "$p")" && pwd) && find -H "$d/./$(basename -- "$p")" -type f || say "$p"; done |',
-  '{ i=0; while IFS= read -r f; do send "$f" "${f#*/./}" & i=$((i+1)); [ $((i%4)) -gt 0 ] || wait; done; wait; } |',
-  '{ n=0 x=0; while IFS= read -r l; do say "$l"; case $l in uploaded*) n=$((n+1)) ;; *) x=$((x+1)) ;; esac; done;',
-  'say "$n uploaded, $x failed"; [ $n -gt 0 ] && [ $x = 0 ]; }',
+  // Everything to send, named from the folder each path is in. A line that
+  // starts with a mark in place of a slash is about one that cannot be.
+  'for p do case $PWD$p in *"$e"*) say "?" ;; *) d=$(CDPATH= cd -- "$(dirname -- "$p")/" && pwd) &&',
+  'find -H "$d/./$(basename -- "$p")" -name "*$e*" -prune -exec echo "?$p" ";" -o "(" -type f -o -type l ")" -print || say "!$p" ;; esac; done |',
+  '{ i=0; while IFS= read -r f; do n=${f#*/./}; case $f in "?"*) say "failed (a line break in a name) ${f#?}" ;; "!"*) say "failed (this file cannot be read) ${f#?}" ;; *)',
+  'case $n in */*) [ -L "$f" ] && say "skipped (a link) $n" && continue ;; esac;',
+  'send "$f" "$n" & i=$((i+1)); [ $((i%4)) -gt 0 ] || wait ;; esac; done; wait; } |',
+  '{ n=0 k=0 x=0; while IFS= read -r l; do say "$l"; case $l in uploaded*) n=$((n+1)) ;; skipped*) k=$((k+1)) ;; *) x=$((x+1)) ;; esac; done;',
+  'say "$n uploaded, $k skipped, $x failed"; [ $n -gt 0 ] && [ $x = 0 ]; }',
 ].join(' ')
 
 /** The command for one upload URL, with the paths still to be filled in. */

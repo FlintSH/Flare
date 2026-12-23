@@ -73,7 +73,7 @@ Everything that narrows the library is in the search field at its top: the words
 
 ### Search
 
-Type in **Search files** to narrow the library as you type. You don’t need to press Enter. Searches find matches in filenames and extracted OCR text. Matching ignores capitalization. Search does not read the contents of every text file, PDF, or document: searchable content comes from image text that Flare has extracted.
+Type in **Search files** to narrow the library as you type. You don’t need to press Enter. Searches find matches in filenames and extracted OCR text. Matching ignores capitalization and takes every character as it is, so `a_b` finds `a_b.png` and not `axb.png`. Search does not read the contents of every text file, PDF, or document: searchable content comes from image text that Flare has extracted.
 
 When your administrator has turned on [visual search](../admin/#visual-search), searches also find images and videos by what they show. Describe the picture in a few English words, such as `lighthouse`, `coffee cup` or `city at night`, and the library includes the closest matches, even ones named `IMG_4102.jpg` with no text in them. A video matches when any part of it does. These matches are by resemblance, so the library shows only close ones, and a search for a file name or code, such as `IMG_4102`, matches names only. Files appear once Flare has indexed them, usually within 15 seconds of uploading; older files need an administrator to choose **Index existing files**.
 

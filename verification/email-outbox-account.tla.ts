@@ -7,9 +7,9 @@
  *   (`activeLeases <= CONCURRENCY`) with `leaseId` fencing across lease expiry
  *   and stale workers.
  * - `retryMail` never revives an orphaned (`tokenId === null`), consumed,
- *   expired, mismatched, or feature-disabled account link, whether the
- *   settings screen asks or an agent for many messages at once
- *   (`retry_emails`), which calls it for each.
+ *   expired, mismatched, or feature-disabled account link, and neither does
+ *   `retryMails`, which an agent asks for many messages at once
+ *   (`retry_emails`): both leave that to `retryable`.
  * - `enrollEmail` and `resendVerification` read current config via
  *   `getEmailConfigForUpdate(tx)` inside the transaction under `lockSettings`,
  *   preventing stale-config enqueues after `saveEmailConfig` disables email.
@@ -236,7 +236,7 @@ export const deliverMail = (
 }
 
 /**
- * Fixed `retryMail`:
+ * Fixed `retryMail`, and `retryMails` for one of its messages (`retryable`):
  * - Checks `emailEnabled` and `emailLinkAvailable(config, mail.purpose)`.
  * - Requires non-null `tokenId` for link purposes (`else if (isEmailLinkPurpose) return false`).
  * - Verifies token is unconsumed, unexpired, and matches recipient/userId/purpose.

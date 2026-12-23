@@ -1,4 +1,4 @@
-import { type MailOutbox, Prisma } from '@prisma/client'
+import { type EmailToken, type MailOutbox, Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 
 import { lockMailBudget, lockMailClaims } from '@/lib/database/locks'
@@ -309,14 +309,17 @@ export async function cleanupMail(config: EmailConfig): Promise<void> {
   await prisma.emailRateLimit.deleteMany({ where: { resetAt: { lt: now } } })
 }
 
-/** A manual retry never revives an expired/revoked account link. */
-export async function retryMail(id: string): Promise<boolean> {
-  const config = await getEmailConfig()
-  if (!config.enabled) throw new EmailHttpError('Email delivery is disabled.')
-  const now = new Date()
-  const mail = await prisma.mailOutbox.findUnique({ where: { id } })
+/**
+ * Whether a message that failed can still do what it says. A manual retry
+ * never revives an expired/revoked account link.
+ */
+function retryable(
+  config: EmailConfig,
+  mail: MailOutbox,
+  token: EmailToken | null,
+  now: Date
+): boolean {
   if (
-    !mail ||
     mail.status !== 'failed' ||
     !mail.payload ||
     (mail.expiresAt && mail.expiresAt <= now)
@@ -327,36 +330,98 @@ export async function retryMail(id: string): Promise<boolean> {
     !emailLinkAvailable(config, mail.purpose)
   )
     return false
-  if (mail.tokenId) {
-    const token = await prisma.emailToken.findUnique({
-      where: { id: mail.tokenId },
-    })
-    if (
-      !token ||
-      token.consumedAt ||
-      token.expiresAt <= now ||
-      token.email !== mail.recipient ||
-      token.userId !== mail.userId ||
-      token.purpose !== mail.purpose
-    )
-      return false
-  } else if (isEmailLinkPurpose(mail.purpose)) {
-    // A deleted token sets tokenId to null. Never revive its orphaned account link.
-    return false
-  }
+  // A deleted token sets tokenId to null. Never revive its orphaned account link.
+  if (!mail.tokenId) return !isEmailLinkPurpose(mail.purpose)
+  return Boolean(
+    token &&
+    !token.consumedAt &&
+    token.expiresAt > now &&
+    token.email === mail.recipient &&
+    token.userId === mail.userId &&
+    token.purpose === mail.purpose
+  )
+}
+
+/** What puts a failed message back in the queue. */
+const queuedAgain = (config: EmailConfig, now: Date) => ({
+  status: 'pending',
+  attempts: 0,
+  maxAttempts: config.delivery.maxAttempts,
+  availableAt: now,
+  lastError: null,
+  leaseUntil: null,
+  leaseId: null,
+})
+
+/** The email settings, for a retry that needs sending to be on. */
+async function sendingConfig(): Promise<EmailConfig> {
+  const config = await getEmailConfig()
+  if (!config.enabled) throw new EmailHttpError('Email delivery is disabled.')
+  return config
+}
+
+export async function retryMail(id: string): Promise<boolean> {
+  const config = await sendingConfig()
+  const now = new Date()
+  const mail = await prisma.mailOutbox.findUnique({ where: { id } })
+  if (!mail) return false
+  const token = mail.tokenId
+    ? await prisma.emailToken.findUnique({ where: { id: mail.tokenId } })
+    : null
+  if (!retryable(config, mail, token, now)) return false
   const result = await prisma.mailOutbox.updateMany({
     where: { id, status: 'failed' },
-    data: {
-      status: 'pending',
-      attempts: 0,
-      maxAttempts: config.delivery.maxAttempts,
-      availableAt: now,
-      lastError: null,
-      leaseUntil: null,
-      leaseId: null,
-    },
+    data: queuedAgain(config, now),
   })
   return result.count === 1
+}
+
+/** Failed messages read at a time while looking for those a retry can send. */
+const FAILED_PAGE = 500
+
+/**
+ * Puts several failed messages back in the queue, all in one step: those
+ * named, or without names the newest that can still be sent, up to `limit`.
+ * `check` is the caller's last word, asked in the same transaction before
+ * anything is written. `more` says that others could be sent as well.
+ */
+export async function retryMails(
+  { ids, limit }: { ids?: readonly string[]; limit: number },
+  check: (tx: Prisma.TransactionClient) => Promise<void>
+): Promise<{ queued: string[]; more: boolean }> {
+  const config = await sendingConfig()
+  return prisma.$transaction(
+    async (tx) => {
+      await check(tx)
+      const now = new Date()
+      const found: string[] = []
+      let after: string | undefined
+      do {
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each page starts after the last one
+        const failed = await tx.mailOutbox.findMany({
+          where: { status: 'failed', ...(ids && { id: { in: [...ids] } }) },
+          include: { token: true },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: FAILED_PAGE,
+          ...(after && { cursor: { id: after }, skip: 1 }),
+        })
+        for (const { token, ...mail } of failed)
+          if (retryable(config, mail, token, now)) found.push(mail.id)
+        after = failed.length === FAILED_PAGE ? failed.at(-1)!.id : undefined
+      } while (after && found.length <= limit)
+      const queued = await tx.mailOutbox.updateManyAndReturn({
+        where: { id: { in: found.slice(0, limit) }, status: 'failed' },
+        data: queuedAgain(config, now),
+        select: { id: true },
+      })
+      const sent = new Set(queued.map(({ id }) => id))
+      return {
+        queued: found.filter((id) => sent.has(id)),
+        more: found.length > limit,
+      }
+    },
+    { timeout: 30_000, maxWait: 10_000 }
+  )
 }
 
 /** Tests are admitted and recorded like all other messages, then sent immediately. */

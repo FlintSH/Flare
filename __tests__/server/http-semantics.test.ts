@@ -1,7 +1,15 @@
 import { createApp } from '@/server/app'
 import { Prisma } from '@prisma/client'
 import { gunzipSync } from 'node:zlib'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
 import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
@@ -241,6 +249,33 @@ describe('server errors', () => {
       'Unhandled server error on GET /owner/file.txt',
       outage
     )
+  })
+
+  it('keeps the secret of a transfer URL out of the log', async () => {
+    const log = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
+    const settings = vi.spyOn(shellConfig.settings.general, 'mcp', 'get')
+    onTestFinished(() => settings.mockRestore())
+    settings.mockImplementation(() => {
+      throw outage
+    })
+    for (const [method, path, logged] of [
+      ['GET', '/SECRET', '/...'],
+      ['POST', '/SECRET/parts', '/.../parts'],
+      ['PUT', '/SECRET/parts/upload/1', '/.../parts/upload/1'],
+      ['GET', '/SECRET/files/photo', '/.../files/photo'],
+    ]) {
+      log.mockClear()
+      const response = await send(`/api/mcp/transfer${path}`, {
+        method,
+        ...(method !== 'GET' && { body: 'x' }),
+      })
+      expect(response.status).toBe(500)
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        `Unhandled server error on ${method} /api/mcp/transfer${logged}`,
+        outage
+      )
+      expect(await response.text()).not.toContain('SECRET')
+    }
   })
 
   it('answers API and data paths with JSON', async () => {

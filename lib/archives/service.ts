@@ -481,8 +481,11 @@ async function sniffType(diskPath: string, name = '') {
     const buffer = Buffer.alloc(4100)
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
     const detected = await fileTypeFromBuffer(buffer.subarray(0, bytesRead))
-    if (detected) return detected.mime
-    return typeFromName(name) ?? 'application/octet-stream'
+    return (
+      typeFromName(name, detected?.mime) ??
+      detected?.mime ??
+      'application/octet-stream'
+    )
   } finally {
     await file.close()
   }

@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
@@ -80,12 +81,21 @@ const UNBOUND = 'a connection that is not bound to a profile'
  * in its place, as a refusal says them; null for a connection that chooses
  * its own. A token bound to an upload profile, or one that carries upload
  * settings of its own, uploads with settings it did not choose, so no tool
- * lets it change what decides how uploads behave.
+ * lets it change what decides how uploads behave. Given the transaction that
+ * saves, which holds the token's row, it goes by the token as it is there:
+ * its owner may have fixed its uploads since the call began.
  */
-export async function fixedUploads({
-  user,
-}: AgentPrincipal): Promise<{ why: string; instead: string } | null> {
-  const token = user.apiToken
+export async function fixedUploads(
+  { user }: AgentPrincipal,
+  tx?: Prisma.TransactionClient
+): Promise<{ why: string; instead: string } | null> {
+  const token =
+    tx && user.apiToken
+      ? await tx.apiToken.findUnique({
+          where: { id: user.apiToken.id },
+          select: { profileId: true, uploadOptions: true },
+        })
+      : user.apiToken
   if (!token || !tokenFixesUploads(token)) return null
   const id = token.profileId
   if (!id)
@@ -93,7 +103,7 @@ export async function fixedUploads({
       why: "This token's upload settings are fixed",
       instead: 'a connection whose upload settings are not fixed',
     }
-  const profile = await prisma.uploadProfile.findFirst({
+  const profile = await (tx ?? prisma).uploadProfile.findFirst({
     where: { id, userId: user.id },
     select: { name: true },
   })
@@ -468,12 +478,15 @@ const updateProfileTool = defineTool({
     const defaults = UPLOAD_DEFAULT_ARGUMENTS.filter(
       (argument) => args[argument] !== undefined
     )
-    const fixed = defaults.length ? await fixedUploads(principal) : null
-    if (fixed)
-      throw new ToolError(
-        `${fixed.why}, so it cannot change ${named(defaults)}, which ${defaults.length > 1 ? 'decide' : 'decides'} how uploads behave. Leave ${defaults.length > 1 ? 'them' : 'it'} out, or use ${fixed.instead}.`,
-        'denied'
-      )
+    const refuseFixedDefaults = async (tx?: Prisma.TransactionClient) => {
+      const fixed = defaults.length ? await fixedUploads(principal, tx) : null
+      if (fixed)
+        throw new ToolError(
+          `${fixed.why}, so it cannot change ${named(defaults)}, which ${defaults.length > 1 ? 'decide' : 'decides'} how uploads behave. Leave ${defaults.length > 1 ? 'them' : 'it'} out, or use ${fixed.instead}.`,
+          'denied'
+        )
+    }
+    await refuseFixedDefaults()
     requireNamedAction(
       context,
       DEFAULT_EXPIRY_EFFECTS,
@@ -560,6 +573,7 @@ const updateProfileTool = defineTool({
           updateProfileSettings(account, settings, async (_account, tx) => {
             await check?.(tx)
             await recheck(tx)
+            await refuseFixedDefaults(tx)
           }),
       })
     if (avatar !== undefined)

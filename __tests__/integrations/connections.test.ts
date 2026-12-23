@@ -37,7 +37,7 @@ const db = vi.hoisted(() => ({
     user: { findUnique: vi.fn() },
     vaultFolder: { findFirst: vi.fn() },
     vaultTag: { count: vi.fn() },
-    webhook: { findFirst: vi.fn(), update: vi.fn() },
+    webhook: { delete: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
   },
 }))
 vi.mock('@/lib/database/prisma', () => ({
@@ -714,6 +714,20 @@ describe('update-token', () => {
   })
 })
 
+/**
+ * Which one-time URLs it drops: those that show the secret of what it is
+ * about. Others of the account wait on.
+ */
+const forgotten = () =>
+  db.tx.agentTransfer.deleteMany.mock.calls
+    .map(([{ where }]) => where)
+    .filter(({ kind }) => kind === 'secret')
+const showing = (id: string) => ({
+  userId: 'owner',
+  kind: 'secret',
+  options: { path: ['of'], equals: id },
+})
+
 describe('delete-token', () => {
   const remove = (id = 'token') => run({ action: 'delete-token', id })
 
@@ -725,6 +739,7 @@ describe('delete-token', () => {
       where: { id: 'token', userId: 'owner' },
     })
     expect(transferDeletes()).toEqual(['token:token'])
+    expect(forgotten()).toEqual([showing('token')])
     expect(locks()).toEqual(['integrations'])
   })
 
@@ -734,6 +749,22 @@ describe('delete-token', () => {
     expect(error).toBeInstanceOf(IntegrationError)
     expect([error.status, error.message]).toEqual([400, 'Token not found.'])
     expect(transferDeletes()).toEqual([])
+    expect(forgotten()).toEqual([])
+  })
+})
+
+describe('revoke-token', () => {
+  it('drops the URL that would still show its secret, and no other', async () => {
+    db.tx.apiToken.updateMany.mockResolvedValue({ count: 1 })
+    await run({ action: 'revoke-token', id: 'token' })
+    expect(db.tx.agentTransfer.deleteMany.mock.calls).toEqual([
+      [{ where: showing('token') }],
+    ])
+
+    db.tx.agentTransfer.deleteMany.mockClear()
+    db.tx.apiToken.updateMany.mockResolvedValue({ count: 0 })
+    await refusal(run({ action: 'revoke-token', id: 'theirs' }))
+    expect(forgotten()).toEqual([])
   })
 })
 
@@ -764,9 +795,10 @@ describe('rotate-token', () => {
       select: expect.not.objectContaining({ hash: true }),
     })
     expect(JSON.stringify(result.token)).not.toContain(result.secret)
-    // What an agent made with the old secret goes with it. The token lives on,
-    // so none in use is passed over, and waiting for it takes the account first.
-    expect(waitedFor()).toEqual([OWN_URLS])
+    // What an agent made with the old secret goes with it, and so does the
+    // URL that would show it. The token lives on, so none in use is passed
+    // over, and waiting for it takes the account first.
+    expect(waitedFor()).toEqual([OWN_URLS, showing('token')])
     expect(transferDeletes()).toEqual([])
     expect(locks()).toEqual(['account', 'integrations'])
   })
@@ -830,7 +862,7 @@ describe('rotate-token', () => {
       expect(result.download.content).not.toContain('profileId')
       expect(result.download.filename).toMatch(/^alice-example-/)
       expect(result.token).toMatchObject({ id: 'token', tool })
-      expect(waitedFor()).toEqual([OWN_URLS])
+      expect(waitedFor()).toEqual([OWN_URLS, showing('token')])
     }
   )
 
@@ -1065,6 +1097,8 @@ describe('rotate-webhook-secret', () => {
     expect(db.tx.webhook.findFirst).toHaveBeenCalledWith({
       where: { id: 'hook', userId: 'owner' },
     })
+    // A URL that still showed the secret before this one would mislead.
+    expect(forgotten()).toEqual([showing('hook')])
     expect(locks()).toEqual(['integrations', 'webhooks'])
   })
 
@@ -1075,6 +1109,18 @@ describe('rotate-webhook-secret', () => {
         .message
     ).toBe('Webhook not found.')
     expect(db.tx.webhook.update).not.toHaveBeenCalled()
+    expect(forgotten()).toEqual([])
+  })
+})
+
+describe('delete-webhook', () => {
+  it('drops the URL that would still show its signing secret', async () => {
+    db.tx.webhook.findFirst.mockResolvedValue({ id: 'hook' })
+    await run({ action: 'delete-webhook', id: 'hook' })
+    expect(db.tx.webhook.delete).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'hook' },
+    })
+    expect(forgotten()).toEqual([showing('hook')])
   })
 })
 

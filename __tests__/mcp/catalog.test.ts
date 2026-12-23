@@ -587,6 +587,10 @@ const DESIGN: Record<
   save_webhook: {
     scopes: ['integrations:write'],
     permissions: ['webhooks.manage'],
+    // A webhook reports the details of every upload to another address.
+    effects: {
+      report_uploads: { scopes: ['files:read'], permissions: ['files.read'] },
+    },
   },
   delete_integration: {
     scopes: ['integrations:write'],
@@ -1062,6 +1066,7 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         'test-webhook',
         'retry-delivery',
       ],
+      effects: { report_uploads: { actions: ['viewFiles'] } },
     },
     delete_integration: {
       anyOfEffects: true,

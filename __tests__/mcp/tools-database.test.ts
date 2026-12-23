@@ -236,12 +236,14 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
     })
 
   /**
-   * Runs `change` in a transaction of its own that has taken `lock`, starts
-   * the work, and commits once the work is waiting for it.
+   * Runs `change` in a transaction of its own, starts the work, and commits
+   * once the work is waiting for it. `then` is part of that transaction too,
+   * run while the work waits.
    */
   async function whileWaiting<T>(
     change: (tx: Prisma.TransactionClient) => Promise<unknown>,
-    work: () => Promise<T>
+    work: () => Promise<T>,
+    then?: (tx: Prisma.TransactionClient) => Promise<unknown>
   ): Promise<T> {
     let started!: () => void
     const changed = new Promise<void>((resolve) => (started = resolve))
@@ -252,6 +254,7 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
         await change(tx)
         started()
         await go
+        await then?.(tx)
       },
       { timeout: 20_000 }
     )
@@ -586,6 +589,147 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
       expect(await prisma.agentUpload.count()).toBe(0)
     })
 
+    it.each<[string, string, Record<string, unknown>]>([
+      ['a URL for uploads', 'create_upload_url', {}],
+      ['a URL for downloads', 'create_download_url', { files: ['kept'] }],
+      ['a token', 'save_api_token', { name: 'Late' }],
+      ['a new secret', 'save_api_token', { token: 'Laptop', new_secret: true }],
+      [
+        'a webhook',
+        'save_webhook',
+        { name: 'Late', url: 'https://localhost/hook' },
+      ],
+    ])(
+      'makes %s no more for a call signed in with a secret replaced while it waits',
+      async (_what, name, args) => {
+        vi.stubEnv('FLARE_WEBHOOK_ALLOW_PRIVATE_NETWORK', 'true')
+        await prisma.file.create({ data: file('kept') })
+        const before = await rows()
+        const next = 'flr_tools-suite-agent-token-after-it-was-replaced-'
+        const text = await whileWaiting(
+          // As the browser gives the agent's own token a new secret.
+          async (tx) => {
+            await locks.lockUserRow(tx, 'alex')
+            await locks.lockIntegrationChanges(tx, 'alex')
+            await tx.apiToken.update({
+              where: { id: 'token-agent' },
+              data: { hash: tokens.hashApiToken(next) },
+            })
+          },
+          () => refusal(name, args)
+        )
+        expect(text).toContain('This connection was disconnected')
+        const after = await rows()
+        expect(after.transfers).toEqual([])
+        expect(after.webhooks).toEqual([])
+        expect(after.tokens.map(({ id }) => id)).toEqual(
+          before.tokens.map(({ id }) => id)
+        )
+        expect(await signsIn(LAPTOP)).not.toBeNull()
+        // The new secret goes on where the earlier one stopped.
+        await answered(name, args, next)
+      }
+    )
+
+    it.each<[string, string, Record<string, unknown>]>([
+      ['a token', 'save_api_token', { name: 'Free' }],
+      ['a new secret', 'save_api_token', { token: 'Laptop', new_secret: true }],
+      ['an upload profile', 'save_upload_profile', { name: 'Free' }],
+      [
+        'a changed profile',
+        'save_upload_profile',
+        { profile: 'Old', name: 'New' },
+      ],
+      ['a deleted profile', 'delete_upload_profile', { profile: 'Old' }],
+      ['an upload default', 'update_profile', { randomize_file_urls: true }],
+    ])(
+      'saves nothing of %s once the token is bound to a profile while the call waits',
+      async (_what, name, args) => {
+        await prisma.apiToken.update({
+          where: { id: 'token-agent' },
+          data: { scopes: { push: 'account:write' } },
+        })
+        const bound = await prisma.uploadProfile.create({
+          data: { userId: 'alex', name: 'Kiosk', options: {} },
+        })
+        await prisma.uploadProfile.create({
+          data: { userId: 'alex', name: 'Old', options: {} },
+        })
+        const state = async () => ({
+          tokens: (await rows()).tokens.map(({ id, hash }) => ({ id, hash })),
+          profiles: await prisma.uploadProfile.findMany({
+            orderBy: { id: 'asc' },
+          }),
+          account: await prisma.user.findUnique({
+            where: { id: 'alex' },
+            select: { randomizeFileUrls: true },
+          }),
+        })
+        const before = await state()
+        const text = await whileWaiting(
+          // As the browser saves an edit of the agent's own token.
+          async (tx) => {
+            await locks.lockIntegrationChanges(tx, 'alex')
+            await tx.apiToken.update({
+              where: { id: 'token-agent' },
+              data: { profileId: bound.id },
+            })
+          },
+          () => refusal(name, args)
+        )
+        expect(text).toContain('bound to the upload profile "Kiosk"')
+        expect(await state()).toEqual(before)
+        expect(await prisma.agentTransfer.count()).toBe(0)
+      }
+    )
+
+    it('shows no secret that was replaced, or whose token or webhook is gone', async () => {
+      vi.stubEnv('FLARE_WEBHOOK_ALLOW_PRIVATE_NETWORK', 'true')
+      const secret = async (name: string, args: Record<string, unknown>) =>
+        String((await answered(name, args)).answer.secret_url)
+      const status = async (url: string) => (await fetchUrl(url)).status
+      const other = await secret('save_api_token', { name: 'Other' })
+
+      const first = await secret('save_api_token', { name: 'Backups' })
+      const second = await secret('save_api_token', {
+        token: 'Backups',
+        new_secret: true,
+      })
+      expect(await status(first)).toBe(404)
+      const shown = await fetchUrl(second)
+      expect(await signsIn((await shown.text()).trim())).not.toBeNull()
+      const third = await secret('save_api_token', {
+        token: 'Backups',
+        new_secret: true,
+      })
+      await answered('delete_integration', { token: 'Backups' })
+      expect(await status(third)).toBe(404)
+
+      const hook = { name: 'Builds', url: 'https://localhost/hook' }
+      const signing = await secret('save_webhook', hook)
+      const newer = await secret('save_webhook', {
+        webhook: 'Builds',
+        new_secret: true,
+      })
+      expect(await status(signing)).toBe(404)
+      await answered('delete_integration', { webhook: 'Builds' })
+      expect(await status(newer)).toBe(404)
+
+      // Revoking one in the browser, which keeps its row, does the same.
+      const { runIntegrationCommand } =
+        await import('@/lib/integrations/service')
+      const revoked = await secret('save_api_token', { name: 'Trip' })
+      const { id } = await prisma.apiToken.findFirstOrThrow({
+        where: { name: 'Trip' },
+      })
+      await runIntegrationCommand(
+        { id: 'alex', permissions: ['tokens.manage'] },
+        { action: 'revoke-token', id }
+      )
+      expect(await status(revoked)).toBe(404)
+      expect(await status(other)).toBe(200)
+    })
+
     it('moves a token to no profile that does what the connection may not', async () => {
       const profile = (name: string, options: Prisma.InputJsonObject) =>
         prisma.uploadProfile.create({ data: { userId: 'alex', name, options } })
@@ -781,6 +925,10 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
         ['report', 'scan'],
       ],
       ['a percent sign', { query: '100%' }, ['notes']],
+      ['an underscore', { query: 'p_2' }, ['clip']],
+      ['signs that stand for no other text', { query: 'h%day' }, []],
+      ['nor for another letter', { query: 'c_ip' }, []],
+      ['a backslash', { query: '\\' }, []],
       ['a family of types', { type: 'image' }, ['photo', 'scan']],
       ['a family with its slash', { type: 'Video/' }, ['clip']],
       ['one type', { type: 'application/pdf' }, ['report']],
@@ -805,12 +953,18 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
       ['an agent', { uploaded_by: 'agent' }, ['notes', 'scan']],
       ['a person', { uploaded_by: 'person' }, ['clip', 'photo', 'report']],
       [
-        'times in another zone',
+        'times in another zone, without the last one',
         {
           uploaded_after: '2026-05-04T01:30:00+02:00',
           uploaded_before: '2026-05-04T02:00:00+02:00',
         },
-        ['clip', 'photo'],
+        ['photo'],
+      ],
+      ['a day on', { uploaded_after: '2026-05-04' }, ['clip', 'notes']],
+      [
+        'the days before one',
+        { uploaded_before: '2026-05-04' },
+        ['photo', 'report', 'scan'],
       ],
       [
         'several at once',
@@ -858,7 +1012,7 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
             .sort()
         ).toEqual(expected)
         expect((await answered('tag_files', change)).answer.matched).toEqual({
-          changed: expected.length,
+          ok: expected.length,
         })
         expect(await seen()).toEqual(expected)
       }
@@ -937,9 +1091,230 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
       expect(await seen()).toEqual([])
       await prisma.file.delete({ where: { id: 'log-last' } })
       expect((await answered('tag_files', change)).answer.matched).toEqual({
-        changed: 1000,
+        ok: 1000,
       })
       expect(await seen()).toHaveLength(1000)
+      const moved = { matching: change.matching, expected_total: 1000 }
+      expect(
+        (await answered('move_files', { ...moved, folder: 'Work/Reports' }))
+          .answer
+      ).toEqual({ moved: 1000, folder: 'Work/Reports' })
+      expect(await prisma.file.count({ where: { folderId: 'reports' } })).toBe(
+        1001
+      )
+    })
+
+    it('move all files or none, and tag all files or none, when one goes meanwhile', async () => {
+      await prisma.file.createMany({
+        data: Array.from({ length: 250 }, (_, index) =>
+          file(`log-${index}`, { mimeType: 'text/x-log' })
+        ),
+      })
+      const change = { matching: { type: 'text/x-log' } }
+      for (const [left, name, rest] of [
+        [250, 'move_files', { folder: 'Work' }],
+        [249, 'tag_files', { add: ['Seen'] }],
+      ] as const) {
+        const said = await whileWaiting(
+          async (tx) => {
+            await locks.lockUserRow(tx, 'alex')
+            await tx.file.delete({ where: { id: `log-${left - 1}` } })
+          },
+          () => refusal(name, { ...change, expected_total: left, ...rest })
+        )
+        expect(said).toMatch(/no longer available|unavailable/)
+      }
+      expect(await prisma.file.count({ where: { folderId: 'work' } })).toBe(1)
+      expect(await seen()).toEqual([])
+    })
+
+    it.each<
+      [
+        string,
+        (tx: Prisma.TransactionClient) => Promise<unknown>,
+        string,
+        string | undefined,
+      ]
+    >([
+      [
+        'the connection may not any more',
+        (tx) =>
+          tx.apiToken.update({
+            where: { id: 'token-agent' },
+            data: { scopes: ['mcp', 'files:read'] },
+          }),
+        'This connection was disconnected',
+        'denied',
+      ],
+      [
+        'the role may not any more',
+        async (tx) => {
+          await tx.role.update(everyoneWithout('files.share'))
+        },
+        "The account's role stopped holding files.share",
+        'denied',
+      ],
+      [
+        'it no longer matches',
+        (tx) =>
+          tx.file.update({
+            where: { id: 'photo' },
+            data: { mimeType: 'application/pdf' },
+          }),
+        'It no longer matched the filters when its turn came.',
+        'success',
+      ],
+    ])(
+      'leave a file whose turn comes when %s',
+      async (_what, change, reason, outcome) => {
+        await prisma.apiToken.update({
+          where: { id: 'token-agent' },
+          data: { scopes: ['mcp', 'files:read', 'files:share'] },
+        })
+        // The first of the two is held, so the change comes between them, and
+        // late enough for the call to ask again what it may do.
+        const { answer } = await whileWaiting(
+          (tx) =>
+            tx.$queryRaw`SELECT "id" FROM "File" WHERE "id" = 'scan' FOR UPDATE`,
+          () =>
+            answered('set_file_sharing', {
+              matching: { type: 'image' },
+              expected_total: 2,
+              visibility: 'private',
+            }),
+          async (tx) => {
+            await change(tx)
+            await new Promise((resolve) => setTimeout(resolve, 300))
+          }
+        )
+        expect(answer.matched).toEqual({
+          ok: 1,
+          failed: 1,
+          failures: [
+            {
+              id: 'photo',
+              name: 'holiday.JPG',
+              ok: false,
+              error: expect.stringContaining(reason),
+            },
+          ],
+        })
+        expect(
+          await prisma.file.findMany({
+            where: { id: { in: ['photo', 'scan'] } },
+            select: { id: true, visibility: true },
+            orderBy: { id: 'asc' },
+          })
+        ).toEqual([
+          { id: 'photo', visibility: 'PUBLIC' },
+          { id: 'scan', visibility: 'PRIVATE' },
+        ])
+        await audit.auditSettled()
+        expect(
+          events.find(({ action }) => action === 'mcp.set_file_sharing')
+        ).toMatchObject({ outcome })
+      }
+    )
+
+    it('find through a download URL what matches when it is used', async () => {
+      const lines = async (url: unknown) => {
+        const text = await (await fetchUrl(url as string)).text()
+        return text
+          .split('\n')
+          .flatMap((line) => (line ? JSON.parse(line).id : []))
+          .sort()
+      }
+      const urlFor = async (matching: object) =>
+        (await answered('create_download_url', { matching })).answer.url
+      const images = await urlFor({ type: 'image' })
+      const below = await urlFor({ folder: 'Work', subfolders: true })
+      const reports = await urlFor({ folder: 'Work/Reports' })
+      const fresh = await urlFor({ without_tag: 'Old' })
+      expect(await lines(images)).toEqual(['photo', 'scan'])
+      expect(await lines(below)).toEqual(['report', 'scan'])
+
+      // A type and a folder the account did not have when they were made.
+      await prisma.vaultFolder.create({
+        data: {
+          id: 'year',
+          name: '2026',
+          normalizedName: '2026',
+          parentId: 'reports',
+          userId: 'alex',
+        },
+      })
+      await prisma.file.create({
+        data: file('later', { mimeType: 'image/avif', folderId: 'year' }),
+      })
+      expect(await lines(images)).toEqual(['later', 'photo', 'scan'])
+      expect(await lines(below)).toEqual(['later', 'report', 'scan'])
+
+      // Without the folder or the tag it was about, a URL finds what is left.
+      await prisma.file.updateMany({
+        where: { folderId: { in: ['reports', 'year'] } },
+        data: { folderId: null },
+      })
+      await prisma.vaultFolder.deleteMany({
+        where: { id: { in: ['reports', 'year'] } },
+      })
+      await prisma.vaultTag.delete({ where: { id: 'old' } })
+      expect(await lines(below)).toEqual(['scan'])
+      expect(await lines(reports)).toEqual([])
+      expect(await lines(fresh)).toEqual([
+        'clip',
+        'later',
+        'notes',
+        'photo',
+        'report',
+        'scan',
+      ])
+    })
+
+    it('reach up to ten thousand folders below one, and refuse more', async () => {
+      const folders = Array.from({ length: 10_001 }, (_, index) => ({
+        id: `sub-${index}`,
+        name: `Sub ${index}`,
+        normalizedName: `sub ${index}`,
+        // A chain at first, then all beside each other.
+        parentId: index && index < 30 ? `sub-${index - 1}` : 'home',
+        userId: 'alex',
+      }))
+      await prisma.vaultFolder.createMany({ data: folders.slice(0, -1) })
+      await prisma.file.createMany({
+        data: ['sub-29', 'sub-9999'].map((folderId) =>
+          file(folderId, { folderId })
+        ),
+      })
+      const below = { folder: 'Home', subfolders: true }
+      const found = await answered('search_files', below)
+      expect(found.answer.total).toBe(3)
+      await prisma.vaultFolder.createMany({ data: folders.slice(-1) })
+      expect(await refusal('search_files', below)).toBe(
+        'This folder has more than 10000 folders in it, too many for `subfolders`. Name one further down.'
+      )
+    })
+
+    it("find another account's files by the same signs, for a moderator", async () => {
+      const { accountFilesWhere } = await import('@/lib/files/manage')
+      const found = async (query: { search?: string; type?: string }) =>
+        (
+          await prisma.file.findMany({
+            where: accountFilesWhere('alex', {
+              search: '',
+              type: '',
+              visibility: '',
+              ...query,
+            }),
+            select: { id: true },
+          })
+        ).map(({ id }) => id)
+      expect(await found({ search: 'p_2' })).toEqual(['clip'])
+      expect(await found({ search: 'c_ip' })).toEqual([])
+      expect(await found({ search: 'h%day' })).toEqual([])
+      expect(await found({ search: '100%' })).toEqual(['notes'])
+      expect(await found({ type: 'video/' })).toEqual(['clip'])
+      expect(await found({ type: 'video_' })).toEqual([])
+      expect(await found({ type: '%' })).toEqual([])
     })
   })
 
@@ -1444,19 +1819,82 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
     })
 
     it('sends failed emails again, but never one whose link is gone', async () => {
-      const { answer } = await answered('retry_emails', {}, ADMIN)
-      expect(answer.queued).toEqual(['notice'])
-      expect((answer.refused as string[]).toSorted()).toEqual([
-        'expired',
-        'orphan',
-      ])
+      const { answer } = await answered(
+        'retry_emails',
+        { messages: ['orphan', 'notice', 'expired', 'delivered', 'unknown'] },
+        ADMIN
+      )
+      expect(answer).toEqual({
+        queued: ['notice'],
+        refused: ['orphan', 'expired', 'delivered', 'unknown'],
+      })
       expect(
         await prisma.mailOutbox.findMany({
           where: { status: 'pending' },
           select: { id: true, lastError: true },
         })
       ).toEqual([{ id: 'notice', lastError: null }])
-      expect(await refusal('retry_emails', {}, ADMIN)).toContain('None of')
+      expect(
+        await refusal('retry_emails', { messages: ['notice'] }, ADMIN)
+      ).toContain('None of')
+      expect(await refusal('retry_emails', {}, ADMIN)).toContain(
+        'expired or were replaced'
+      )
+      await prisma.mailOutbox.deleteMany({ where: { status: 'failed' } })
+      expect(await refusal('retry_emails', {}, ADMIN)).toBe(
+        'No email has failed.'
+      )
+    })
+
+    it('reaches the failed emails behind any number that cannot be sent', async () => {
+      const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 0, minute))
+      await prisma.mailOutbox.deleteMany()
+      await prisma.mailOutbox.createMany({
+        data: [
+          // The newest 1,100 are links that ended, as after a long outage.
+          ...Array.from({ length: 1100 }, (_, index) =>
+            mail(`ended-${index}`, {
+              createdAt: at(5000 + index),
+              expiresAt: new Date(Date.now() - 1000),
+            })
+          ),
+          ...Array.from({ length: 103 }, (_, index) =>
+            mail(`good-${index}`, { createdAt: at(index) })
+          ),
+        ],
+      })
+      const good = (from: number, to: number) =>
+        Array.from(
+          { length: from - to },
+          (_, index) => `good-${from - 1 - index}`
+        )
+      const first = await answered('retry_emails', {}, ADMIN)
+      expect(first.answer).toEqual({ queued: good(103, 3), more: true })
+      const rest = await answered('retry_emails', {}, ADMIN)
+      expect(rest.answer).toEqual({ queued: good(3, 0) })
+      expect(
+        await prisma.mailOutbox.count({ where: { status: 'pending' } })
+      ).toBe(103)
+    })
+
+    it('queues no email once its role lost the permission while the call waited', async () => {
+      const administrator = await prisma.role.findFirstOrThrow({
+        where: { systemKey: 'administrator' },
+      })
+      const text = await whileWaiting(
+        async (tx) => {
+          await locks.lockRoleChanges(tx)
+          await tx.role.update({
+            where: { id: administrator.id },
+            data: { systemKey: null, permissions: ['settings.read'] },
+          })
+        },
+        () => refusal('retry_emails', {}, ADMIN)
+      )
+      expect(text).toContain('settings.email')
+      expect(
+        await prisma.mailOutbox.count({ where: { status: 'pending' } })
+      ).toBe(0)
     })
 
     it('is told that email is off, not that its messages are gone', async () => {

@@ -36,6 +36,7 @@ vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     file: { findUnique: mocks.findFile, findMany: mocks.findFiles },
     user: { findUnique: mocks.findUser },
+    vaultFolder: { findMany: mocks.listFolders },
   },
 }))
 vi.mock('@/lib/files/list', () => ({
@@ -259,13 +260,30 @@ describe('search_files', () => {
       expect(tool.input.safeParse({ sort: 'random' }).success).toBe(false)
     })
 
-    it('passes upload dates on as the list filters them', async () => {
+    it('passes upload dates on as the list filters them: a date is its start in UTC, and `before` does not count itself', async () => {
       const params = await queried({
         uploaded_after: '2026-11-01',
         uploaded_before: '2026-11-21T08:00:00+01:00',
       })
-      expect(params.dateFrom).toBe('2026-11-01')
-      expect(params.dateTo).toBe('2026-11-21T08:00:00+01:00')
+      expect(params.dateFrom).toBe('2026-11-01T00:00:00.000Z')
+      expect(params.dateTo).toBe('2026-11-21T06:59:59.999Z')
+    })
+
+    it.each([
+      'yesterday',
+      '2026',
+      '2026-11',
+      '21.11.2026',
+      '2026-02-31',
+      '2026-11-21T08:00:00',
+      '2026-11-21 08:00',
+      '2026-02-31T08:00:00Z',
+    ])('refuses %s, which says no moment for certain', async (value) => {
+      for (const field of ['uploaded_after', 'uploaded_before'])
+        expect(await failure(run('search_files', { [field]: value }))).toBe(
+          `\`${field}\` must be a date, such as 2026-11-21, or an ISO 8601 time with an offset.`
+        )
+      expect(mocks.fileListPage).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -303,8 +321,8 @@ describe('search_files', () => {
         limit: '50',
         search: 'invoice',
         sortBy: 'largest',
-        dateFrom: '2026-01-01',
-        dateTo: '2026-12-31',
+        dateFrom: '2026-01-01T00:00:00.000Z',
+        dateTo: '2026-12-30T23:59:59.999Z',
         visibility: 'private',
         folder: 'folder-reports',
         tag: 'tag-invoice',
@@ -393,7 +411,7 @@ describe('search_files', () => {
           {
             uploadedAt: {
               gte: new Date('2026-01-01'),
-              lte: expect.any(Date),
+              lte: new Date('2026-12-30T23:59:59.999Z'),
             },
           },
           { OR: [{ password: { not: null } }] },

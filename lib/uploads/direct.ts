@@ -41,15 +41,18 @@ export type FixedUpload = {
   passwordHash?: string | null
   /** Runs inside the publishing transaction after the existing rechecks; throw to refuse. */
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>
+  /** Chooses the folder there, given the one in `options`; it may create it. */
+  fileInto?: (
+    tx: Prisma.TransactionClient,
+    chosen: string | null
+  ) => Promise<string | null>
   /** Runs in that transaction once the file's row is there; throw to publish nothing. */
   published?: (tx: Prisma.TransactionClient, file: File) => Promise<void>
   /**
-   * Names the file and its folder as it starts to arrive, from the fields the
-   * form sent before it. What it leaves out stays as fixed above.
+   * Runs as the file starts to arrive, with the fields the form sent before
+   * it, and may name it. Without a name the one fixed above stands.
    */
-  place?: (
-    fields: Record<string, string>
-  ) => Promise<{ filename?: string; folderId?: string | null }>
+  place?: (fields: Record<string, string>) => Promise<{ filename?: string }>
 }
 
 /**
@@ -107,9 +110,9 @@ export async function directUpload(
   if (!(capacity.quotaBytes > 0)) throw overCapacity('quota')
   const storage = await getStorageProvider()
   let filePath = ''
-  let placed: { filename?: string; folderId?: string | null } = {}
   const earlier: { error?: AlreadyStored } = {}
   try {
+    // react-doctor-disable-next-line react-doctor/async-defer-await -- `earlier` is set while the form is read
     const { upload, fields, limitHit } = await parseSingleFileUpload({
       req: request,
       storageProvider: storage,
@@ -119,8 +122,9 @@ export async function directUpload(
         void cleanupUncommittedUpload(storage, latePath)
       },
       resolveDestination: async ({ filename, fields }) => {
+        let named: string | undefined
         try {
-          placed = (await fixed?.place?.(fields)) ?? {}
+          named = (await fixed?.place?.(fields))?.filename
         } catch (error) {
           if (!(error instanceof AlreadyStored)) throw error
           // Its sender is still sending it: read it all, so the answer
@@ -130,7 +134,7 @@ export async function directUpload(
         }
         const destination = await prepareUploadDestination(
           user,
-          placed.filename ?? fixedName ?? filename,
+          named ?? fixedName ?? filename,
           selected
         )
         filePath = destination.filePath
@@ -147,16 +151,14 @@ export async function directUpload(
       signal: AbortSignal.timeout(60_000),
       // Fixed options stand as resolved: no field of the form changes them.
       options: fixed
-        ? {
-            ...selected,
-            ...(placed.folderId !== undefined && { folderId: placed.folderId }),
-          }
+        ? selected
         : applyUploadOverrides(user, selected, parseUploadFields(fields)),
       isPaste,
       ...(fixed && {
         ...(fixed.mimeType && { mimeType: fixed.mimeType }),
         passwordHash: fixed.passwordHash,
         authorize: fixed.authorize,
+        fileInto: fixed.fileInto,
         published: fixed.published,
         byAgent: true,
         // These callers hand people a curl command, which names no type.

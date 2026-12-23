@@ -8,11 +8,16 @@ import type { TransferMode, findTransfer } from './transfer'
 
 export type Transfer = NonNullable<Awaited<ReturnType<typeof findTransfer>>>
 
+/** A transfer URL carries its own secret, which no cache or referrer may keep. */
+export const TRANSFER_HEADERS = {
+  'Cache-Control': 'no-store',
+  'Referrer-Policy': 'no-referrer',
+}
+
 /**
- * Transfer URLs carry their own secret and are made for curl, so they stay
- * closed to pages on other sites: the default CORS kind opens only the routes
- * named tokens call, and these are not among them. No cache or referrer may
- * keep one. What they do is recorded as an agent's.
+ * Transfer URLs are made for curl, so they stay closed to pages on other
+ * sites: the default CORS kind opens only the routes named tokens call, and
+ * these are not among them. What they do is recorded as an agent's.
  */
 export function transferRoutes(
   template: string,
@@ -20,7 +25,7 @@ export function transferRoutes(
 ) {
   return routes(template, {
     failure: { message: 'The transfer could not be completed.' },
-    headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' },
+    headers: TRANSFER_HEADERS,
     ...contract,
     audit: { category: 'mcp', via: 'mcp', ...contract.audit },
   })
@@ -67,10 +72,14 @@ export async function holder(
     : null
 }
 
-/** While the server is off nothing is here and nothing is recorded, as at the endpoint. */
+/**
+ * While the server is off nothing is here and nothing is recorded, as at the
+ * endpoint. `gone` answers it, for a route whose sender reads lines of text.
+ */
 export function whileOn<Context>(
-  handler: (request: Request, context: Context) => Promise<Response>
+  handler: (request: Request, context: Context) => Promise<Response>,
+  gone: (request: Request) => Response = notFound
 ) {
   return async (request: Request, context: Context) =>
-    (await mcpEnabled()) ? handler(request, context) : notFound()
+    (await mcpEnabled()) ? handler(request, context) : gone(request)
 }

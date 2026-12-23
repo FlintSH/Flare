@@ -434,7 +434,7 @@ A token with [upload settings of its own](./screenshot-tools#what-a-connections-
 - **What it makes keeps working after you disconnect it.** Tokens and webhooks belong to your account. They are listed under **Connections** and **Webhooks**, and stop when you delete them.
 - **A new token or signing secret stays out of the conversation.** The agent gets a link that works once, within 15 minutes, and a command that saves it where it is needed. Ask the agent for the link if you want to open it yourself.
 - **It can delete what others use.** That covers every token, screenshot tool, and webhook you have, and the connections of your other agents. Whatever used them stops working, and there is no undo.
-- **A webhook tells another address about your uploads.** Flare refuses addresses in private networks unless your administrator allowed them.
+- **A webhook tells another address about your uploads**: the name, type, size, and visibility of each new file. An agent can add one, change its address, or turn it on only if it also holds **Read files**. Flare refuses addresses in private networks unless your administrator allowed them.
 - **Binding a token to an upload profile** can make what it sends public, or have it deleted later. Changing the profile of a token you already use needs **Change sharing** or **Delete files** for that, like changing the profile itself.
 
 A token with [upload settings of its own](./screenshot-tools#what-a-connections-settings-do) can't create or change tokens, even with this action.
@@ -496,7 +496,7 @@ A connection also ends when the client signs out of Flare itself, when it has no
 | Change your profile           | "Use team-logo.png as my avatar." "Switch my theme to dark."                                   | Change account settings; Read files and Read file contents for the avatar       |
 | Set up an upload profile      | "Make an upload profile called Scratch that keeps files private and deletes them after a day." | Change account settings, Delete files, Change sharing                           |
 | Set up a screenshot tool      | "Give me a ShareX config that tags everything work and puts it in the Work folder."            | Read files, Organize files, Change account settings, Manage tokens and webhooks |
-| Set up a webhook              | "Call this address whenever an upload finishes, and send a test."                              | Manage tokens and webhooks                                                      |
+| Set up a webhook              | "Call this address whenever an upload finishes, and send a test."                              | Read files, Manage tokens and webhooks                                          |
 | Export everything             | "Export my account and save the ZIP in my Downloads folder."                                   | Read files, Read file contents, Read short links                                |
 | Invite someone                | "Make an invite link for Sam that works once and expires in two days."                         | Manage invites                                                                  |
 
@@ -545,13 +545,13 @@ When you ask an agent that can run commands, such as Claude Code or Codex, to up
 ```text
 uploaded https://files.example.com/alex/one.png cmxzmagaf002xgwgnz27btbhk holiday/2026/beach/one.png
 uploaded https://files.example.com/alex/packing.md cmxzmagbp0033gwgnrh0uoe53 holiday/packing.md
-2 uploaded, 0 failed
+2 uploaded, 0 skipped, 0 failed
 ```
 
 The bytes go straight from your computer to Flare. They never pass through the model, so a large file costs nothing extra, arrives intact, and is not sent to the model's provider.
 
 - **Size.** Any file up to your instance's maximum upload size, or what your storage quota has left if that is smaller. The agent is told the limit. Large files go in parts, as in the browser, so a proxy that refuses large requests, such as Cloudflare at 100 MB, does not stop them.
-- **Folders.** With **Organize files**, a folder arrives as it is on disk, with the folders in it. Without, its files all land in one place.
+- **Folders.** With **Organize files**, a folder arrives as it is on disk, with the folders in it. Without, its files all land in one place. Links inside it are skipped.
 - **Interruptions.** The agent can run the same command again. It carries on where it stopped, also in the middle of a large file, and does not store a file twice.
 - **One URL takes as many files as the agent asked for**, up to 10,000. It has to be used within 15 minutes, and then works until 24 hours after its last use.
 - **The files' settings are fixed when the URL is made.** Visibility, password, expiry, folder, and tags are what you asked the agent for, and anything you left out comes from your Default or the upload profile you named, as it is at that moment. The command cannot change them, and neither does editing the profile a minute later. A token with upload settings of its own is the exception: its uploads always use those settings, as they are when the upload happens, and asking for others is refused.
@@ -575,7 +575,7 @@ What an agent gets depends on the file:
 
 ### Download many files
 
-For several files, or everything a search finds, the agent gets one URL and a command that saves them on the computer it runs on, in the folders they have in Flare. None of it passes through the model, and neither the number of files nor their size is limited. The command never overwrites a file, and running it again fetches only what is missing. The URL has to be used within 15 minutes and then works until 24 hours after its last use.
+For several files, or everything a search finds, the agent gets one URL and a command that saves them on the computer it runs on, in the folders they have in Flare. None of it passes through the model, and neither the number of files nor their size is limited. The command never overwrites a file, and running it again fetches only what is missing. The files keep the time they were uploaded to Flare; where another file has the same name, the one from Flare is saved beside it with its ID in front. The URL has to be used within 15 minutes and then works until 24 hours after its last use.
 
 Reading through an agent does not add to a file's view or download counts. The links an agent shows you in its answers are your normal Flare links: a private file still needs you to be signed in to open it.
 

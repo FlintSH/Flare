@@ -207,6 +207,12 @@ export async function getUploadMetadata(
   return value
 }
 
+/** Whether no upload is open under this ID any more, or none ever was. */
+export async function chunkUploadEnded(id: string): Promise<boolean> {
+  const session = await readUploadMetadataFile(metadataPath(id))
+  return !session || Date.now() - session.lastActivity > CHUNK_SESSION_TTL_MS
+}
+
 export async function saveUploadMetadata(id: string, metadata: UploadMetadata) {
   if (!/^[a-z0-9]{1,100}$/.test(id)) throw new UploadError('Invalid upload ID.')
   const filename = `meta-${validatePathSegment(id)}`
@@ -228,6 +234,37 @@ function matchesSettingValue(left: unknown, right: unknown) {
   return left === right
 }
 
+/** Refuses a token a session that other upload settings than its own opened. */
+function assertTokenOwnsOptions(
+  user: AuthenticatedUser,
+  { options }: UploadMetadata
+) {
+  if (
+    user.apiToken?.profileId &&
+    options?.profileId !== user.apiToken.profileId
+  )
+    throw new UploadError('This token cannot access this upload profile.', 403)
+  if (
+    user.apiToken &&
+    !user.apiToken.profileId &&
+    tokenFixesUploads(user.apiToken)
+  ) {
+    const tokenOptions = tokenUploadOptions(user.apiToken)
+    if (tokenOptions) {
+      for (const key of UPLOAD_SETTING_KEYS) {
+        if (
+          tokenOptions[key] !== undefined &&
+          !matchesSettingValue(tokenOptions[key], options?.[key])
+        )
+          throw new UploadError(
+            'This token cannot access this upload session.',
+            403
+          )
+      }
+    }
+  }
+}
+
 /**
  * The account's session under this ID. One an MCP upload URL opened is found
  * only through that URL, named as `transfer`: publishing it checks the agent
@@ -246,30 +283,9 @@ export async function requireUploadMetadata(
     metadata.transfer !== transfer
   )
     throw new UploadError('Upload not found.', 404)
-  if (
-    user.apiToken?.profileId &&
-    metadata.options?.profileId !== user.apiToken.profileId
-  )
-    throw new UploadError('This token cannot access this upload profile.', 403)
-  if (
-    user.apiToken &&
-    !user.apiToken.profileId &&
-    tokenFixesUploads(user.apiToken)
-  ) {
-    const tokenOptions = tokenUploadOptions(user.apiToken)
-    if (tokenOptions) {
-      for (const key of UPLOAD_SETTING_KEYS) {
-        if (
-          tokenOptions[key] !== undefined &&
-          !matchesSettingValue(tokenOptions[key], metadata.options?.[key])
-        )
-          throw new UploadError(
-            'This token cannot access this upload session.',
-            403
-          )
-      }
-    }
-  }
+  // An upload URL reads its options again when it publishes the file, so a
+  // token's settings hold then whatever its session was opened with.
+  if (transfer === undefined) assertTokenOwnsOptions(user, metadata)
   if (
     metadata.storageFingerprint &&
     metadata.storageFingerprint !== (await fingerprint(transaction))
@@ -726,10 +742,24 @@ export async function abandonChunkUpload(user: AuthenticatedUser, id: string) {
   }
 }
 
+/** How long an upload's lock is held at most while nothing is put together. */
+const LOCK_MS = 120_000
+/** The slowest storage that parts are still put together on: 10 MiB a second. */
+const JOIN_BYTES_PER_MS = (10 * 1024 * 1024) / 1000
+
+/**
+ * How long putting a file of this size together may hold its upload's lock.
+ * Local storage copies every byte of it. A lock that ended before that would
+ * let another request at the same parts.
+ */
+export const joinTime = (size: number) =>
+  LOCK_MS + Math.ceil(size / JOIN_BYTES_PER_MS)
+
 /** Serialize assembly across both completion routes and all application processes. */
 export async function withUploadLock<T>(
   id: string,
-  action: (transaction: Prisma.TransactionClient) => Promise<T>
+  action: (transaction: Prisma.TransactionClient) => Promise<T>,
+  timeout = LOCK_MS
 ): Promise<T> {
   const postAborts: UploadMetadata[] = []
   try {
@@ -739,7 +769,7 @@ export async function withUploadLock<T>(
         await lockUploadSession(tx, id)
         return action(tx)
       },
-      { timeout: 120000, maxWait: 10000 }
+      { timeout, maxWait: 10000 }
     )
   } finally {
     await Promise.all(
@@ -776,42 +806,61 @@ export async function completeChunkUpload(
   return uploadLinks(file, user)
 }
 
+type Assembly = {
+  parts: readonly { ETag: string; PartNumber: number }[]
+  options: ResolvedUploadOptions
+} & Pick<
+  Parameters<typeof finalizeUpload>[0],
+  'passwordHash' | 'authorize' | 'fileInto' | 'published' | 'byAgent'
+>
+
+/** The uploads this process is putting together now. */
+const joining = new Map<string, Promise<File>>()
+
 /**
  * Puts a session's parts together and publishes the file, once: a request
- * that finds it published answers the same file. `publishing` is what the
- * caller adds to the transaction that publishes it.
+ * that finds it published answers the same file. One that comes while it is
+ * being put together, as senders whose proxy gave up waiting do, waits for
+ * that and holds no database connection of its own. `assembly` holds what the
+ * caller adds to the transaction that publishes the file.
  */
 export async function assembleChunkUpload(
   user: AuthenticatedUser,
   id: string,
   metadata: UploadMetadata,
-  {
-    parts,
-    options,
-    ...publishing
-  }: {
-    parts: readonly { ETag: string; PartNumber: number }[]
-    options: ResolvedUploadOptions
-  } & Pick<
-    Parameters<typeof finalizeUpload>[0],
-    'passwordHash' | 'authorize' | 'published' | 'byAgent'
-  >
+  assembly: Assembly
+): Promise<File> {
+  const running = joining.get(id)
+  if (running) return running
+  const join = joinParts(user, id, metadata, assembly).finally(() =>
+    joining.delete(id)
+  )
+  joining.set(id, join)
+  return join
+}
+
+async function joinParts(
+  user: AuthenticatedUser,
+  id: string,
+  metadata: UploadMetadata,
+  { parts, options, ...publishing }: Assembly
 ): Promise<File> {
   // Resolve the provider before entering the lock: its lazy initialization reads
   // configuration through the global client, which may have only one connection.
   const storage = await getUploadStorage(metadata)
-  let assembled = false
+  const time = joinTime(metadata.totalSize)
+  const published = (tx: Prisma.TransactionClient) =>
+    tx.file.findFirst({ where: { userId: user.id, path: metadata.fileKey } })
+  let started = false
   let joined = false
-  let cleaned = false
   try {
-    const result = await withUploadLock(id, async (transaction) => {
-      await requireUploadMetadata(user, id, transaction, metadata.transfer)
-      const existing = await transaction.file.findFirst({
-        where: { userId: user.id, path: metadata.fileKey },
-      })
-      if (existing) return { file: existing, created: false }
-      try {
-        assembled = true
+    const result = await withUploadLock(
+      id,
+      async (transaction) => {
+        await requireUploadMetadata(user, id, transaction, metadata.transfer)
+        const existing = await published(transaction)
+        if (existing) return { file: existing, created: false }
+        started = true
         await storage.completeMultipartUpload(
           metadata.fileKey,
           metadata.s3UploadId,
@@ -838,46 +887,37 @@ export async function assembleChunkUpload(
           ...publishing,
         })
         return { file, created: true }
-      } catch (innerError) {
-        // Still inside `withUploadLock(id)`, and the transaction will roll back:
-        // remove the assembled object before releasing the lock.
-        if (assembled) {
-          await storage.deleteFile(metadata.fileKey).catch(() => {})
-          cleaned = true
-          // The parts are gone as well: joined just now, or by a server that
-          // stopped before it could publish the file.
-          if (joined || partsAreGone(innerError)) {
-            await forgetChunkUpload(id, metadata)
-            if (!joined && metadata.transfer)
-              lockPostAborts.get(transaction)?.push(metadata)
-          }
-        }
-        throw innerError
-      }
-    })
+      },
+      time
+    )
     if (result.created) enqueueUploadProcessing(result.file)
     // Retain the bounded session briefly so a lost completion response can retry.
     return result.file
   } catch (error) {
-    const committed = await prisma.file.findFirst({
-      where: { userId: user.id, path: metadata.fileKey },
-    })
+    const committed = await published(prisma)
     if (committed) return committed
-    // Only clean up if this request assembled the object and failed after the
-    // inner callback (e.g. transaction commit failed), under the upload lock so
-    // a concurrent completer's in-flight object is never deleted.
-    if (assembled && !cleaned) {
-      const committedUnderLock = await withUploadLock(id, async (tx) => {
-        const row = await tx.file.findFirst({
-          where: { userId: user.id, path: metadata.fileKey },
-        })
+    if (!started) throw error
+    // The lock went with the transaction, which may have ended before this
+    // did, so another request may be at the same upload. Under the lock again,
+    // no file means that none was published and none is about to be.
+    const late = await withUploadLock(
+      id,
+      async (tx) => {
+        const row = await published(tx)
         if (row) return row
         await storage.deleteFile(metadata.fileKey).catch(() => {})
-        await forgetChunkUpload(id, metadata)
+        // The parts are gone as well: joined just now, or by a server that
+        // stopped before it could publish the file.
+        if (joined || partsAreGone(error)) {
+          await forgetChunkUpload(id, metadata)
+          if (!joined && metadata.transfer)
+            lockPostAborts.get(tx)?.push(metadata)
+        }
         return null
-      }).catch(() => null)
-      if (committedUnderLock) return committedUnderLock
-    }
+      },
+      time
+    ).catch(() => null)
+    if (late) return late
     throw error
   }
 }

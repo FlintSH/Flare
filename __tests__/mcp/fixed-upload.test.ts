@@ -86,6 +86,12 @@ vi.mock('@/lib/storage', () => ({
       ]),
   }),
 }))
+// Making a URL asks whether the credential still stands; `publish-check`'s own
+// tests show that. What an upload asks before it publishes is the real one.
+vi.mock('@/lib/mcp/publish-check', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/mcp/publish-check')>()),
+  stillSignedIn: async () => {},
+}))
 vi.mock('@/lib/tags/service', () => ({
   applyProfileTags: vi.fn(),
   applyAutomaticTags: vi.fn(),
@@ -550,43 +556,16 @@ describe('an upload whose options its caller fixed', () => {
       })
     })
 
-    it.each<
-      [
-        string,
-        { filename?: string; folderId?: string | null },
-        { name: string; urlPath: string; folderId: string | null },
-      ]
-    >([
-      [
-        'the name and folder it was given, over the fixed ones',
-        { filename: 'Placed here.txt', folderId: 'folder-placed' },
-        {
-          name: 'Placed here.txt',
-          urlPath: '/owner/placed-here.txt',
-          folderId: 'folder-placed',
-        },
-      ],
-      [
-        'no folder where it was given none',
-        { folderId: null },
-        { name: 'fixed.txt', urlPath: '/owner/fixed.txt', folderId: null },
-      ],
-      [
-        'the fixed name and folder where nothing was said',
-        {},
-        {
-          name: 'fixed.txt',
-          urlPath: '/owner/fixed.txt',
-          folderId: 'folder-fixed',
-        },
-      ],
-    ])('gives the file %s', async (_what, placed, expected) => {
+    it.each([
+      ['the name it was given, over the fixed one', 'Placed.txt', 'Placed.txt'],
+      ['the fixed name where none was said', undefined, 'fixed.txt'],
+    ])('gives the file %s', async (_what, filename, name) => {
       await directUpload(await request(), user, {
         options: { folderId: 'folder-fixed' },
         filename: 'fixed.txt',
-        place: async () => placed,
+        place: async () => ({ filename }),
       })
-      expect(created()).toMatchObject(expected)
+      expect(created()).toMatchObject({ name, folderId: 'folder-fixed' })
     })
 
     it('stores nothing when the place is refused', async () => {
@@ -620,6 +599,59 @@ describe('an upload whose options its caller fixed', () => {
       expect(mocks.uploadStream).not.toHaveBeenCalled()
       expect(mocks.deleteFile).not.toHaveBeenCalled()
       expect(mocks.tx.file.create).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('that chooses its folder as it is published', () => {
+    it.each([
+      ['the folder it answers', 'folder-made', 'folder-made'],
+      ['no folder where it answers none', null, null],
+    ])('puts the file in %s', async (_what, answer, folderId) => {
+      const authorize = vi.fn(async () => {})
+      const fileInto = vi.fn(async () => answer)
+      await directUpload(await request(), user, {
+        options: { folderId: 'folder-fixed' },
+        authorize,
+        fileInto,
+      })
+      expect(created()).toMatchObject({ folderId })
+      // The folder may be created then, so only after the last check, and in
+      // the transaction the file is published in.
+      expect(fileInto).toHaveBeenCalledExactlyOnceWith(mocks.tx, 'folder-fixed')
+      expect(authorize.mock.invocationCallOrder[0]).toBeLessThan(
+        fileInto.mock.invocationCallOrder[0]
+      )
+      expect(mocks.transaction).toHaveBeenCalledOnce()
+    })
+
+    it('is not asked for a file that may not be published', async () => {
+      const fileInto = vi.fn(async () => null)
+      await expect(
+        directUpload(await request(), user, {
+          options: {},
+          authorize: async () => {
+            throw new HttpError(403, 'The connection ended.')
+          },
+          fileInto,
+        })
+      ).rejects.toMatchObject({ status: 403 })
+      expect(fileInto).not.toHaveBeenCalled()
+    })
+
+    it('publishes nothing and removes the stored bytes when there is no folder for it', async () => {
+      const refusal = new HttpError(403, 'It may not create folders.')
+      await expect(
+        directUpload(await request(), user, {
+          options: {},
+          fileInto: async () => {
+            throw refusal
+          },
+        })
+      ).rejects.toBe(refusal)
+      expect(mocks.tx.file.create).not.toHaveBeenCalled()
+      expect(mocks.deleteFile).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(STORED_PATH)
+      )
     })
   })
 

@@ -1,19 +1,15 @@
 import type { Prisma } from '@prisma/client'
 
+import { literal } from '@/lib/database/like'
 import { lockEmailAddress } from '@/lib/database/locks'
 
 type Lookup = Pick<Prisma.TransactionClient, 'user'>
 
-/**
- * The same address in any letter case. Prisma compares insensitively with
- * ILIKE, so LIKE's `\`, `%` and `_` are escaped to stay literal characters.
- */
-function sameAddress(email: string) {
-  return {
-    equals: email.trim().replace(/[\\%_]/g, (character) => `\\${character}`),
-    mode: 'insensitive' as const,
-  }
-}
+/** The same address in any letter case. */
+const sameAddress = (email: string) => ({
+  equals: literal(email.trim()),
+  mode: 'insensitive' as const,
+})
 
 /**
  * The one account using an address in any letter case, or null when none or

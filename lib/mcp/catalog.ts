@@ -447,11 +447,18 @@ export const TOOL_CATALOG = {
     effects: UPLOAD_EFFECTS,
     annotations: { ...add, destructive: true },
   },
-  // A webhook sends what happens in the account to another address.
   save_webhook: {
     title: 'Create or change a webhook',
     scopes: ['integrations:write'],
     permissions: ['webhooks.manage'],
+    // A webhook tells another address about every upload of the account, so
+    // choosing the address, or starting one again, reads the files' details.
+    effects: {
+      report_uploads: {
+        scopes: ['files:read'],
+        permissions: action('viewFiles'),
+      },
+    },
     annotations: { ...add, destructive: true, openWorld: true },
   },
   delete_integration: {

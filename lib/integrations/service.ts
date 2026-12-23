@@ -755,12 +755,23 @@ async function updateToken(
   return { token: tokenRow(token) }
 }
 
+/**
+ * Drops the one-time URLs that would still show the secret a token or webhook
+ * had: it was replaced, or what it belonged to is gone.
+ */
+async function forgetSecrets(tx: Transaction, userId: string, id: string) {
+  await tx.agentTransfer.deleteMany({
+    where: { userId, kind: 'secret', options: { path: ['of'], equals: id } },
+  })
+}
+
 async function revokeToken(tx: Transaction, userId: string, id: string) {
   const { count } = await tx.apiToken.updateMany({
     where: { id, userId, revokedAt: null },
     data: { revokedAt: new Date() },
   })
   if (!count) throw new IntegrationError(TOKEN_GONE)
+  await forgetSecrets(tx, userId, id)
   return { ok: true }
 }
 
@@ -787,6 +798,7 @@ async function deleteToken(tx: Transaction, userId: string, id: string) {
   const { count } = await tx.apiToken.deleteMany({ where: { id, userId } })
   if (!count) throw new IntegrationError('Token not found.')
   await endTokenTransfers(tx, userId, id)
+  await forgetSecrets(tx, userId, id)
   return { ok: true }
 }
 
@@ -867,6 +879,7 @@ async function rotateToken(
   await tx.agentTransfer.deleteMany({
     where: { userId, credential: `token:${current.id}` },
   })
+  await forgetSecrets(tx, userId, current.id)
   return download
     ? { token: tokenRow(token), download }
     : { token: tokenRow(token), secret: generated.token, secretKind: 'token' }
@@ -961,6 +974,7 @@ async function toggleWebhook(
 async function deleteWebhook(tx: Transaction, userId: string, id: string) {
   const webhook = await ownedWebhook(tx, userId, id)
   await tx.webhook.delete({ where: { id: webhook.id } })
+  await forgetSecrets(tx, userId, webhook.id)
   return { ok: true }
 }
 
@@ -1005,6 +1019,7 @@ async function rotateWebhookSecret(
     data: { secret: encryptSecret(secret, WEBHOOK_SECRET_PURPOSE) },
     select: webhookSelect,
   })
+  await forgetSecrets(tx, userId, current.id)
   return { webhook, secret, secretKind: 'webhook' }
 }
 

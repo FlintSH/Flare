@@ -400,6 +400,33 @@ describe('what an AI agent did', () => {
     ])
   })
 
+  it('keeps its agent when the same credential is named again without one, and only then', async () => {
+    const named = async (again: Parameters<typeof setAuditActor>[0]) => {
+      events.length = 0
+      await withAuditRoute(
+        async () => {
+          setAuditActor(alex)
+          // As a share page's reader does, for a moderator's archive too.
+          setAuditActor(again)
+          return new Response(null)
+        },
+        { route: '/api/mcp', via: 'mcp', tool: 'read_file' }
+      )(call())
+      return events[0]
+    }
+    expect(
+      await named({ id: 'alex', name: 'Alex', tokenId: alex.tokenId })
+    ).toMatchObject({
+      actorName: 'Alex',
+      details: { agent: 'Claude Code', tool: 'read_file' },
+    })
+    for (const someone of [
+      { id: 'sam', name: 'Sam', tokenId: 'another' },
+      { id: 'sam', name: 'Sam' },
+    ])
+      expect((await named(someone)).details).not.toHaveProperty('agent')
+  })
+
   it('is marked before anyone is known to have sent it', async () => {
     await withAuditRoute(async () => new Response(null, { status: 401 }), {
       route: '/api/mcp',

@@ -427,7 +427,7 @@ const createUploadUrlTool = defineTool({
     command: z
       .string()
       .describe(
-        'Uploads files and folders of any size. Replace /path/to/file with one or more paths and leave the rest as it is. For each file it prints "uploaded", its share page, its ID and its path, or "failed" and the reason; it exits with an error unless every file arrived'
+        'Uploads files and folders of any size. Replace /path/to/file with one or more paths and leave the rest as it is. For each file it prints "uploaded", its share page, its ID and its path, or "failed" and the reason; links inside a folder are skipped. It exits with an error unless every file arrived'
       ),
   }),
   async run(args, { principal, origin, allows, requireEffect }) {

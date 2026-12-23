@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
   tx: {
     $executeRaw: vi.fn(),
+    agentTransfer: { deleteMany: vi.fn() },
     webhook: { delete: vi.fn(), findFirst: vi.fn() },
   },
 }))

@@ -78,6 +78,7 @@ const table = vi.hoisted(() => ({
   calls: [] as string[],
   failing: false,
   warn: vi.fn(),
+  signedIn: vi.fn(async (_tx: unknown, _principal: unknown) => {}),
 }))
 
 /** The few queries the transfer module makes, answered from memory. */
@@ -167,20 +168,27 @@ const uploads = vi.hoisted(() => {
     table.uploads.find(
       (upload) => upload.transferId === transferId && upload.key === key
     )
+  /** The files of a URL still arriving under other keys. */
+  type Others = {
+    transferId: string
+    fileId: null
+    key: { not?: string; in?: string[] }
+  }
+  const among = (upload: Upload, where: Others) =>
+    upload.transferId === where.transferId &&
+    upload.fileId === where.fileId &&
+    upload.key !== where.key.not &&
+    (where.key.in?.includes(upload.key) ?? true)
   return {
     agentUpload: {
       findUnique: async ({ where }: { where: Key }) => find(where) ?? null,
-      count: async ({
-        where,
-      }: {
-        where: { transferId: string; fileId: null; key: { not: string } }
-      }) =>
-        table.uploads.filter(
-          (upload) =>
-            upload.transferId === where.transferId &&
-            upload.fileId === where.fileId &&
-            upload.key !== where.key.not
-        ).length,
+      count: async ({ where }: { where: Others }) =>
+        table.uploads.filter((upload) => among(upload, where)).length,
+      findMany: async ({ where }: { where: Others }) =>
+        table.uploads.filter((upload) => among(upload, where)),
+      deleteMany: async ({ where }: { where: Others }) => {
+        table.uploads = table.uploads.filter((upload) => !among(upload, where))
+      },
       upsert: async ({
         where,
         create,
@@ -259,6 +267,7 @@ vi.mock('@/lib/database/prisma', () => {
   }
 })
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ warn: table.warn }) }))
+vi.mock('@/lib/mcp/publish-check', () => ({ stillSignedIn: table.signedIn }))
 
 const ORIGIN = 'https://flare.test'
 const NOW = new Date('2026-11-21T12:00:00.000Z')
@@ -306,7 +315,14 @@ const SECRET = {
 /** A secret's URL, made in a transaction of its own. */
 const secretUrl = () =>
   prisma.$transaction((within) =>
-    createSecretUrl(within, principal(), ORIGIN, 'save_api_token', SECRET)
+    createSecretUrl(
+      within,
+      principal(),
+      ORIGIN,
+      'save_api_token',
+      SECRET,
+      'token-2'
+    )
   )
 
 /**
@@ -339,6 +355,7 @@ beforeEach(() => {
   table.calls = []
   table.failing = false
   table.warn.mockClear()
+  table.signedIn.mockClear()
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -620,6 +637,38 @@ describe('finding a transfer', () => {
   })
 })
 
+describe('a credential that ends while a URL is made', () => {
+  const makers: [string, () => Promise<unknown>][] = [
+    ['one file', () => createDownloadUrl(principal(), ORIGIN, 'file-9')],
+    [
+      'an entry of an archive',
+      () => createEntryUrl(principal(), ORIGIN, 'file-9', { position: 1 }),
+    ],
+    [
+      'several files',
+      () => createDownloadSetUrl(principal(), ORIGIN, { ids: ['file-9'] }),
+    ],
+    ['uploads', () => createUploadUrl(principal(), ORIGIN, { options: {} })],
+    ['an export', () => createExportUrl(principal(), ORIGIN)],
+    ['a secret', () => secretUrl()],
+  ]
+
+  it.each(makers)(
+    'is asked about under the lock of the account, for %s',
+    async (_what, make) => {
+      const old = seed({ expiresAt: minutes(-1) })
+      table.signedIn.mockImplementationOnce(async (_tx, asked) => {
+        table.calls.push('still signed in')
+        expect(asked).toMatchObject({ credentialKey: 'token:token-1' })
+        throw new ToolError('This connection was disconnected', 'denied')
+      })
+      await expect(make()).rejects.toThrow('This connection was disconnected')
+      expect(table.calls).toEqual(['lock owner', 'still signed in'])
+      expect(table.rows).toEqual([old])
+    }
+  )
+})
+
 describe('counting files against an upload URL', () => {
   const upload = (overrides: Partial<Row> = {}) =>
     seed({ kind: 'upload', fileId: null, ...overrides })
@@ -631,6 +680,13 @@ describe('counting files against an upload URL', () => {
     await recordUpload(tx, row.id, key, id)
     return count
   }
+
+  /** Start a file under a key; no upload has ended unless `ended` says so. */
+  const start = (
+    row: Row,
+    key: string,
+    ended: (key: string) => Promise<boolean> = async () => false
+  ) => startUpload(tx, row, key, ended)
 
   it('takes as many files as the URL was made for, and keeps the URL', async () => {
     const row = upload({ filesLeft: 2 })
@@ -655,7 +711,7 @@ describe('counting files against an upload URL', () => {
 
   it('holds the row of the URL before it reads anything else', async () => {
     const row = upload()
-    await startUpload(tx, row, 'a')
+    await start(row, 'a')
     expect(table.calls).toEqual([`hold ${row.id}`])
     await takeUpload(tx, row, 'a')
     expect(table.calls).toEqual([`hold ${row.id}`, `hold ${row.id}`, 'update'])
@@ -668,7 +724,7 @@ describe('counting files against an upload URL', () => {
       taken: false,
       reason: 'gone',
     })
-    expect(await startUpload(tx, row, 'a')).toBe(false)
+    expect(await start(row, 'a')).toBe(false)
     expect(table.uploads).toEqual([])
   })
 
@@ -707,7 +763,7 @@ describe('counting files against an upload URL', () => {
   it('looks nothing up for a file without a key, or one still arriving', async () => {
     const row = upload()
     expect(await storedUpload(row, undefined)).toBeNull()
-    expect(await startUpload(tx, row, 'a')).toBe(true)
+    expect(await start(row, 'a')).toBe(true)
     expect(await storedUpload(row, 'a')).toBeNull()
     expect(await takeUpload(tx, row, 'a')).toEqual({ taken: true })
   })
@@ -716,29 +772,66 @@ describe('counting files against an upload URL', () => {
     const row = upload({ filesLeft: 2 })
     const other = upload({ filesLeft: 2 })
     for (let index = 0; index < 22; index++)
-      expect(await startUpload(tx, row, `key-${index}`)).toBe(true)
-    expect(await startUpload(tx, row, 'one-too-many')).toBe(false)
+      expect(await start(row, `key-${index}`)).toBe(true)
+    expect(await start(row, 'one-too-many')).toBe(false)
     expect(table.uploads).toHaveLength(22)
     // One of those it already has is no new one, and other URLs count apart.
-    expect(await startUpload(tx, row, 'key-7')).toBe(true)
-    expect(await startUpload(tx, other, 'key-0')).toBe(true)
+    expect(await start(row, 'key-7')).toBe(true)
+    expect(await start(other, 'key-0')).toBe(true)
     // Finishing one makes room only for as many as the URL still takes.
     await publish(row, 'key-7', 'file-7')
     expect(row.filesLeft).toBe(1)
-    expect(await startUpload(tx, row, 'one-too-many')).toBe(false)
+    expect(await start(row, 'one-too-many')).toBe(false)
     await publish(row, 'key-8', 'file-8')
     expect(row.filesLeft).toBe(0)
-    expect(await startUpload(tx, row, 'one-too-many')).toBe(false)
+    expect(await start(row, 'one-too-many')).toBe(false)
+  })
+
+  it('gives the places of uploads that ended to new ones, once there are no more', async () => {
+    const row = upload({ filesLeft: 2 })
+    const other = upload({ filesLeft: 2 })
+    await start(other, 'key-3')
+    const refused = new Set(['key-3', 'key-9', 'key-14'])
+    const ended = vi.fn(async (key: string) => refused.has(key))
+    for (let index = 0; index < 22; index++)
+      expect(await start(row, `key-${index}`, ended)).toBe(true)
+    // Nothing is looked at while there is room.
+    expect(ended).not.toHaveBeenCalled()
+    expect(await start(row, 'later-1', ended)).toBe(true)
+    expect(ended).toHaveBeenCalledTimes(22)
+    const left = table.uploads.filter(({ transferId }) => transferId === row.id)
+    expect(left).toHaveLength(20)
+    expect(left.map(({ key }) => key)).not.toEqual(
+      expect.arrayContaining([...refused])
+    )
+    // Another URL keeps its upload of the same key.
+    expect(table.uploads).toContainEqual({
+      transferId: other.id,
+      key: 'key-3',
+      fileId: null,
+    })
+    expect(await start(row, 'later-2', ended)).toBe(true)
+    expect(await start(row, 'later-3', ended)).toBe(true)
+    expect(await start(row, 'later-4', ended)).toBe(false)
+  })
+
+  it('keeps every upload when too few have ended to make room', async () => {
+    const row = upload({ filesLeft: 2 })
+    for (let index = 0; index < 22; index++) await start(row, `key-${index}`)
+    row.filesLeft = 0
+    const ended = async (key: string) => ['key-1', 'key-2'].includes(key)
+    expect(await start(row, 'later', ended)).toBe(false)
+    expect(table.uploads).toHaveLength(22)
   })
 
   it('answers a file that was stored since it was asked about, and starts only a deleted one over', async () => {
     const row = upload({ filesLeft: 2 })
     await publish(row, 'a', 'file-a')
     const noted = { transferId: row.id, key: 'a', fileId: 'file-a' }
-    expect(await startUpload(tx, row, 'a')).toEqual(table.files[0])
+    expect(await start(row, 'a')).toEqual(table.files[0])
     expect(table.uploads).toEqual([noted])
     table.files = []
-    expect(await startUpload(tx, row, 'a')).toBe(true)
+    expect(await start(row, 'a')).toBe(true)
     expect(table.uploads).toEqual([{ ...noted, fileId: null }])
   })
 })
@@ -786,10 +879,12 @@ describe('a URL that shows a secret once', () => {
     })
     expect(expires_at).toBe(minutes(START_MINUTES).toISOString())
     expect(secretTool(row as never)).toBe('save_api_token')
-    expect(Object.keys(row.options as object).sort()).toEqual([
-      'sealed',
-      'tool',
-    ])
+    // It names the token it belongs to, and goes with it.
+    expect(row.options).toEqual({
+      tool: 'save_api_token',
+      of: 'token-2',
+      sealed: expect.any(String),
+    })
     // Neither the secret nor what it is called can be read from the table.
     expect(JSON.stringify(row)).not.toContain(SECRET.content)
     expect(JSON.stringify(row)).not.toContain(SECRET.filename)
@@ -811,7 +906,8 @@ describe('a URL that shows a secret once', () => {
         principal(),
         ORIGIN,
         'save_webhook',
-        SECRET
+        SECRET,
+        'webhook-1'
       )
     ).rejects.toThrow('Not in this transaction')
     expect(table.rows).toEqual([])
@@ -845,8 +941,12 @@ describe('a URL for several files', () => {
     [
       'what a search finds',
       {
-        query: 'search=invoice&sort=oldest',
-        filters: { folderIds: ['folder-1'] },
+        list: {
+          query: 'search=invoice&sort=oldest',
+          filters: { byAgent: true },
+          type: 'image/',
+          root: 'folder-1',
+        },
         seen: ['file-7'],
       },
     ],

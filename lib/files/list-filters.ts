@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 
+import { literal } from '@/lib/database/like'
 import { HttpError } from '@/lib/http/errors'
 import {
   BATCH_LIMIT,
@@ -117,7 +118,7 @@ export function fileListFilters(
       Prisma.sql`f."uploadedByAgent" = ${byAgent}`
     )
 
-  const search = params.get('search') || ''
+  const search = literal(params.get('search') || '')
   if (search)
     add(
       {

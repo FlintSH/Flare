@@ -73,6 +73,8 @@ vi.mock('@/lib/database/prisma', () => {
   }
 })
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ warn: db.warn }) }))
+// Making a transfer URL asks for the credential; the sweeps make none.
+vi.mock('@/lib/mcp/publish-check', () => ({ stillSignedIn: vi.fn() }))
 
 const NOW = new Date('2026-11-21T12:00:00.000Z')
 const names = () => db.calls.map(([name]) => name)

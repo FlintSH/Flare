@@ -8,6 +8,7 @@ import { findFile } from '@/lib/files/delivery'
 import type { fileListItem } from '@/lib/files/gallery-navigation'
 import { fileUrls } from '@/lib/files/urls'
 import { listFolders } from '@/lib/folders/service'
+import { HttpError } from '@/lib/http/errors'
 import { BATCH_LIMIT, UNFILED, UNTAGGED } from '@/lib/library/contract'
 import { listTags } from '@/lib/tags/manage'
 import { mbToBytes } from '@/lib/utils/size'
@@ -147,18 +148,35 @@ export async function folderFilter(userId: string, value: string) {
   return pickFolder(await accountFolders(userId), value).id
 }
 
-/** The IDs of the folder an argument names and of every folder below it. */
-export async function foldersFrom(userId: string, value: string) {
+/** The ID of the folder an argument names, to be taken with its subfolders. */
+export async function folderRoot(userId: string, value: string) {
   if (value.trim().toLowerCase() === NONE)
     throw new ToolError(
       '`subfolders` goes with one folder, not with "none". Leave it out, or name the folder.'
     )
-  const folders = await accountFolders(userId)
-  const found = new Set([pickFolder(folders, value).id])
+  return pickFolder(await accountFolders(userId), value).id
+}
+
+/** The most folders below one that a filter reaches; a query names each. */
+export const SUBFOLDERS_LIMIT = 10_000
+
+/** The IDs of a folder and of every folder below it now. */
+export async function foldersBelow(userId: string, root: string) {
+  const folders = await prisma.vaultFolder.findMany({
+    where: { userId },
+    select: { id: true, parentId: true },
+  })
+  const inside = Map.groupBy(folders, ({ parentId }) => parentId)
+  const found = new Set([root])
   // A set takes what is added while it is walked, so this reaches every level.
   for (const id of found)
-    for (const folder of folders)
-      if (folder.parentId === id) found.add(folder.id)
+    for (const folder of inside.get(id) ?? []) found.add(folder.id)
+  // The folder itself is one of those found.
+  if (found.size - 1 > SUBFOLDERS_LIMIT)
+    throw new HttpError(
+      400,
+      `This folder has more than ${SUBFOLDERS_LIMIT} folders in it, too many for \`subfolders\`. Name one further down.`
+    )
   return [...found]
 }
 

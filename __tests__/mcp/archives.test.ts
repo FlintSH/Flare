@@ -63,6 +63,12 @@ vi.mock('@/lib/database/prisma', () => ({
       }),
   },
 }))
+// Whether the credential still stands is asked of the database, and that
+// module's own tests show it.
+vi.mock('@/lib/mcp/publish-check', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/mcp/publish-check')>()),
+  stillSignedIn: async () => {},
+}))
 vi.mock('@/lib/folders/service', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/folders/service')>()),
   listFolders: mocks.folders,
@@ -95,6 +101,10 @@ function principalOf(overrides: Partial<AuthenticatedUser> = {}) {
     credentialKey: account.agentConnection
       ? `connection:${account.agentConnection.id}`
       : 'token:token-1',
+    // A token has a secret that can be replaced; a connection has none.
+    ...(account.apiToken && {
+      sameSecret: (hash: string) => hash === 'digest of its secret',
+    }),
     can: (permission) => hasPermission(account, permission),
   }
   return principal
@@ -1212,6 +1222,7 @@ describe('the last check on an archive call', () => {
   }
   const tokenRow = {
     id: 'token-1',
+    hash: 'digest of its secret',
     scopes: ['mcp', 'files:read', 'files:content', 'files:upload'],
     revokedAt: null as Date | null,
     expiresAt: null as Date | null,
@@ -1321,6 +1332,11 @@ describe('the last check on an archive call', () => {
           true,
         ],
         ['the token was deleted', { token: null }, true],
+        [
+          'the token was given another secret',
+          { token: { hash: 'digest of another secret' } },
+          true,
+        ],
         [
           'the token no longer carries Agent access',
           {
@@ -1461,6 +1477,47 @@ describe('the last check on an archive call', () => {
     })
   })
 
+  describe('stillSignedIn, asked before a transfer URL is made', () => {
+    const check = async (principal: AgentPrincipal, held: Held = {}) => {
+      const real = await vi.importActual<
+        typeof import('@/lib/mcp/publish-check')
+      >('@/lib/mcp/publish-check')
+      const { tx, raw } = transaction(held)
+      await real.stillSignedIn(tx, principal)
+      return raw
+    }
+
+    it('lets a credential in good standing through, whatever it may do', async () => {
+      const raw = await check(principalOf(), { token: { scopes: ['mcp'] } })
+      // Held to the commit, so its secret cannot be replaced before that.
+      expect(order(raw.$queryRaw)).toBeLessThan(order(raw.apiToken.findUnique))
+      await check(connected(), { connection: { scopes: [] } })
+    })
+
+    it.each<[string, () => AgentPrincipal, Held]>([
+      [
+        'the token was given another secret',
+        principalOf,
+        { token: { hash: 'digest of another secret' } },
+      ],
+      [
+        'the token was revoked',
+        principalOf,
+        { token: { revokedAt: new Date() } },
+      ],
+      ['the token was deleted', principalOf, { token: null }],
+      [
+        'the agent was disconnected',
+        connected,
+        { connection: { revokedAt: new Date() } },
+      ],
+      ['the server was turned off', connected, { enabled: false }],
+    ])('refuses once %s', async (_what, principal, held) => {
+      const error = await refused(check(principal(), held))
+      expect(error).toMatchObject({ outcome: 'denied', message: ENDED })
+    })
+  })
+
   describe('stillAllowed', () => {
     const EVERYONE = {
       id: 'everyone',
@@ -1528,6 +1585,10 @@ describe('the last check on an archive call', () => {
     it.each<[string, Held]>([
       ['the token was revoked', { token: { revokedAt: new Date() } }],
       ['the token is gone', { token: null }],
+      [
+        'the token was given another secret',
+        { token: { hash: 'digest of another secret' } },
+      ],
       [
         'the token lost a scope of the tool',
         { token: { scopes: ['mcp', 'files:content'] } },

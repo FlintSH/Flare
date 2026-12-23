@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
@@ -5,6 +6,7 @@ import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 import { uploadProfileRoutes } from '@/lib/uploads/http'
 import {
+  type ProfileCheck,
   deleteProfile,
   profileView,
   saveProfileAndDefault,
@@ -19,7 +21,7 @@ import {
 
 import type { AgentPrincipal } from '../auth'
 import { compact } from '../results'
-import { ToolError, defineTool } from '../tool'
+import { type ToolContext, ToolError, defineTool } from '../tool'
 import {
   ACTION_NEEDS,
   EXPIRY,
@@ -51,18 +53,35 @@ const shareStyle = z.enum(['minimal', 'framed', 'delivery'])
 /**
  * Refuses a token whose upload settings are fixed, by the profile it is
  * bound to or by settings of its own: it may not change profiles, nor
- * anything else that would upload with other settings.
+ * anything else that would upload with other settings. Asked as the call
+ * starts, and with `tx` in the transaction that saves.
  */
 export async function refuseFixedToken(
   principal: AgentPrincipal,
-  what = 'change upload profiles'
+  what = 'change upload profiles',
+  tx?: Prisma.TransactionClient
 ) {
-  const fixed = await fixedUploads(principal)
+  const fixed = await fixedUploads(principal, tx)
   if (fixed)
     throw new ToolError(
       `${fixed.why}, so it cannot ${what}. Use ${fixed.instead}.`,
       'denied'
     )
+}
+
+/**
+ * What saving or deleting a profile runs before it writes: the `profileProof`
+ * of the change, and that this connection may still change profiles at all.
+ */
+async function changeProof(
+  context: ToolContext,
+  change: Parameters<typeof profileProof>[1]
+): Promise<ProfileCheck> {
+  const proof = await profileProof(context, change)
+  return async (tx) => {
+    await proof(tx)
+    await refuseFixedToken(context.principal, undefined, tx)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -395,7 +414,7 @@ const saveUploadProfileTool = defineTool({
           input: changed ? input : undefined,
           makeDefault: args.make_default,
         },
-        await profileProof(context, (state) => ({
+        await changeProof(context, (state) => ({
           ...state,
           // A profile that does not exist yet has no ID to go by.
           profiles: !saved
@@ -484,7 +503,7 @@ const deleteUploadProfileTool = defineTool({
     const deleted = await deleteProfile(
       userId,
       profile.id,
-      await profileProof(context, (state) => {
+      await changeProof(context, (state) => {
         wasDefault = state.defaultProfileId === profile.id
         return {
           ...state,

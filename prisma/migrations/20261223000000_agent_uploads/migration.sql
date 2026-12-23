@@ -1,14 +1,16 @@
 -- Events an agent caused through the MCP server say so, whatever they record.
 ALTER TABLE "AuditEvent" ADD COLUMN     "via" TEXT;
 
--- The calls themselves are already recorded under their own category. The
--- changes each one made share its request.
-UPDATE "AuditEvent" SET "via" = 'mcp' WHERE "category" = 'mcp';
+-- The calls themselves are already recorded under their own category, beside
+-- one thing administrators do in the browser. The changes each call made
+-- share its request.
+UPDATE "AuditEvent" SET "via" = 'mcp'
+WHERE "category" = 'mcp' AND "action" <> 'mcp.administration.scopesRemoved';
 UPDATE "AuditEvent" SET "via" = 'mcp'
 WHERE "via" IS NULL
   AND "requestId" IN (
     SELECT "requestId" FROM "AuditEvent"
-    WHERE "category" = 'mcp' AND "requestId" IS NOT NULL
+    WHERE "via" = 'mcp' AND "requestId" IS NOT NULL
   );
 
 -- Partial: most events are not an agent's, and only these are looked for.

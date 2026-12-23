@@ -3,7 +3,9 @@ import { basename, isAbsolute, join, normalize, resolve, sep } from 'path'
 // safe for Content-Disposition headers and zip entry names
 export function sanitizeDisplayName(name: string): string {
   const cleaned = name.replace(/[\x00-\x1f\x7f]/g, '').replace(/\.\./g, '')
-  return basename(cleaned) || 'download'
+  const base = basename(cleaned)
+  // A single dot is the folder itself, not a name in it.
+  return base && base !== '.' ? base : 'download'
 }
 
 export function validateStoragePath(path: string): string {

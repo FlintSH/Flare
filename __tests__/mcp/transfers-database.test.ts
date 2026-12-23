@@ -13,6 +13,8 @@ import {
   vi,
 } from 'vitest'
 
+import { listLine } from '@/lib/mcp/download-command'
+
 import {
   HAS_SHELL,
   ODD_NAMES,
@@ -361,7 +363,12 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
     return fetch(`${url}/parts`, { method: 'POST', body: form, headers })
   }
   type Step =
-    | { done: false; percent: number; partBytes: number; parts: string[] }
+    | {
+        done: false
+        receivedBytes: number
+        partBytes: number
+        parts: string[]
+      }
     | { done: true; file: { id: string; name: string; size: number } }
   /** What is to be done next for a file: send these parts, or nothing. */
   async function next(url: string, fields?: Record<string, string>) {
@@ -450,7 +457,7 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
       expect(ran).toMatchObject({
         code: 0,
         errors: '',
-        summary: `${files} uploaded, 0 failed`,
+        summary: `${files} uploaded, 0 skipped, 0 failed`,
       })
 
       const held = await library()
@@ -507,7 +514,7 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
 
       await writeTree(disk, { 'a/one.txt': 'changed' })
       expect(await run(command, 'a')).toMatchObject({
-        summary: '2 uploaded, 0 failed',
+        summary: '2 uploaded, 0 skipped, 0 failed',
       })
       expect(await prisma.file.count()).toBe(3)
       expect(await filesLeft(upload_url)).toBe(2)
@@ -525,7 +532,7 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
         files: [
           'failed (it did not get through: try the same command again) big file.bin',
         ],
-        summary: '0 uploaded, 1 failed',
+        summary: '0 uploaded, 0 skipped, 1 failed',
       })
       expect(await prisma.file.count()).toBe(0)
       expect(await filesLeft(upload_url)).toBe(1)
@@ -535,7 +542,7 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
       expect(await run(command, 'big file.bin')).toMatchObject({
         code: 0,
         errors: 'big file.bin: 83%\n',
-        summary: '1 uploaded, 0 failed',
+        summary: '1 uploaded, 0 skipped, 0 failed',
       })
       // Only the part that was missing went over the wire again.
       expect(asked).toEqual([
@@ -560,7 +567,7 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
       const ran = await run(command, 'a')
       expect(ran).toMatchObject({
         code: 1,
-        summary: '2 uploaded, 2 failed',
+        summary: '2 uploaded, 0 skipped, 2 failed',
       })
       expect(
         ran.files.filter((line) =>
@@ -612,7 +619,7 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
       const first = await missing(upload_url)
       expect(first).toEqual({
         done: false,
-        percent: 0,
+        receivedBytes: 0,
         partBytes: 5 * MiB,
         parts: [1, 2, 3].map((part) =>
           first.parts[0].replace('/1', `/${part}`)
@@ -625,7 +632,7 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
         expect(response.headers.get('cache-control')).toBe('no-store')
       }
       expect(await missing(upload_url)).toMatchObject({
-        percent: 58,
+        receivedBytes: 7 * MiB,
         parts: [two],
       })
       expect(await prisma.file.count()).toBe(0)
@@ -695,7 +702,10 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
       // Cut short on its way, as far as anyone can tell a part like any other.
       expect((await sendPart(upload_url, one, 'short')).status).toBe(204)
       expect((await sendPart(upload_url, three, 'short')).status).toBe(204)
-      expect(await missing(upload_url)).toMatchObject({ percent: 0, parts })
+      expect(await missing(upload_url)).toMatchObject({
+        receivedBytes: 0,
+        parts,
+      })
 
       for (const [part, body, status, error] of [
         [
@@ -789,7 +799,7 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
       const usual = await missing(upload_url, large)
       expect(usual).toMatchObject({ partBytes: 8 * MiB })
       const small = await missing(upload_url, { ...large, small: '1' })
-      expect(small).toMatchObject({ percent: 0, partBytes: 5 * MiB })
+      expect(small).toMatchObject({ receivedBytes: 0, partBytes: 5 * MiB })
       expect(small.parts[0].split('/')[0]).not.toBe(
         usual.parts[0].split('/')[0]
       )
@@ -798,7 +808,10 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
       await sendPart(upload_url, small.parts[0], Buffer.alloc(5 * MiB))
       // A sender that comes back later does not know of them, and need not.
       const later = await missing(upload_url, large)
-      expect(later).toMatchObject({ percent: 2, partBytes: 5 * MiB })
+      expect(later).toMatchObject({
+        receivedBytes: 5 * MiB,
+        partBytes: 5 * MiB,
+      })
       expect(later.parts).toEqual(
         Array.from({ length: 39 }, (_, index) =>
           small.parts[0].replace('/1', `/${index + 2}`)
@@ -812,7 +825,7 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
       const { parts } = await missing(upload_url, large)
       await sendPart(upload_url, parts[0], Buffer.alloc(8 * MiB))
       expect(await missing(upload_url, { ...large, small: '1' })).toMatchObject(
-        { percent: 4, partBytes: 8 * MiB }
+        { receivedBytes: 8 * MiB, partBytes: 8 * MiB }
       )
     })
 
@@ -820,6 +833,8 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
       const { upload_url } = await uploadUrl({ files: 3 })
       const named = { ...NAMED, path: 'work/2026/big.bin' }
       await sendAll(upload_url, randomBytes(BIG), named)
+      // They are there once the file is.
+      expect(await prisma.vaultFolder.count()).toBe(0)
       await next(upload_url, named)
       expect([...(await library()).keys()]).toEqual(['work/2026/big.bin'])
 
@@ -847,6 +862,89 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
       expect(await prisma.vaultFolder.count()).toBe(2)
     })
 
+    it('leaves no folder behind for a file that is refused at last', async () => {
+      await settings({ quotaMB: 20 })
+      const { upload_url } = await uploadUrl({ files: 3 })
+      const named = { ...NAMED, path: 'work/2026/big.bin' }
+      const refused = async (status: number, error: unknown) => {
+        await sendAll(upload_url, randomBytes(BIG), named)
+        await change()
+        expect(await errorOf(await step(upload_url, named))).toEqual({
+          status,
+          error,
+        })
+        expect(await prisma.vaultFolder.count()).toBe(0)
+        expect(await prisma.file.count()).toBe(0)
+        expect(await stored()).toEqual([])
+        expect(await filesLeft(upload_url)).toBe(3)
+      }
+      // Something else took the room while it arrived.
+      let change = async () => {
+        await prisma.user.update({
+          where: { id: 'alex' },
+          data: { storageUsed: 15 },
+        })
+      }
+      await refused(413, expect.stringContaining('quota'))
+      await prisma.user.update({
+        where: { id: 'alex' },
+        data: { storageUsed: 0 },
+      })
+      // The connection may no longer organize files, though it may still upload.
+      const { scopes } = await prisma.apiToken.findUniqueOrThrow({
+        where: { id: 'agent' },
+      })
+      change = async () => {
+        await prisma.apiToken.update({
+          where: { id: 'agent' },
+          data: {
+            scopes: scopes.filter((scope) => scope !== 'files:organize'),
+          },
+        })
+      }
+      const noFolders =
+        'This connection may no longer create folders, so the folder structure cannot be kept.'
+      await refused(403, noFolders)
+      await prisma.apiToken.update({ where: { id: 'agent' }, data: { scopes } })
+      // Nor may an account whose role stopped allowing it.
+      change = async () => {
+        await prisma.role.update({
+          where: { id: 'uploaders' },
+          data: { permissions: ['files.upload'] },
+        })
+      }
+      await refused(403, noFolders)
+    })
+
+    it('takes one size under one key', async () => {
+      const { upload_url } = await uploadUrl({ files: 3 })
+      const { parts } = await missing(upload_url)
+      expect(
+        await errorOf(await step(upload_url, { ...NAMED, size: '7' }))
+      ).toEqual({
+        status: 409,
+        error: `This \`key\` already names a file of ${BIG} bytes. Give every file a key of its own, such as a checksum of its contents.`,
+      })
+      // Neither in small parts, and the first is still there to go on with.
+      expect(
+        (await step(upload_url, { ...NAMED, size: '7', small: '1' })).status
+      ).toBe(409)
+      expect(await missing(upload_url)).toMatchObject({ parts })
+      expect(await prisma.agentUpload.count()).toBe(1)
+    })
+
+    it('expires as long after it was complete as was asked for', async () => {
+      const { upload_url } = await uploadUrl({ expires_in: 'day' })
+      await sendAll(upload_url, randomBytes(BIG))
+      const complete = Date.now()
+      await next(upload_url)
+      const [{ uploadOptions }] = await prisma.file.findMany()
+      const { expiresAt } = uploadOptions as { expiresAt: string }
+      const day = 24 * 60 * 60 * 1000
+      expect(Date.parse(expiresAt)).toBeGreaterThanOrEqual(complete + day)
+      expect(Date.parse(expiresAt)).toBeLessThanOrEqual(Date.now() + day)
+    })
+
     it('leaves no more files unfinished than the URL has left, and twenty', async () => {
       const { upload_url } = await uploadUrl({ files: 2 })
       const statuses = []
@@ -865,7 +963,22 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
       // One that is open already goes on.
       expect(
         await missing(upload_url, { ...NAMED, key: 'file-0' })
-      ).toMatchObject({ percent: 0 })
+      ).toMatchObject({ receivedBytes: 0 })
+
+      // Those that were given up make room, as after the day they are kept.
+      const sessions = join(home, 'tmp')
+      const files = Object.keys(await readTree(sessions)).filter((path) =>
+        /(^|\/)meta-[^/]+$/.test(path)
+      )
+      expect(files).toHaveLength(22)
+      for (const file of files.slice(0, 5)) await rm(join(sessions, file))
+      const again = []
+      for (let file = 0; file < 6; file++)
+        again.push(
+          (await step(upload_url, { ...NAMED, key: `again-${file}` })).status
+        )
+      expect(again).toEqual([200, 200, 200, 200, 200, 409])
+      expect(await prisma.agentUpload.count()).toBe(22)
     })
 
     it('is refused before a byte of it is sent when the account has no room for it', async () => {
@@ -895,7 +1008,10 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
         data: { storageUsed: 0 },
       })
       // Its parts went into the file that was not published.
-      expect(await missing(upload_url)).toMatchObject({ percent: 0, parts })
+      expect(await missing(upload_url)).toMatchObject({
+        receivedBytes: 0,
+        parts,
+      })
       await sendAll(upload_url, bytes)
       expect(await next(upload_url)).toMatchObject({ done: true })
       expect((await library()).get('big.bin')?.bytes.equals(bytes)).toBe(true)
@@ -1101,7 +1217,13 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
   })
 
   describe('the files of a download URL', () => {
-    type Line = { id: string; path: string; download_url: string }
+    type Line = {
+      id: string
+      path: string
+      size_bytes: number
+      uploaded_at: string
+      download_url: string
+    }
     /** Its list as JSON Lines, one file each. */
     async function list<Extra>(url: string) {
       const response = await fetch(url)
@@ -1216,9 +1338,15 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
 
       // The command is told the same, and that nothing is missing.
       const answer = await fetch(url, { headers: { Accept: 'text/plain' } })
-      expect(await answer.text()).toBe(
-        `\n${rows.map(({ id, path }) => `file ${id} ${path}\n`).join('')}end\n`
+      const lines = rows.map(({ id, path, size_bytes, uploaded_at }) =>
+        listLine({
+          id,
+          path,
+          bytes: size_bytes,
+          uploadedAt: new Date(uploaded_at),
+        })
       )
+      expect(await answer.text()).toBe(`\n${lines.join('')}end\n`)
     })
 
     it('are another account’s for a moderator, for as long as they are one', async () => {
@@ -1316,20 +1444,21 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
         code: 0,
         summary: `2 saved, ${files - 2} already there, 0 failed`,
       })
-      expect(asked).toHaveLength(3)
+      // One of the two is empty, and takes no request.
+      expect(asked).toEqual(['GET ', expect.stringMatching(/^GET \/files\//)])
       expect(await readTree(join(disk, 'back'))).toEqual(back)
     })
 
     it.each([
-      ['in the middle', MiB],
-      ['after its last byte', 3 * MiB],
+      ['in the middle', MiB, [`GET /files/big bytes=${MiB}-`]],
+      ['after its last byte', 3 * MiB, []],
     ])(
       'carries on with a file that was cut off %s',
-      async (_where, arrived) => {
+      async (_where, arrived, more) => {
         const big = randomBytes(3 * MiB)
         await put('big', { content: big, name: 'big.bin' })
         await writeTree(disk, {
-          'back/.big.4711.part': big.subarray(0, arrived),
+          'back/.flare..part/big.4711': big.subarray(0, arrived),
         })
         const { command } = await downloadUrl({ files: ['big'] })
         asked.length = 0
@@ -1337,7 +1466,7 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
           code: 0,
           summary: '1 saved, 0 already there, 0 failed',
         })
-        expect(asked).toEqual(['GET ', `GET /files/big bytes=${arrived}-`])
+        expect(asked).toEqual(['GET ', ...more])
         const back = await readTree(join(disk, 'back'))
         expect(Object.keys(back)).toEqual(['big.bin'])
         expect(back['big.bin'].equals(big)).toBe(true)
@@ -1360,7 +1489,76 @@ suite.sequential('transfer URLs against disposable PostgreSQL', () => {
       })
       expect(await run(command)).toMatchObject({
         code: 1,
-        summary: '0 saved, 0 already there, 0 failed',
+        files: [],
+        summary:
+          'failed: the list of files did not arrive whole; the URL may have expired',
+      })
+    })
+
+    it('saves files named like a folder, or like nothing a folder can hold', async () => {
+      await folder('trip', 'Trip')
+      await prisma.vaultFolder.create({
+        data: {
+          id: 'empty',
+          userId: 'alex',
+          name: 'Notes.txt',
+          normalizedName: 'notes.txt',
+          parentId: 'trip',
+        },
+      })
+      await put('a', { name: 'inside.txt', folderId: 'trip' })
+      await put('b', { name: 'trip' })
+      await put('c', { name: 'notes.txt', folderId: 'trip' })
+      await put('d', { name: '.' })
+      await put('e', { name: '...' })
+      const { command } = await downloadUrl({ matching: {} })
+      expect(await run(command)).toMatchObject({
+        code: 0,
+        errors: '',
+        summary: '5 saved, 0 already there, 0 failed',
+      })
+      expect(await readTree(join(disk, 'back'))).toEqual(
+        bytesOf({
+          'Trip/inside.txt': 'a',
+          'trip (2)': 'b',
+          'Trip/notes (2).txt': 'c',
+          download: 'd',
+          'download (2)': 'e',
+        })
+      )
+      expect(await run(command)).toMatchObject({
+        code: 0,
+        summary: '0 saved, 5 already there, 0 failed',
+      })
+    })
+
+    it('never takes one file for another whose name it has since got', async () => {
+      const day = (date: number) => new Date(Date.UTC(2026, 11, date))
+      for (const [index, id] of ['one', 'two', 'six'].entries())
+        await put(id, { name: 'same.txt', uploadedAt: day(index + 1) })
+      const { command } = await downloadUrl({ matching: {} })
+      await run(command)
+      const first = await readTree(join(disk, 'back'))
+      // In the order of their IDs. All have three bytes.
+      expect(first).toEqual(
+        bytesOf({
+          'same.txt': 'one',
+          'same (2).txt': 'six',
+          'same (3).txt': 'two',
+        })
+      )
+      await prisma.file.delete({ where: { id: 'one' } })
+      expect(await run(command)).toMatchObject({
+        code: 0,
+        files: ['saved six same.txt', 'saved two same (2).txt'],
+        summary: '2 saved, 0 already there, 0 failed',
+      })
+      expect(await readTree(join(disk, 'back'))).toEqual({
+        ...first,
+        ...bytesOf({ 'six same.txt': 'six', 'two same (2).txt': 'two' }),
+      })
+      expect(await run(command)).toMatchObject({
+        summary: '0 saved, 2 already there, 0 failed',
       })
     })
   })

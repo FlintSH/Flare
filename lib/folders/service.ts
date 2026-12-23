@@ -213,6 +213,39 @@ export async function ensureFolderPaths(
 }
 
 /**
+ * The folder at the end of one path beneath `parentId`, creating what is
+ * missing of it, as `ensureFolderPaths` does for many. It looks up only that
+ * path, in the caller's transaction, which holds the owner's row lock and has
+ * checked that the parent is theirs.
+ */
+export async function ensureFolderPath(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  parentId: string | null,
+  segments: readonly string[]
+): Promise<string | null> {
+  let folderId = parentId
+  for (const segment of segments) {
+    const name = sanitizeFolderSegment(segment)
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each folder is looked up in the one before it
+    const found = await tx.vaultFolder.findFirst({
+      where: { userId, parentId: folderId, normalizedName: nameKey(name) },
+      select: { id: true },
+    })
+    folderId = (
+      found ??
+      (await insertFolder(
+        tx,
+        userId,
+        { name, parentId: folderId },
+        { id: true }
+      ))
+    ).id
+  }
+  return folderId
+}
+
+/**
  * Refuses a move that would put a folder inside itself: into itself, or into
  * a folder below it. The caller holds the owner's row lock, so the tree it
  * walks up is the tree the move changes.

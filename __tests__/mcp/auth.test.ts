@@ -261,6 +261,18 @@ describe('authenticateAgent', () => {
     expect(principal!.user).not.toHaveProperty('sessionVersion')
   })
 
+  it('knows the secret it was read with from one the token was given since', async () => {
+    const { hash } = stored
+    const principals = [
+      await authenticateAgent(request('Bearer flr_AgentToken')),
+      await credentialPrincipal('token:token-1'),
+    ]
+    for (const principal of principals) {
+      expect(principal!.sameSecret!(hash)).toBe(true)
+      expect(principal!.sameSecret!(`${hash.slice(0, -1)}_`)).toBe(false)
+    }
+  })
+
   it('names the account, the token and its agent as the audit actor', async () => {
     const context: AuditContext = {}
     await auditContext.run(context, () =>

@@ -1105,6 +1105,29 @@ suite('archive publication against disposable PostgreSQL', () => {
     ).toMatchObject({ password: 'source-password-hash', visibility: 'PRIVATE' })
     expect(state.targets).toContainEqual({ provider: 'local' })
   })
+  it('stores a drawing as an image, however it starts, and what only claims to be one as what it is', async () => {
+    const drawing = '<svg xmlns="http://www.w3.org/2000/svg"/>'
+    const file = await archive([
+      { path: 'plain.svg', data: drawing },
+      { path: 'declared.svg', data: `<?xml version="1.0"?>${drawing}` },
+      { path: 'feed.xml', data: '<?xml version="1.0"?><feed/>' },
+      { path: 'report.svg', data: '%PDF-1.7 not a drawing' },
+      { path: 'unknown.bin', data: 'anything' },
+    ])
+    expect((await extract(file.id)).status).toBe(200)
+    const outputs = await prisma.file.findMany({
+      where: { id: { not: file.id } },
+    })
+    expect(
+      Object.fromEntries(outputs.map(({ name, mimeType }) => [name, mimeType]))
+    ).toEqual({
+      'plain.svg': 'image/svg+xml',
+      'declared.svg': 'image/svg+xml',
+      'feed.xml': 'application/xml',
+      'report.svg': 'application/pdf',
+      'unknown.bin': 'application/octet-stream',
+    })
+  })
   it('applies an explicitly chosen profile to every output with one expiration and atomic file-ready events', async () => {
     const tag = await prisma.vaultTag.create({
       data: {

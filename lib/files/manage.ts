@@ -2,6 +2,7 @@ import type { FileVisibility, Prisma } from '@prisma/client'
 import { z } from 'zod'
 
 import { recordAudit, setAuditTarget } from '@/lib/audit'
+import { literal } from '@/lib/database/like'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
@@ -32,7 +33,10 @@ export const fileSettingsSchema = z.object({
   password: newFilePasswordSchema.nullable().optional(),
 })
 
-export type FileSettings = z.infer<typeof fileSettingsSchema>
+export type FileSettings = z.infer<typeof fileSettingsSchema> & {
+  /** `password`, hashed already by a caller that gives it to many files. */
+  passwordHash?: string | null
+}
 
 export interface AccountFileQuery {
   page: number
@@ -94,18 +98,20 @@ async function findManagedFile(
 export async function updateFileSettings(
   authority: FileAuthority,
   id: string,
-  { visibility, password }: FileSettings
+  { visibility, password, passwordHash }: FileSettings
 ) {
   const where = fileWhere(authority, id)
   await findManagedFile(authority, where)
   const data: Prisma.FileUpdateInput = {}
   if (visibility) data.visibility = visibility
-  if (password !== undefined) data.password = await hashFilePassword(password)
-  const { password: passwordHash, ...file } = await prisma.file.update({
+  if (passwordHash !== undefined) data.password = passwordHash
+  else if (password !== undefined)
+    data.password = await hashFilePassword(password)
+  const { password: stored, ...file } = await prisma.file.update({
     where,
     data,
   })
-  return { ...file, hasPassword: Boolean(passwordHash) }
+  return { ...file, hasPassword: Boolean(stored) }
 }
 
 export const fileNameSchema = z.strictObject({
@@ -237,18 +243,19 @@ export function accountFilesWhere(
   query: AccountFileFilters
 ): Prisma.FileWhereInput {
   const visibility = visibilityFilter(query.visibility)
+  const search = literal(query.search)
   return {
     userId: accountId,
-    ...(query.search
+    ...(search
       ? {
           OR: [
-            { name: { contains: query.search, mode: 'insensitive' } },
-            { ocrText: { contains: query.search, mode: 'insensitive' } },
+            { name: { contains: search, mode: 'insensitive' } },
+            { ocrText: { contains: search, mode: 'insensitive' } },
           ],
         }
       : {}),
     ...(visibility ? { visibility } : {}),
-    ...(query.type ? { mimeType: { startsWith: query.type } } : {}),
+    ...(query.type ? { mimeType: { startsWith: literal(query.type) } } : {}),
   }
 }
 

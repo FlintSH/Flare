@@ -82,14 +82,21 @@ describe('create_download_url', () => {
 
   it('keeps filters as filters, so the URL has what they find when it is used', async () => {
     await create({ matching: { type: 'image', uploaded_by: 'agent' } })
+    // The family, not the types there are now: another may be added.
     expect(made()).toEqual([
-      { query: 'types=image%2Fpng', filters: { byAgent: true } },
+      {
+        list: { query: '', filters: { byAgent: true }, type: 'image/' },
+        seen: [],
+      },
       undefined,
     ])
+    expect(counted()).toMatchObject({
+      AND: [{ uploadedByAgent: true }, { mimeType: { in: ['image/png'] } }],
+    })
     // No filter at all is every file: this changes none of them.
     await create({ matching: {} })
     expect(counted()).toEqual({ userId: 'owner' })
-    expect(made()[0]).toEqual({ query: '', filters: {} })
+    expect(made()[0]).toEqual({ list: { query: '', filters: {} }, seen: [] })
   })
 
   it('keeps the images that were found by what they show', async () => {
@@ -109,10 +116,9 @@ describe('create_download_url', () => {
     expect(await refused(create({ matching: { query: 'x' } }))).toContain(
       'No file matches these filters in this account.'
     )
-    // A type none of the files has is not looked for.
-    mocks.aggregate.mockClear()
+    // A type none of the files has finds none, rather than any.
     await refused(create({ matching: { type: 'audio' } }))
-    expect(mocks.aggregate).not.toHaveBeenCalled()
+    expect(counted()).toEqual({ id: { in: [] } })
     expect(mocks.setUrl).not.toHaveBeenCalled()
   })
 

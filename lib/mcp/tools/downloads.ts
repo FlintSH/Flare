@@ -1,4 +1,3 @@
-import type { Prisma } from '@prisma/client'
 import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
@@ -15,12 +14,7 @@ import {
   START_MINUTES,
   createDownloadSetUrl,
 } from '../transfer'
-import {
-  type FileFilters,
-  accountListing,
-  filterFields,
-  listRequest,
-} from './selection'
+import { accountListing, filterFields, listRequest } from './selection'
 import {
   auditAccount,
   fileIds,
@@ -28,21 +22,6 @@ import {
   shellSafeOrigin,
   sizeBytes,
 } from './shared'
-
-/** The account's own files these filters match, as a URL's row keeps them; null when none can. */
-async function matchingSet(
-  userId: string,
-  matching: FileFilters
-): Promise<FileSet | null> {
-  const request = await listRequest(userId, matching)
-  if (!request) return null
-  const seen = await visualMatchIds(userId, matching.query)
-  return {
-    query: request.query.toString(),
-    filters: request.filters,
-    ...(seen.length && { seen }),
-  }
-}
 
 const createDownloadUrlTool = defineTool({
   name: 'create_download_url',
@@ -81,27 +60,28 @@ const createDownloadUrlTool = defineTool({
     shellSafeOrigin(origin)
     const account = await moderatedAccount(context)
     const owner = account?.id ?? principal.user.id
-    const set: FileSet | null = files
+    const set: FileSet = files
       ? { ids: [...new Set(files)] }
       : account
         ? { listing: accountListing(matching!, 'create_download_url') }
-        : await matchingSet(owner, matching!)
-    const where: Prisma.FileWhereInput | null = set && setConditions(owner, set)
-    const total = where
-      ? await prisma.file.aggregate({
-          where,
-          _count: true,
-          _sum: { size: true },
-        })
-      : null
-    if (!set || !total?._count)
+        : {
+            list: await listRequest(owner, matching!),
+            seen: await visualMatchIds(owner, matching!.query),
+          }
+    const where = await setConditions(owner, set)
+    const total = await prisma.file.aggregate({
+      where,
+      _count: true,
+      _sum: { size: true },
+    })
+    if (!total._count)
       throw new ToolError(
         `${files ? 'None of these is a file of' : 'No file matches these filters in'} ${account ? 'that' : 'this'} account. Use search_files to find them.`
       )
     let missing: string[] = []
     if ('ids' in set && total._count < set.ids.length) {
       const found = await prisma.file.findMany({
-        where: where!,
+        where,
         select: { id: true },
       })
       const ids = new Set(found.map(({ id }) => id))

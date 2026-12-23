@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   failedMail: vi.fn(),
   diagnostics: vi.fn(),
   retry: vi.fn(),
+  roleLock: vi.fn(),
+  userLock: vi.fn(),
   snapshot: vi.fn(),
   index: vi.fn(),
   pause: vi.fn(),
@@ -26,13 +28,17 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/config', () => ({ getConfig: mocks.config }))
 vi.mock('@/lib/database/prisma', () => ({
-  prisma: { mailOutbox: { findMany: mocks.failedMail } },
+  prisma: { mailOutbox: { count: mocks.failedMail } },
+}))
+vi.mock('@/lib/database/locks', () => ({
+  lockRoleChangesShared: mocks.roleLock,
+  lockUserRow: mocks.userLock,
 }))
 vi.mock('@/lib/email/admin', () => ({ emailDiagnostics: mocks.diagnostics }))
 vi.mock('@/lib/email/config', () => ({
   getEmailConfig: async () => ({ enabled: true }),
 }))
-vi.mock('@/lib/email/outbox', () => ({ retryMail: mocks.retry }))
+vi.mock('@/lib/email/outbox', () => ({ retryMails: mocks.retry }))
 vi.mock('@/lib/maintenance/health', () => ({
   getMaintenanceSnapshot: mocks.snapshot,
 }))
@@ -136,7 +142,8 @@ const status = (args: object = {}, caller: Caller = administrator) =>
   callTool(statusTools, 'get_instance_status', args, caller)
 const manage = (action: string, caller?: Caller) =>
   callTool(statusTools, 'manage_search_index', { action }, caller)
-const retry = (args: object = {}) => callTool(statusTools, 'retry_emails', args)
+const retry = (args: object = {}, caller?: Caller) =>
+  callTool(statusTools, 'retry_emails', args, caller)
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -277,39 +284,74 @@ describe('manage_search_index', () => {
 })
 
 describe('retry_emails', () => {
+  /** What the outbox does: the messages it can send, after the last check. */
+  const outbox = (sendable: readonly string[], more = false) =>
+    mocks.retry.mockImplementation(
+      async ({ ids }: { ids?: string[] }, check: Check) => {
+        await check('the transaction' as never)
+        return {
+          queued: sendable.filter((id) => ids?.includes(id) ?? true),
+          more,
+        }
+      }
+    )
+  const asked = () => mocks.retry.mock.calls.map(([what]) => what)
+
   it('sends the messages named, each once, and says which it could not', async () => {
-    mocks.retry.mockImplementation(async (id: string) => id !== 'expired')
+    outbox(['a', 'b', 'c'])
     const { structured } = await retry({
       messages: ['a', 'expired', 'b', 'a'],
     })
-    expect(mocks.retry.mock.calls).toEqual([['a'], ['expired'], ['b']])
+    expect(asked()).toEqual([{ ids: ['a', 'expired', 'b'], limit: 100 }])
     expect(structured).toEqual({ queued: ['a', 'b'], refused: ['expired'] })
-    expect(mocks.failedMail).not.toHaveBeenCalled()
   })
 
-  it('takes the hundred newest failures when none are named, and says there are more', async () => {
-    mocks.retry.mockResolvedValue(true)
-    const failed = Array.from({ length: 101 }, (_, index) => ({
-      id: `mail-${index}`,
-    }))
-    mocks.failedMail.mockImplementation(async ({ where, orderBy, take }) => {
-      expect(where).toEqual({ status: 'failed' })
-      expect(orderBy).toEqual({ createdAt: 'desc' })
-      return failed.slice(0, take)
+  it('takes those that can still be sent when none are named, and says there are more', async () => {
+    outbox(['a', 'b'], true)
+    expect((await retry()).structured).toEqual({
+      queued: ['a', 'b'],
+      more: true,
     })
-    const many = (await retry()).structured
-    expect(many.queued).toHaveLength(100)
-    expect(many.more).toBe(true)
-    expect(mocks.retry).not.toHaveBeenCalledWith('mail-100')
+    expect(asked()).toEqual([{ ids: undefined, limit: 100 }])
+    outbox(['a', 'b'])
+    expect((await retry()).structured).toEqual({ queued: ['a', 'b'] })
+  })
 
-    failed.pop()
-    expect(Object.keys((await retry()).structured)).toEqual(['queued'])
+  it('asks for the access again where the messages are queued, under the locks it needs', async () => {
+    outbox(['a'])
+    const recheck = vi.fn(async () => {})
+    await retry({}, { recheck })
+    expect(recheck).toHaveBeenCalledExactlyOnceWith('the transaction')
+    expect(mocks.userLock).toHaveBeenCalledExactlyOnceWith(
+      'the transaction',
+      'owner'
+    )
+    const order = [mocks.roleLock, mocks.userLock, recheck].map(
+      (step) => step.mock.invocationCallOrder[0]
+    )
+    expect(order).toEqual(order.toSorted((left, right) => left - right))
+    await refused(
+      retry(
+        {},
+        {
+          recheck: async () => {
+            throw new ToolError('This connection was disconnected.', 'denied')
+          },
+        }
+      ),
+      'denied'
+    )
   })
 
   it('is a failed call when nothing has failed or nothing can be sent again', async () => {
-    mocks.failedMail.mockResolvedValue([])
+    outbox([])
+    mocks.failedMail.mockResolvedValue(0)
     expect(await refused(retry())).toBe('No email has failed.')
-    mocks.retry.mockResolvedValue(false)
+    mocks.failedMail.mockResolvedValue(3)
+    expect(await refused(retry())).toContain('expired or were replaced')
+    expect(mocks.failedMail).toHaveBeenCalledWith({
+      where: { status: 'failed' },
+    })
     expect(await refused(retry({ messages: ['a', 'b'] }))).toContain('a, b')
     await expect(retry({ messages: [] })).rejects.toThrow()
     await expect(

@@ -3,11 +3,13 @@
  * - `lib/mcp/transfer.ts` (`createTransfer`, `keepTransfer`, `takeSecret`, `claimExport`/`releaseExport`/`endExport`, `deleteExpiredTransfers`, `modeOf`)
  * - `app/api/mcp/transfer/[ticket]/route.ts` (`sendExport`, `sendSecret`)
  * - `lib/mcp/download-url.ts` (`fileOwner`, `deliver`) and `lib/mcp/transfer-http.ts` (`holder`)
+ * - `lib/integrations/service.ts` (`forgetSecrets`)
  *
- * What counts against an upload URL is in `mcp-upload-urls.tla.ts`. Exhaustive
- * over these slices:
+ * What counts against an upload URL, and whether a call may still make one, is
+ * in `mcp-upload-urls.tla.ts`. Exhaustive over these slices:
  * 1. `lifetime`: `keepTransfer` against the clock, the sweep and itself.
- * 2. `secret`: two requests and a disconnect reach for a secret shown once.
+ * 2. `secret`: two requests, a disconnect and a newer secret reach for a
+ *    secret shown once.
  * 3. `limits`: two calls make URLs of every kind, each kind counted apart.
  * 4. `export`: the claim on a single-use export. Releases and `endExport` are
  *    fenced by the caller's `claimedAt`, so one that comes late never clears
@@ -120,6 +122,9 @@ let showing2: Showing = 'none'
 let credentialLive = true
 let secretsShown = 0
 let shownAfterEnd = false
+/** The token or webhook the secret is of still has it. */
+let secretInUse = true
+let shownAfterUse = false
 
 /** `sendSecret`: the row is there, and `holder` finds the credential live. */
 export function findSecret(r: Request) {
@@ -138,12 +143,20 @@ export function takeSecret(r: Request) {
   if (!deleted) return
   secretsShown += 1
   if (!credentialLive) shownAfterEnd = true
+  if (!secretInUse) shownAfterUse = true
 }
 
 /** Disconnecting, or ending the token, takes its URLs along. */
 export function endCredential() {
   if (slice !== 'secret' || !credentialLive) return
   credentialLive = false
+  urlExists = false
+}
+
+/** `forgetSecrets`: the token or webhook gets another secret, or goes, and the row that shows this one goes with that commit. */
+export function replaceSecret() {
+  if (slice !== 'secret' || !secretInUse) return
+  secretInUse = false
   urlExists = false
 }
 
@@ -353,6 +366,11 @@ export function secretShownOnce(): boolean {
 /** A secret nobody fetched goes with its credential. */
 export function secretEndsWithItsCredential(): boolean {
   return !shownAfterEnd
+}
+
+/** One that opens nothing any more is not shown, though its URL has not expired. */
+export function replacedSecretIsNotShown(): boolean {
+  return !shownAfterUse
 }
 
 /** Each kind of URL obeys its own limit, however many calls make them at once. */

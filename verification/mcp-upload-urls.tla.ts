@@ -1,15 +1,17 @@
 /**
  * Formal TLA-ts model of what counts against an MCP upload URL:
  * - `lib/mcp/transfer.ts` (`createUploadUrl`, `startUpload`, `takeUpload`/`recordUpload`, `storedUpload`, `deleteExpiredTransfers`)
- * - `lib/mcp/upload-url.ts` (`publishing`, `continueParts`) and `lib/mcp/publish-check.ts` (`credentialHolds`)
+ * - `lib/mcp/upload-url.ts` (`publishing`, `continueParts`) and `lib/mcp/publish-check.ts` (`credentialHolds`, `stillSignedIn`)
  * - `lib/oauth/connections.ts` (`revokeConnection`) and `lib/integrations/service.ts` (`endTokenTransfers`), which end a credential and its URLs, and `rotateToken` there, which gives a token a new secret and ends the URLs made with the old one
  *
  * One URL takes as many files as it was made for (`filesLeft`), and everything
  * that counts against it holds its `AgentTransfer` row FOR UPDATE to the
  * commit. Exhaustive over two slices:
  * 1. `publish`: two publications, a file that is starting, the sweep and the
- *    credential's end or new secret meet on that row.
- * 2. `start`: files start in parts while others are published and deleted.
+ *    credential's end or new secret meet on that row, while a call that signed
+ *    in before makes another URL.
+ * 2. `start`: files start in parts while others are published, deleted and
+ *    given up.
  */
 
 type Slice = 'unset' | 'publish' | 'start'
@@ -47,6 +49,9 @@ let published = 0
 let keyFile: 'none' | 'stored' | 'deleted' = 'none'
 /** The row of the connection or named token the URL was made for. A `replaced` token is live, with another secret. */
 let credential: 'live' | 'ending' | 'ended' | 'replacing' | 'replaced' = 'live'
+/** Another call of the same agent, signed in while the credential was `live`: it makes a URL as well. */
+let call: 'none' | 'signed in' | 'checked' = 'none'
+let otherUrl = false
 let keyStoredTwice = false
 let storedKeyRefused = false
 let publishedAfterEnd = false
@@ -133,10 +138,37 @@ export function sweepExpired() {
   urlExists = false
 }
 
+export function signIn() {
+  if (slice !== 'publish' || credential !== 'live') return
+  if (call === 'none' && !otherUrl) call = 'signed in'
+}
+
+/**
+ * `createTransfer` asks `stillSignedIn`: it holds the credential's row to the
+ * commit, waits for whoever is changing it, and refuses a call whose
+ * credential has ended or has another secret by then.
+ */
+export function checkCall() {
+  if (call !== 'signed in') return
+  if (credential === 'ending' || credential === 'replacing') return
+  call = credential === 'live' ? 'checked' : 'none'
+}
+
+export function commitOtherUrl() {
+  if (call !== 'checked') return
+  call = 'none'
+  otherUrl = true
+}
+
+/** Whether somebody holds the credential's row FOR SHARE. */
+function credentialHeld(): boolean {
+  if (publication1.step !== 'none' || publication2.step !== 'none') return true
+  return call === 'checked'
+}
+
 /** Disconnecting, or deleting a token, takes the credential's row first, and so waits for each publication that holds it. */
 export function beginCredentialEnd() {
-  if (slice !== 'publish' || credential !== 'live') return
-  if (publication1.step !== 'none' || publication2.step !== 'none') return
+  if (slice !== 'publish' || credential !== 'live' || credentialHeld()) return
   credential = 'ending'
 }
 
@@ -144,13 +176,13 @@ export function beginCredentialEnd() {
 export function commitCredentialEnd() {
   if (credential !== 'ending') return
   credential = 'ended'
+  otherUrl = false
   if (rowHeld === 'no') urlExists = false
 }
 
 /** `rotateToken` takes the token's row as a deletion does. */
 export function beginNewSecret() {
-  if (slice !== 'publish' || credential !== 'live') return
-  if (publication1.step !== 'none' || publication2.step !== 'none') return
+  if (slice !== 'publish' || credential !== 'live' || credentialHeld()) return
   credential = 'replacing'
 }
 
@@ -159,15 +191,17 @@ export function commitNewSecret() {
   if (credential !== 'replacing' || rowHeld !== 'no') return
   credential = 'replaced'
   urlExists = false
+  otherUrl = false
 }
 
 // --- 2. Files that start in parts ---
 
 type Key = 'a' | 'b' | 'c'
-/** What an `AgentUpload` row says of its key, and whether its file is still there. */
-type KeyRow = 'none' | 'arriving' | 'stored' | 'deleted'
-type Start = { step: 'none' | 'looked' | 'counted'; key: Key }
-const NO_START: Start = { step: 'none', key: 'a' }
+/** What an `AgentUpload` row says of its key, whether its session is `over` with no file, and whether its file is still there. */
+type KeyRow = 'none' | 'arriving' | 'over' | 'stored' | 'deleted'
+/** `frees`: it found the places used up, and drops the rows whose sessions are over. */
+type Start = { step: 'none' | 'looked' | 'counted'; key: Key; frees: boolean }
+const NO_START: Start = { step: 'none', key: 'a', frees: false }
 
 let start1: Start = { ...NO_START }
 let start2: Start = { ...NO_START }
@@ -177,6 +211,7 @@ let keys: { a: KeyRow; b: KeyRow; c: KeyRow } = {
   c: 'none',
 }
 let storedKeyLost = false
+let refusedForNothing = false
 
 function startOf(r: Request): Start {
   return r === 'r1' ? start1 : start2
@@ -207,35 +242,54 @@ function arriving(except: Key | 'none'): number {
   return count
 }
 
+/** The rows that name no file, which is what `startUpload` counts first. */
+function unfinished(except: Key | 'none'): number {
+  let count = arriving(except)
+  for (const key of ['a', 'b', 'c'] as const)
+    if (key !== except && keys[key] === 'over') count += 1
+  return count
+}
+
 /** `continueParts` finds no stored file under the key, no session, and a URL that still takes a file. */
 export function lookForStart(r: Request, key: Key) {
   if (slice !== 'start' || startOf(r).step !== 'none') return
   if (r === 'r2' && start1.step === 'none') return
   if (keys[key] === 'stored' || keys[key] === 'arriving') return
   if (filesLeft < 1 || outOfOrder(key)) return
-  setStart(r, { step: 'looked', key })
+  setStart(r, { step: 'looked', key, frees: false })
 }
 
 /**
  * `startUpload`, with the URL's row held to the commit: what was stored since
- * is answered, and one more than the URL may leave unfinished is refused.
+ * is answered, and one more than the URL may leave unfinished is refused. Only
+ * with the places used up does it ask which of them are over (`ended`).
  */
 export function countStart(r: Request) {
   const { step, key } = startOf(r)
   if (step !== 'looked' || rowHeld !== 'no') return
-  if (keys[key] === 'stored' || arriving(key) >= filesLeft + SPARE) {
+  const places = filesLeft + SPARE
+  const frees = unfinished(key) >= places
+  if (keys[key] === 'stored' || (frees && arriving(key) >= places)) {
+    if (keys[key] !== 'stored' && arriving(key) < places)
+      refusedForNothing = true
     setStart(r, { ...NO_START })
     return
   }
   rowHeld = r
-  setStart(r, { step: 'counted', key })
+  setStart(r, { step: 'counted', key, frees })
+}
+
+/** A row whose session is over goes with the start that needed its place. */
+function freed(row: KeyRow): KeyRow {
+  return row === 'over' ? 'none' : row
 }
 
 /** The session is open and the key's row says a file is arriving, also where it named one that was deleted. */
 export function commitStart(r: Request) {
-  const { step, key } = startOf(r)
+  const { step, key, frees } = startOf(r)
   if (step !== 'counted') return
   if (keys[key] === 'stored') storedKeyLost = true
+  if (frees) keys = { a: freed(keys.a), b: freed(keys.b), c: freed(keys.c) }
   keys = { ...keys, [key]: 'arriving' }
   rowHeld = 'no'
   setStart(r, { ...NO_START })
@@ -260,6 +314,11 @@ export function publishMeanwhile(key: Key | 'no key') {
 
 export function deleteMeanwhile(key: Key) {
   if (keys[key] === 'stored') keys = { ...keys, [key]: 'deleted' }
+}
+
+/** The file is refused at last, or its sender never comes back: its session goes, and its row stays. */
+export function giveUp(key: Key) {
+  if (keys[key] === 'arriving') keys = { ...keys, [key]: 'over' }
 }
 
 // --- Invariants ---
@@ -289,14 +348,19 @@ export function noPublishAfterRevocation(): boolean {
   return !publishedAfterEnd
 }
 
-/** A token's new secret leaves no URL that was made with the old one. */
+/** A token's new secret leaves no URL that was made with the old one, nor one made by a call that had signed in with it. */
 export function noUrlOutlivesItsSecret(): boolean {
-  return credential !== 'replaced' || !urlExists
+  return credential !== 'replaced' || (!urlExists && !otherUrl)
 }
 
 /** Files started at once cannot leave more unfinished than the URL was made for and the spare ones. */
 export function unfinishedUploadsBounded(): boolean {
-  return arriving('none') <= made + SPARE
+  return unfinished('none') <= made + SPARE
+}
+
+/** An upload that was refused or given up takes no other's place. */
+export function givenUpUploadsLeaveTheirPlace(): boolean {
+  return !refusedForNothing
 }
 
 /** A key that was stored never goes back to arriving while its file is there. */

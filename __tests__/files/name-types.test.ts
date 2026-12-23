@@ -26,4 +26,17 @@ describe('typeFromName', () => {
   ])('leaves %j to its bytes', (name) => {
     expect(typeFromName(name)).toBeUndefined()
   })
+
+  it.each([
+    // An SVG that starts with an XML declaration.
+    ['logo.svg', 'application/xml', 'image/svg+xml'],
+    ['feed.xml', 'application/xml', 'application/xml'],
+    ['notes.md', null, 'text/markdown'],
+    ['notes.md', 'application/pdf', undefined],
+    ['logo.svg', 'image/png', undefined],
+    ['data.json', 'application/gzip', undefined],
+  ])('goes by %s unless its bytes, here %s, are another type', (...given) => {
+    const [name, detected, type] = given
+    expect(typeFromName(name, detected)).toBe(type)
+  })
 })

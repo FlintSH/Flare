@@ -35,14 +35,14 @@ export async function receiveUploadPart(
   part: number,
   transfer?: string
 ): Promise<{ etag: string }> {
+  const { body } = request
+  if (!body) throw new UploadError('No upload part provided.')
   const metadata = await requireUploadMetadata(
     user,
     uploadId,
     undefined,
     transfer
   )
-  if (!request.body) throw new UploadError('No upload part provided.')
-
   const storage = await getUploadStorage(metadata)
   // Fast pre-check before reading bytes so completed uploads fail immediately.
   if (
@@ -80,7 +80,7 @@ export async function receiveUploadPart(
     const hasher = createHash('sha256')
     let hashedBytes = 0
     const rawStream = Readable.fromWeb(
-      request.body as unknown as Parameters<typeof Readable.fromWeb>[0]
+      body as unknown as Parameters<typeof Readable.fromWeb>[0]
     )
     const hashedStream = Readable.from(
       (async function* () {
@@ -121,7 +121,7 @@ export async function receiveUploadPart(
       throw error
     }
   } else {
-    const reader = request.body.getReader()
+    const reader = body.getReader()
     const chunks: Uint8Array[] = []
     size = 0
     try {

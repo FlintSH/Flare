@@ -1,8 +1,9 @@
 /**
  * Formal model of `lib/folders/service.ts`:
- * - `createFolder`, `ensureFolderPaths`, `updateFolder` (move/rename/share),
- *   `deleteFolder` (dissolve with reparenting, sibling collision rejection,
- *   file reparenting, and saved-setting cleanup), and `sanitizeFolderSegment`.
+ * - `createFolder`, `ensureFolderPaths`/`ensureFolderPath`, `updateFolder`
+ *   (move/rename/share), `deleteFolder` (dissolve with reparenting, sibling
+ *   collision rejection, file reparenting, and saved-setting cleanup), and
+ *   `sanitizeFolderSegment`.
  *
  * Verifies the fixed `sanitizeFolderSegment` (NFKC normalization + stripping
  * Unicode control/format chars `[\p{Cc}\p{Cf}]` + post-slice `.`/`..` guard)

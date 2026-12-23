@@ -68,6 +68,7 @@ import {
   fileConditions,
   filterFields,
   listRequest,
+  readList,
 } from './selection'
 import {
   NONE,
@@ -221,7 +222,7 @@ const searchFiles = defineTool({
       )
     const account = await moderatedAccount(context)
     if (account) return searchAccountFiles(account, args, offset, limit, origin)
-    const request = await listRequest(userId, args)
+    const request = await readList(userId, await listRequest(userId, args))
     if (!request) return { structured: { files: [], total: 0 } }
     request.query.set('page', String(offset / limit + 1))
     request.query.set('limit', String(limit))

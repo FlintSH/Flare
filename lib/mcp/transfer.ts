@@ -5,7 +5,6 @@ import type { ArchiveEntrySelector } from '@/lib/archives/index-cache'
 import { ARCHIVE_BROWSE_LIMITS } from '@/lib/archives/shared'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
-import type { AgentFileFilters } from '@/lib/files/list-filters'
 import type { AccountFileFilters } from '@/lib/files/manage'
 import { hashApiToken } from '@/lib/integrations/tokens'
 import { SWEEP_BATCH, inBatches } from '@/lib/oauth/cleanup'
@@ -14,7 +13,9 @@ import { decryptSecret, encryptSecret } from '@/lib/security/secret-box'
 import type { UploadRequestOptions } from '@/lib/uploads/schema'
 
 import type { AgentPrincipal } from './auth'
+import { stillSignedIn } from './publish-check'
 import { ToolError } from './tool'
+import type { ListRequest } from './tools/selection'
 
 /**
  * What a transfer URL is for. `download` sends one file and `archive-entry`
@@ -146,6 +147,9 @@ async function createTransfer(
   // simultaneous calls cannot pass the limit together.
   const insert = async (tx: Prisma.TransactionClient) => {
     await lockUserRow(tx, owner.userId)
+    // A token's new secret takes the URLs made with the old one along. One
+    // made meanwhile is seen there, or refused here.
+    await stillSignedIn(tx, principal)
     // Expired URLs are cleared as new ones are made, on top of the periodic sweep.
     await tx.agentTransfer.deleteMany({
       where: { ...owner, expiresAt: { lte: now } },
@@ -269,11 +273,10 @@ export type FileSet =
   /** These files, by ID. */
   | { ids: string[] }
   /**
-   * Whatever a request to the library finds when the URL is used, with
-   * folders and tags by ID. `seen` is what visual search found for its words
-   * when the URL was made.
+   * Whatever a list request finds when the URL is used. `seen` is what visual
+   * search found for its words when the URL was made.
    */
-  | { query: string; filters?: AgentFileFilters; seen?: string[] }
+  | { list: ListRequest; seen: string[] }
   /** Whatever a moderator's listing of the account finds. */
   | { listing: AccountFileFilters }
 
@@ -296,9 +299,7 @@ export function createDownloadSetUrl(
 /** The files a URL was made for, read back from its row; null when it names none. */
 export function setOf(transfer: TransferRow): FileSet | null {
   const { set } = (transfer.options ?? {}) as { set?: FileSet }
-  return set && ('ids' in set || 'query' in set || 'listing' in set)
-    ? set
-    : null
+  return set && ('ids' in set || 'list' in set || 'listing' in set) ? set : null
 }
 
 /**
@@ -324,14 +325,17 @@ const SECRET_PURPOSE = 'agent-transfer'
 /**
  * A URL that shows a new secret once, made in the transaction that creates
  * it, so the secret never passes through the agent's conversation. Until it
- * is fetched the row holds it encrypted, as webhook secrets are kept.
+ * is fetched the row holds it encrypted, as webhook secrets are kept. `of` is
+ * the ID of the token or webhook it belongs to, so the URL goes when that is
+ * given another secret or ends (`forgetSecrets` in the integrations service).
  */
 export function createSecretUrl(
   tx: Prisma.TransactionClient,
   principal: AgentPrincipal,
   origin: string,
   tool: SecretTool,
-  secret: OneTimeSecret
+  secret: OneTimeSecret,
+  of: string
 ) {
   return createTransfer(
     principal,
@@ -341,6 +345,7 @@ export function createSecretUrl(
       kind: 'secret',
       options: {
         tool,
+        of,
         sealed: encryptSecret(JSON.stringify(secret), SECRET_PURPOSE),
       },
     },
@@ -523,24 +528,45 @@ async function holdUploadUrl(tx: Prisma.TransactionClient, id: string) {
   return row
 }
 
+/** Unfinished uploads looked at together when a URL has too many of them. */
+const ENDED_BATCH = 100
+
 /**
  * Note that a file is starting to arrive in parts under this key. False when
  * the URL may not leave one more unfinished, or is gone; the file itself when
  * another request has stored it since, for a stored key never starts over.
+ * `ended` says whether an upload was refused or given up, and so holds no
+ * place any more. It is asked only when the places are used up.
  */
 export async function startUpload(
   tx: Prisma.TransactionClient,
   transfer: Pick<TransferRow, 'id' | 'userId'>,
-  key: string
+  key: string,
+  ended: (key: string) => Promise<boolean>
 ): Promise<boolean | File> {
   const row = await holdUploadUrl(tx, transfer.id)
   if (!row) return false
   const stored = await storedUpload(transfer, key, tx)
   if (stored) return stored
-  const unfinished = await tx.agentUpload.count({
-    where: { transferId: transfer.id, fileId: null, key: { not: key } },
-  })
-  if (unfinished >= row.filesLeft + SPARE_UPLOADS) return false
+  const others = { transferId: transfer.id, fileId: null, key: { not: key } }
+  const places = row.filesLeft + SPARE_UPLOADS
+  if ((await tx.agentUpload.count({ where: others })) >= places) {
+    const unfinished = await tx.agentUpload.findMany({
+      where: others,
+      select: { key: true },
+    })
+    const over: string[] = []
+    for (let from = 0; from < unfinished.length; from += ENDED_BATCH) {
+      const batch = unfinished.slice(from, from + ENDED_BATCH)
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- in batches, so no more than these files are open at once
+      const states = await Promise.all(batch.map((upload) => ended(upload.key)))
+      over.push(...batch.flatMap((upload, i) => (states[i] ? upload.key : [])))
+    }
+    if (unfinished.length - over.length >= places) return false
+    await tx.agentUpload.deleteMany({
+      where: { ...others, key: { in: over } },
+    })
+  }
   await tx.agentUpload.upsert({
     where: { transferId_key: { transferId: transfer.id, key } },
     create: { transferId: transfer.id, key },

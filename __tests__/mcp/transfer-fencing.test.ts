@@ -70,6 +70,7 @@ vi.mock('@/lib/database/prisma', () => ({
 vi.mock('@/lib/logger', () => ({
   createLogger: () => ({ warn: vi.fn() }),
 }))
+vi.mock('@/lib/mcp/publish-check', () => ({ stillSignedIn: vi.fn() }))
 
 const BASE = new Date('2026-12-01T12:00:00.000Z')
 const minutes = (n: number) => new Date(BASE.getTime() + n * 60_000)

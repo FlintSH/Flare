@@ -80,6 +80,7 @@ type TxKind =
   | 'agentAppearance'
   | 'agentIndexing'
   | 'agentPause'
+  | 'agentMailRetry'
 
 const CHAINS: Record<TxKind, LockReq[]> = {
   // lib/uploads/chunks.ts + lib/uploads/finalize.ts + lib/mcp/upload-url.ts (publishing)
@@ -258,9 +259,11 @@ const CHAINS: Record<TxKind, LockReq[]> = {
     { lock: 'AgentConn', mode: 'X' },
     { lock: 'AgentTransfer', mode: 'X', skip: true },
   ],
-  // lib/mcp/transfer.ts (createTransfer)
+  // lib/mcp/transfer.ts (createTransfer with `stillSignedIn`)
   createTransfer: [
     { lock: 'User', mode: 'X' },
+    { lock: 'ApiToken', mode: 'S' },
+    { lock: 'AgentConn', mode: 'S' },
     { lock: 'AgentTransfer', mode: 'X' },
   ],
   // lib/mcp/tools/integrations.ts (command: runIntegrationCommand with `within`),
@@ -320,6 +323,15 @@ const CHAINS: Record<TxKind, LockReq[]> = {
     { lock: 'ApiToken', mode: 'S' },
     { lock: 'AgentConn', mode: 'S' },
     { lock: 'File', mode: 'X' },
+  ],
+  // lib/email/outbox.ts (retryMails) with a check
+  agentMailRetry: [
+    { lock: 'Settings', mode: 'S' },
+    { lock: 'RoleChanges', mode: 'S' },
+    { lock: 'User', mode: 'X' },
+    { lock: 'ApiToken', mode: 'S' },
+    { lock: 'AgentConn', mode: 'S' },
+    { lock: 'MailOutbox', mode: 'X' },
   ],
 }
 

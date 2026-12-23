@@ -57,6 +57,12 @@ vi.mock('@/lib/database/prisma', () => ({
       }),
   },
 }))
+// Making a URL asks whether the credential still stands, which
+// `publish-check`'s own tests show.
+vi.mock('@/lib/mcp/publish-check', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/mcp/publish-check')>()),
+  stillSignedIn: async () => {},
+}))
 vi.mock('@/lib/config', () => ({
   getConfig: async () => ({
     settings: {

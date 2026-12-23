@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   user: vi.fn(),
   profiles: vi.fn(),
   profileNow: vi.fn(),
+  tokenNow: vi.fn(),
   tagNames: vi.fn(),
   tags: vi.fn(),
   create: vi.fn(),
@@ -67,7 +68,10 @@ const tx = {
   user: { findUnique: (...args: unknown[]) => mocks.user(...args) },
   uploadProfile: {
     findMany: (...args: unknown[]) => mocks.profiles(...args),
+    findFirst: (...args: unknown[]) => mocks.profileNow(...args),
   },
+  // The calling token, which its owner may have changed since.
+  apiToken: { findUnique: (...args: unknown[]) => mocks.tokenNow(...args) },
   // The one statement written out in SQL: the avatar's file, as it is now.
   $queryRaw: (...args: unknown[]) => mocks.fileNow(...args),
 }
@@ -401,6 +405,10 @@ beforeEach(() => {
         profiles.find((profile) => profile.id === where.id)) ||
       null
   )
+  mocks.tokenNow.mockImplementation(async () => ({
+    profileId: boundTo,
+    uploadOptions: ownSettings ?? null,
+  }))
   mocks.tags.mockResolvedValue(TAGS)
   mocks.tagNames.mockImplementation(
     async ({ where }: { where: { id: { in: string[] } } }) =>
@@ -2959,6 +2967,75 @@ describe('save_upload_profile', () => {
         expect(told(argument)).not.toMatch(/[\u2013\u2014]/)
       }
     })
+  })
+})
+
+describe('a token whose uploads its owner fixes while the call waits', () => {
+  const calls: [ToolName, object, string][] = [
+    [
+      'update_profile',
+      { randomize_file_urls: true },
+      'cannot change `randomize_file_urls`',
+    ],
+    ['update_profile', { default_expiry: 'never' }, '`default_expiry`'],
+    [
+      'save_upload_profile',
+      { name: 'New', visibility: 'private' },
+      'cannot change upload profiles',
+    ],
+    [
+      'save_upload_profile',
+      { profile: 'Private', make_default: true },
+      'cannot change upload profiles',
+    ],
+    [
+      'delete_upload_profile',
+      { profile: 'Private' },
+      'cannot change upload profiles',
+    ],
+  ]
+  const fixes: [string, object, string][] = [
+    [
+      'to a profile',
+      { profileId: 'p-screens', uploadOptions: null },
+      'This token is bound to the upload profile "Screenshots"',
+    ],
+    [
+      'to settings of its own',
+      { profileId: null, uploadOptions: { visibility: 'PRIVATE' } },
+      "This token's upload settings are fixed",
+    ],
+  ]
+
+  it.each(
+    calls.flatMap(([name, args, what]) =>
+      fixes.map(([how, now, why]) => [name, args, how, now, why, what] as const)
+    )
+  )(
+    'is refused in the transaction that saves: %s with %j, bound %s',
+    async (name, args, _how, now, why, what) => {
+      mocks.tokenNow.mockResolvedValue(now)
+      const error = await refusal(
+        name,
+        args,
+        granted(name, ...Object.keys((TOOL_CATALOG[name] as ToolRow).effects!))
+      )
+      expect(error.outcome).toBe('denied')
+      expect(error.message).toContain(why)
+      expect(error.message).toContain(what)
+      expect(mocks.tokenNow).toHaveBeenCalledWith({
+        where: { id: 't1' },
+        select: { profileId: true, uploadOptions: true },
+      })
+      expectNothingChanged()
+    }
+  )
+
+  it('still saves what does not decide how uploads behave', async () => {
+    mocks.tokenNow.mockResolvedValue(fixes[0][1])
+    await call('update_profile', { name: 'Mira' })
+    expect(written).toEqual(['saveSettings'])
+    expect(mocks.tokenNow).not.toHaveBeenCalled()
   })
 })
 

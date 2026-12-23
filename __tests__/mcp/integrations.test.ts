@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HttpError } from '@/lib/http/errors'
+import { loggers } from '@/lib/logger'
 import { ToolError } from '@/lib/mcp/tool'
 import { integrationTools } from '@/lib/mcp/tools/integrations'
 
@@ -17,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   secretUrl: vi.fn(),
   /** What judges a change to how later uploads behave, as `uploadCheck` does. */
   guard: vi.fn(),
+  /** The calling token as the transaction that saves finds it. */
+  tokenNow: vi.fn(),
 }))
 vi.mock('@/lib/config', () => ({ getConfig: async () => 'the settings' }))
 vi.mock('@/lib/mcp/upload-guard', async (importOriginal) => ({
@@ -31,13 +34,20 @@ vi.mock('@/lib/database/prisma', () => ({
     },
   },
 }))
+/** The transaction of every command. */
+const tx = vi.hoisted(() => ({
+  apiToken: { findUnique: (...args: unknown[]) => mocks.tokenNow(...args) },
+  uploadProfile: {
+    findFirst: (...args: unknown[]) => mocks.boundProfile(...args),
+  },
+}))
 vi.mock('@/lib/integrations/service', () => ({
   listIntegrations: mocks.list,
   runIntegrationCommand: async (
     _account: unknown,
     body: Body,
-    within: (tx: string, run: () => unknown) => unknown
-  ) => within('the transaction', async () => mocks.run(body)),
+    within: (transaction: typeof tx, run: () => unknown) => unknown
+  ) => within(tx, async () => mocks.run(body)),
 }))
 vi.mock('@/lib/mcp/transfer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/mcp/transfer')>()),
@@ -107,7 +117,12 @@ const uploader: Caller = {
 }
 const save = (args: Record<string, unknown>, caller: Caller = uploader) =>
   callTool(integrationTools, 'save_api_token', args, caller)
-const saveWebhook = (args: Record<string, unknown>, caller?: Caller) =>
+/** Who may also be told about uploads, which a webhook does. */
+const reader: Caller = {
+  scopes: ['integrations:write', 'files:read'],
+  permissions: ['webhooks.manage', 'files.read'],
+}
+const saveWebhook = (args: Record<string, unknown>, caller: Caller = reader) =>
   callTool(integrationTools, 'save_webhook', args, caller)
 const remove = (args: Record<string, unknown>, caller?: Caller) =>
   callTool(integrationTools, 'delete_integration', args, caller)
@@ -326,6 +341,45 @@ describe('what a token made by an agent may do', () => {
       expect(commands()).toEqual([])
     }
   )
+
+  it.each([
+    ['bound to a profile', { profileId: 'p-shots', uploadOptions: null }],
+    [
+      'given upload settings of its own',
+      { profileId: null, uploadOptions: { visibility: 'PRIVATE' } },
+    ],
+  ])(
+    'is not made by a token that was %s while the call waited',
+    async (_what, settings) => {
+      const free: Caller = {
+        ...uploader,
+        signedIn: {
+          apiToken: { id: 't-agent', scopes: ['mcp'], profileId: null },
+        },
+      }
+      mocks.tokenNow.mockResolvedValue(settings)
+      for (const change of [
+        { name: 'Free' },
+        { name: 'Free', tool: 'bash' },
+        { token: 'Laptop', profile: 'none' },
+        { token: 'Laptop', new_secret: true },
+      ])
+        expect(await refused(save(change, free), 'denied')).toContain(
+          'it cannot create or change API tokens'
+        )
+      expect(mocks.tokenNow).toHaveBeenCalledWith({
+        where: { id: 't-agent' },
+        select: { profileId: true, uploadOptions: true },
+      })
+      expect(commands()).toEqual([])
+      expect(mocks.secretUrl).not.toHaveBeenCalled()
+
+      // One that still chooses its own goes on.
+      mocks.tokenNow.mockResolvedValue({ profileId: null, uploadOptions: null })
+      await save({ name: 'Free' }, free)
+      expect(commands()).toHaveLength(1)
+    }
+  )
 })
 
 describe('save_api_token', () => {
@@ -442,24 +496,25 @@ describe('save_api_token', () => {
   it('judges another profile by what it does to the uploads of the token, before it saves', async () => {
     const judged: unknown[] = []
     mocks.guard.mockImplementation(
-      (_context, _effects, _config, change, tokenId) => async (tx: unknown) => {
-        const { token: after } = change({
-          token: { name: 'Laptop', profileId: 'p-home', options: {} },
-        })
-        judged.push([tx, tokenId, after.profileId])
-        throw new ToolError(
-          'Uploads with the token "Laptop" would be public.',
-          'denied'
-        )
-      }
+      (_context, _effects, _config, change, tokenId) =>
+        async (within: unknown) => {
+          const { token: after } = change({
+            token: { name: 'Laptop', profileId: 'p-home', options: {} },
+          })
+          judged.push([within, tokenId, after.profileId])
+          throw new ToolError(
+            'Uploads with the token "Laptop" would be public.',
+            'denied'
+          )
+        }
     )
     for (const profile of ['Work', 'none'])
       expect(
         await refused(save({ token: 'Laptop', profile }), 'denied')
       ).toContain('would be public')
     expect(judged).toEqual([
-      ['the transaction', 't-laptop', 'p-work'],
-      ['the transaction', 't-laptop', null],
+      [tx, 't-laptop', 'p-work'],
+      [tx, 't-laptop', null],
     ])
     expect(commands()).toEqual([])
     // Nothing else about a token changes what its uploads become, and a new
@@ -528,10 +583,13 @@ describe('a new secret', () => {
     '%s is only behind the URL, not in the answer or the audit event',
     async (_what, make) => {
       const { sent, audit, structured } = await make()
-      const [tx, , , , secret] = mocks.secretUrl.mock.calls[0]
-      expect(tx).toBe('the transaction')
+      const [within, , , , secret, of] = mocks.secretUrl.mock.calls[0]
+      expect(within).toBe(tx)
       expect(secret.content).toContain(SECRET)
+      // What it belongs to, so the URL goes when that gets another or ends.
+      expect(of).toMatch(/^[tw]-/)
       expect(structured).toMatchObject({
+        [of.startsWith('t-') ? 'token' : 'webhook']: { id: of },
         ...FETCH,
         secret_file: secret.filename,
       })
@@ -546,7 +604,10 @@ describe('a new secret', () => {
     }
     await refused(save({ name: 'Late' }, { ...uploader, recheck }), 'denied')
     await refused(
-      saveWebhook({ name: 'Late', url: 'https://a.example' }, { recheck }),
+      saveWebhook(
+        { name: 'Late', url: 'https://a.example' },
+        { ...reader, recheck }
+      ),
       'denied'
     )
     await refused(remove({ token: 'Laptop' }, { recheck }), 'denied')
@@ -572,7 +633,10 @@ describe('a new secret', () => {
     const origin = 'https://flare.test/$(id)'
     await refused(save({ name: 'New' }, { ...uploader, origin }))
     await refused(
-      saveWebhook({ name: 'New', url: 'https://a.example' }, { origin })
+      saveWebhook(
+        { name: 'New', url: 'https://a.example' },
+        { ...reader, origin }
+      )
     )
     expect(commands()).toEqual([])
   })
@@ -605,6 +669,43 @@ describe('save_webhook', () => {
     })
   })
 
+  it.each<[string, Caller, string]>([
+    [
+      'the scope',
+      { ...reader, scopes: ['integrations:write'] },
+      '"Read files" (files:read)',
+    ],
+    ['the role', { ...reader, permissions: ['webhooks.manage'] }, 'files.read'],
+  ])(
+    'needs %s that reads files to have uploads reported somewhere',
+    async (_what, caller, missing) => {
+      for (const change of [
+        { name: 'New', url: 'https://a.example' },
+        { webhook: 'Chat', url: 'https://a.example' },
+        { webhook: 'Chat', name: 'Renamed', url: 'https://a.example' },
+        { webhook: 'Chat', enabled: true },
+      ])
+        expect(await refused(saveWebhook(change, caller), 'denied')).toContain(
+          missing
+        )
+      expect(commands()).toEqual([])
+      // Whatever leaves the reports where the owner sent them needs neither.
+      for (const change of [
+        { webhook: 'Chat', name: 'Renamed' },
+        { webhook: 'Chat', enabled: false },
+        { webhook: 'Chat', new_secret: true },
+        { webhook: 'Chat', test: true },
+      ])
+        await saveWebhook(change, caller)
+      expect(commands().map(({ action }) => action)).toEqual([
+        'update-webhook',
+        'toggle-webhook',
+        'rotate-webhook-secret',
+        'test-webhook',
+      ])
+    }
+  )
+
   it('keeps what it saved, and its secret, when a later step is refused', async () => {
     const answer = mocks.run.getMockImplementation()!
     mocks.run.mockImplementation((body: Body) => {
@@ -614,7 +715,7 @@ describe('save_webhook', () => {
         throw new ToolError('This connection was disconnected.', 'denied')
       return answer(body)
     })
-    const { structured } = await saveWebhook({
+    const { structured, audit } = await saveWebhook({
       name: 'Builds',
       url: 'https://ci.example.com/hook',
       enabled: false,
@@ -627,25 +728,74 @@ describe('save_webhook', () => {
       test_sent: false,
       note: 'This connection was disconnected. Webhook test limit reached.',
     })
+    // The log shows that a part was denied, though the call is answered.
+    expect(audit.outcome).toBe('denied')
   })
 
-  it('fails when nothing it was asked for was done', async () => {
-    mocks.run.mockImplementation(() => {
-      throw new HttpError(400, 'Webhook queue is full.')
+  it('does not call it a denial when a later step only failed', async () => {
+    const answer = mocks.run.getMockImplementation()!
+    mocks.run.mockImplementation((body: Body) => {
+      if (body.action === 'test-webhook')
+        throw new HttpError(400, 'Webhook test limit reached.')
+      return answer(body)
     })
-    expect(
-      await refused(saveWebhook({ webhook: 'Chat', test: true }))
-    ).toContain('Webhook queue is full.')
+    const { structured, audit } = await saveWebhook({
+      webhook: 'Chat',
+      name: 'Renamed',
+      test: true,
+    })
+    expect(structured.note).toBe('Webhook test limit reached.')
+    expect(audit.outcome).toBeUndefined()
   })
 
-  it('does not pass off a fault of the server as a refusal', async () => {
-    mocks.run.mockImplementation(() => {
-      throw new HttpError(503, 'The database is not available.')
+  it('still answers with the secret when Flare itself fails at a later step', async () => {
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
+    const answer = mocks.run.getMockImplementation()!
+    const lost = new Error('Connection to 10.0.0.5 was lost')
+    mocks.run.mockImplementation((body: Body) => {
+      if (body.action === 'toggle-webhook') throw lost
+      return answer(body)
     })
-    await expect(
-      saveWebhook({ webhook: 'Chat', test: true })
-    ).rejects.toMatchObject({ status: 503 })
+    const { structured, sent } = await saveWebhook({
+      name: 'Builds',
+      url: 'https://ci.example.com/hook',
+      enabled: false,
+    })
+    expect(structured).toMatchObject({
+      created: true,
+      webhook: { enabled: true },
+      ...FETCH,
+      note: expect.stringContaining('Call list_integrations'),
+    })
+    expect(sent).not.toContain('10.0.0.5')
+    expect(logged).toHaveBeenCalledExactlyOnceWith(expect.any(String), lost)
+    logged.mockRestore()
   })
+
+  it.each([
+    ['a refusal', new HttpError(400, 'Webhook queue is full.')],
+    ['a denial', new HttpError(403, 'You do not have permission.')],
+    [
+      'an ended connection',
+      new ToolError('This connection was disconnected.', 'denied'),
+    ],
+    [
+      'a fault of the server',
+      new HttpError(503, 'The database is not available.'),
+    ],
+  ])(
+    'fails with %s as it is when nothing it was asked for was done',
+    async (_what, error) => {
+      const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
+      mocks.run.mockImplementation(() => {
+        throw error
+      })
+      await expect(saveWebhook({ webhook: 'Chat', test: true })).rejects.toBe(
+        error
+      )
+      logged.mockRestore()
+    }
+  )
 
   it('sends again only the failed deliveries of that webhook, and counts those taken', async () => {
     has({
