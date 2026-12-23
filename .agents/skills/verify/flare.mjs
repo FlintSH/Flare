@@ -162,15 +162,15 @@ async function ask(state, what) {
   }
 }
 
-const readState = (name) => {
+/** A JSON file's content; undefined when it is missing or half written. */
+function readJson(file) {
   try {
-    return JSON.parse(
-      fs.readFileSync(path.join(folder(name), 'state.json'), 'utf8')
-    )
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
   } catch {
     return undefined
   }
 }
+const readState = (name) => readJson(path.join(folder(name), 'state.json'))
 
 /** The instance called `name`, if it is running. */
 async function find(name) {
@@ -585,11 +585,10 @@ const commands = {
         ...[`--outputFile.json=${report}`, ...rest],
       ])
       if (status === 0) return []
-      if (!fs.existsSync(report)) return null
-      const files = JSON.parse(fs.readFileSync(report, 'utf8'))
-        .testResults.filter((file) => file.status === 'failed')
+      const files = readJson(report)
+        ?.testResults?.filter((file) => file.status === 'failed')
         .map((file) => path.relative(ROOT, file.name))
-      return files.length ? files : null
+      return files?.length ? files : null
     }
     const first = failures(args)
     let passed = first?.length === 0

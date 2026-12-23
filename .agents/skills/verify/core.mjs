@@ -43,10 +43,13 @@ async function check(size, name, pages, body) {
   } catch (error) {
     results.push([label, 'FAIL'])
     const shot = path.join(shots, `FAIL-${size}-${name.replace(/\W+/g, '-')}`)
-    for (const [index, page] of pages.entries())
-      await page
-        .screenshot({ path: `${shot}${index ? '-visitor' : ''}.png` })
-        .catch(() => {})
+    await Promise.all(
+      pages.map((page, index) =>
+        page
+          .screenshot({ path: `${shot}${index ? '-visitor' : ''}.png` })
+          .catch(() => {})
+      )
+    )
     const said = error.message.replace(/\u001b\[\d+m/g, '').trim()
     console.log(
       `FAIL  ${label}\n      ${said.split('\n').slice(0, 8).join('\n      ')}\n      ${shot}.png`
@@ -177,8 +180,10 @@ async function apiSignIn(request, email) {
 
 async function walk(size) {
   const { email } = people[size]
-  const { context, page, problems } = await open(size)
-  const visitor = await open(size)
+  const [{ context, page, problems }, visitor] = await Promise.all([
+    open(size),
+    open(size),
+  ])
   const step = (name, body) => check(size, name, [page, visitor.page], body)
   const api = context.request
   const picture = `scene-${size}-${run}.png`
@@ -202,13 +207,14 @@ async function walk(size) {
   /** Asks for the picture at each of its addresses, which share little code. */
   async function answers(request, status, when) {
     const { urlPath, id } = stored[picture]
-    for (const address of [
+    const addresses = [
       urlPath,
       `${urlPath}/raw`,
       `/api/files${urlPath}`,
       `/api/files/${id}/download`,
       `/api/files/${id}/thumbnail?w=256`,
-    ]) {
+    ]
+    const ask = async (address) => {
       const answer = await request.get(origin + address)
       expect(answer.status(), `${address} ${when}`).toBe(status)
       // A cache in front of Flare once kept a 404 after the file was public.
@@ -218,6 +224,7 @@ async function walk(size) {
           `Cache-Control of ${address} ${when}`
         ).toContain('no-store')
     }
+    await Promise.all(addresses.map(ask))
   }
 
   await step('sign in', async () => {
@@ -271,7 +278,7 @@ async function walk(size) {
       await api.get(`${origin}/api/files?search=${run}`)
     ).json()
     for (const file of data) stored[file.name] = file
-    for (const [name, bytes] of Object.entries(content)) {
+    const compare = async ([name, bytes]) => {
       const raw = await visitor.context.request.get(
         `${origin}${stored[name].urlPath}/raw`
       )
@@ -281,12 +288,13 @@ async function walk(size) {
         sha(bytes)
       )
     }
+    await Promise.all(Object.entries(content).map(compare))
   })
 
   await step('library', async () => {
     await go(page, '/dashboard')
-    for (const name of [picture, video])
-      await drawn(card(name).locator('img').first())
+    await drawn(card(picture).locator('img').first())
+    await drawn(card(video).locator('img').first())
     await look(page, size, 'library')
   })
 
@@ -331,10 +339,7 @@ async function walk(size) {
       people[size === 'phone' ? 'desktop' : 'phone'].email
     )
     await go(page, `/dashboard?file=${stored[picture].id}`)
-    for (const [access, status] of [
-      ['Private', 404],
-      ['Public', 200],
-    ]) {
+    const save = async (access, status) => {
       const saved = page.waitForResponse(
         (answer) =>
           answer.request().method() !== 'GET' &&
@@ -347,6 +352,8 @@ async function walk(size) {
       if (size === 'desktop')
         await answers(other.request, status, `for the member when ${access}`)
     }
+    await save('Private', 404)
+    await save('Public', 200)
     await look(page, size, 'file-panel')
     await other.close()
   })
