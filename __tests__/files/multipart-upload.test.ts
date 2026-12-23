@@ -236,4 +236,37 @@ describe('multipart uploads', () => {
     )
     expect(result).toMatchObject({ upload: null, limitHit: 'size' })
   }, 10_000)
+
+  // A limit of 1.2 MB is 1,258,291.2 bytes.
+  it.each([
+    ['size', 'maxBytes'],
+    ['quota', 'quotaLimitBytes'],
+  ] as const)(
+    'refuses a file over a %s limit with a fraction of a byte',
+    async (kind, option) => {
+      for (const [bytes, limit] of [
+        [11, 10.5],
+        [64 * 1024, 1024.25],
+        [1, 0.5],
+      ]) {
+        const result = await parse(
+          multipart(Buffer.from('big.bin'), 'x'.repeat(bytes)),
+          destination,
+          { [option]: limit }
+        )
+        expect(result).toMatchObject({ upload: null, limitHit: kind })
+      }
+    }
+  )
+
+  it('keeps a file that fills its limit to the last byte', async () => {
+    for (const limit of [10, 10.5]) {
+      const result = await parse(
+        multipart(Buffer.from('fits.bin'), 'x'.repeat(10)),
+        destination,
+        { maxBytes: limit }
+      )
+      expect(result).toMatchObject({ upload: { size: 10 }, limitHit: null })
+    }
+  })
 })
