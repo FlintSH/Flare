@@ -1,5 +1,6 @@
-// Prints the notes GitHub shows for a release: its video, what to do before
-// updating, the changelog and the deployment links.
+// Prints the notes GitHub shows for a release: its video, the link to the
+// changelog, and one section on how to get it. Everything else would only make
+// the page harder to read, so it stays in the changelog.
 //
 //   node scripts/releases/notes.mjs 3.2.2
 //
@@ -42,7 +43,7 @@ export function readSection(changelog, version) {
     date: about.split(' · ')[0],
     links: links.map(([link, text, url]) => ({ link, text, url })),
     video: lines.map((line) => line.match(player)?.[1]).find(Boolean),
-    before: lines.filter((line) => line.startsWith('>')),
+    alert: lines.filter((line) => line.startsWith('>')),
     changes: lines.filter((line) => !/^>|^<!-- plays/.test(line)),
     text: [about, ...lines].join('\n'),
   }
@@ -100,23 +101,24 @@ export function findProblems(section, version) {
 }
 
 export function writeNotes(section, version) {
-  const changelog = `${docs}/changelog.html#${anchor(version)}`
-  const links = section.links.map(({ link }) => link)
+  const changelog = `[${version} changelog](${docs}/changelog.html#${anchor(version)})`
+  const guide = section.links.find(({ text }) => text.startsWith('Updating'))
   return [
     section.video,
-    section.video &&
-      `We do video release notes because they're more fun :], but full notes here: [${version} changelog](${changelog})`,
-    section.before.join('\n'),
-    (section.video
-      ? links
-      : [`**[Full changelog](${changelog})**`, ...links]
-    ).join(' · '),
+    section.video
+      ? `We do video release notes because they're more fun :], but full notes here: ${changelog}`
+      : `Full notes here: ${changelog}`,
+    // A note can wait for the changelog. A warning is for everybody who updates.
+    section.alert[0] === '> [!NOTE]' ? '' : section.alert.join('\n'),
+    '## 📦 Download & Deploy',
+    // Longer commands are cut off on a phone.
+    `\`\`\`bash\ndocker pull flintsh/flare:${version}\n\`\`\``,
     [
-      '```bash',
-      `docker pull docker.io/flintsh/flare:${version}`,
-      `docker pull ghcr.io/flintsh/flare:${version}`,
-      '```',
-    ].join('\n'),
+      `AMD64 and ARM64, also on GitHub as \`ghcr.io/flintsh/flare:${version}\`.`,
+      guide && `Already running Flare? Read ${guide.link} first.`,
+    ]
+      .filter(Boolean)
+      .join(' '),
     '[![Deploy on Railway](https://railway.app/button.svg)](https://railway.com/template/JVT41u?referralCode=R5s8WT)',
   ]
     .filter(Boolean)

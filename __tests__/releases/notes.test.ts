@@ -51,7 +51,7 @@ describe('release notes', () => {
     expect(findProblems(section, version)).toEqual([])
   })
 
-  it('hold the video, what to do first, the changelog and the ways to deploy', () => {
+  it('hold the video, the changelog, a warning and one section on how to get it', () => {
     const section = readSection(
       changelog(`${about}
 
@@ -70,12 +70,13 @@ We do video release notes because they're more fun :], but full notes here: [4.1
 > [!IMPORTANT]
 > Back up first.
 
-[Updating from 4.0.0](${guide}#rollback) · ${film}
+## 📦 Download & Deploy
 
 \`\`\`bash
-docker pull docker.io/flintsh/flare:4.1.0
-docker pull ghcr.io/flintsh/flare:4.1.0
+docker pull flintsh/flare:4.1.0
 \`\`\`
+
+AMD64 and ARM64, also on GitHub as \`ghcr.io/flintsh/flare:4.1.0\`. Already running Flare? Read [Updating from 4.0.0](${guide}#rollback) first.
 
 [![Deploy on Railway](https://railway.app/button.svg)](https://railway.com/template/JVT41u?referralCode=R5s8WT)`)
   })
@@ -87,7 +88,19 @@ docker pull ghcr.io/flintsh/flare:4.1.0
     )
 
     expect(findProblems(section, '4.1.0')).toEqual([])
-    expect(writeNotes(section!, '4.1.0')).toMatch(/^\*\*\[Full changelog\]/)
+    expect(writeNotes(section!, '4.1.0')).toMatch(
+      /^Full notes here: \[4\.1\.0 changelog\]/
+    )
+  })
+
+  it('leave a note that only some people need to the changelog', () => {
+    const section = readSection(
+      changelog(`${about}\n\n> [!NOTE]\n> For custom images.\n\n- A fix.`),
+      '4.1.0'
+    )
+
+    expect(findProblems(section, '4.1.0')).toEqual([])
+    expect(writeNotes(section!, '4.1.0')).not.toContain('For custom images')
   })
 
   it.each([
