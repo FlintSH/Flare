@@ -95,14 +95,27 @@ AMD64 and ARM64, also on GitHub as \`ghcr.io/flintsh/flare:4.1.0\`. Already runn
     )
   })
 
-  it('leave a note that only some people need to the changelog', () => {
+  it('leave a note for some people to the changelog, but no warning next to it', () => {
     const section = readSection(
-      changelog(`${about}\n\n> [!NOTE]\n> For custom images.\n\n- A fix.`),
+      changelog(`${about}
+
+> [!NOTE]
+> For custom images.
+
+> [!WARNING]
+> Back up first.
+> It takes a minute.
+
+- A fix.`),
       '4.1.0'
     )
+    const notes = writeNotes(section!, '4.1.0')
 
     expect(findProblems(section, '4.1.0')).toEqual([])
-    expect(writeNotes(section!, '4.1.0')).not.toContain('For custom images')
+    expect(notes).not.toContain('For custom images')
+    expect(notes).toContain(
+      '\n\n> [!WARNING]\n> Back up first.\n> It takes a minute.\n\n'
+    )
   })
 
   it.each([

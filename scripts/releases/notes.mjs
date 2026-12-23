@@ -49,7 +49,11 @@ export function readSection(changelog, version) {
     film,
     title: film?.text.match(/^Video: (\S.*)$/)?.[1],
     video: lines.map((line) => line.match(player)?.[1]).find(Boolean),
-    alert: lines.filter((line) => line.startsWith('>')),
+    // Each "> [!WARNING]" box with the lines below it.
+    boxes: lines
+      .filter((line) => line.startsWith('>'))
+      .join('\n')
+      .split(/\n(?=> \[!)/),
     changes: lines.filter((line) => !/^>|^<!-- plays/.test(line)),
     text: [about, ...lines].join('\n'),
   }
@@ -120,7 +124,7 @@ export function writeNotes(section, version) {
       ? `We do video release notes because they're more fun :], but full notes here: ${changelog}`
       : `Full notes here: ${changelog}`,
     // A note can wait for the changelog. A warning is for everybody who updates.
-    section.alert[0] === '> [!NOTE]' ? '' : section.alert.join('\n'),
+    ...section.boxes.filter((box) => !box.startsWith('> [!NOTE]')),
     '## 📦 Download & Deploy',
     // Longer commands are cut off on a phone.
     `\`\`\`bash\ndocker pull flintsh/flare:${version}\n\`\`\``,
