@@ -40,6 +40,7 @@ type LockId =
   | 'DataExport'
   | 'ApiToken'
   | 'AgentConn'
+  | 'Webhook'
   | 'AgentTransfer'
   | 'File'
   | 'EmailToken'
@@ -94,6 +95,7 @@ const CHAINS: Record<TxKind, LockReq[]> = {
     { lock: 'AgentTransfer', mode: 'X' },
     { lock: 'File', mode: 'X' },
     { lock: 'WebhookQueue', mode: 'X' },
+    { lock: 'Webhook', mode: 'S' },
   ],
   // lib/mcp/upload-url.ts (nextStep) + lib/mcp/transfer.ts (startUpload)
   uploadStart: [
@@ -109,6 +111,7 @@ const CHAINS: Record<TxKind, LockReq[]> = {
     { lock: 'AgentConn', mode: 'S' },
     { lock: 'File', mode: 'X' },
     { lock: 'WebhookQueue', mode: 'X' },
+    { lock: 'Webhook', mode: 'S' },
   ],
   // lib/archives/sharing.ts (recheckSharedArchive)
   sharedArchiveRecheck: [
@@ -175,6 +178,7 @@ const CHAINS: Record<TxKind, LockReq[]> = {
     { lock: 'AgentTransfer', mode: 'X' },
     { lock: 'AgentConn', mode: 'X' },
     { lock: 'ApiToken', mode: 'X' },
+    { lock: 'Webhook', mode: 'X' },
   ],
   // lib/users/export-jobs.ts (startExport, discardExport, expireExports)
   dataExportMutation: [
@@ -227,10 +231,13 @@ const CHAINS: Record<TxKind, LockReq[]> = {
     { lock: 'IntegrationChanges', mode: 'X' },
     { lock: 'ApiToken', mode: 'X' },
   ],
-  // lib/integrations/service.ts (webhook toggle/delete/test/retry)
+  // lib/integrations/service.ts (webhook toggle/delete/test/retry, a new
+  // signing secret), and the URL that would still show the one before
   integrationWebhook: [
     { lock: 'IntegrationChanges', mode: 'X' },
     { lock: 'WebhookQueue', mode: 'X' },
+    { lock: 'Webhook', mode: 'X' },
+    { lock: 'AgentTransfer', mode: 'X', skip: true },
   ],
   // lib/integrations/service.ts (updateAgent)
   integrationUpdateAgent: [
@@ -247,7 +254,7 @@ const CHAINS: Record<TxKind, LockReq[]> = {
     { lock: 'ApiToken', mode: 'X' },
     { lock: 'AgentTransfer', mode: 'X' },
   ],
-  // lib/integrations/service.ts (deleteToken)
+  // lib/integrations/service.ts (deleteToken, revokeToken)
   tokenEnd: [
     { lock: 'IntegrationChanges', mode: 'X' },
     { lock: 'ApiToken', mode: 'X' },
@@ -290,6 +297,8 @@ const CHAINS: Record<TxKind, LockReq[]> = {
     { lock: 'ApiToken', mode: 'S' },
     { lock: 'AgentConn', mode: 'S' },
     { lock: 'WebhookQueue', mode: 'X' },
+    { lock: 'Webhook', mode: 'X' },
+    { lock: 'AgentTransfer', mode: 'X', skip: true },
     { lock: 'AgentTransfer', mode: 'X' },
   ],
   // lib/users/avatar.ts, lib/users/profile.ts, lib/users/preferences.ts and

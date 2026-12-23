@@ -152,13 +152,21 @@ function locks() {
     .map(([, name]) => name)
 }
 
-/** The credential of every statement that removed transfer URLs. */
-const transferDeletes = () =>
-  db.tx.$executeRaw.mock.calls
-    .filter(([statement]) =>
-      (statement as string[]).join('?').includes('"AgentTransfer"')
-    )
-    .map(([, , credential]) => credential)
+/**
+ * Whose transfer URLs each statement removed, and by what, for the statements
+ * that choose them so. Each passes over a URL another transaction holds.
+ */
+const removed = (condition: string) =>
+  db.tx.$executeRaw.mock.calls.flatMap(([statement, userId, which]) => {
+    const sql = (statement as string[]).join('?')
+    if (!sql.includes('"AgentTransfer"') || which.sql !== condition) return []
+    expect(sql).toContain('FOR UPDATE SKIP LOCKED')
+    return [[userId, ...which.values]]
+  })
+/** The credential a token's URLs were made with. */
+const transferDeletes = () => removed('"credential" = ?')
+/** The token or webhook whose secret a URL would still show. */
+const forgotten = () => removed(`"kind" = 'secret' AND "options"->>'of' = ?`)
 
 function settings({ enabled = true, administration = false } = {}) {
   const config = structuredClone(DEFAULT_CONFIG)
@@ -714,20 +722,6 @@ describe('update-token', () => {
   })
 })
 
-/**
- * Which one-time URLs it drops: those that show the secret of what it is
- * about. Others of the account wait on.
- */
-const forgotten = () =>
-  db.tx.agentTransfer.deleteMany.mock.calls
-    .map(([{ where }]) => where)
-    .filter(({ kind }) => kind === 'secret')
-const showing = (id: string) => ({
-  userId: 'owner',
-  kind: 'secret',
-  options: { path: ['of'], equals: id },
-})
-
 describe('delete-token', () => {
   const remove = (id = 'token') => run({ action: 'delete-token', id })
 
@@ -738,8 +732,8 @@ describe('delete-token', () => {
     expect(db.tx.apiToken.deleteMany).toHaveBeenCalledExactlyOnceWith({
       where: { id: 'token', userId: 'owner' },
     })
-    expect(transferDeletes()).toEqual(['token:token'])
-    expect(forgotten()).toEqual([showing('token')])
+    expect(transferDeletes()).toEqual([['owner', 'token:token']])
+    expect(forgotten()).toEqual([['owner', 'token']])
     expect(locks()).toEqual(['integrations'])
   })
 
@@ -757,11 +751,12 @@ describe('revoke-token', () => {
   it('drops the URL that would still show its secret, and no other', async () => {
     db.tx.apiToken.updateMany.mockResolvedValue({ count: 1 })
     await run({ action: 'revoke-token', id: 'token' })
-    expect(db.tx.agentTransfer.deleteMany.mock.calls).toEqual([
-      [{ where: showing('token') }],
-    ])
+    expect(forgotten()).toEqual([['owner', 'token']])
+    expect(transferDeletes()).toEqual([])
+    // It holds the token's row and not the account's, so it waits for none.
+    expect(db.tx.agentTransfer.deleteMany).not.toHaveBeenCalled()
 
-    db.tx.agentTransfer.deleteMany.mockClear()
+    db.tx.$executeRaw.mockClear()
     db.tx.apiToken.updateMany.mockResolvedValue({ count: 0 })
     await refusal(run({ action: 'revoke-token', id: 'theirs' }))
     expect(forgotten()).toEqual([])
@@ -795,11 +790,12 @@ describe('rotate-token', () => {
       select: expect.not.objectContaining({ hash: true }),
     })
     expect(JSON.stringify(result.token)).not.toContain(result.secret)
-    // What an agent made with the old secret goes with it, and so does the
-    // URL that would show it. The token lives on, so none in use is passed
-    // over, and waiting for it takes the account first.
-    expect(waitedFor()).toEqual([OWN_URLS, showing('token')])
+    // What an agent made with the old secret goes with it. The token lives
+    // on, so none in use is passed over, and waiting for it takes the account
+    // first. The URL that would show the old secret goes too.
+    expect(waitedFor()).toEqual([OWN_URLS])
     expect(transferDeletes()).toEqual([])
+    expect(forgotten()).toEqual([['owner', 'token']])
     expect(locks()).toEqual(['account', 'integrations'])
   })
 
@@ -862,7 +858,8 @@ describe('rotate-token', () => {
       expect(result.download.content).not.toContain('profileId')
       expect(result.download.filename).toMatch(/^alice-example-/)
       expect(result.token).toMatchObject({ id: 'token', tool })
-      expect(waitedFor()).toEqual([OWN_URLS, showing('token')])
+      expect(waitedFor()).toEqual([OWN_URLS])
+      expect(forgotten()).toEqual([['owner', 'token']])
     }
   )
 
@@ -1098,7 +1095,7 @@ describe('rotate-webhook-secret', () => {
       where: { id: 'hook', userId: 'owner' },
     })
     // A URL that still showed the secret before this one would mislead.
-    expect(forgotten()).toEqual([showing('hook')])
+    expect(forgotten()).toEqual([['owner', 'hook']])
     expect(locks()).toEqual(['integrations', 'webhooks'])
   })
 
@@ -1120,7 +1117,7 @@ describe('delete-webhook', () => {
     expect(db.tx.webhook.delete).toHaveBeenCalledExactlyOnceWith({
       where: { id: 'hook' },
     })
-    expect(forgotten()).toEqual([showing('hook')])
+    expect(forgotten()).toEqual([['owner', 'hook']])
   })
 })
 

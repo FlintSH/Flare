@@ -756,14 +756,38 @@ async function updateToken(
 }
 
 /**
- * Drops the one-time URLs that would still show the secret a token or webhook
- * had: it was replaced, or what it belonged to is gone.
+ * Deletes transfer URLs of the account. One that another transaction holds at
+ * that moment is passed over, as when a connection ends. Deleting the account
+ * takes these rows in an order of its own, so waiting for one here, without
+ * the account's row, could stop both.
  */
-async function forgetSecrets(tx: Transaction, userId: string, id: string) {
-  await tx.agentTransfer.deleteMany({
-    where: { userId, kind: 'secret', options: { path: ['of'], equals: id } },
-  })
+async function endTransfers(
+  tx: Transaction,
+  userId: string,
+  which: Prisma.Sql
+) {
+  await tx.$executeRaw`
+    WITH free AS MATERIALIZED (
+      SELECT "id" FROM "AgentTransfer"
+      WHERE "userId" = ${userId} AND ${which}
+      ORDER BY "id" FOR UPDATE SKIP LOCKED
+    )
+    DELETE FROM "AgentTransfer" USING free
+    WHERE "AgentTransfer"."id" = free."id"
+  `
 }
+
+/**
+ * Drops the one-time URLs that would still show the secret a token or webhook
+ * had: it was replaced, or what it belonged to is gone. Whoever holds one is
+ * deleting it: its own fetch, the sweep, or the account's deletion.
+ */
+const forgetSecrets = (tx: Transaction, userId: string, id: string) =>
+  endTransfers(
+    tx,
+    userId,
+    Prisma.sql`"kind" = 'secret' AND "options"->>'of' = ${id}`
+  )
 
 async function revokeToken(tx: Transaction, userId: string, id: string) {
   const { count } = await tx.apiToken.updateMany({
@@ -776,22 +800,12 @@ async function revokeToken(tx: Transaction, userId: string, id: string) {
 }
 
 /**
- * Deletes the transfer URLs an agent made with a token that is gone. One that
- * another transaction holds at that moment is passed over, as when a
- * connection ends: it is being deleted, or an upload is starting with it.
- * Left behind it opens nothing, because every use reads the token again.
+ * Drops the transfer URLs an agent made with a token that is gone. Whoever
+ * holds one is deleting it, or starting an upload with it. Left behind it
+ * opens nothing, because every use reads the token again.
  */
-async function endTokenTransfers(tx: Transaction, userId: string, id: string) {
-  await tx.$executeRaw`
-    WITH free AS MATERIALIZED (
-      SELECT "id" FROM "AgentTransfer"
-      WHERE "userId" = ${userId} AND "credential" = ${`token:${id}`}
-      ORDER BY "id" FOR UPDATE SKIP LOCKED
-    )
-    DELETE FROM "AgentTransfer" USING free
-    WHERE "AgentTransfer"."id" = free."id"
-  `
-}
+const endTokenTransfers = (tx: Transaction, userId: string, id: string) =>
+  endTransfers(tx, userId, Prisma.sql`"credential" = ${`token:${id}`}`)
 
 /** Removes a token's row, live or revoked. Whatever used it stops at once. */
 async function deleteToken(tx: Transaction, userId: string, id: string) {

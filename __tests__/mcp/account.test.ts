@@ -209,13 +209,18 @@ async function getAccount(who: AgentPrincipal): Promise<Account> {
 }
 
 let quotaGb: number | null
+let uploadMb: number
 beforeEach(() => {
   vi.clearAllMocks()
   vi.stubEnv('NEXTAUTH_URL', 'https://files.example.com/')
   quotaGb = null
+  uploadMb = 250
   mocks.config.mockImplementation(async () => {
     const config = structuredClone(DEFAULT_CONFIG)
-    config.settings.general.storage.maxUploadSize = { value: 250, unit: 'MB' }
+    config.settings.general.storage.maxUploadSize = {
+      value: uploadMb,
+      unit: 'MB',
+    }
     config.settings.general.storage.quotas = {
       enabled: quotaGb !== null,
       default: { value: quotaGb ?? 10, unit: 'GB' },
@@ -461,6 +466,21 @@ describe('get_account', () => {
       expect(answer.uploads).toEqual({
         max_file_bytes: 250 * MB,
         remaining_bytes: 9 * GB,
+      })
+    })
+
+    it('are whole bytes that still fit, whatever fraction the settings hold', async () => {
+      uploadMb = 1.3
+      quotaGb = 1.2
+      const answer = await getAccount(principal(['files:upload']))
+      // 1.3 MB is 1,363,148.8 bytes, and 1.2 GB is 1,288,490,188.8.
+      expect(answer.uploads).toEqual({
+        max_file_bytes: 1_363_148,
+        remaining_bytes: 214_748_364,
+      })
+      expect(answer.storage).toEqual({
+        used_bytes: 1 * GB,
+        quota_bytes: 1_288_490_188,
       })
     })
 

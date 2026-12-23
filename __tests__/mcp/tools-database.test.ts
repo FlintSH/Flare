@@ -730,6 +730,50 @@ suite.sequential("the agent's tools against disposable PostgreSQL", () => {
       expect(await status(other)).toBe(200)
     })
 
+    it.each([
+      ['revoke-token', 'save_api_token', { name: 'Trip' }],
+      ['delete-token', 'save_api_token', { name: 'Trip' }],
+      [
+        'rotate-webhook-secret',
+        'save_webhook',
+        { name: 'Trip', url: 'https://localhost/hook' },
+      ],
+      [
+        'delete-webhook',
+        'save_webhook',
+        { name: 'Trip', url: 'https://localhost/hook' },
+      ],
+    ] as const)(
+      '%s in the browser does not wait for an account deletion that holds the secret',
+      async (action, tool, made) => {
+        vi.stubEnv('FLARE_WEBHOOK_ALLOW_PRIVATE_NETWORK', 'true')
+        await answered(tool, made)
+        const owned = { where: { name: 'Trip' }, select: { id: true } }
+        const { id } =
+          tool === 'save_webhook'
+            ? await prisma.webhook.findFirstOrThrow(owned)
+            : await prisma.apiToken.findFirstOrThrow(owned)
+        const { runIntegrationCommand } =
+          await import('@/lib/integrations/service')
+        await prisma.$transaction(async (tx) => {
+          // The deletion comes to the secret first, and to its token or
+          // webhook after it.
+          const held = await tx.$queryRaw<unknown[]>`
+            SELECT 1 FROM "AgentTransfer"
+            WHERE "userId" = 'alex' AND "kind" = 'secret' FOR UPDATE
+          `
+          expect(held).toHaveLength(1)
+          await runIntegrationCommand(
+            {
+              id: 'alex',
+              permissions: ['tokens.manage', 'webhooks.manage'],
+            },
+            { action, id }
+          )
+        })
+      }
+    )
+
     it('moves a token to no profile that does what the connection may not', async () => {
       const profile = (name: string, options: Prisma.InputJsonObject) =>
         prisma.uploadProfile.create({ data: { userId: 'alex', name, options } })

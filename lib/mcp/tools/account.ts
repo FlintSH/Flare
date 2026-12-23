@@ -214,16 +214,16 @@ const getAccount = defineTool({
         storage: seesStorage
           ? compact({
               used_bytes: Math.round(mbToBytes(usedMb)),
-              quota_bytes: quota ?? undefined,
+              quota_bytes: quota === null ? undefined : Math.floor(quota),
             })
           : undefined,
         uploads: allows('upload_limits')
           ? compact({
               max_file_bytes: Number.isFinite(capacity.fileBytes)
-                ? capacity.fileBytes
+                ? Math.floor(capacity.fileBytes)
                 : undefined,
               remaining_bytes: Number.isFinite(capacity.quotaBytes)
-                ? Math.max(0, Math.round(capacity.quotaBytes))
+                ? Math.max(0, Math.floor(capacity.quotaBytes))
                 : undefined,
             })
           : undefined,

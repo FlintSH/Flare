@@ -1099,7 +1099,7 @@ A file arrives as an attachment, sent by Flare itself on every storage provider.
 
 **It works for 15 minutes until its first use, and then until 24 hours after its last.** Each file or part sent to it keeps it alive, so a large file or a whole folder can take as long as it needs, and an interrupted upload can go on the next morning.
 
-`max_file_bytes` in the tool's answer is the largest file it takes: the instance's upload limit, or what the account's quota has left if that is smaller. It is absent when the instance sets **No limit** and no storage quota applies.
+`max_file_bytes` in the tool's answer is the largest file it takes: the instance's upload limit, or what the account's quota has left if that is smaller. It is a whole number of bytes, rounded down, as the limits in `get_account` are: 1.2 MB is `1258291`. It is absent when the instance sets **No limit** and no storage quota applies.
 
 Flare works out each file's type from its bytes, and from its name where they do not tell, as with Markdown or JSON. Pass `mime_type` to `create_upload_url` only to state the type of a single file yourself. A type the bytes contradict is refused: `File type mismatch: detected image/png, claimed video/mp4`. On S3 storage, the stored object may carry `application/octet-stream`. Flare sends the file under the type it recorded everywhere, including the signed storage URLs it redirects downloads and media to.
 
