@@ -16,7 +16,7 @@ December 23, 2026 · [Updating from 3.2.1](https://flintsh.github.io/Flare/versi
 > [!NOTE]
 > If you build your own image from Flare's, `apt-get` needs [one more line](https://flintsh.github.io/Flare/versions/v3.2.2/hosting/docker.html#install-debian-packages-in-your-own-image) before it works.
 
-- Docker image to download: 91 MB on AMD64 (was 358 MB) and 87 MB on ARM64 (was 342 MB).
+- Docker image to download: 91 MB on AMD64 (was 358 MB) and 88 MB on ARM64 (was 342 MB).
 - Docker image on disk: 201 MB on AMD64 (was 890 MB) and 184 MB on ARM64 (was 834 MB).
 - Update to download when only Flare changed: about 5 MB (was about 242 MB).
 - Container start with nothing to migrate: 0.6 seconds (was 2.9).
