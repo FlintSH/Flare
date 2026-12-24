@@ -30,6 +30,7 @@ import { cn } from '@/lib/utils'
 
 import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 import { toast } from '@/hooks/use-toast'
 
 import { useLinks } from './use-links'
@@ -134,14 +135,11 @@ function LinkSheetBody({
   const [busy, setBusy] = useState(false)
   const [invalid, setInvalid] = useState<string | null>(null)
   // Closing the field puts focus back on Change.
+  const [opener, returnFocus] = useReturnFocus(!busy)
   const closeDestination = () => {
     setDestination(null)
     setInvalid(null)
-    requestAnimationFrame(() =>
-      document
-        .querySelector<HTMLElement>('[data-edit-trigger="destination"]')
-        ?.focus()
-    )
+    returnFocus()
   }
 
   const save = async () => {
@@ -228,7 +226,7 @@ function LinkSheetBody({
                     variant="ghost"
                     size="sm"
                     className="h-8"
-                    data-edit-trigger="destination"
+                    ref={opener}
                     disabled={busy}
                     onClick={() => setDestination(link.targetUrl)}
                   >
