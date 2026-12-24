@@ -662,6 +662,8 @@ Entry names and contents are whatever the archive's maker wrote. The contents ar
 
 `create_upload_url` checks the options when it is called, so a folder, tag, or profile that is not the account's, a password that is too short, or an expiry in the past is refused then and not when the file arrives. It is also refused while the account's storage quota is used up. What it settles then stays settled for the upload; see [transfer URLs](#transfer-urls).
 
+`upload_file` and `create_paste` check the credential again in the transaction that publishes the file. If the agent was disconnected, lost a scope the tool needs, or the MCP server was turned off while the call ran, nothing is published.
+
 ### Organizing, sharing, and deleting
 
 Tools that take `files` accept 1 to 50 file IDs from `search_files`. Wherever a tool takes a folder it accepts the folder's ID, its full path such as `Work/Reports`, or its name when only one folder has that name. Tags are accepted by ID or by name. A name that several folders share is refused with their paths.

@@ -4,7 +4,6 @@ import * as z from 'zod'
 import { getConfig } from '@/lib/config'
 import { hashFilePassword } from '@/lib/files/password-hash'
 import { FILE_PASSWORD_MIN_LENGTH } from '@/lib/files/password-policy'
-import { connectionHolds } from '@/lib/oauth/connections'
 import { uploadLimiter } from '@/lib/security/rate-limit'
 import { uploadCapacity } from '@/lib/uploads/capacity'
 import { directUpload } from '@/lib/uploads/direct'
@@ -19,6 +18,7 @@ import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
 import type { AgentPrincipal } from '../auth'
 import { TOOL_CATALOG, type ToolName } from '../catalog'
+import { credentialHolds } from '../publish-check'
 import { compact, readableBytes } from '../results'
 import { type ToolContext, ToolError, defineTool } from '../tool'
 import { UPLOAD_MINUTES, createUploadUrl } from '../transfer'
@@ -216,31 +216,13 @@ function decodeBase64(value: string): Buffer {
 const INTERNAL_UPLOAD_URL = 'http://flare.internal/api/files'
 
 /**
- * For an agent that signed in: the last check on its upload, in the
- * transaction that publishes the file. The connection is read again there,
- * so one disconnected while the call was running publishes nothing. A named
- * token is read again by the upload itself.
- */
-function connectionCheck(principal: AgentPrincipal, tool: ToolName) {
-  const connection = principal.user.agentConnection
-  if (!connection) return undefined
-  return async (tx: Parameters<typeof connectionHolds>[0]) => {
-    if (!(await connectionHolds(tx, connection.id, TOOL_CATALOG[tool].scopes)))
-      throw new ToolError(
-        'This connection was disconnected, or lost upload access, while the file was being uploaded. Nothing was published.',
-        'denied'
-      )
-  }
-}
-
-/**
  * Publishes bytes held in memory through the upload path every client uses,
  * as one multipart request that never leaves the process.
  */
 async function publishInline(
   { principal, request }: ToolContext,
   upload: {
-    /** The tool that publishes, whose scopes the connection must still hold. */
+    /** The tool that publishes, whose scopes the credential must still hold. */
     tool: ToolName
     bytes: Buffer
     name: string
@@ -257,7 +239,6 @@ async function publishInline(
       'denied'
     )
   }
-  const authorize = connectionCheck(principal, upload.tool)
   const form = new FormData()
   form.set(
     'file',
@@ -279,7 +260,16 @@ async function publishInline(
       options: upload.options,
       filename: upload.name,
       isPaste: upload.isPaste,
-      ...(authorize && { authorize }),
+      // Asked in the transaction that publishes, once the upload holds a
+      // named token's row (see `credentialHolds`).
+      async authorize(tx) {
+        const { scopes } = TOOL_CATALOG[upload.tool]
+        if (!(await credentialHolds(tx, principal, scopes)))
+          throw new ToolError(
+            'This connection was disconnected or lost upload access, or the MCP server was turned off, while the file was being uploaded. Nothing was published.',
+            'denied'
+          )
+      },
     }
   )
   return {
