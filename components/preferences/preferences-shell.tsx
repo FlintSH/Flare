@@ -24,7 +24,6 @@ export type PreferenceSection<T extends string = string> = {
 }
 
 export function PreferencesShell<T extends string>({
-  eyebrow,
   title,
   description,
   sections,
@@ -34,7 +33,6 @@ export function PreferencesShell<T extends string>({
   actions,
   asideNote,
 }: {
-  eyebrow?: string
   title: string
   description?: string
   sections: readonly PreferenceSection<T>[]
@@ -77,12 +75,7 @@ export function PreferencesShell<T extends string>({
         aria-hidden="true"
         className="pointer-events-none absolute -left-32 top-28 -z-10 h-96 w-96 rounded-full bg-primary/[.035] blur-3xl dark:bg-primary/[.015]"
       />
-      <PageHeader
-        eyebrow={eyebrow}
-        title={title}
-        description={description}
-        actions={actions}
-      />
+      <PageHeader title={title} description={description} actions={actions} />
 
       <div className="grid min-w-0 gap-6 pt-6 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
         <aside className="min-w-0 self-start lg:sticky lg:top-24 lg:-m-1 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto lg:p-1">

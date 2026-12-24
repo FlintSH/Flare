@@ -8,7 +8,6 @@ export const pagePanelClassName =
 
 /** The title block each dashboard page starts with. */
 export function PageHeader({
-  eyebrow,
   title,
   description,
   actions,
@@ -17,7 +16,6 @@ export function PageHeader({
   actionsBesideTitle = false,
   toolbar,
 }: {
-  eyebrow?: ReactNode
   title: ReactNode
   description?: ReactNode
   actions?: ReactNode
@@ -46,11 +44,6 @@ export function PageHeader({
       {title}
     </h1>
   )
-  const eyebrowLine = eyebrow && (
-    <p className="mb-2 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-      {eyebrow}
-    </p>
-  )
   const descriptionLine = description && (
     <p className="mt-2 max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
       {description}
@@ -65,7 +58,6 @@ export function PageHeader({
   if (actionsBesideTitle)
     return (
       <header className={cn('border-b border-border/60 pb-5', className)}>
-        {eyebrowLine}
         <div
           className={cn(
             'flex flex-wrap items-center justify-between gap-x-5 gap-y-3',
@@ -121,7 +113,6 @@ export function PageHeader({
       )}
     >
       <div className="min-w-0 max-w-3xl">
-        {eyebrowLine}
         {heading}
         {descriptionLine}
       </div>
