@@ -65,7 +65,8 @@ export function DeleteFilesDialog({
       if (!signal.aborted) setBusy(false)
     })
     if (signal.aborted) return
-    const failed = outcomes.filter((outcome) => outcome.error)
+    // A file the server no longer has is as good as deleted.
+    const failed = outcomes.filter((outcome) => outcome.error && !outcome.gone)
     const deleted = outcomes.length - failed.length
     // Keep the selection's order for the files left.
     const left = new Set(failed.map((outcome) => outcome.file.id))

@@ -124,6 +124,8 @@ const press = (name: string) =>
 
 /** How the server answers a delete, by file id; it deletes the rest. */
 let refused: Record<string, string>
+/** The files the server no longer has. */
+let missing: string[]
 
 beforeAll(() =>
   Promise.all(
@@ -140,10 +142,14 @@ beforeAll(() =>
 beforeEach(() => {
   vi.clearAllMocks()
   refused = {}
+  missing = []
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init: RequestInit = {}) => {
-      const reason = refused[path.split('/')[3]]
+      const id = path.split('/')[3]
+      if (missing.includes(id))
+        return Response.json({ error: 'File not found' }, { status: 404 })
+      const reason = refused[id]
       if (reason) return Response.json({ error: reason }, { status: 403 })
       return Response.json({
         data: init.body ? JSON.parse(init.body as string) : {},
@@ -206,6 +212,21 @@ describe('the selection, when one of its dialogs closes', () => {
     // The dialog stays on the file that is left, to try again.
     expect(screen.getByRole('heading').textContent).toBe('Delete this file?')
     expect(closed).not.toHaveBeenCalled()
+  })
+
+  it('loses a file that was already gone, too', async () => {
+    missing = ['a']
+    refused = { b: 'Permission denied' }
+    render(createElement(Library, { opened: 'delete' }))
+    press('Delete 2 files')
+    await screen.findByRole('alert')
+    expect(selected()).toBe('b PUBLIC')
+    refused = {}
+    missing = ['b']
+    press('Try again')
+    await waitFor(() => expect(closed.mock.calls).toEqual([['delete']]))
+    expect(selected()).toBe('')
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('is empty once every file is deleted', async () => {
