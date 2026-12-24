@@ -7,9 +7,7 @@
 import type { Permission } from './catalog'
 
 export const ADMIN_PERMISSIONS = {
-  /** List and search accounts. */
   listUsers: ['users.read'],
-  /** Read one account. */
   getUser: ['users.read'],
   /** Assigning roles to the new account also needs `assignUserRoles`. */
   createUser: ['users.create'],
@@ -21,7 +19,6 @@ export const ADMIN_PERMISSIONS = {
   manageUserEmail: ['users.email'],
   /** List roles with their member counts, and the permission catalog. */
   listRoles: ['roles.manage', 'users.roles', 'users.read'],
-  /** Create, change or delete a role. */
   manageRoles: ['roles.manage'],
   /** List invites; everyone's also needs `invites.manage` in the service. */
   listInvites: ['invites.create', 'invites.manage'],

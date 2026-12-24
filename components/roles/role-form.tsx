@@ -1,5 +1,3 @@
-'use client'
-
 import { type RefObject, useState } from 'react'
 
 import { ChevronDown, Search, Shield } from 'lucide-react'
@@ -233,10 +231,7 @@ function PermissionsHeader({
           </p>
         </div>
         <div className="relative w-full sm:w-64">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             aria-label="Search permissions"
             className="pl-9"
@@ -254,7 +249,7 @@ function PermissionsHeader({
           which reads as a grey, disabled block in light themes. */}
       {administrator && (
         <Alert variant="info" role="status">
-          <Shield aria-hidden="true" />
+          <Shield />
           <AlertDescription>
             <strong className="font-medium">
               Administrator grants full access.
@@ -329,10 +324,7 @@ function PermissionGroup({
                   : `${group.explicit} / ${group.total} explicitly granted`}
               </span>
             </span>
-            <ChevronDown
-              aria-hidden="true"
-              className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
-            />
+            <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
           </button>
         </CollapsibleTrigger>
       </h3>

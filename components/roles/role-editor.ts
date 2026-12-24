@@ -40,7 +40,7 @@ export function withPermissions(
 
 /**
  * Saves the draft as a new role, or over the role `id` names, and answers
- * with the saved role's id when the server gave one.
+ * with the saved role's id.
  */
 export async function saveRole(
   id: string | null,
@@ -55,7 +55,7 @@ export async function saveRole(
         permissions: draft.permissions,
       }
     : draft
-  const result = await apiRequest<{ id?: string; role?: { id: string } }>(
+  const result = await apiRequest<{ id: string }>(
     id ? `/api/roles/${id}` : '/api/roles',
     {
       method: id ? 'PATCH' : 'POST',
@@ -63,7 +63,7 @@ export async function saveRole(
       fallback: 'Couldn’t save this role.',
     }
   )
-  return id || result.role?.id || result.id
+  return id ?? result.id
 }
 
 /**

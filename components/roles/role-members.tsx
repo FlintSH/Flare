@@ -1,5 +1,3 @@
-'use client'
-
 import { useState } from 'react'
 
 import { Loader2, Plus } from 'lucide-react'
@@ -178,7 +176,7 @@ function SavedRoleMembers({
           <Popover open={adding} onOpenChange={setAdding}>
             <PopoverTrigger asChild>
               <Button type="button" variant="outline" size="sm">
-                <Plus aria-hidden="true" />
+                <Plus />
                 Add people
               </Button>
             </PopoverTrigger>
@@ -312,7 +310,7 @@ function MemberList({
                     onClick={() => onRemove(person)}
                   >
                     {pendingId === person.id && (
-                      <Loader2 className="animate-spin" aria-hidden="true" />
+                      <Loader2 className="animate-spin" />
                     )}
                     Remove
                   </Button>
