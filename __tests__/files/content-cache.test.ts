@@ -53,54 +53,59 @@ const file = {
   downloads: 0,
 }
 
-function contentRequest(options: { range?: string; password?: string } = {}) {
-  const query = options.password
-    ? `?${new URLSearchParams({ password: options.password })}`
-    : ''
-  return contentGET(
-    new Request(`https://flare.test/api/files${file.urlPath}${query}`, {
-      headers: options.range ? { range: options.range } : {},
-    }) as never,
-    { params: Promise.resolve({ path: file.urlPath.slice(1).split('/') }) }
-  )
+type Options = { range?: string; password?: string }
+
+function request(path: string, { range, password }: Options) {
+  const query = password ? `?${new URLSearchParams({ password })}` : ''
+  return new Request(`https://flare.test${path}${query}`, {
+    headers: range ? { range } : {},
+  })
 }
 
-function rawRequest(options: { range?: string; password?: string } = {}) {
-  const query = options.password
-    ? `?${new URLSearchParams({ password: options.password })}`
-    : ''
-  return rawGET(
-    new Request(`https://flare.test${file.urlPath}/raw${query}`, {
-      headers: options.range ? { range: options.range } : {},
-    }),
-    { params: Promise.resolve({ userUrlId: 'owner', filename: 'clip.mp4' }) }
-  )
-}
-
-function downloadRequest(
-  options: { range?: string; password?: string; method?: 'GET' | 'POST' } = {}
-) {
-  if (options.method === 'POST')
-    return downloadPOST(
-      new Request(`https://flare.test/api/files/${file.id}/download`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(
-          options.password ? { password: options.password } : {}
-        ),
+const VIDEO_CACHE = 'public, max-age=31536000'
+const id = { params: Promise.resolve({ id: file.id }) }
+const senders = [
+  {
+    route: 'GET /api/files/{path}',
+    // Browsers play videos from here, so caches may keep public ones.
+    publicCache: { 'video/mp4': VIDEO_CACHE, 'text/plain': 'no-cache' },
+    send: (options: Options) =>
+      contentGET(request(`/api/files${file.urlPath}`, options) as never, {
+        params: Promise.resolve({ path: file.urlPath.slice(1).split('/') }),
       }),
-      { params: Promise.resolve({ id: file.id }) }
-    )
-  const query = options.password
-    ? `?${new URLSearchParams({ password: options.password })}`
-    : ''
-  return downloadGET(
-    new Request(`https://flare.test/api/files/${file.id}/download${query}`, {
-      headers: options.range ? { range: options.range } : {},
-    }) as never,
-    { params: Promise.resolve({ id: file.id }) }
-  )
-}
+  },
+  {
+    route: 'GET /{userUrlId}/{filename}/raw',
+    publicCache: { 'video/mp4': null, 'text/plain': null },
+    send: (options: Options) =>
+      rawGET(request(`${file.urlPath}/raw`, options), {
+        params: Promise.resolve({ userUrlId: 'owner', filename: 'clip.mp4' }),
+      }),
+  },
+  {
+    route: 'GET /api/files/{id}/download',
+    publicCache: { 'video/mp4': null, 'text/plain': null },
+    send: (options: Options) =>
+      downloadGET(
+        request(`/api/files/${file.id}/download`, options) as never,
+        id
+      ),
+  },
+  {
+    route: 'POST /api/files/{id}/download',
+    publicCache: { 'video/mp4': null, 'text/plain': null },
+    // A form post never asks for a range.
+    send: ({ password }: Options) =>
+      downloadPOST(
+        new Request(`https://flare.test/api/files/${file.id}/download`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ password }),
+        }),
+        id
+      ),
+  },
+]
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -131,222 +136,71 @@ async function cacheControl(response: Response | Promise<Response>) {
   }
 }
 
-describe('file content cache headers', () => {
-  describe('/api/files/{path}', () => {
-    it.each([undefined, 'bytes=0-3'])(
-      'keeps a password-protected video out of shared caches for its owner (range: %s)',
-      async (range) => {
-        file.password = passwordHash
-        mocks.session.mockResolvedValue(owner)
-        expect(await cacheControl(contentRequest({ range }))).toEqual({
-          status: range ? 206 : 200,
-          cache: 'private, no-store',
-        })
-      }
-    )
+describe.each(senders)('$route', ({ route, publicCache, send }) => {
+  const types = ['video/mp4', 'text/plain'] as const
+  const ranges = route.startsWith('POST')
+    ? [undefined]
+    : [undefined, 'bytes=0-3']
+  const cases = types.flatMap((type) =>
+    ranges.map((range) => ({ type, range }))
+  )
 
-    it.each([undefined, 'bytes=0-3'])(
-      'keeps a private video out of shared caches for its owner and moderators (range: %s)',
-      async (range) => {
-        file.visibility = 'PRIVATE'
-        for (const session of [owner, moderator]) {
-          mocks.session.mockResolvedValue(session)
-          expect(await cacheControl(contentRequest({ range }))).toEqual({
-            status: range ? 206 : 200,
-            cache: 'private, no-store',
-          })
-        }
-      }
-    )
+  it.each(cases)(
+    'keeps protected content out of shared caches ($type, range: $range)',
+    async ({ type, range }) => {
+      file.mimeType = type
+      const sent = { status: range ? 206 : 200, cache: 'private, no-store' }
 
-    it.each([undefined, 'bytes=0-3'])(
-      'keeps a video unlocked with its password out of shared caches (range: %s)',
-      async (range) => {
-        file.password = passwordHash
-        expect(await cacheControl(contentRequest({ range, password }))).toEqual(
-          { status: range ? 206 : 200, cache: 'private, no-store' }
-        )
-      }
-    )
+      file.password = passwordHash
+      expect(await cacheControl(send({ range, password }))).toEqual(sent)
+      mocks.session.mockResolvedValue(owner)
+      expect(await cacheControl(send({ range }))).toEqual(sent)
 
-    it.each([undefined, 'bytes=0-3'])(
-      'keeps protected non-video content out of shared caches (range: %s)',
-      async (range) => {
-        file.mimeType = 'text/plain'
-        file.visibility = 'PRIVATE'
-        mocks.session.mockResolvedValue(owner)
-        expect(await cacheControl(contentRequest({ range }))).toEqual({
-          status: range ? 206 : 200,
-          cache: 'private, no-store',
-        })
+      Object.assign(file, { password: null, visibility: 'PRIVATE' })
+      for (const session of [owner, moderator]) {
+        mocks.session.mockResolvedValue(session)
+        expect(await cacheControl(send({ range }))).toEqual(sent)
       }
-    )
+    }
+  )
 
-    it.each([undefined, 'bytes=0-3'])(
-      'still lets caches keep a public, unprotected video for a year (range: %s)',
-      async (range) => {
-        expect(await cacheControl(contentRequest({ range }))).toEqual({
-          status: range ? 206 : 200,
-          cache: 'public, max-age=31536000',
-        })
-      }
-    )
-
-    it('still revalidates other public, unprotected content', async () => {
-      file.mimeType = 'text/plain'
-      expect(await cacheControl(contentRequest())).toEqual({
-        status: 200,
-        cache: 'no-cache',
+  it.each(cases)(
+    'sends its own directive for public content ($type, range: $range)',
+    async ({ type, range }) => {
+      file.mimeType = type
+      expect(await cacheControl(send({ range }))).toEqual({
+        status: range ? 206 : 200,
+        cache: publicCache[type],
       })
-    })
+    }
+  )
 
-    it('does not let a cache store a denial for a PRIVATE file', async () => {
-      file.visibility = 'PRIVATE'
-      expect(await cacheControl(contentRequest())).toEqual({
-        status: 404,
+  it('does not let a cache store a denial', async () => {
+    file.password = passwordHash
+    for (const attempt of [undefined, 'not-the-password'])
+      expect(await cacheControl(send({ password: attempt }))).toEqual({
+        status: 401,
         cache: 'private, no-store',
       })
+
+    Object.assign(file, { password: null, visibility: 'PRIVATE' })
+    expect(await cacheControl(send({}))).toEqual({
+      status: 404,
+      cache: 'private, no-store',
     })
-  })
-
-  describe('/{userUrlId}/{filename}/raw', () => {
-    it.each([undefined, 'bytes=0-3'])(
-      'marks protected content private, no-store (range: %s)',
-      async (range) => {
-        file.password = passwordHash
-        mocks.session.mockResolvedValue(owner)
-        expect(await cacheControl(rawRequest({ range }))).toEqual({
-          status: range ? 206 : 200,
-          cache: 'private, no-store',
-        })
-        mocks.session.mockResolvedValue(null)
-        expect(await cacheControl(rawRequest({ range, password }))).toEqual({
-          status: range ? 206 : 200,
-          cache: 'private, no-store',
-        })
-        file.password = null
-        file.visibility = 'PRIVATE'
-        mocks.session.mockResolvedValue(owner)
-        expect(await cacheControl(rawRequest({ range }))).toEqual({
-          status: range ? 206 : 200,
-          cache: 'private, no-store',
-        })
-      }
-    )
-
-    it.each(['video/mp4', 'application/json'])(
-      'leaves public, unprotected content without a cache directive (%s)',
-      async (mimeType) => {
-        file.mimeType = mimeType
-        expect(await cacheControl(rawRequest())).toEqual({
-          status: 200,
-          cache: null,
-        })
-      }
-    )
-
-    it('does not let a cache store a denial', async () => {
-      file.visibility = 'PRIVATE'
-      expect(await cacheControl(rawRequest())).toEqual({
-        status: 404,
-        cache: 'private, no-store',
-      })
-    })
-
-    it.each([undefined, 'not-the-password'])(
-      'does not let a cache store a password denial (password: %s)',
-      async (attempt) => {
-        file.password = passwordHash
-        expect(await cacheControl(rawRequest({ password: attempt }))).toEqual({
-          status: 401,
-          cache: 'private, no-store',
-        })
-      }
-    )
-  })
-
-  describe('/api/files/{id}/download', () => {
-    it.each([
-      ['GET', undefined],
-      ['GET', 'bytes=0-3'],
-      ['POST', undefined],
-    ] as const)(
-      'marks protected downloads private, no-store (%s, range: %s)',
-      async (method, range) => {
-        file.password = passwordHash
-        expect(
-          await cacheControl(downloadRequest({ method, range, password }))
-        ).toEqual({
-          status: range ? 206 : 200,
-          cache: 'private, no-store',
-        })
-      }
-    )
-
-    it.each(['GET', 'POST'] as const)(
-      'keeps a protected signed-URL redirect out of caches (%s)',
-      async (method) => {
-        file.visibility = 'PRIVATE'
-        mocks.session.mockResolvedValue(owner)
-        mocks.downloadUrl.mockResolvedValue(
-          'https://bucket.test/clip.mp4?X-Amz-Signature=disposable'
-        )
-        const response = await downloadRequest({ method })
-        expect(response.status).toBe(302)
-        expect(response.headers.get('location')).toBe(
-          'https://bucket.test/clip.mp4?X-Amz-Signature=disposable'
-        )
-        expect(response.headers.get('cache-control')).toBe('private, no-store')
-      }
-    )
-
-    it.each(['video/mp4', 'application/json'])(
-      'leaves public, unprotected downloads without a cache directive (%s)',
-      async (mimeType) => {
-        file.mimeType = mimeType
-        expect(await cacheControl(downloadRequest())).toEqual({
-          status: 200,
-          cache: null,
-        })
-      }
-    )
-
-    it.each(['GET', 'POST'] as const)(
-      'does not let a cache store a private-file denial (%s)',
-      async (method) => {
-        file.visibility = 'PRIVATE'
-        expect(await cacheControl(downloadRequest({ method }))).toEqual({
-          status: 404,
-          cache: 'private, no-store',
-        })
-      }
-    )
-
-    it.each([
-      ['GET', undefined],
-      ['GET', 'not-the-password'],
-      ['POST', undefined],
-      ['POST', 'not-the-password'],
-    ] as const)(
-      'does not let a cache store a password denial (%s, password: %s)',
-      async (method, attempt) => {
-        file.password = passwordHash
-        expect(
-          await cacheControl(downloadRequest({ method, password: attempt }))
-        ).toEqual({ status: 401, cache: 'private, no-store' })
-      }
-    )
-  })
-
-  describe('/api/files/{path} denials', () => {
-    it.each([undefined, 'not-the-password'])(
-      'does not let a cache store a password denial (password: %s)',
-      async (attempt) => {
-        file.password = passwordHash
-        expect(
-          await cacheControl(contentRequest({ password: attempt }))
-        ).toEqual({ status: 401, cache: 'private, no-store' })
-      }
-    )
   })
 })
+
+it.each(senders.filter(({ route }) => route.endsWith('download')))(
+  'keeps a protected signed-URL redirect out of caches ($route)',
+  async ({ send }) => {
+    file.visibility = 'PRIVATE'
+    mocks.session.mockResolvedValue(owner)
+    const signed = 'https://bucket.test/clip.mp4?X-Amz-Signature=disposable'
+    mocks.downloadUrl.mockResolvedValue(signed)
+    const response = await send({})
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe(signed)
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
+  }
+)

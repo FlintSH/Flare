@@ -1,18 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 
-// Paths stored before per-upload object directories (#199). Earlier builds
-// looked these up to choose a collision name.
-const legacy = vi.hoisted(() => ({ paths: new Set<string>() }))
-vi.mock('@/lib/database/prisma', () => ({
-  prisma: {
-    file: {
-      findFirst: async ({ where }: { where: { path: string } }) =>
-        legacy.paths.has(where.path) ? { id: 'legacy-file' } : null,
-    },
-  },
-}))
+vi.mock('@/lib/database/prisma', () => ({ prisma: {} }))
 
 const { prepareUploadDestination } = await import('@/lib/uploads/finalize')
 const { UPLOAD_DEFAULTS } = await import('@/lib/uploads/schema')
@@ -43,8 +33,6 @@ async function urlName(filename: string, randomize = false) {
 
 const RANDOM = '[A-Za-z0-9_-]{6}'
 
-beforeEach(() => legacy.paths.clear())
-
 describe('upload URL names', () => {
   it('keeps the established names for ordinary filenames', async () => {
     expect(await urlName('My Report.PDF')).toBe('my-report.pdf')
@@ -55,13 +43,6 @@ describe('upload URL names', () => {
     )
     expect(await urlName('README')).toBe('readme')
     expect(await urlName('report.')).toBe('report')
-  })
-
-  it('builds the name from sanitized parts when an older file has the same path', async () => {
-    legacy.paths.add('uploads/owner/my-report.pdf')
-    // Earlier builds returned "My Report-1.PDF" here. Publication now gives a
-    // taken URL its suffix under the owner's lock, like any other collision.
-    expect(await urlName('My Report.PDF')).toMatch(/^[a-z0-9-]+\.pdf$/)
   })
 
   it('keeps only an extension made of ASCII letters and digits', async () => {

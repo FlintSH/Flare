@@ -11,7 +11,15 @@ import { GET as listModerated } from '@/app/api/users/[id]/files/route'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type AuditInput, configureAuditWriter } from '@/lib/audit'
+import { type AuditContext, auditContext } from '@/lib/audit/context'
+import {
+  type FileAuthority,
+  deleteFile,
+  listAccountFiles,
+  updateFileSettings,
+} from '@/lib/files/manage'
 import { loggers } from '@/lib/logger'
+import { verifyPassword } from '@/lib/security/password-hash'
 
 const mocks = vi.hoisted(() => {
   const tx = {
@@ -22,6 +30,7 @@ const mocks = vi.hoisted(() => {
   return {
     tx,
     session: vi.fn(),
+    removeBytes: vi.fn(),
     file: {
       findUnique: vi.fn(),
       update: vi.fn(),
@@ -40,10 +49,12 @@ vi.mock('@/lib/database/prisma', () => ({
   },
 }))
 vi.mock('@/lib/storage', () => ({
-  getStorageProvider: async () => ({ deleteFile: async () => {} }),
+  getStorageProvider: async () => ({ deleteFile: mocks.removeBytes }),
 }))
 
 const files = mocks.file
+const owner: FileAuthority = { as: 'owner', userId: 'owner' }
+const moderator: FileAuthority = { as: 'moderator', accountId: 'owner' }
 const found = {
   id: 'file-one',
   name: 'meeting-notes.txt',
@@ -108,6 +119,34 @@ describe("the owner's file routes", () => {
     const response = await patch({ visibility: 'PRIVATE', ignored: true })
     expect(response.status).toBe(200)
     expect(await response.text()).toBe(answered)
+
+    files.update.mockResolvedValue({ ...stored, password: null })
+    expect(await (await patch({})).json()).toMatchObject({ hasPassword: false })
+  })
+
+  it('writes only the fields a request sends, hashing a new password', async () => {
+    await updateFileSettings(owner, 'file-one', { visibility: 'PRIVATE' })
+    expect(files.update).toHaveBeenLastCalledWith({
+      where: { id: 'file-one' },
+      data: { visibility: 'PRIVATE' },
+    })
+
+    await updateFileSettings(owner, 'file-one', {
+      password: 'correct horse battery',
+    })
+    const { data } = files.update.mock.lastCall![0]
+    expect(Object.keys(data)).toEqual(['password'])
+    expect(await verifyPassword('correct horse battery', data.password)).toBe(
+      true
+    )
+
+    for (const password of ['', null]) {
+      await updateFileSettings(owner, 'file-one', { password })
+      expect(files.update).toHaveBeenLastCalledWith({
+        where: { id: 'file-one' },
+        data: { password: null },
+      })
+    }
   })
 
   it('checks the session and its permission before the body', async () => {
@@ -145,6 +184,7 @@ describe("the owner's file routes", () => {
       expect(await response.json()).toEqual({ error })
     }
     expect(files.update).not.toHaveBeenCalled()
+    expect(mocks.removeBytes).not.toHaveBeenCalled()
     expect(mocks.tx.file.delete).not.toHaveBeenCalled()
   })
 
@@ -211,6 +251,8 @@ describe('the moderation file routes', () => {
     const deleted = await remove()
     expect(deleted.status).toBe(404)
     expect(await deleted.json()).toEqual({ error: 'File not found' })
+    expect(mocks.removeBytes).not.toHaveBeenCalled()
+    expect(mocks.tx.file.delete).not.toHaveBeenCalled()
   })
 
   it("changes the account's file and answers it without its hash", async () => {
@@ -259,6 +301,74 @@ describe('the moderation file routes', () => {
   })
 })
 
+describe('deleting a file', () => {
+  const remove = (authority: FileAuthority) => {
+    const request: AuditContext = {}
+    return auditContext
+      .run(request, () => deleteFile(authority, 'file-one'))
+      .then(() => request)
+  }
+
+  it.each([
+    ['its owner', owner, { id: 'file-one' }],
+    ['a moderator', moderator, { id: 'file-one', userId: 'owner' }],
+  ])(
+    'lets %s remove the bytes, the record and its storage use',
+    async (_actor, authority, where) => {
+      const request = await remove(authority)
+      expect(mocks.removeBytes).toHaveBeenCalledWith('owner/meeting-notes.txt')
+      expect(mocks.tx.$queryRaw).toHaveBeenCalledOnce()
+      expect(mocks.tx.file.delete).toHaveBeenCalledWith({ where })
+      expect(mocks.tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.tx.file.delete.mock.invocationCallOrder[0]
+      )
+      expect(mocks.tx.user.update).toHaveBeenCalledWith({
+        where: { id: 'owner' },
+        data: { storageUsed: { decrement: 12 } },
+      })
+      expect(request).toMatchObject({
+        targetType: 'file',
+        targetId: 'file-one',
+        targetName: 'meeting-notes.txt',
+      })
+      expect(events).toEqual([
+        expect.objectContaining({
+          action: 'storage.deleted',
+          category: 'storage',
+          outcome: 'success',
+          targetId: 'file-one',
+          targetName: 'meeting-notes.txt',
+        }),
+      ])
+    }
+  )
+
+  it('deletes the record anyway when storage fails, and records why', async () => {
+    const logged = vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    const failure = new Error('bucket unreachable')
+    mocks.removeBytes.mockRejectedValue(failure)
+    await remove(moderator)
+    expect(events).toEqual([
+      expect.objectContaining({
+        action: 'storage.delete_failed',
+        outcome: 'failure',
+        targetId: 'file-one',
+        details: expect.objectContaining({
+          reason: 'Storage deletion failed; file metadata deletion continues',
+          ownerId: 'owner',
+        }),
+      }),
+    ])
+    expect(logged).toHaveBeenCalledWith(
+      'Error deleting file from storage',
+      failure,
+      { fileId: 'file-one', filePath: 'owner/meeting-notes.txt' }
+    )
+    expect(mocks.tx.file.delete).toHaveBeenCalledOnce()
+    expect(mocks.tx.user.update).toHaveBeenCalledOnce()
+  })
+})
+
 describe('the moderation file list', () => {
   const list = (query: string) =>
     listModerated(
@@ -281,14 +391,18 @@ describe('the moderation file list', () => {
       urlPath: '/aB3x9/meeting-notes.txt',
       isPaste: false,
     }
-    files.count.mockResolvedValue(1)
-    files.findMany.mockResolvedValue([{ ...row, password: 'hash' }])
+    const open = { ...row, id: 'file-two', visibility: 'PUBLIC' }
+    files.count.mockResolvedValue(2)
+    files.findMany.mockResolvedValue([
+      { ...row, password: 'hash' },
+      { ...open, password: null },
+    ])
     const response = await list('?search=notes&visibility=PRIVATE&type=text/')
     expect(response.status).toBe(200)
     expect(await response.text()).toBe(
       JSON.stringify({
-        files: [{ ...row, visibility: 'PROTECTED' }],
-        pagination: { total: 1, pages: 1, page: 1, limit: 10 },
+        files: [{ ...row, visibility: 'PROTECTED' }, open],
+        pagination: { total: 2, pages: 1, page: 1, limit: 10 },
       })
     )
     expect(files.count).toHaveBeenCalledWith({
@@ -297,6 +411,35 @@ describe('the moderation file list', () => {
         visibility: 'PRIVATE',
         mimeType: { startsWith: 'text/' },
       }),
+    })
+  })
+
+  it('filters by text, visibility in any letter case, and type prefix, newest first', async () => {
+    const query = { page: 1, limit: 10, search: '', visibility: '', type: '' }
+    files.count.mockResolvedValue(0)
+    files.findMany.mockResolvedValue([])
+    await listAccountFiles('member', {
+      ...query,
+      search: 'Notes',
+      visibility: 'Private',
+      type: 'image/',
+    })
+    const where = {
+      userId: 'member',
+      OR: [
+        { name: { contains: 'Notes', mode: 'insensitive' } },
+        { ocrText: { contains: 'Notes', mode: 'insensitive' } },
+      ],
+      visibility: 'PRIVATE',
+      mimeType: { startsWith: 'image/' },
+    }
+    expect(files.count).toHaveBeenCalledWith({ where })
+    expect(files.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where, orderBy: { uploadedAt: 'desc' } })
+    )
+    await listAccountFiles('member', query)
+    expect(files.count).toHaveBeenLastCalledWith({
+      where: { userId: 'member' },
     })
   })
 

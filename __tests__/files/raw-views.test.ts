@@ -222,152 +222,101 @@ describe('raw file views', () => {
 describe.each([undefined, 'bytes=0-2'])(
   'local raw stream lifecycle (range: %s)',
   (range) => {
+    type Opened = { stream?: LocalReadStream; closed?: Promise<unknown> }
+
+    /** Serves a real file, and tells `check` about the stream opened on it. */
     async function withLocalFile(
-      check: (path: string, provider: LocalStorageProvider) => Promise<void>
+      check: (opened: Opened) => Promise<void>,
+      beforeOpen: (path: string) => Promise<void> = async () => {}
     ) {
       await mkdir('uploads', { recursive: true })
       const directory = await mkdtemp('uploads/raw-views-test-')
       const path = join(directory, 'fixture.txt')
       await writeFile(path, content)
+      const provider = new LocalStorageProvider()
+      const opened: Opened = {}
+      mocks.size.mockImplementation(() => provider.getFileSize(path))
+      mocks.stream.mockImplementation(async (_path, options) => {
+        await beforeOpen(path)
+        const stream = await provider.getFileStream(path, options)
+        opened.stream = stream as LocalReadStream
+        opened.closed = new Promise((resolve) => stream.once('close', resolve))
+        return stream
+      })
       try {
-        await check(path, new LocalStorageProvider())
+        await check(opened)
       } finally {
+        opened.stream?.destroy()
+        await opened.closed
         await rm(directory, { recursive: true, force: true })
       }
     }
 
-    it('opens the real file before writing its view and streams the expected bytes', async () => {
-      await withLocalFile(async (path, provider) => {
-        let stream: LocalReadStream | undefined
-        let closed: Promise<void> | undefined
-        mocks.size.mockImplementation(() => provider.getFileSize(path))
-        mocks.stream.mockImplementation(async (_path, options) => {
-          stream = (await provider.getFileStream(
-            path,
-            options
-          )) as LocalReadStream
-          closed = new Promise((resolve) => stream!.once('close', resolve))
-          return stream
-        })
+    async function expectClosed({ stream, closed }: Opened) {
+      expect(stream?.destroyed).toBe(true)
+      await closed
+      expect(stream?.fd).toBeNull()
+    }
+
+    it('opens the real file before writing its view and streams the expected bytes', () =>
+      withLocalFile(async (opened) => {
         mocks.update.mockImplementation(async ({ data }) => {
-          expect(stream?.pending).toBe(false)
-          expect(stream?.fd).toBeTypeOf('number')
-          expect(stream?.readableFlowing).toBe(false)
+          expect(opened.stream?.pending).toBe(false)
+          expect(opened.stream?.fd).toBeTypeOf('number')
+          expect(opened.stream?.readableFlowing).toBe(false)
           file.views += data.views.increment
           return file
         })
-        try {
-          const response = await request({ range })
-          expect(response.status).toBe(range ? 206 : 200)
-          expect(await response.text()).toBe(
-            (range ? content.subarray(0, 3) : content).toString()
-          )
-          await closed
-          expect(stream?.fd).toBeNull()
-          expect(file.views).toBe(8)
-        } finally {
-          stream?.destroy()
-          await closed
-        }
-      })
-    })
+        const response = await request({ range })
+        expect(response.status).toBe(range ? 206 : 200)
+        expect(await response.text()).toBe(
+          (range ? content.subarray(0, 3) : content).toString()
+        )
+        await expectClosed(opened)
+        expect(file.views).toBe(8)
+      }))
 
-    it('answers 404 for a file removed after the size check, without counting a view', async () => {
-      await withLocalFile(async (path, provider) => {
-        let stream: LocalReadStream | undefined
-        let closed: Promise<void> | undefined
-        mocks.size.mockImplementation(() => provider.getFileSize(path))
-        mocks.stream.mockImplementation(async (_path, options) => {
-          await unlink(path)
-          stream = (await provider.getFileStream(
-            path,
-            options
-          )) as LocalReadStream
-          closed = new Promise((resolve) => stream!.once('close', resolve))
-          return stream
-        })
+    it('answers 404 for a file removed after the size check, without counting a view', () =>
+      withLocalFile(async (opened) => {
         mocks.update.mockImplementation(async ({ data }) => {
           await delay(25)
           file.views += data.views.increment
           return file
         })
-        try {
-          const response = await request({ range })
-          expect(response.status).toBe(404)
-          expect(mocks.update).not.toHaveBeenCalled()
-          expect(file.views).toBe(7)
-          expect(stream?.destroyed).toBe(true)
-          await closed
-          expect(stream?.fd).toBeNull()
-        } finally {
-          stream?.destroy()
-          await closed
-        }
-      })
-    })
+        const response = await request({ range })
+        expect(response.status).toBe(404)
+        expect(mocks.update).not.toHaveBeenCalled()
+        expect(file.views).toBe(7)
+        await expectClosed(opened)
+      }, unlink))
 
-    it('closes the real descriptor when the view-count write rejects', async () => {
-      await withLocalFile(async (path, provider) => {
-        let stream: LocalReadStream | undefined
-        let closed: Promise<void> | undefined
-        mocks.size.mockImplementation(() => provider.getFileSize(path))
-        mocks.stream.mockImplementation(async (_path, options) => {
-          stream = (await provider.getFileStream(
-            path,
-            options
-          )) as LocalReadStream
-          closed = new Promise((resolve) => stream!.once('close', resolve))
-          return stream
-        })
+    it('closes the real descriptor when the view-count write rejects', () =>
+      withLocalFile(async (opened) => {
         mocks.update.mockImplementation(async () => {
           await delay(25)
-          expect(stream?.fd).toBeTypeOf('number')
+          expect(opened.stream?.fd).toBeTypeOf('number')
           throw new Error('View counter unavailable')
         })
-        try {
-          const response = await request({ range })
-          expect(response.status).toBe(500)
-          expect(mocks.update).toHaveBeenCalledOnce()
-          expect(file.views).toBe(7)
-          expect(stream?.destroyed).toBe(true)
-          await closed
-          expect(stream?.fd).toBeNull()
-        } finally {
-          stream?.destroy()
-          await closed
-        }
-      })
-    })
+        const response = await request({ range })
+        expect(response.status).toBe(500)
+        expect(mocks.update).toHaveBeenCalledOnce()
+        expect(file.views).toBe(7)
+        await expectClosed(opened)
+      }))
 
-    it('closes the real descriptor if response header validation fails', async () => {
-      await withLocalFile(async (path, provider) => {
-        let stream: LocalReadStream | undefined
-        let closed: Promise<void> | undefined
-        mocks.size.mockImplementation(() => provider.getFileSize(path))
-        mocks.stream.mockImplementation(async (_path, options) => {
-          stream = (await provider.getFileStream(
-            path,
-            options
-          )) as LocalReadStream
-          closed = new Promise((resolve) => stream!.once('close', resolve))
-          return stream
-        })
-        const mimeType = file.mimeType
+    it('closes the real descriptor if response header validation fails', () =>
+      withLocalFile(async (opened) => {
+        const { mimeType } = file
         file.mimeType = 'text/plain\r\ninvalid-header'
         try {
           const response = await request({ range })
           expect(response.status).toBe(500)
-          expect(mocks.update).not.toHaveBeenCalled()
-          expect(file.views).toBe(7)
-          expect(stream?.destroyed).toBe(true)
-          await closed
-          expect(stream?.fd).toBeNull()
         } finally {
           file.mimeType = mimeType
-          stream?.destroy()
-          await closed
         }
-      })
-    })
+        expect(mocks.update).not.toHaveBeenCalled()
+        expect(file.views).toBe(7)
+        await expectClosed(opened)
+      }))
   }
 )

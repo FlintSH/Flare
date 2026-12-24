@@ -67,11 +67,7 @@ let hold: ((mode: string) => Promise<Response | void>) | null
 let holdRead: (() => Promise<Response | void>) | null
 let client: QueryClient
 
-const answer = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+const answer = (body: unknown, status = 200) => Response.json(body, { status })
 
 beforeEach(() => {
   saved = 'inherit'

@@ -69,26 +69,6 @@ describe('file card actions', () => {
     expect(card('files.delete')).toContain('Delete file')
   })
 
-  it('leaves the file’s settings to its sheet, which the card opens', () => {
-    const all = card(
-      'files.read',
-      'files.share',
-      'files.update',
-      'files.delete',
-      'tags.manage',
-      'folders.manage'
-    )
-    for (const label of [
-      'Change visibility',
-      'Add password',
-      'Manage expiration',
-      'Edit tags',
-      'Move to folder',
-    ])
-      expect(all, label).not.toContain(label)
-    expect(all).toContain('aria-haspopup="dialog"')
-  })
-
   it('makes the preview a selection target and leaves details on the filename', () => {
     session.permissions = ['files.read']
     const html = renderToStaticMarkup(
@@ -100,6 +80,7 @@ describe('file card actions', () => {
     expect(html).not.toContain('aria-label="Open bundle.zip"')
     expect(html).toContain('aria-label="bundle.zip"')
     expect(html).toContain('data-sheet-opener="cmfilecard0001"')
+    expect(html).toContain('aria-haspopup="dialog"')
   })
 
   it('opens the tag editor from the hidden-tag count only where the role can tag', () => {
@@ -119,6 +100,29 @@ describe('file card actions', () => {
     const viewer = render('files.read')
     expect(viewer).not.toContain('View all 3 tags')
     expect(viewer).toContain('title="3 tags"')
+  })
+})
+
+describe('file card addresses', () => {
+  const render = (overrides: Partial<FileType>) =>
+    renderToStaticMarkup(
+      React.createElement(FileCard, { file: { ...file, ...overrides } })
+    )
+
+  it('links the share page and a resized thumbnail', () => {
+    const html = render({ urlPath: '/Ab3dE/photo.png', mimeType: 'image/png' })
+    expect(html).toContain('href="/Ab3dE/photo.png"')
+    expect(html).toMatch(
+      /<img[^>]* src="\/api\/files\/cmfilecard0001\/thumbnail\?w=\d+"/
+    )
+  })
+
+  it('opens a name from an earlier build instead of a cut-short path', () => {
+    // A browser read the `#` as the start of a fragment, so the card opened
+    // `/Ab3dE/notes.h`.
+    const html = render({ urlPath: '/Ab3dE/notes.h#ml', mimeType: 'text/html' })
+    expect(html).toContain('href="/Ab3dE/notes.h%23ml"')
+    expect(html).not.toContain('href="/Ab3dE/notes.h"')
   })
 })
 

@@ -24,11 +24,7 @@ const renamed = {
   user: { ...session.user, name: 'Alex Rivera' },
 } as unknown as Session
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  })
+const json = (body: unknown, status = 200) => Response.json(body, { status })
 
 type Answer = (init?: RequestInit) => Response | Promise<Response>
 

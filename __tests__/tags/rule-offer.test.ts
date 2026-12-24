@@ -54,11 +54,7 @@ const draft = (
 const saved = { ruleSource: 'filename' as const, ruleText: 'invoice' }
 const plain = { ruleSource: null, ruleText: null }
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+const json = (body: unknown, status = 200) => Response.json(body, { status })
 
 function mountManager(element: React.ReactElement) {
   const client = new QueryClient({

@@ -49,11 +49,7 @@ function prepared(overrides: Partial<PreparedExport> = {}): PreparedExport {
   }
 }
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+const json = (body: unknown, status = 200) => Response.json(body, { status })
 
 /** Answers the export routes from `server`, as Flare would. */
 async function answer(input: RequestInfo | URL, init?: RequestInit) {

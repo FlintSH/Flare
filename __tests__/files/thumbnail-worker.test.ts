@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
-import { crc32 } from 'node:zlib'
 import sharp from 'sharp'
 import {
   afterAll,
@@ -17,6 +16,8 @@ import {
 } from 'vitest'
 
 import { resizedThumbnail } from '@/lib/files/thumbnail'
+
+import { animation, asAnimatedPng, solid } from './thumbnail-images'
 
 const mocks = vi.hoisted(() => ({
   getFileStream: vi.fn(),
@@ -66,28 +67,6 @@ function file(name: string, bytes?: Buffer, size = 1) {
   const path = `uploads/worker-test/${name}`
   if (bytes) stored.set(path, bytes)
   return { id: name, path, size }
-}
-
-const solid = (width: number, height: number, background = '#3366cc') =>
-  sharp({ create: { width, height, channels: 3, background } })
-
-const animation = () =>
-  Promise.all(
-    ['#ff0000', '#00ff00', '#0000ff'].map((background) =>
-      solid(64, 48, background).png().toBuffer()
-    )
-  ).then((frames) => sharp(frames, { join: { animated: true } }))
-
-function asAnimatedPng(png: Buffer) {
-  const body = Buffer.alloc(12)
-  body.write('acTL', 0, 'latin1')
-  body.writeUInt32BE(2, 4)
-  const chunk = Buffer.alloc(20)
-  chunk.writeUInt32BE(8, 0)
-  body.copy(chunk, 4)
-  chunk.writeUInt32BE(crc32(body), 16)
-  const header = 8 + 25
-  return Buffer.concat([png.subarray(0, header), chunk, png.subarray(header)])
 }
 
 const describeImage = async (bytes: Buffer | null) => {

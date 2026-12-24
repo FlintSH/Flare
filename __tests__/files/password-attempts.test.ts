@@ -37,6 +37,26 @@ function protectedFile(hash = passwordHash): FileAccessInfo {
 }
 
 const visitor = (requester: string | null = '203.0.113.7') => ({ requester })
+const { perRequester, perFile } = FILE_PASSWORD_ATTEMPTS
+
+/** Enters `count` different wrong passwords, which must all be compared. */
+async function guess(
+  file: FileAccessInfo,
+  count: number,
+  word = 'wrong',
+  from: (attempt: number) => string | null = () => visitor().requester
+) {
+  for (let attempt = 1; attempt <= count; attempt++)
+    expect(
+      await checkFileAccess(
+        file,
+        null,
+        `${word}-${attempt}`,
+        visitor(from(attempt))
+      )
+    ).toMatchObject({ reason: 'password_invalid', status: 401 })
+}
+const rotating = (attempt: number) => `192.0.2.${attempt}`
 
 afterEach(() => {
   vi.useRealTimers()
@@ -46,12 +66,7 @@ afterEach(() => {
 describe('file password attempt limits', () => {
   it('counts checks still in flight, so a burst cannot exceed the address limit', async () => {
     const file = protectedFile()
-    for (
-      let attempt = 1;
-      attempt < FILE_PASSWORD_ATTEMPTS.perRequester;
-      attempt++
-    )
-      await checkFileAccess(file, null, `wrong-${attempt}`, visitor())
+    await guess(file, perRequester - 1)
 
     bcrypt.compare.mockClear()
     const burst = await Promise.all(
@@ -75,13 +90,12 @@ describe('file password attempt limits', () => {
 
   it('counts checks still in flight against the whole-file limit', async () => {
     const file = protectedFile()
-    for (let attempt = 1; attempt < FILE_PASSWORD_ATTEMPTS.perFile; attempt++)
-      await checkFileAccess(
-        file,
-        null,
-        `spread-${attempt}`,
-        visitor(`2001:db8::${attempt.toString(16)}`)
-      )
+    await guess(
+      file,
+      perFile - 1,
+      'spread',
+      (attempt) => `2001:db8::${attempt.toString(16)}`
+    )
 
     bcrypt.compare.mockClear()
     const burst = await Promise.all(
@@ -104,12 +118,7 @@ describe('file password attempt limits', () => {
 
   it('lets concurrent copies of one password through as a single attempt', async () => {
     const file = protectedFile()
-    for (
-      let attempt = 1;
-      attempt < FILE_PASSWORD_ATTEMPTS.perRequester;
-      attempt++
-    )
-      await checkFileAccess(file, null, `wrong-${attempt}`, visitor())
+    await guess(file, perRequester - 1)
 
     // A player can request several ranges at once with the same password.
     const ranges = await Promise.all(
@@ -125,42 +134,19 @@ describe('file password attempt limits', () => {
     expect(
       await checkFileAccess(file, null, password, visitor())
     ).toMatchObject({ allowed: true })
-    for (
-      let attempt = 1;
-      attempt < FILE_PASSWORD_ATTEMPTS.perRequester;
-      attempt++
-    )
-      await checkFileAccess(file, null, `wrong-${attempt}`, visitor())
+    await guess(file, perRequester - 1)
 
     // Served from the remembered success, without bcrypt.
     expect(
       await checkFileAccess(file, null, password, visitor())
     ).toMatchObject({ allowed: true })
     // A fresh count: the next wrong password is the first, not the tenth.
-    for (
-      let attempt = 1;
-      attempt < FILE_PASSWORD_ATTEMPTS.perRequester;
-      attempt++
-    )
-      expect(
-        await checkFileAccess(file, null, `later-${attempt}`, visitor())
-      ).toMatchObject({ reason: 'password_invalid' })
+    await guess(file, perRequester - 1, 'later')
   })
 
   it('pauses one address after ten different wrong passwords, even for the right one', async () => {
     const file = protectedFile()
-    for (
-      let attempt = 1;
-      attempt <= FILE_PASSWORD_ATTEMPTS.perRequester;
-      attempt++
-    )
-      expect(
-        await checkFileAccess(file, null, `wrong-${attempt}`, visitor())
-      ).toMatchObject({
-        allowed: false,
-        reason: 'password_invalid',
-        status: 401,
-      })
+    await guess(file, perRequester)
 
     bcrypt.compare.mockClear()
     const paused = await checkFileAccess(file, null, password, visitor())
@@ -194,36 +180,16 @@ describe('file password attempt limits', () => {
 
   it('counts only failures, and a correct password clears that address', async () => {
     const file = protectedFile()
-    for (
-      let attempt = 1;
-      attempt < FILE_PASSWORD_ATTEMPTS.perRequester;
-      attempt++
-    )
-      await checkFileAccess(file, null, `wrong-${attempt}`, visitor())
+    await guess(file, perRequester - 1)
     expect(
       await checkFileAccess(file, null, password, visitor())
     ).toMatchObject({ allowed: true })
-    for (
-      let attempt = 1;
-      attempt < FILE_PASSWORD_ATTEMPTS.perRequester;
-      attempt++
-    )
-      expect(
-        await checkFileAccess(file, null, `again-${attempt}`, visitor())
-      ).toMatchObject({ reason: 'password_invalid' })
+    await guess(file, perRequester - 1, 'again')
   })
 
   it('bounds guessing from rotating addresses with a per-file limit', async () => {
     const file = protectedFile()
-    for (let attempt = 1; attempt <= FILE_PASSWORD_ATTEMPTS.perFile; attempt++)
-      expect(
-        await checkFileAccess(
-          file,
-          null,
-          `rotating-${attempt}`,
-          visitor(`192.0.2.${attempt}`)
-        )
-      ).toMatchObject({ reason: 'password_invalid' })
+    await guess(file, perFile, 'rotating', rotating)
 
     expect(
       await checkFileAccess(file, null, password, visitor('198.51.100.200'))
@@ -232,10 +198,7 @@ describe('file password attempt limits', () => {
 
   it('applies only the per-file limit when the client address is unknown', async () => {
     const file = protectedFile()
-    for (let attempt = 1; attempt <= 20; attempt++)
-      expect(
-        await checkFileAccess(file, null, `unknown-${attempt}`, visitor(null))
-      ).toMatchObject({ reason: 'password_invalid' })
+    await guess(file, 20, 'unknown', () => null)
     expect(await checkFileAccess(file, null, password, {})).toMatchObject({
       allowed: true,
     })
@@ -245,12 +208,7 @@ describe('file password attempt limits', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-10-25T10:00:00Z'))
     const file = protectedFile()
-    for (
-      let attempt = 1;
-      attempt <= FILE_PASSWORD_ATTEMPTS.perRequester;
-      attempt++
-    )
-      await checkFileAccess(file, null, `wrong-${attempt}`, visitor())
+    await guess(file, perRequester)
     expect(
       await checkFileAccess(file, null, password, visitor())
     ).toMatchObject({ status: 429 })
@@ -267,13 +225,7 @@ describe('file password attempt limits', () => {
 
   it('never limits the owner or a moderator', async () => {
     const file = protectedFile()
-    for (let attempt = 1; attempt <= FILE_PASSWORD_ATTEMPTS.perFile; attempt++)
-      await checkFileAccess(
-        file,
-        null,
-        `flood-${attempt}`,
-        visitor(`192.0.2.${attempt}`)
-      )
+    await guess(file, perFile, 'flood', rotating)
 
     expect(
       await checkFileAccess(
@@ -393,13 +345,7 @@ describe('verified file password cache', () => {
     expect(
       await checkFileAccess(file, null, password, visitor('198.51.100.30'))
     ).toMatchObject({ allowed: true })
-    for (let attempt = 1; attempt <= FILE_PASSWORD_ATTEMPTS.perFile; attempt++)
-      await checkFileAccess(
-        file,
-        null,
-        `flood-${attempt}`,
-        visitor(`192.0.2.${attempt}`)
-      )
+    await guess(file, perFile, 'flood', rotating)
 
     expect(
       await checkFileAccess(file, null, password, visitor('198.51.100.30'))
@@ -411,13 +357,7 @@ describe('verified file password cache', () => {
     expect(
       await checkFileAccess(file, null, password, visitor('198.51.100.40'))
     ).toMatchObject({ allowed: true })
-    for (let attempt = 1; attempt <= FILE_PASSWORD_ATTEMPTS.perFile; attempt++)
-      await checkFileAccess(
-        file,
-        null,
-        `flood-${attempt}`,
-        visitor(`192.0.2.${attempt}`)
-      )
+    await guess(file, perFile, 'flood', rotating)
 
     // Guessing the right password from a new address is still refused, so the
     // remembered unlock cannot answer guesses while checks are paused.
@@ -445,7 +385,7 @@ describe('attempt table capacity', () => {
 
   it('keeps a file count while rotating addresses fill the address table', () => {
     const fileId = `password-limit-${++sequence}`
-    for (let i = 0; i < FILE_PASSWORD_ATTEMPTS.perFile - 1; i++)
+    for (let i = 0; i < perFile - 1; i++)
       wrongGuess(fileId, `198.51.100.${i}`, `guess-${i}`)
     // Repeating a counted guess from new addresses adds address counters
     // without adding to the file's count, until the address table is full.

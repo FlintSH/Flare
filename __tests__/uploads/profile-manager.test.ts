@@ -125,11 +125,7 @@ const plainProfiles = {
 }
 
 const fetchMock = vi.fn<typeof fetch>()
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  })
+const json = (body: unknown, status = 200) => Response.json(body, { status })
 const calls = (path: string, method = 'GET') =>
   fetchMock.mock.calls.filter(
     ([url, init]) => url === path && (init?.method ?? 'GET') === method

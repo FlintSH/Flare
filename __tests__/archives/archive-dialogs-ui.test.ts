@@ -39,11 +39,7 @@ vi.mock('@/lib/auth/client', () => ({
   }),
 }))
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+const json = (body: unknown, status = 200) => Response.json(body, { status })
 
 const folders: FolderView[] = [
   {

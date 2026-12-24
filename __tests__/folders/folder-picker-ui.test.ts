@@ -70,11 +70,7 @@ let server: {
 /** What the picker last chose. */
 let chosen: (string | null)[]
 
-const answer = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+const answer = (body: unknown, status = 200) => Response.json(body, { status })
 
 beforeEach(() => {
   harness.permissions = ['folders.manage']
