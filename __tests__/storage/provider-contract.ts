@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { setImmediate } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -107,9 +108,10 @@ export function runStorageProviderContract(
 
     it('multipart upload concatenates out-of-order parts correctly', async () => {
       const path = uniqueName(prefix, 'multipart.bin')
-      const part1 = Buffer.from('A'.repeat(16))
-      const part2 = Buffer.from('B'.repeat(16))
-      const part3 = Buffer.from('C'.repeat(8))
+      // Larger than a file stream's 64 KiB buffer, so joining takes many reads.
+      const part1 = randomBytes(200 * 1024)
+      const part2 = randomBytes(200 * 1024)
+      const part3 = randomBytes(17 * 1024)
 
       const uploadId = await provider.initializeMultipartUpload(
         path,
@@ -127,9 +129,10 @@ export function runStorageProviderContract(
         { ETag: r3.ETag, PartNumber: 3 },
       ])
 
+      const expected = Buffer.concat([part1, part2, part3])
       const read = await streamToBuffer(await provider.getFileStream(path))
-      expect(read.equals(Buffer.concat([part1, part2, part3]))).toBe(true)
-      expect(await provider.getFileSize(path)).toBe(40)
+      expect(read.equals(expected)).toBe(true)
+      expect(await provider.getFileSize(path)).toBe(expected.length)
     })
 
     it('deleteFile removes the object', async () => {
