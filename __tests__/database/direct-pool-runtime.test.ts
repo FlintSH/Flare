@@ -184,4 +184,14 @@ suite('direct PostgreSQL pool under Bun', () => {
     expect(result.connectionsAfterBurst).toBe(4)
     expect(result.connectionsAfterIdle).toBe(1)
   })
+
+  it('keeps its first connection open and closes the others after 30 seconds', async () => {
+    const { result } = await run(
+      'lazy',
+      { connection_limit: '1', sslmode: 'disable' },
+      { FLARE_PG_POOL_MAX: '3' }
+    )
+    expect(result.error).toBeUndefined()
+    expect(result.idleTimeouts).toEqual([0, 30, 30])
+  })
 })

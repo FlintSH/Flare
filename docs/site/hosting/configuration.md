@@ -57,7 +57,7 @@ Use a stable, random `NEXTAUTH_SECRET` of at least 32 characters from the beginn
 Flare needs PostgreSQL 13 or later. Each Flare process keeps two connection pools to the database in `DATABASE_URL`:
 
 - **Prisma's pool** serves pages, the API, writes, administration, and background workers. It holds up to `connection_limit` connections, or twice the machine's physical CPU count plus one when the URL doesn't set it (9 on a machine with four physical CPUs). For example, `postgresql://flare:password@db:5432/flare?schema=public&connection_limit=5` caps it at 5.
-- **The direct pool** uses Bun's built-in `Bun.SQL` client for the busiest requests: file delivery (raw, direct, media, and download links, `/api/files/…`, thumbnails, OCR text, and the MCP server's file lookups and transfers) and short-link redirects. It opens one connection at startup and adds another only while all of its connections are busy, up to 4, or `connection_limit` when that is lower, or exactly [`FLARE_PG_POOL_MAX`](#core-environment-variables) when set. A connection left idle for 30 seconds closes.
+- **The direct pool** uses Bun's built-in `Bun.SQL` client for the busiest requests: file delivery (raw, direct, media, and download links, `/api/files/…`, thumbnails, OCR text, and the MCP server's file lookups and transfers) and short-link redirects. It opens one connection at startup and adds another only while all of its connections are busy, up to 4, or `connection_limit` when that is lower, or exactly [`FLARE_PG_POOL_MAX`](#core-environment-variables) when set. The first connection stays open; the others close after 30 idle seconds.
 
 One process therefore uses at most `connection_limit` plus 4 connections, or `connection_limit` plus `FLARE_PG_POOL_MAX`. Leave that much room for every running process, replicas included, within PostgreSQL's `max_connections`, beside backups, migrations, and other clients.
 
@@ -72,7 +72,7 @@ The direct pool reads `DATABASE_URL` the way Prisma does:
 | `schema`, `application_name`, `options`                                         | Sends them at login, `schema` as the `search_path`.                                                                                |
 | `host=/path/to/socket/directory`                                                | Connects through the Unix socket in that directory, on the URL's port.                                                             |
 | `connection_limit`                                                              | Caps the pool, unless `FLARE_PG_POOL_MAX` is set.                                                                                  |
-| `connect_timeout`, `max_connection_lifetime`, `max_idle_connection_lifetime`    | Same meaning, in seconds. Without them, connecting waits up to 10 seconds and an idle connection closes after 30.                  |
+| `connect_timeout`, `max_connection_lifetime`, `max_idle_connection_lifetime`    | Same meaning, in seconds. Without them, connecting waits up to 10 seconds and idle connections close as described above.           |
 | `pgbouncer=true`, `statement_cache_size=0`                                      | Sends queries without named prepared statements.                                                                                   |
 | `pool_timeout`, `port`, `sslpassword`, `sslrootcert`, `sslkey`, `sslcrl`        | Ignored. `pool_timeout` applies only to Prisma's pool and `sslpassword` only with `sslidentity`; Prisma ignores the others too.    |
 
