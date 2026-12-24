@@ -2,7 +2,7 @@ import archiver from 'archiver'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { Readable } from 'node:stream'
-import { gzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import * as tar from 'tar-stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -28,6 +28,7 @@ import {
 import {
   ARCHIVE_INDEX_CONCURRENCY,
   ARCHIVE_INDEX_FAILURE_MS,
+  ARCHIVE_INDEX_IDLE_MS,
   ARCHIVE_INDEX_JOBS_PER_REQUESTER,
   buildArchiveIndex,
   clearArchiveIndexCache,
@@ -50,6 +51,7 @@ import {
   reserveSizedBody,
   sizedBodyBytesHeld,
 } from '@/lib/files/sized-body'
+import { compressResponse } from '@/lib/http/compression'
 import type { StorageProvider } from '@/lib/storage'
 
 import { collect, rawZip, tarBytes } from '../fixtures/archives'
@@ -1186,7 +1188,83 @@ describe('index cache limits', () => {
       { path: 'dir/b.txt', type: 'file', size: 1 },
     ])
     const { index } = await wholeIndex(archive)
-    expect(index!.listingJson()).toBe(index!.listingJson())
+    expect(index!.packedListing()).toBeInstanceOf(Buffer)
+    expect(index!.packedListing()).toBe(index!.packedListing())
+  })
+
+  it('answers with the packed listing for gzip and unpacks it for others', async () => {
+    const bytes = await zipBytes([{ name: 'a.txt', data: 'a' }])
+    const archive = ref('packed-listing', remoteStorage(bytes))
+    const list = async (gzip: boolean) =>
+      compressResponse(
+        new Request('http://localhost', {
+          headers: gzip ? { 'Accept-Encoding': 'gzip' } : {},
+        }),
+        await archiveListing(archive, {
+          progress: false,
+          after: 0,
+          gzip,
+          signal: new AbortController().signal,
+          requester: 'test',
+          confirm: async () => {},
+        })
+      )
+    const packed = await list(true)
+    const body = Buffer.from(await packed.arrayBuffer())
+    expect(packed.headers.get('content-encoding')).toBe('gzip')
+    expect(packed.headers.get('content-length')).toBe(String(body.length))
+    expect(packed.headers.get('vary')).toBe('Accept-Encoding')
+    const plain = await list(false)
+    expect(plain.headers.get('content-encoding')).toBeNull()
+    expect(plain.headers.get('vary')).toBe('Accept-Encoding')
+    expect(gunzipSync(body).toString()).toBe(await plain.text())
+  })
+
+  it('checks access after packing a listing that was already read', async () => {
+    const bytes = await zipBytes([{ name: 'a.txt', data: 'a' }])
+    const archive = ref('confirm-listing', remoteStorage(bytes))
+    const { index } = await wholeIndex(archive)
+    const steps: string[] = []
+    const list = () =>
+      archiveListing(archive, {
+        progress: false,
+        after: 0,
+        signal: new AbortController().signal,
+        requester: 'test',
+        confirm: async () => {
+          steps.push(
+            index!.packedListing() instanceof Buffer ? 'packed' : 'packing'
+          )
+        },
+      })
+    await list()
+    expect(steps).toEqual(['packed'])
+    // Nothing to wait for the second time, so the caller's own check counts.
+    await list()
+    expect(steps).toEqual(['packed'])
+  })
+
+  it('drops an index nobody opened for a while', async () => {
+    const stats = { requests: 0, bytes: 0 }
+    const archive = ref(
+      'idle-listing',
+      remoteStorage(await zipBytes([{ name: 'a.txt', data: 'a' }]), stats)
+    )
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await wholeIndex(archive)
+      const read = stats.requests
+      vi.advanceTimersByTime(ARCHIVE_INDEX_IDLE_MS - 1)
+      expect((await wholeIndex(archive)).cached).toBe(true)
+      vi.advanceTimersByTime(ARCHIVE_INDEX_IDLE_MS - 1)
+      expect((await wholeIndex(archive)).cached).toBe(true)
+      expect(stats.requests).toBe(read)
+      vi.advanceTimersByTime(ARCHIVE_INDEX_IDLE_MS)
+      expect((await wholeIndex(archive)).cached).toBe(false)
+      expect(stats.requests).toBeGreaterThan(read)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('remembers a failed index briefly instead of reading it again', async () => {

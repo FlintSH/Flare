@@ -56,7 +56,7 @@ How quickly a listing appears depends on the format:
 - **TAR** has no file list. Flare reads each entry's small header and skips over its contents.
 - **TAR.GZ/TGZ and GZIP** are compressed as one stream, which has to be read from the beginning. The first time you open one, a progress bar shows how much has been read. Files appear in the list as they are found, and you can open them before reading finishes. During that first read, Flare also records points it can resume from, so later previews start near the file you open instead of decompressing everything before it.
 
-Flare keeps recently read file lists in memory, so reopening an archive is immediate until the server restarts or needs the memory for other archives.
+Flare keeps recently read file lists in memory, so reopening an archive is immediate. Flare reads the list again if nobody opened the archive for 10 minutes, after a restart, or when other archives needed the memory.
 
 <Screenshot src="/screenshots/archives/large-browse.webp" alt="Studio handoff.zip, a 906 MB ZIP with 20,025 files and 114 folders, open in the archive browser with Extract all unavailable" caption="A 906 MB ZIP with 20,025 files lists at once. Extraction limits are explained before you try." />
 

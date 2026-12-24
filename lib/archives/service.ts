@@ -141,6 +141,7 @@ async function inspect(
 }
 
 type ListingOptions = {
+  gzip?: boolean
   progress: boolean
   after: number
   limit?: number

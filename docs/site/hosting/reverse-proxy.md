@@ -182,7 +182,7 @@ A passkey registered at one hostname cannot sign in at a different hostname. Bef
 
 ## Compression
 
-Flare compresses its pages and JSON answers itself, with gzip, for any client whose `Accept-Encoding` accepts it: share pages, password prompts, shared folders, the app's pages, not-found and error pages, and API answers, each from 1 KiB to 1 MiB. A share page goes from about 15.7 KB to 4.4 KB, and a page of the file list from 8.1 KB to 1.1 KB. Longer answers, such as the listing of a large archive, go out uncompressed. These answers keep a `Content-Length` and say `Vary: Accept-Encoding`. File content is never compressed: raw files, downloads, `/api/files/{path}`, thumbnails, avatars, exports, and archive entries go out as stored.
+Flare compresses its pages and JSON answers itself, with gzip, for any client whose `Accept-Encoding` accepts it: share pages, password prompts, shared folders, the app's pages, not-found and error pages, and API answers, each from 1 KiB to 1 MiB. A share page goes from about 15.7 KB to 4.4 KB, and a page of the file list from 8.1 KB to 1.1 KB. An archive's complete listing is compressed at any size, once for all its readers. Other answers over 1 MiB go out uncompressed. These answers keep a `Content-Length` and say `Vary: Accept-Encoding`. File content is never compressed: raw files, downloads, `/api/files/{path}`, thumbnails, avatars, exports, and archive entries go out as stored.
 
 The app's scripts and styles are stored in the image as Brotli and gzip and go out that way. If your proxy drops `Accept-Encoding`, for example to compress answers itself, Flare sends them unpacked. It unpacks each one once and keeps it in memory; all of them together take less than 4 MB.
 
