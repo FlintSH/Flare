@@ -240,7 +240,7 @@ ${bodyHtml}${scriptTags ? `\n${scriptTags}` : ''}
 interface SpaShellOptions {
   title?: string
   description?: string
-  bootstrap: Partial<SpaBootstrapPayload>
+  bootstrap: Partial<SpaBootstrapPayload> & { path?: string }
   recovery?: boolean
   headExtra?: string
   config?: FlareConfig
