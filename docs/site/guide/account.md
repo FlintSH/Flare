@@ -80,7 +80,7 @@ If you see an unfamiliar successful sign-in, sign that session out or choose **S
 <Screenshot src="/screenshots/audit/sessions-mobile.webp" alt="Mobile Profile Security view showing the active-session list, the This browser marker, and Sign out controls" caption="The same session review and sign-out controls work on a phone." />
 </div>
 
-[Watch the session-management demonstration](/demos#review-and-revoke-browser-sessions). Existing installations require everyone to sign in again after the [session-tracking migration](/hosting/maintenance#sessions-and-audit-log-migration).
+[Watch the session-management demonstration](/demos#review-and-revoke-browser-sessions).
 
 ## See your roles
 
