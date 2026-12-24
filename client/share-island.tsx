@@ -151,8 +151,8 @@ let ocrRoot: Root | null = null
 let ocrRequestCounter = 0
 
 /**
- * Lazily mount and trigger the OCR extraction dialog on a Zero-JS image share
- * page when the visitor clicks "Extract text".
+ * Open the OCR dialog on an image share page when the visitor clicks
+ * "Extract text".
  */
 export function openOcrDialog({
   url,

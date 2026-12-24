@@ -11,7 +11,6 @@ export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char])
 }
 
-/** Alias of {@link escapeHtml} for HTML attribute values. */
 export function escapeAttr(value: string): string {
   return escapeHtml(value)
 }

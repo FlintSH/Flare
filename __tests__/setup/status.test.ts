@@ -6,7 +6,6 @@ import { Hono } from 'hono'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
-import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 import { loggers } from '@/lib/logger'
 import { isSetupComplete } from '@/lib/setup/status'
 
@@ -14,21 +13,6 @@ const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
   session: vi.fn(),
 }))
-
-const shellConfig = {
-  settings: {
-    appearance: { theme: 'system' },
-    customization: { published: DEFAULT_APPEARANCE },
-    general: {
-      credits: { showFooter: true },
-      mcp: { enabled: false },
-      storage: {
-        maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
-        quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
-      },
-    },
-  },
-}
 
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { user: { findFirst: mocks.findFirst } },
@@ -43,11 +27,11 @@ vi.mock('@/lib/auth/server', async (importOriginal) => ({
   getServerSession: mocks.session,
   getRequestSession: mocks.session,
 }))
-vi.mock('@/lib/config', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/config')>()),
-  getConfig: async () => shellConfig,
-  getConfigOrDefaults: async () => shellConfig,
-}))
+vi.mock('@/lib/config', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/config')>()
+  const getConfig = async () => original.DEFAULT_CONFIG
+  return { ...original, getConfig, getConfigOrDefaults: getConfig }
+})
 vi.mock('@/lib/customization/recovery', () => ({
   isAppearanceRecovery: async () => false,
 }))

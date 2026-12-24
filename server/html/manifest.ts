@@ -12,7 +12,7 @@ interface ViteManifestEntry {
 
 type ViteManifest = Record<string, ViteManifestEntry>
 
-export interface ResolvedEntryAssets {
+interface EntryAssets {
   scripts: string[]
   stylesheets: string[]
   modulePreloads: string[]
@@ -51,24 +51,12 @@ const SPA_ROUTE_ENTRIES: Record<string, string> = {
   '/setup': 'client/pages/setup.tsx',
 }
 
-function normalizeRoutePath(pathname: string | undefined): string | null {
-  if (!pathname) return null
-  const withoutQuery = pathname.split('?')[0] ?? ''
-  if (!withoutQuery) return null
-  return withoutQuery.length > 1 && withoutQuery.endsWith('/')
-    ? withoutQuery.slice(0, -1)
-    : withoutQuery
-}
-
 function activeRouteEntryKeys(pathname: string | undefined): string[] {
-  const normalized = normalizeRoutePath(pathname)
-  if (!normalized) return []
-  const routeEntry = SPA_ROUTE_ENTRIES[normalized]
+  const routeEntry = pathname && SPA_ROUTE_ENTRIES[pathname]
   if (!routeEntry) return []
-  if (normalized === '/dashboard' || normalized.startsWith('/dashboard/')) {
-    return [DASHBOARD_SHELL_ENTRY, routeEntry]
-  }
-  return [routeEntry]
+  return pathname.startsWith('/dashboard')
+    ? [DASHBOARD_SHELL_ENTRY, routeEntry]
+    : [routeEntry]
 }
 
 let cachedManifest: ViteManifest | null | undefined
@@ -101,70 +89,44 @@ function loadManifest(): ViteManifest | null {
   return cachedManifest
 }
 
-/** Reset the in-memory Vite manifest cache (primarily for tests). */
-export function resetAssetManifestCache(): void {
-  cachedManifest = undefined
-}
-
-/** Inject a Vite manifest fixture directly into the cache (for unit tests without a prior client build). */
-export function setAssetManifestForTest(manifest: ViteManifest | null): void {
+/** For tests: use this manifest, or read the built one again. */
+export function setAssetManifestForTest(manifest?: ViteManifest): void {
   cachedManifest = manifest
 }
 
-function resolveProductionEntry(
-  manifest: ViteManifest,
+/**
+ * What a page loads for an entry: its own script, then the chunks it and
+ * `extraKeys` import, to preload.
+ */
+function entryAssets(
   entryKey: string,
-  extraPreloadKeys: readonly string[] = []
-): ResolvedEntryAssets {
-  const entry = manifest[entryKey]
-  if (!entry) {
-    return { scripts: [], stylesheets: [], modulePreloads: [] }
-  }
-
-  const entryHref = withLeadingSlash(entry.file)
-  const stylesheets: string[] = []
-  const seenStylesheets = new Set<string>()
-  const modulePreloads: string[] = []
-  const seenPreloads = new Set<string>([entryHref])
-  const visitedChunks = new Set<string>()
-
-  const addStylesheets = (files: string[] | undefined) => {
-    if (!files) return
-    for (const file of files) {
-      const href = withLeadingSlash(file)
-      if (!seenStylesheets.has(href)) {
-        seenStylesheets.add(href)
-        stylesheets.push(href)
-      }
+  extraKeys: readonly string[] = []
+): EntryAssets {
+  if (isDevMode()) {
+    return {
+      scripts: ['/@vite/client', `/${entryKey}`],
+      stylesheets: [],
+      modulePreloads: [],
     }
   }
-
-  const walkImports = (imports: string[] | undefined) => {
-    if (!imports) return
-    for (const importKey of imports) {
-      if (visitedChunks.has(importKey)) continue
-      visitedChunks.add(importKey)
-      const chunk = manifest[importKey]
-      if (!chunk) continue
-      const href = withLeadingSlash(chunk.file)
-      if (!seenPreloads.has(href)) {
-        seenPreloads.add(href)
-        modulePreloads.push(href)
-      }
-      addStylesheets(chunk.css)
-      walkImports(chunk.imports)
+  const manifest = loadManifest() ?? {}
+  const chunks = new Set<ViteManifestEntry>()
+  const walk = (keys: readonly string[] = []) => {
+    for (const key of keys) {
+      const chunk = manifest[key]
+      if (!chunk || chunks.has(chunk)) continue
+      chunks.add(chunk)
+      walk(chunk.imports)
     }
   }
+  walk([entryKey, ...extraKeys])
 
-  visitedChunks.add(entryKey)
-  addStylesheets(entry.css)
-  walkImports(entry.imports)
-  walkImports([...extraPreloadKeys])
-
+  const files = [...new Set([...chunks].map((chunk) => chunk.file))]
+  const css = new Set([...chunks].flatMap((chunk) => chunk.css ?? []))
   return {
-    scripts: [entryHref],
-    stylesheets,
-    modulePreloads,
+    scripts: files.slice(0, 1).map(withLeadingSlash),
+    stylesheets: [...css].map(withLeadingSlash),
+    modulePreloads: files.slice(1).map(withLeadingSlash),
   }
 }
 
@@ -181,36 +143,15 @@ window.__vite_plugin_react_preamble_installed__ = true
 }
 
 /** Assets for the full React SPA (`client/main.tsx`), preloading the active route. */
-export function getSpaAssets(pathname?: string): ResolvedEntryAssets {
-  if (isDevMode()) {
-    return {
-      scripts: ['/@vite/client', `/${MAIN_ENTRY}`],
-      stylesheets: [],
-      modulePreloads: [],
-    }
-  }
-  const manifest = loadManifest()
-  if (!manifest) {
-    return { scripts: [], stylesheets: [], modulePreloads: [] }
-  }
-  return resolveProductionEntry(
-    manifest,
-    MAIN_ENTRY,
-    activeRouteEntryKeys(pathname)
-  )
+export function getSpaAssets(pathname?: string): EntryAssets {
+  return entryAssets(MAIN_ENTRY, activeRouteEntryKeys(pathname))
 }
 
-/**
- * Stylesheets needed by Zero-JS SSR pages (public shares, shared folders, 404).
- * Never emits JS module scripts.
- */
+/** Stylesheets of the public pages, which don't load the app's scripts. */
 export function getSharePageStylesheets(): string[] {
-  if (isDevMode()) {
-    return ['/app/globals.css']
-  }
-  const manifest = loadManifest()
-  if (!manifest) return []
-  return resolveProductionEntry(manifest, MAIN_ENTRY).stylesheets
+  return isDevMode()
+    ? ['/app/globals.css']
+    : entryAssets(MAIN_ENTRY).stylesheets
 }
 
 const LATIN_FONT = 'app/fonts/Inter-latin.woff2'
@@ -234,26 +175,12 @@ export function getBuiltAssetFile(source: string): string | null {
   return loadManifest()?.[source]?.file ?? null
 }
 
-/** Assets for the progressive share island (`client/share-island.tsx`). */
-export function getShareIslandAssets(): ResolvedEntryAssets {
-  if (isDevMode()) {
-    return {
-      scripts: ['/@vite/client', `/${SHARE_ISLAND_ENTRY}`],
-      stylesheets: [],
-      modulePreloads: [],
-    }
-  }
-  const manifest = loadManifest()
-  if (!manifest) {
-    return { scripts: [], stylesheets: [], modulePreloads: [] }
-  }
-  return resolveProductionEntry(manifest, SHARE_ISLAND_ENTRY)
+/** Assets for the share island (`client/share-island.tsx`). */
+export function getShareIslandAssets(): EntryAssets {
+  return entryAssets(SHARE_ISLAND_ENTRY)
 }
 
-/** Primary entry script URL for on-demand dynamic import (e.g., OCR modal). */
+/** The island's script, for the OCR dialog to import on a click. */
 export function getShareIslandEntryUrl(): string | null {
-  if (isDevMode()) return `/${SHARE_ISLAND_ENTRY}`
-  const manifest = loadManifest()
-  const entry = manifest?.[SHARE_ISLAND_ENTRY]
-  return entry ? withLeadingSlash(entry.file) : null
+  return getShareIslandAssets().scripts.at(-1) ?? null
 }

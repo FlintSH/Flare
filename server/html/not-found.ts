@@ -5,14 +5,12 @@ import { showsShareFooter } from '@/lib/customization/sharing'
 import { htmlResponse } from '@/lib/http/document'
 import { cn } from '@/lib/utils'
 
-import { iconSvg } from './icons'
+import { icon } from './icons'
 import { renderPublicState } from './public-chrome'
-import { normalizeShellConfig, renderZeroJsDocument } from './shell'
+import { renderZeroJsDocument } from './shell'
 
-export async function renderNotFoundPage(options?: {
-  status?: number
-}): Promise<Response> {
-  const config = normalizeShellConfig(await getConfigOrDefaults())
+export async function renderNotFoundPage(): Promise<Response> {
+  const config = await getConfigOrDefaults()
   const appearance = config.settings.customization.published
   // Visitors land here from expired, private or mistyped share links, so the
   // page follows share pages.
@@ -29,7 +27,7 @@ export async function renderNotFoundPage(options?: {
     title: 'Page not found',
     description: 'Check the address or ask the sender for a new link.',
     showFooter,
-    bodyHtml: `<a href="/dashboard" data-flare-control="" class="${buttonClass}">Go to your files${iconSvg.arrowRight()}</a>`,
+    bodyHtml: `<a href="/dashboard" data-flare-control="" class="${buttonClass}">Go to your files${icon('arrowRight')}</a>`,
   })
 
   const html = renderZeroJsDocument({
@@ -40,5 +38,5 @@ export async function renderNotFoundPage(options?: {
     bodyHtml: `<div class="flex-1">${bodyHtml}</div>`,
   })
 
-  return htmlResponse(html, { status: options?.status ?? 404 })
+  return htmlResponse(html, { status: 404 })
 }

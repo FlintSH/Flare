@@ -5,7 +5,7 @@ import type {
   SpaDocumentHead,
   SpaPageData,
 } from '@/client/bootstrap'
-import { normalizeShellConfig, resolveFaviconLink } from '@/server/html/shell'
+import { resolveFaviconLink } from '@/server/html/shell'
 
 import { filtersFromAddress } from '@/components/audit/audit-filters'
 import {
@@ -23,7 +23,7 @@ import { maxUploadLimitBytes } from '@/lib/config/limits'
 import { isOidcProviderConfigured } from '@/lib/config/oidc'
 import { redactSettings } from '@/lib/config/views'
 import { customStylesheet } from '@/lib/customization/custom-code'
-import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
+import { RECOVERY_APPEARANCE } from '@/lib/customization/defaults'
 import { isAppearanceRecovery } from '@/lib/customization/recovery'
 import { RECOVERY_PATHS } from '@/lib/customization/recovery-request'
 import { showsShareFooter } from '@/lib/customization/sharing'
@@ -254,10 +254,7 @@ export async function loadSpaBootstrap(
   const recovery = headerRecovery || queryRecovery
 
   const appearance = recovery
-    ? {
-        ...DEFAULT_APPEARANCE,
-        theme: { ...DEFAULT_APPEARANCE.theme, enabled: true },
-      }
+    ? RECOVERY_APPEARANCE
     : config.settings.customization.published
 
   let isSpaDataRequest = false
@@ -270,13 +267,12 @@ export async function loadSpaBootstrap(
 
   let head: SpaDocumentHead | undefined
   if (isSpaDataRequest) {
-    const normalized = normalizeShellConfig(config)
     head = {
-      themeCss: initialThemeStyles(normalized, recovery),
+      themeCss: initialThemeStyles(config, recovery),
       customCss: recovery
         ? ''
-        : customStylesheet(normalized.settings.advanced.customCSS),
-      favicon: resolveFaviconLink(normalized),
+        : customStylesheet(config.settings.advanced.customCSS),
+      favicon: resolveFaviconLink(config),
     }
   }
 
