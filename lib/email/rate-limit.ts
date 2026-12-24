@@ -1,5 +1,5 @@
 import { HttpError } from '@/lib/http/errors'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 import { consumeLimit } from '@/lib/security/database-limit'
 
 import type { EmailConfig } from './schema'
@@ -33,7 +33,7 @@ export async function limitEmailRequest(
   config: EmailConfig,
   address?: string
 ) {
-  const ip = clientIp(req.headers) ?? 'unknown'
+  const ip = clientNetwork(req.headers) ?? 'unknown'
   await limitEmailRequestBy(`ip:${ip}`, config, address)
 }
 

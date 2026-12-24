@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import * as z from 'zod'
 
 import { prisma } from '@/lib/database/prisma'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 import { consumeLimit } from '@/lib/security/database-limit'
 
 import {
@@ -302,7 +302,7 @@ const HOUR = 60 * 60
  * and processes.
  */
 async function limitRegistration(request: Request, redirectUri: string) {
-  const address = clientIp(request.headers) ?? 'unknown'
+  const address = clientNetwork(request.headers) ?? 'unknown'
   const limits = [
     {
       key: `oauth-register:${address}:${redirectHost(redirectUri)}`,

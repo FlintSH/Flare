@@ -1,6 +1,6 @@
 import { RateLimiterMemory } from 'rate-limiter-flexible'
 
-import { clientIp } from './client-ip'
+import { clientNetwork } from './client-ip'
 
 // per-process, resets on restart. TODO (maybe eventually): swap to Redis if folks are running multiple containers
 
@@ -40,7 +40,7 @@ export const generalLimiter = requestLimit('general', 60)
  * carry no usable address all count as one client, the loopback address.
  */
 function countedAddress(request: Request) {
-  return clientIp(request.headers) ?? '127.0.0.1'
+  return clientNetwork(request.headers) ?? '127.0.0.1'
 }
 
 /**

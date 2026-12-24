@@ -11,7 +11,7 @@ import {
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
 import { getRequestHeaders } from '@/lib/runtime/request-scope'
-import { clientIp, headerRecord } from '@/lib/security/client-ip'
+import { clientNetwork, headerRecord } from '@/lib/security/client-ip'
 import {
   hashPassword,
   needsPasswordRehash,
@@ -257,7 +257,7 @@ export const authOptions: AuthOptions = {
           { email: credentials?.email },
           async () => {
             try {
-              const ip = clientIp(headerRecord(req.headers)) ?? 'unknown'
+              const ip = clientNetwork(headerRecord(req.headers)) ?? 'unknown'
               await securityLimit(`password-ip:${ip}`, 100)
               await securityLimit(
                 `password-account:${credentials.email!.trim().toLowerCase()}`,
@@ -377,7 +377,7 @@ export const authOptions: AuthOptions = {
           { passkeyId: passkeyAttemptId(credentials?.response) },
           async () => {
             try {
-              const ip = clientIp(headerRecord(req.headers)) ?? 'unknown'
+              const ip = clientNetwork(headerRecord(req.headers)) ?? 'unknown'
               await securityLimit(`passkey-login:${ip}`, 100)
               const binding = readPasskeyChallengeCookie(req.headers?.cookie)
               const user = await authenticatePasskey(
@@ -423,7 +423,7 @@ export const authOptions: AuthOptions = {
           { email: credentials?.email?.trim() },
           async () => {
             try {
-              const ip = clientIp(headerRecord(req.headers)) ?? 'unknown'
+              const ip = clientNetwork(headerRecord(req.headers)) ?? 'unknown'
               await securityLimit(`passkey-recovery-ip:${ip}`, 100)
               await securityLimit(
                 `passkey-recovery-account:${credentials.email!.trim().toLowerCase()}`,

@@ -1,6 +1,6 @@
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { requireAccount } from '@/lib/http/access'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 import {
   rateLimit,
   rateLimitAccount,
@@ -41,7 +41,7 @@ export async function authorizeUploadRequest(
   // Return the pre-auth IP point once the request is verified as an authorized
   // account. Guarded for unit tests that mock `uploadLimiter` as a stub object.
   if (typeof uploadLimiter.reward === 'function') {
-    const ip = clientIp(request.headers) ?? '127.0.0.1'
+    const ip = clientNetwork(request.headers) ?? '127.0.0.1'
     await uploadLimiter.reward(ip, 1).catch(() => {})
   }
 

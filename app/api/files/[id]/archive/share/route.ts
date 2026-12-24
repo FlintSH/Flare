@@ -11,7 +11,7 @@ import { readArchiveUnlock } from '@/lib/archives/unlock'
 import { setAuditTarget } from '@/lib/audit'
 import { parseInput } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 import { requesterKey } from '@/lib/security/rate-limit'
 
 type Context = { params: Promise<{ id: string }> }
@@ -32,7 +32,7 @@ export const POST = api(
       id,
       input.password,
       readArchiveUnlock(request),
-      clientIp(request.headers)
+      clientNetwork(request.headers)
     )
     const response = await listSharedArchive(access, {
       ...parseListingQuery(input),
