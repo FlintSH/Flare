@@ -1,7 +1,4 @@
-import type { PrismaClient } from '@prisma/client'
-
 import { recordAudit } from '@/lib/audit'
-import { tryLockAuditRetention } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { createLogger } from '@/lib/logger'
 import {
@@ -14,13 +11,10 @@ const logger = createLogger('audit-retention')
 // Retention is an operator setting on purpose. Anyone who can change instance
 // settings could otherwise shorten it to remove evidence of their own actions.
 const MAX_RETENTION_DAYS = 36_500
-/** Rows deleted per transaction, oldest first along the (createdAt, id) index. */
-export const AUDIT_RETENTION_BATCH_SIZE = 5_000
-/** Batches per run. A larger backlog continues on a follow-up run. */
-export const AUDIT_RETENTION_MAX_BATCHES = 100
+/** Rows one statement deletes, oldest first. */
+const BATCH_SIZE = 5_000
 const FIRST_RUN_DELAY_MS = 60_000
 const RUN_INTERVAL_MS = 60 * 60_000
-const BACKLOG_DELAY_MS = 60_000
 
 export type AuditRetentionSetting =
   { days: number; error?: undefined } | { days: null; error?: string }
@@ -40,90 +34,46 @@ export function auditRetentionSetting(
   return { days }
 }
 
-export type AuditPruneResult = {
-  cutoff: Date
-  deleted: number
-  /** No events older than the cutoff were left when the run ended. */
-  complete: boolean
-  /** Another process was pruning, so this run stopped and left the rest to it. */
-  contended: boolean
-}
-
 /**
- * Delete audit events older than `days`, in bounded batches. Each batch is
- * its own short transaction holding an advisory lock, so only one process
- * deletes at a time and a large backlog never holds one long transaction.
- * A run that deletes anything records one system event saying so.
+ * Deletes audit events older than `days`, one short statement at a time, so a
+ * large backlog never holds one long transaction. Processes that run together
+ * skip each other's rows. A run that deletes anything records one event saying
+ * so, also when it fails part way.
  */
-export async function pruneAuditEvents(
-  days: number,
-  {
-    client = prisma,
-    now = new Date(),
-    batchSize = AUDIT_RETENTION_BATCH_SIZE,
-    maxBatches = AUDIT_RETENTION_MAX_BATCHES,
-  }: {
-    client?: PrismaClient
-    now?: Date
-    batchSize?: number
-    maxBatches?: number
-  } = {}
-): Promise<AuditPruneResult> {
-  const cutoff = new Date(now.getTime() - days * 86_400_000)
+export async function pruneAuditEvents(days: number) {
+  const cutoff = new Date(Date.now() - days * 86_400_000)
   let deleted = 0
   let complete = false
-  let contended = false
-  let failure: unknown = null
   try {
-    for (let batch = 0; batch < maxBatches; batch++) {
-      const removed = await client.$transaction(
-        async (tx) => {
-          if (!(await tryLockAuditRetention(tx))) return null
-          // AuditEvent is not an audited model, so these writes add no events.
-          const expired = await tx.auditEvent.findMany({
-            where: { createdAt: { lt: cutoff } },
-            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-            take: batchSize,
-            select: { id: true },
-          })
-          if (!expired.length) return 0
-          const { count } = await tx.auditEvent.deleteMany({
-            where: { id: { in: expired.map((event) => event.id) } },
-          })
-          return count
-        },
-        { maxWait: 10_000, timeout: 60_000 }
-      )
-      if (removed === null) {
-        contended = true
-        break
-      }
+    while (!complete) {
+      const removed = await prisma.$executeRaw`
+        WITH expired AS MATERIALIZED (
+          SELECT "id" FROM "AuditEvent"
+          WHERE "createdAt" < (${cutoff}::timestamptz AT TIME ZONE 'UTC')
+          ORDER BY "createdAt", "id" LIMIT ${BATCH_SIZE} FOR UPDATE SKIP LOCKED
+        )
+        DELETE FROM "AuditEvent" USING expired
+        WHERE "AuditEvent"."id" = expired."id"
+      `
       deleted += removed
-      if (removed < batchSize) {
-        complete = true
-        break
-      }
+      complete = removed < BATCH_SIZE
     }
-  } catch (error) {
-    // Earlier batches are already committed; still say how many were removed.
-    failure = error
-    complete = false
+  } finally {
+    if (deleted > 0)
+      await recordAudit({
+        action: 'audit.retention.applied',
+        category: 'system',
+        actorId: null,
+        actorName: 'System',
+        details: {
+          retentionDays: days,
+          cutoff: cutoff.toISOString(),
+          count: deleted,
+          complete,
+        },
+      })
   }
-  if (deleted > 0)
-    await recordAudit({
-      action: 'audit.retention.applied',
-      category: 'system',
-      actorId: null,
-      actorName: 'System',
-      details: {
-        retentionDays: days,
-        cutoff: cutoff.toISOString(),
-        count: deleted,
-        complete,
-      },
-    })
-  if (failure) throw failure
-  return { cutoff, deleted, complete, contended }
+  return { cutoff, deleted }
 }
 
 /**
@@ -131,10 +81,7 @@ export async function pruneAuditEvents(
  * FLARE_AUDIT_RETENTION_DAYS. Without it, nothing is scheduled.
  */
 export function startAuditRetentionWorker(
-  value = process.env.FLARE_AUDIT_RETENTION_DAYS,
-  {
-    prune = pruneAuditEvents,
-  }: { prune?: (days: number) => Promise<AuditPruneResult> } = {}
+  value = process.env.FLARE_AUDIT_RETENTION_DAYS
 ): IntervalWorker | undefined {
   const setting = auditRetentionSetting(value)
   if (setting.error) logger.error(setting.error)
@@ -150,15 +97,13 @@ export function startAuditRetentionWorker(
     firstRunAfterMs: FIRST_RUN_DELAY_MS,
     logger,
     failure: 'Audit retention unavailable; retrying on the next run.',
-    run: async (worker) => {
-      const result = await prune(days)
-      if (result.deleted)
+    run: async () => {
+      const { cutoff, deleted } = await pruneAuditEvents(days)
+      if (deleted)
         logger.info('Deleted audit events past the retention period', {
-          deleted: result.deleted,
-          cutoff: result.cutoff.toISOString(),
+          deleted,
+          cutoff: cutoff.toISOString(),
         })
-      if (!result.complete && !result.contended)
-        worker.runAgainIn(BACKLOG_DELAY_MS)
     },
   })
 }

@@ -124,8 +124,7 @@ export async function cleanUpSignIn(now = new Date()) {
     `
   )
   // Connections are audited: the rows are taken here, and then removed
-  // through the audited delete, which records each one it removes. It locks
-  // the rows it is given, and these are already this transaction's.
+  // through the audited delete, which records each one it removes.
   const adminCutoff = adminConnectionCutoff(now)
   const adminScopes: string[] = [...ADMIN_SCOPES]
   const connections = await inBatches(() =>

@@ -56,8 +56,8 @@ export function auditWhere(filters: AuditQuery): Prisma.AuditEventWhereInput {
     ...(filters.from || filters.to
       ? {
           createdAt: {
-            ...(filters.from ? { gte: new Date(filters.from) } : {}),
-            ...(filters.to ? { lte: new Date(filters.to) } : {}),
+            gte: filters.from && new Date(filters.from),
+            lte: filters.to && new Date(filters.to),
           },
         }
       : {}),

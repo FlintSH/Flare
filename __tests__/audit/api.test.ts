@@ -34,11 +34,9 @@ beforeEach(() => {
   mocks.signedIn = true
   mocks.findMany.mockResolvedValue([])
   mocks.count.mockResolvedValue(0)
-  mocks.queryRaw.mockImplementation(async (strings: TemplateStringsArray) =>
-    strings.join('?').includes('SELECT category AS val')
-      ? [{ val: 'files' }]
-      : [{ val: 'file.create' }]
-  )
+  mocks.queryRaw.mockImplementation(async (_sql, column: { sql: string }) => [
+    { val: column.sql === 'category' ? 'files' : 'file.create' },
+  ])
 })
 
 describe('session-only audit endpoint', () => {
@@ -63,9 +61,10 @@ describe('session-only audit endpoint', () => {
     )
     expect(mocks.findMany).not.toHaveBeenCalled()
     mocks.permissions = ['administrator']
-    expect((await GET(new Request('http://localhost/api/audit'))).status).toBe(
-      200
-    )
+    const allowed = await GET(new Request('http://localhost/api/audit'))
+    expect(allowed.status).toBe(200)
+    // An empty log still has one page.
+    expect(await allowed.json()).toMatchObject({ total: 0, pages: 1 })
   })
 
   it.each([

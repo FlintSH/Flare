@@ -94,14 +94,6 @@ export async function lockWebhookDeliveryClaims(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347211)`
 }
 
-/** Audit retention, which one process runs at a time; false when another holds it. */
-export async function tryLockAuditRetention(tx: RowTx): Promise<boolean> {
-  const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
-    SELECT pg_try_advisory_xact_lock(712347214) AS "locked"
-  `
-  return Boolean(row?.locked)
-}
-
 /** Serializes brief maintenance lease, scan-snapshot, and history writes across processes. */
 export async function lockMaintenance(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347215)`
