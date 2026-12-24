@@ -138,9 +138,7 @@ export async function evaluatePageMiddleware(
   const requestedRecovery =
     url.searchParams.get('recovery') === '1' &&
     RECOVERY_PATHS.includes(pathname)
-  const recoveryToken = requestedRecovery
-    ? await getToken({ req: request })
-    : null
+  const recoveryToken = requestedRecovery ? await getToken(request) : null
   const forwardedHeaders = recoveryRequestHeaders(
     request.headers,
     pathname,

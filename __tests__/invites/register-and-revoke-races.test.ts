@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   getEmailConfig: vi.fn(),
   lockRoleChanges: vi.fn(),
   createAccount: vi.fn(),
-  hashAccountPassword: vi.fn(),
+  hashPassword: vi.fn(),
   recordAudit: vi.fn(),
   requireActorPermission: vi.fn(),
   getUserAccess: vi.fn(),
@@ -40,8 +40,8 @@ vi.mock('@/lib/users/create-account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/users/create-account')>()),
   createAccount: mocks.createAccount,
 }))
-vi.mock('@/lib/users/credentials', () => ({
-  hashAccountPassword: mocks.hashAccountPassword,
+vi.mock('@/lib/security/password-hash', () => ({
+  hashPassword: mocks.hashPassword,
 }))
 vi.mock('@/lib/audit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/audit')>()),
@@ -103,7 +103,7 @@ function inviteRow(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.getEmailConfig.mockResolvedValue(DEFAULT_EMAIL_CONFIG)
-  mocks.hashAccountPassword.mockResolvedValue('bcrypt-hash')
+  mocks.hashPassword.mockResolvedValue('bcrypt-hash')
   mocks.getUserAccess.mockResolvedValue({
     roles: [],
     permissions: ['administrator'],
@@ -143,7 +143,7 @@ describe('POST /api/auth/register before setup', () => {
 
       expect(response.status).toBe(404)
       expect(await response.text()).toBe('')
-      expect(mocks.hashAccountPassword).not.toHaveBeenCalled()
+      expect(mocks.hashPassword).not.toHaveBeenCalled()
       expect(mocks.lockRoleChanges).not.toHaveBeenCalled()
       expect(mocks.inviteFindUnique).not.toHaveBeenCalled()
       expect(mocks.createAccount).not.toHaveBeenCalled()

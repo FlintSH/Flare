@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_EMAIL_CONFIG, type EmailConfig } from '@/lib/email/schema'
-import { verifyPassword } from '@/lib/security/password-hash'
 
 const mocks = vi.hoisted(() => ({
   lockEmailAddress: vi.fn(),
@@ -36,8 +35,7 @@ vi.mock('@/lib/permissions/server', () => ({
 
 const { SetupIncompleteError, createAccount, verifiesNewAccounts } =
   await import('@/lib/users/create-account')
-const { changeCredentials, hashAccountPassword } =
-  await import('@/lib/users/credentials')
+const { changeCredentials } = await import('@/lib/users/credentials')
 
 const tx = mocks.tx as never
 const account = { email: 'new@example.test', name: 'N', password: 'hash' }
@@ -232,14 +230,5 @@ describe('changeCredentials', () => {
       emailVerifiedFor: null,
       emailVerificationSource: null,
     })
-  })
-})
-
-describe('hashAccountPassword', () => {
-  it('stores an account password as an Argon2id PHC hash', async () => {
-    const stored = await hashAccountPassword('correct horse battery')
-    expect(stored).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/)
-    expect(await verifyPassword('correct horse battery', stored)).toBe(true)
-    expect(await verifyPassword('wrong horse battery', stored)).toBe(false)
   })
 })

@@ -112,15 +112,3 @@ export function clientIp(headers: HeaderSource): string | null {
     parseClientAddress(firstEntry(headers.get('x-forwarded-for')))
   )
 }
-
-/** Reads a plain header record, as NextAuth passes to credential providers. */
-export function headerRecord(
-  record: Record<string, string | string[] | undefined> | undefined
-): HeaderSource {
-  return {
-    get(name) {
-      const value = record?.[name.toLowerCase()]
-      return Array.isArray(value) ? (value[0] ?? null) : (value ?? null)
-    },
-  }
-}

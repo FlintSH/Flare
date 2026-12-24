@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { signIn } from '@/lib/auth/client'
+import { signInWithSso } from '@/lib/auth/client'
 import {
   RECOVERY_CODE_INPUT_LENGTH,
   TOTP_CODE_PATTERN,
@@ -79,11 +79,7 @@ function SsoProof({ busy }: { busy: boolean }) {
         type="button"
         variant="outline"
         disabled={busy}
-        onClick={() =>
-          signIn('oidc', {
-            callbackUrl: '/dashboard/profile#sign-in-security',
-          })
-        }
+        onClick={() => signInWithSso('/dashboard/profile#sign-in-security')}
       >
         Confirm with SSO
       </Button>

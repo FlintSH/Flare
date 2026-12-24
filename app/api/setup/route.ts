@@ -5,11 +5,11 @@ import { HttpError } from '@/lib/http/errors'
 import { parseInput, readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
+import { hashPassword } from '@/lib/security/password-hash'
 import { rateLimit, setupLimiter } from '@/lib/security/rate-limit'
 import { setupSchema } from '@/lib/setup/schema'
 import { isSetupComplete } from '@/lib/setup/status'
 import { createAccount } from '@/lib/users/create-account'
-import { hashAccountPassword } from '@/lib/users/credentials'
 
 const api = routes('/api/setup', {
   invalid: (error) => {
@@ -28,7 +28,7 @@ export const POST = api(async (request) => {
 
   const validatedData = await readJson(request, setupSchema)
 
-  const hashedPassword = await hashAccountPassword(validatedData.admin.password)
+  const hashedPassword = await hashPassword(validatedData.admin.password)
 
   const initialConfig = parseInput(configSchema, {
     ...DEFAULT_CONFIG,

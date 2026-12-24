@@ -26,7 +26,7 @@ vi.mock('@/lib/config', async (importOriginal) => {
   }
 })
 vi.mock('@/lib/auth/server', () => ({
-  getRequestSession: async () => null,
+  getServerSession: async () => null,
 }))
 vi.mock('@/lib/customization/recovery', () => ({
   isAppearanceRecovery: async () => false,
@@ -42,7 +42,7 @@ vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }))
-vi.mock('@/lib/auth/client', () => ({ signIn: vi.fn() }))
+vi.mock('@/lib/auth/client', () => ({ signInWith: vi.fn() }))
 vi.mock('@/components/customization/instance-brand', () => ({
   InstanceBrand: () => null,
 }))

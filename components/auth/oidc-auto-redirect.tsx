@@ -9,7 +9,7 @@ import { Icons } from '@/components/shared/icons'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 
-import { signIn } from '@/lib/auth/client'
+import { signInWithSso } from '@/lib/auth/client'
 import { LOCAL_SIGN_IN_PATH, getOidcErrorMessage } from '@/lib/auth/sign-in'
 import Link from '@/lib/router/link'
 
@@ -19,7 +19,7 @@ interface OidcAutoRedirectProps {
 }
 
 function redirectToOidc() {
-  signIn('oidc', { callbackUrl: '/dashboard' })
+  signInWithSso('/dashboard')
 }
 
 export function OidcAutoRedirect({

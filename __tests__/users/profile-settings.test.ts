@@ -41,9 +41,9 @@ vi.mock('@/lib/auth/security/http', () => ({
 vi.mock('@/lib/auth/security/service', () => ({
   assertFreshIdentity: mocks.fresh,
 }))
-vi.mock('@/lib/users/credentials', () => ({ hashAccountPassword: mocks.hash }))
 vi.mock('@/lib/users/delete-account', () => ({ deleteAccount: vi.fn() }))
 vi.mock('@/lib/security/password-hash', () => ({
+  hashPassword: mocks.hash,
   verifyPassword: mocks.compare,
 }))
 

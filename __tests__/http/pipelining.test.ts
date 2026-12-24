@@ -48,14 +48,11 @@ vi.mock('@/lib/database/prisma', () => {
 })
 vi.mock('@/lib/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth')>()),
-  authOptions: {},
-  getAuthOptions: async () => ({}),
   getAccessSession: async () => null,
 }))
 vi.mock('@/lib/auth/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/server')>()),
   getServerSession: async () => null,
-  getRequestSession: async () => null,
 }))
 vi.mock('@/lib/config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/config')>()

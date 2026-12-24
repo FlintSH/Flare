@@ -30,10 +30,10 @@ const json = (body: unknown, status = 200) =>
     headers: { 'content-type': 'application/json' },
   })
 
-type Answer = (init?: RequestInit) => Response | Promise<Response>
+type Answer = () => Response | Promise<Response>
 
 let calls: string[]
-let answers: { csrf: Answer; post: Answer; get: Answer }
+let answer: Answer
 /** The session the server holds for this browser; null once it ended. */
 let serverSession: Session | null
 let seen: string[]
@@ -42,19 +42,12 @@ let current: SessionContextValue | null
 function stubServer() {
   calls = []
   serverSession = session
-  answers = {
-    csrf: () => json({ csrfToken: 'csrf-token' }),
-    post: () => json(serverSession ?? {}),
-    get: () => json(serverSession ?? {}),
-  }
+  answer = () => json(serverSession ?? {})
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const path = String(input).replace(/^https?:\/\/[^/]+/, '')
     const method = init?.method ?? 'GET'
     calls.push(`${method} ${path}`)
-    if (path === '/api/auth/csrf') return answers.csrf(init)
-    if (path === '/api/auth/session')
-      return method === 'POST' ? answers.post(init) : answers.get(init)
-    return json({}, 404)
+    return path === '/api/auth/session' ? answer() : json({}, 404)
   })
 }
 
@@ -72,7 +65,6 @@ function mount() {
   render(
     createElement(SessionProvider, {
       session,
-      refetchOnWindowFocus: false,
       children: createElement(Probe),
     })
   )
@@ -106,60 +98,45 @@ afterEach(() => {
 
 describe('updating the session', () => {
   it('keeps the session when the server answers with an error', async () => {
-    answers.post = () =>
-      new Response('<html>503 Service Unavailable</html>', {
-        status: 503,
-        headers: { 'content-type': 'text/html' },
-      })
+    answer = () => json({ error: 'Internal server error' }, 500)
     mount()
     const otherTab = listenAsAnotherTab()
-    let result: unknown
     await act(async () => {
-      result = await current!.update()
+      await current!.update()
     })
     await settle()
     otherTab.close()
 
-    expect(result).toBeNull()
     expect(seen).not.toContain('unauthenticated:none')
     expect(seen.at(-1)).toBe('authenticated:Alex')
-    expect(calls).toEqual(['GET /api/auth/csrf', 'POST /api/auth/session'])
+    expect(calls).toEqual(['GET /api/auth/session'])
     expect(otherTab.messages).toEqual([])
   })
 
   it('keeps the session when the request never reaches the server', async () => {
-    for (const fail of ['csrf', 'post'] as const) {
-      cleanup()
-      seen = []
-      stubServer()
-      // The server is unreachable for whatever the tab asks next, too.
-      answers[fail] = () => Promise.reject(new TypeError('Failed to fetch'))
-      answers.get = () => Promise.reject(new TypeError('Failed to fetch'))
-      mount()
-      await act(async () => {
-        await current!.update()
-      })
-      await settle()
+    answer = () => Promise.reject(new TypeError('Failed to fetch'))
+    mount()
+    await act(async () => {
+      await current!.update()
+    })
+    await settle()
 
-      expect(seen, fail).not.toContain('unauthenticated:none')
-      expect(seen.at(-1), fail).toBe('authenticated:Alex')
-    }
+    expect(seen).not.toContain('unauthenticated:none')
+    expect(seen.at(-1)).toBe('authenticated:Alex')
   })
 
   it('shows the refreshed session and tells other tabs once', async () => {
     serverSession = renamed
     mount()
     const otherTab = listenAsAnotherTab()
-    let result: Session | null = null
     await act(async () => {
-      result = await current!.update()
+      await current!.update()
     })
     await settle()
     otherTab.close()
 
-    expect(result).toEqual(renamed)
     expect(seen.at(-1)).toBe('authenticated:Alex Rivera')
-    expect(calls).toEqual(['GET /api/auth/csrf', 'POST /api/auth/session'])
+    expect(calls).toEqual(['GET /api/auth/session'])
     expect(otherTab.messages).toHaveLength(1)
   })
 

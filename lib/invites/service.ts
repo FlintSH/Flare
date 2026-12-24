@@ -20,6 +20,7 @@ import {
   roleSelect,
   validateRoleAssignment,
 } from '@/lib/permissions/server'
+import { isLinkToken } from '@/lib/security/link-token'
 
 import {
   INVITE_LINK_MESSAGES,
@@ -32,12 +33,7 @@ import {
   MAX_ACTIVE_INVITES,
   inviteStatus,
 } from './policy'
-import {
-  createInviteToken,
-  hashInviteToken,
-  isInviteToken,
-  readInviteToken,
-} from './tokens'
+import { createInviteToken, hashInviteToken, readInviteToken } from './tokens'
 
 type Client = Prisma.TransactionClient | typeof prisma
 
@@ -384,7 +380,7 @@ export async function inspectInvite(token: unknown): Promise<
     }
   | { status: Exclude<InviteLinkStatus, 'active'> }
 > {
-  if (!isInviteToken(token)) return { status: 'invalid' }
+  if (!isLinkToken(token)) return { status: 'invalid' }
   const record = await prisma.invite.findUnique({
     where: { tokenHash: hashInviteToken(token) },
     select: inviteSelect,
@@ -410,7 +406,7 @@ export async function redeemInvite(
   tx: Prisma.TransactionClient,
   token: unknown
 ) {
-  if (!isInviteToken(token)) throw new InviteError('invalid')
+  if (!isLinkToken(token)) throw new InviteError('invalid')
   const locked = await tx.$queryRaw<
     { id: string }[]
   >`SELECT "id" FROM "Invite" WHERE "tokenHash" = ${hashInviteToken(token)} FOR UPDATE`

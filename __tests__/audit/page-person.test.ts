@@ -23,7 +23,7 @@ const baseConfig = {
   },
 }
 
-vi.mock('@/lib/auth/server', () => ({ getRequestSession: mocks.session }))
+vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
 vi.mock('@/lib/config', () => ({
   getConfig: async () => baseConfig,
   getConfigOrDefaults: async () => baseConfig,

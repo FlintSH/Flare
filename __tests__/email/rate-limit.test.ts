@@ -13,7 +13,6 @@ const database = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/auth/server', () => ({ getServerSession: async () => null }))
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: async () => null,
 }))
 vi.mock('@/lib/database/prisma', () => ({

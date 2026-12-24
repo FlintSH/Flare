@@ -1,15 +1,10 @@
 import { auditRequest } from '@/lib/audit'
 import { handleAuthRequest } from '@/lib/auth/handler'
 
-type RouteContext = {
-  params?: Promise<{ nextauth?: string[] }> | { nextauth?: string[] }
-}
-
 // The auth handler answers its own errors, so only the request audit wraps it.
-async function handler(request: Request, context?: RouteContext) {
-  const resolved = context?.params ? await context.params : undefined
+function handler(request: Request) {
   return auditRequest(request, { route: '/api/auth/[...nextauth]' }, () =>
-    handleAuthRequest(request, resolved?.nextauth)
+    handleAuthRequest(request)
   )
 }
 

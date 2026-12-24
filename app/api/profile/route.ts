@@ -10,8 +10,7 @@ import { readJson } from '@/lib/http/request'
 import { apiResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
-import { verifyPassword } from '@/lib/security/password-hash'
-import { hashAccountPassword } from '@/lib/users/credentials'
+import { hashPassword, verifyPassword } from '@/lib/security/password-hash'
 import { deleteAccount } from '@/lib/users/delete-account'
 import { accountToEdit, saveProfile } from '@/lib/users/profile'
 
@@ -64,7 +63,7 @@ export const PUT = api(async (request) => {
   }
 
   const passwordHash = body.newPassword
-    ? await hashAccountPassword(body.newPassword)
+    ? await hashPassword(body.newPassword)
     : undefined
 
   const updatedUser = await prisma.$transaction(async (tx) => {

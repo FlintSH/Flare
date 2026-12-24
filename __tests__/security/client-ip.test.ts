@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { loginMetadata } from '@/lib/auth/sessions'
-import { clientIp, headerRecord } from '@/lib/security/client-ip'
+import { clientIp } from '@/lib/security/client-ip'
 import {
   rateLimit,
   requestLimit,
@@ -199,21 +199,6 @@ describe('other limiters', () => {
     await expect(
       limitEmailRequest(request({}), oncePerHour)
     ).rejects.toMatchObject({ status: 429 })
-  })
-
-  it('reads the header records NextAuth passes to sign-in providers', () => {
-    expect(
-      clientIp(
-        headerRecord({
-          'x-real-ip': real,
-          'x-forwarded-for': `198.51.100.4, ${real}`,
-        })
-      )
-    ).toBe(real)
-    expect(clientIp(headerRecord({ 'x-real-ip': [real, '10.0.0.9'] }))).toBe(
-      real
-    )
-    expect(clientIp(headerRecord(undefined))).toBeNull()
   })
 })
 

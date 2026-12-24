@@ -16,7 +16,7 @@ import * as filesTypesRoute from '@/app/api/files/types/route'
 import * as healthRoute from '@/app/api/health/route'
 import type { Context, Hono, Next } from 'hono'
 
-import { getRequestSession } from '@/lib/auth/server'
+import { getServerSession } from '@/lib/auth/server'
 import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { DOCUMENT_CACHE_CONTROL } from '@/lib/http/document'
 import { headResponse } from '@/lib/http/head'
@@ -415,11 +415,6 @@ export function registerRoutes(app: Hono): void {
   )
   mountLazy(
     app,
-    '/api/auth/registration-status',
-    lazyRoute(() => import('@/app/api/auth/registration-status/route'))
-  )
-  mountLazy(
-    app,
     '/api/auth/security/passkeys/options',
     lazyRoute(() => import('@/app/api/auth/security/passkeys/options/route'))
   )
@@ -473,9 +468,7 @@ export function registerRoutes(app: Hono): void {
     '/api/auth/security',
     lazyRoute(() => import('@/app/api/auth/security/route'))
   )
-  mount(app, '/api/auth/*', authNextAuthRoute, (c) => ({
-    nextauth: splitTail(new URL(c.req.raw.url).pathname, '/api/auth/'),
-  }))
+  mount(app, '/api/auth/*', authNextAuthRoute)
 
   // Avatars, Customization, Favicon
   mountLazy(
@@ -893,11 +886,6 @@ export function registerRoutes(app: Hono): void {
   )
   mountLazy(
     app,
-    '/api/storage/type',
-    lazyRoute(() => import('@/app/api/storage/type/route'))
-  )
-  mountLazy(
-    app,
     '/api/tags/:id/apply',
     lazyRoute(() => import('@/app/api/tags/[id]/apply/route')),
     (c) => ({
@@ -1000,14 +988,6 @@ export function registerRoutes(app: Hono): void {
   )
   mountLazy(
     app,
-    '/api/users/:id/login',
-    lazyRoute(() => import('@/app/api/users/[id]/login/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
     '/api/users/:id/sessions',
     lazyRoute(() => import('@/app/api/users/[id]/sessions/route')),
     (c) => ({
@@ -1055,7 +1035,7 @@ export function registerRoutes(app: Hono): void {
     if (!(await isSetupComplete())) {
       return pageRedirect(SETUP_PATH)
     }
-    const session = await getRequestSession(c.req.raw)
+    const session = await getServerSession(c.req.raw)
     if (!session?.user) {
       return pageRedirect(SIGN_IN_PATH)
     }

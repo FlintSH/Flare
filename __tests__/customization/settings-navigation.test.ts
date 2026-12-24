@@ -25,7 +25,7 @@ const shellConfig = {
   },
 }
 
-vi.mock('@/lib/auth/server', () => ({ getRequestSession: mocks.session }))
+vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     user: { findUnique: mocks.user },

@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { signIn } from '@/lib/auth/client'
+import { signInWith } from '@/lib/auth/client'
 import { LOCAL_SIGN_IN_PATH, SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import Link from '@/lib/router/link'
@@ -32,13 +32,12 @@ async function registerAndSignIn(account: {
   )
 
   // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- signing in needs the account the request above creates
-  const result = await signIn('credentials', {
+  const result = await signInWith('credentials', {
     email: account.email,
     password: account.password,
-    redirect: false,
   }).catch(() => null)
 
-  return { nextAction, signedIn: Boolean(result?.ok && !result.error) }
+  return { nextAction, signedIn: Boolean(result?.ok) }
 }
 
 function registerError(error: unknown) {

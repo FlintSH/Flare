@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { signIn, useSession } from '@/lib/auth/client'
+import { signInWithSso, useSession } from '@/lib/auth/client'
 import { RECOVERY_CODE_INPUT_LENGTH } from '@/lib/auth/security/policy'
 import { updateProfile } from '@/lib/client/profile'
 import { apiRequest } from '@/lib/client/request'
@@ -392,9 +392,7 @@ function EmailChangeProof({
               type="button"
               variant="outline"
               disabled={isLoading}
-              onClick={() =>
-                signIn('oidc', { callbackUrl: '/dashboard/profile' })
-              }
+              onClick={() => signInWithSso('/dashboard/profile')}
             >
               Confirm with SSO
             </Button>

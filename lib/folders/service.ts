@@ -1,5 +1,4 @@
 import type { Prisma } from '@prisma/client'
-import { randomBytes } from 'node:crypto'
 
 import { recordAuditMany } from '@/lib/audit'
 import { lockUserRow } from '@/lib/database/locks'
@@ -15,6 +14,7 @@ import { folderTreeIds } from '@/lib/folders/tree'
 import { HttpError } from '@/lib/http/errors'
 import { deleteAssociatedFiles } from '@/lib/library/delete-files'
 import { nameKey } from '@/lib/library/names'
+import { newLinkToken } from '@/lib/security/link-token'
 import { removeFolderFromSavedSettings } from '@/lib/uploads/saved-references'
 
 export class FolderError extends HttpError {
@@ -273,7 +273,7 @@ export async function updateFolder(
         ...(input.sharing !== undefined
           ? {
               shareToken: input.sharing
-                ? (current.shareToken ?? randomBytes(32).toString('base64url'))
+                ? (current.shareToken ?? newLinkToken())
                 : null,
             }
           : {}),

@@ -717,7 +717,6 @@ describeMatrix(
         await import('@/app/api/users/[id]/files/[fileId]/route')
       const userUrls = await import('@/app/api/users/[id]/urls/route')
       const userUrlId = await import('@/app/api/users/[id]/urls/[urlId]/route')
-      const userLogin = await import('@/app/api/users/[id]/login/route')
 
       // Regular owner gets 403 on all admin/invite routes
       currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
@@ -744,13 +743,6 @@ describeMatrix(
         userEmail.GET(
           new Request(
             `${MATRIX_ORIGIN}/api/users/${world.users.other.id}/email`
-          ),
-          { params: Promise.resolve({ id: world.users.other.id }) }
-        ),
-        userLogin.POST(
-          new Request(
-            `${MATRIX_ORIGIN}/api/users/${world.users.other.id}/login`,
-            { method: 'POST', headers: { origin: MATRIX_ORIGIN } }
           ),
           { params: Promise.resolve({ id: world.users.other.id }) }
         ),
@@ -947,10 +939,8 @@ describeMatrix(
       const updatesCheck = await import('@/app/api/updates/check/route')
       const setupCheck = await import('@/app/api/setup/check/route')
       const setupPost = await import('@/app/api/setup/route')
-      const regStatus = await import('@/app/api/auth/registration-status/route')
       const register = await import('@/app/api/auth/register/route')
       const health = await import('@/app/api/health/route')
-      const storageType = await import('@/app/api/storage/type/route')
       const favicon = await import('@/app/api/favicon/route')
       const avatars = await import('@/app/api/avatars/[filename]/route')
 
@@ -1211,13 +1201,6 @@ describeMatrix(
       ).toBe(400)
       expect(
         (
-          await regStatus.GET(
-            new Request(`${MATRIX_ORIGIN}/api/auth/registration-status`)
-          )
-        ).status
-      ).toBe(200)
-      expect(
-        (
           await register.POST(
             jsonPost('/api/auth/register', {
               name: 'Uninvited',
@@ -1228,13 +1211,6 @@ describeMatrix(
         ).status
       ).toBe(404)
       expect((await health.GET()).status).toBe(200)
-      expect(
-        (
-          await storageType.GET(
-            new Request(`${MATRIX_ORIGIN}/api/storage/type`)
-          )
-        ).status
-      ).toBe(200)
       expect(
         (await favicon.GET(new Request(`${MATRIX_ORIGIN}/api/favicon`))).status
       ).toBe(404)

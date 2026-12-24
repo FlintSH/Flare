@@ -274,7 +274,6 @@ describe('invites, administration and moderation', () => {
     ['POST /api/users', ['create_user']],
     ['PUT /api/users', ['update_user']],
     ['DELETE /api/users/{id}', ['delete_user']],
-    ['POST /api/users/{id}/login', ['get_user']],
     ['DELETE /api/users/{id}/avatar', ['update_user']],
     ['DELETE /api/users/{id}/sessions', ['update_user']],
     ['GET /api/users/{id}/email', ['get_user']],

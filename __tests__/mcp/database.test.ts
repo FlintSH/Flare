@@ -13,7 +13,6 @@ import {
 // The MCP endpoint never asks for a browser session; this proves it.
 const session = vi.hoisted(() => ({ read: vi.fn(async () => null) }))
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: session.read,
 }))
 // A passkey is registered here without an authenticator: the one check a
@@ -4277,7 +4276,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         {
           name: 'signing out everywhere',
           act: async () =>
-            sessions.revokeBrowserSessions(await trackedSession()),
+            sessions.revokeBrowserSessions(await trackedSession(), 'all'),
         },
         {
           name: 'an administrator signing the account out',
@@ -4470,7 +4469,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               'credentials',
               { ipAddress: '192.0.2.11', userAgent: 'Another browser' }
             )
-            await sessions.revokeBrowserSessions(session, other.id)
+            await sessions.revokeBrowserSessions(session, { id: other.id })
           },
         },
         {

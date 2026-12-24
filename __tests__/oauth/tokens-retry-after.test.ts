@@ -17,7 +17,6 @@ vi.mock('@/lib/config', async (importOriginal) => ({
   getConfig: mocks.config,
 }))
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: mocks.session,
 }))
 vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))

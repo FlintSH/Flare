@@ -11,11 +11,11 @@ import {
 import {
   createInviteToken,
   hashInviteToken,
-  isInviteToken,
   readInviteToken,
 } from '@/lib/invites/tokens'
 import { ALL_PERMISSIONS, DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 import { settingsPatchAllowed } from '@/lib/permissions/settings'
+import { isLinkToken } from '@/lib/security/link-token'
 
 describe('invite policy', () => {
   afterEach(() => vi.unstubAllEnvs())
@@ -124,15 +124,12 @@ describe('invite tokens', () => {
     vi.stubEnv('NEXTAUTH_SECRET', 'invite-unit-tests-'.padEnd(48, 'x'))
     vi.stubEnv('FLARE_EMAIL_ENCRYPTION_KEY', '')
     const generated = createInviteToken()
-    expect(isInviteToken(generated.token)).toBe(true)
+    expect(isLinkToken(generated.token)).toBe(true)
     expect(generated.hash).toBe(hashInviteToken(generated.token))
     expect(generated.hash).toMatch(/^[a-f0-9]{64}$/)
     expect(generated.encrypted).not.toContain(generated.token)
     expect(readInviteToken(generated.encrypted)).toBe(generated.token)
     expect(createInviteToken().token).not.toBe(generated.token)
-    expect(isInviteToken('short')).toBe(false)
-    expect(isInviteToken(`${generated.token}=`)).toBe(false)
-    expect(isInviteToken(42)).toBe(false)
   })
 
   it('cannot copy a link again after the encryption key changes', () => {

@@ -53,8 +53,6 @@ vi.mock('@/lib/auth/sessions', () => ({
   findBrowserSession: vi.fn(),
   loginMetadata: vi.fn(() => ({ ipAddress: null, userAgent: null })),
   recordFailedLogin: authMocks.recordFailedLogin,
-  signOutBrowserSession: vi.fn(),
-  validateBrowserSession: vi.fn(),
 }))
 
 describe('password hashing (Argon2id + legacy bcrypt compatibility)', () => {
@@ -274,16 +272,8 @@ describe('credentials sign-in transparent rehash', () => {
   })
 
   async function getCredentialsAuthorize() {
-    const { authOptions } = await import('@/lib/auth')
-    const provider = authOptions.providers[0] as unknown as {
-      options: {
-        authorize: (
-          credentials: Record<string, string>,
-          req: { headers: Record<string, string> }
-        ) => Promise<{ id: string; sessionVersion: number } | null>
-      }
-    }
-    return provider.options.authorize
+    const { credentialSignIns } = await import('@/lib/auth')
+    return credentialSignIns[0].authorize
   }
 
   it('upgrades a legacy bcrypt password to Argon2id on login without bumping sessionVersion', async () => {
@@ -304,7 +294,7 @@ describe('credentials sign-in transparent rehash', () => {
     const authorize = await getCredentialsAuthorize()
     const result = await authorize(
       { email: 'alex@example.test', password: 'my-legacy-password' },
-      { headers: {} }
+      new Headers()
     )
 
     expect(result).toMatchObject({ id: 'user-1', sessionVersion: 3 })
@@ -342,7 +332,7 @@ describe('credentials sign-in transparent rehash', () => {
     const authorize = await getCredentialsAuthorize()
     const result = await authorize(
       { email: 'noor@example.test', password },
-      { headers: {} }
+      new Headers()
     )
 
     expect(result).toMatchObject({ id: 'user-4', sessionVersion: 1 })
@@ -383,7 +373,7 @@ describe('credentials sign-in transparent rehash', () => {
     const authorize = await getCredentialsAuthorize()
     const result = await authorize(
       { email: 'mira@example.test', password: 'already-upgraded' },
-      { headers: {} }
+      new Headers()
     )
 
     expect(result).toMatchObject({ id: 'user-2', sessionVersion: 1 })
@@ -409,7 +399,7 @@ describe('credentials sign-in transparent rehash', () => {
     const authorize = await getCredentialsAuthorize()
     const result = await authorize(
       { email: 'sam@example.test', password: 'still-works' },
-      { headers: {} }
+      new Headers()
     )
 
     expect(result).toMatchObject({ id: 'user-3', sessionVersion: 2 })

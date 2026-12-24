@@ -22,9 +22,12 @@ vi.mock('@/lib/auth/security/passkeys', async (original) => ({
   ...(await original<object>()),
   authenticationOptions: mocks.options,
 }))
-vi.mock('@/lib/auth/security/http', async (original) => ({
+vi.mock('@/lib/http/access', async (original) => ({
   ...(await original<object>()),
-  securitySession: async () => ({ session: { user: { id: 'account' } } }),
+  requireSession: async () => ({
+    session: { user: { id: 'account' } },
+    account: { id: 'account' },
+  }),
 }))
 vi.mock('@/lib/auth/security/service', async (original) => ({
   ...(await original<object>()),

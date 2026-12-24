@@ -1,7 +1,8 @@
-import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHmac, hkdfSync, randomBytes } from 'node:crypto'
 
 import { ARCHIVE_UNLOCK_SECONDS } from '@/lib/archives/shared'
 import { publicOrigin } from '@/lib/security/public-origin'
+import { safeEqual } from '@/lib/security/safe-equal'
 
 /**
  * After a visitor submits a file password, previews load through ordinary GET
@@ -88,11 +89,7 @@ export function verifyArchiveUnlock(
     expires * 1000 <= now
   )
     return false
-  const expected = Buffer.from(signature(fileId, passwordHash, expires))
-  const received = Buffer.from(mac)
-  return (
-    expected.length === received.length && timingSafeEqual(expected, received)
-  )
+  return safeEqual(signature(fileId, passwordHash, expires), mac)
 }
 
 /** Match next-auth: secure cookies when the public URL uses HTTPS. */

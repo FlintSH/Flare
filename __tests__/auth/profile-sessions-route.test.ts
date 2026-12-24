@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   revoke: vi.fn(),
-  revokeOthers: vi.fn(),
 }))
 vi.mock('@/lib/audit', async (original) => ({
   ...(await original<object>()),
@@ -23,7 +22,6 @@ vi.mock('@/lib/auth/sessions', async (original) => ({
   ...(await original<object>()),
   listBrowserSessions: mocks.list,
   revokeBrowserSessions: mocks.revoke,
-  revokeOtherBrowserSessions: mocks.revokeOthers,
 }))
 
 const session = { user: { id: 'account', sessionId: 'this-browser' } }
@@ -35,7 +33,6 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.list.mockResolvedValue({ sessions: [] })
   mocks.revoke.mockResolvedValue({ revokedCount: 3, signedOut: true })
-  mocks.revokeOthers.mockResolvedValue({ revokedCount: 2, signedOut: false })
 })
 
 describe('DELETE /api/profile/sessions', () => {
@@ -44,17 +41,16 @@ describe('DELETE /api/profile/sessions', () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ revokedCount: 3, signedOut: true })
     expect(response.headers.get('cache-control')).toBe('no-store')
-    expect(mocks.revoke).toHaveBeenCalledWith(session)
-    expect(mocks.revokeOthers).not.toHaveBeenCalled()
+    expect(mocks.revoke).toHaveBeenCalledExactlyOnceWith(session, 'all')
   })
 
   it('keeps this session with ?except=current', async () => {
+    mocks.revoke.mockResolvedValue({ revokedCount: 2, signedOut: false })
     const response = await remove('?except=current')
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ revokedCount: 2, signedOut: false })
     expect(response.headers.get('cache-control')).toBe('no-store')
-    expect(mocks.revokeOthers).toHaveBeenCalledWith(session)
-    expect(mocks.revoke).not.toHaveBeenCalled()
+    expect(mocks.revoke).toHaveBeenCalledExactlyOnceWith(session, 'others')
   })
 
   it.each([
@@ -71,12 +67,11 @@ describe('DELETE /api/profile/sessions', () => {
       error: 'Invalid security request.',
     })
     expect(mocks.revoke).not.toHaveBeenCalled()
-    expect(mocks.revokeOthers).not.toHaveBeenCalled()
   })
 
   it('ignores query values it does not know', async () => {
     expect((await remove('?source=profile')).status).toBe(200)
-    expect(mocks.revoke).toHaveBeenCalledWith(session)
+    expect(mocks.revoke).toHaveBeenCalledExactlyOnceWith(session, 'all')
   })
 })
 
@@ -84,7 +79,7 @@ describe('the other session routes', () => {
   it('lists sessions whatever the query says', async () => {
     const response = await GET(new Request(`${address}?except=current`))
     expect(await response.json()).toEqual({ sessions: [] })
-    expect(mocks.revokeOthers).not.toHaveBeenCalled()
+    expect(mocks.revoke).not.toHaveBeenCalled()
   })
 
   it('revokes one session by its ID, never a set of them', async () => {
@@ -97,7 +92,6 @@ describe('the other session routes', () => {
       revokedCount: 1,
       signedOut: false,
     })
-    expect(mocks.revoke).toHaveBeenCalledWith(session, 'others')
-    expect(mocks.revokeOthers).not.toHaveBeenCalled()
+    expect(mocks.revoke).toHaveBeenCalledWith(session, { id: 'others' })
   })
 })

@@ -233,9 +233,7 @@ describe('active sessions', () => {
     refuse = json({ revokedCount: 1, signedOut: true })
     fireEvent.click(screen.getAllByRole('button', { name: 'Sign out' })[0])
     await waitFor(() =>
-      expect(mocks.signOut).toHaveBeenCalledWith({
-        callbackUrl: '/auth/login?local=1',
-      })
+      expect(mocks.signOut).toHaveBeenCalledWith('/auth/login?local=1')
     )
   })
 })

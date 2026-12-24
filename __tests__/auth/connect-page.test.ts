@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   administrationOn: vi.fn(),
 }))
 
-vi.mock('@/lib/auth/server', () => ({ getRequestSession: mocks.session }))
+vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
 vi.mock('@/lib/customization/recovery', () => ({
   isAppearanceRecovery: async () => false,
 }))

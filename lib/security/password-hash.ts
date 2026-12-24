@@ -330,7 +330,8 @@ export async function hashPasswordScrypt(plain: string): Promise<string> {
  * Hashes a password with Argon2id (OWASP interactive parameters: 19 MiB memory,
  * 2 passes, parallelism 1, 32-byte tag) in standard PHC string format. Uses
  * native `Bun.password.hash` on Bun, falling back to Node's built-in async
- * `crypto.argon2` (Node 24.7+) or async `crypto.scrypt` (Node 22).
+ * `crypto.argon2` (Node 24.7+) or async `crypto.scrypt` (Node 22). Hash
+ * before a transaction, so that no lock waits for it.
  */
 export async function hashPassword(plain: string): Promise<string> {
   const bunPassword = getBunPassword()

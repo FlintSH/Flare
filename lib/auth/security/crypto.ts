@@ -127,7 +127,6 @@ export function newPasskeyRecoveryCodes() {
   return newCodes(PASSKEY_RECOVERY_CODE_BYTES, 8)
 }
 
-/** Whether a normalized code has the passkey recovery format. */
 export function isPasskeyRecoveryCode(normalized: string) {
   return new RegExp(`^[a-f0-9]{${PASSKEY_RECOVERY_CODE_BYTES * 2}}$`).test(
     normalized

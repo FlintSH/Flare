@@ -47,7 +47,7 @@ vi.mock('@/hooks/use-toast', () => ({
 }))
 
 const fetchMock = vi.fn<typeof fetch>()
-const localSignIn = { callbackUrl: '/auth/login?local=1' }
+const localSignIn = '/auth/login?local=1'
 
 beforeEach(() => {
   harness.slots = []

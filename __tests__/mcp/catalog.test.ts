@@ -921,10 +921,7 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
       },
     },
     get_user: {
-      session: [
-        ['GET', `${USER_ROUTES}/route.ts`],
-        ['POST', `${USER_ROUTES}/[id]/login/route.ts`],
-      ],
+      session: [['GET', `${USER_ROUTES}/route.ts`]],
       effects: {
         email_status: {
           session: [['GET', `${USER_ROUTES}/[id]/email/route.ts`]],

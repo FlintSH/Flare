@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { authOptions } from '@/lib/auth'
+import { credentialSignIns } from '@/lib/auth'
 import { handleAuthRequest } from '@/lib/auth/handler'
 import {
   authCookieNames,
@@ -229,6 +229,14 @@ describe('auth protocol handler (/api/auth/*)', () => {
     expect(
       ((await goodUpdate.json()) as { user: { id: string } }).user.id
     ).toBe('u-1')
+    // The new cookie leaves out the name an earlier version copied into it.
+    const [renewed] = goodUpdate.headers.getSetCookie()[0].split(';')
+    const kept = await decodeJwt({
+      token: renewed.slice(renewed.indexOf('=') + 1),
+      secret: SECRET,
+    })
+    expect(kept).toMatchObject({ id: 'u-1', sessionId: 'sess-1' })
+    expect(kept).not.toHaveProperty('name')
 
     const signout = await handleAuthRequest(
       new Request(`${APP}/api/auth/signout`, {
@@ -236,7 +244,7 @@ describe('auth protocol handler (/api/auth/*)', () => {
         headers: {
           'content-type': 'application/x-www-form-urlencoded',
           'x-auth-return-redirect': '1',
-          cookie: `${names.sessionToken}.0=${validJwe.slice(0, 20)}; ${names.sessionToken}.1=${validJwe.slice(20)}; ${names.csrfToken}=${cookieValue}`,
+          cookie: `${names.sessionToken}.0=${validJwe.slice(0, 20)}; ${names.sessionToken}.1=${validJwe.slice(20)}; ${names.csrfToken}=${cookieValue.replace('|', '%7C')}`,
         },
         body: new URLSearchParams({
           csrfToken,
@@ -332,12 +340,8 @@ describe('auth protocol handler (/api/auth/*)', () => {
     )
     expect(noCsrf.status).toBe(403)
 
-    const credentialsProvider = authOptions.providers[0]
-    if (credentialsProvider.type !== 'credentials') {
-      throw new Error('Expected credentials provider')
-    }
     const authorizeSpy = vi
-      .spyOn(credentialsProvider.options, 'authorize')
+      .spyOn(credentialSignIns[0], 'authorize')
       .mockResolvedValueOnce(null)
 
     const invalid = await handleAuthRequest(

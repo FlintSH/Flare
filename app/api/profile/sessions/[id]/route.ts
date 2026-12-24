@@ -12,5 +12,5 @@ export const DELETE = api(async (request, { params }: Context) => {
   const { id } = await params
   if (!id || id.length > 100)
     throw new SecurityError('Invalid session identifier.')
-  return revokeBrowserSessions(session, id)
+  return revokeBrowserSessions(session, { id })
 })

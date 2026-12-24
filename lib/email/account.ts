@@ -5,7 +5,8 @@ import type { Session } from '@/lib/auth/server'
 import { getConfig, readConfig } from '@/lib/config'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
-import { changeCredentials, hashAccountPassword } from '@/lib/users/credentials'
+import { hashPassword } from '@/lib/security/password-hash'
+import { changeCredentials } from '@/lib/users/credentials'
 import { claimEmail, findAccountByEmail } from '@/lib/users/email-claim'
 
 import { getEmailConfigForUpdate } from './config'
@@ -117,7 +118,7 @@ export async function resetPassword(
 ) {
   if (!(await isPasswordRecoveryAvailable(config)))
     throw new EmailHttpError('Password recovery is disabled.')
-  const passwordHash = await hashAccountPassword(password)
+  const passwordHash = await hashPassword(password)
   await prisma.$transaction(async (tx) => {
     config = await getEmailConfigForUpdate(tx)
     if (!(await isPasswordRecoveryAvailable(config, tx)))

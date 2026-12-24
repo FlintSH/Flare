@@ -37,7 +37,6 @@ vi.mock('@/lib/auth/api-auth', () => ({
   getAuthenticatedUser: mocks.account,
 }))
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: mocks.session,
 }))
 vi.mock('@/lib/database/pg', async (importOriginal) => ({

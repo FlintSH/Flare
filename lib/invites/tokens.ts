@@ -11,10 +11,6 @@ export function hashInviteToken(token: string) {
   return createHash('sha256').update(token).digest('hex')
 }
 
-export function isInviteToken(value: unknown): value is string {
-  return isLinkToken(value)
-}
-
 /** Encryption uses the same key hierarchy as webhook signing secrets. */
 export function createInviteToken() {
   const token = newLinkToken()
@@ -29,7 +25,7 @@ export function createInviteToken() {
 export function readInviteToken(encrypted: string): string | null {
   try {
     const token = decryptSecret(encrypted, INVITE_TOKEN_PURPOSE)
-    return isInviteToken(token) ? token : null
+    return isLinkToken(token) ? token : null
   } catch {
     return null
   }
