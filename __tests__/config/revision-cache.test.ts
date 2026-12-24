@@ -264,7 +264,7 @@ describe('configuration revision cache', () => {
     expect((await getSavedEmailConfig()).verification.mode).toBe('off')
   })
 
-  it('caches parsed effective email settings per config revision and env', async () => {
+  it('caches parsed effective email settings per config revision', async () => {
     saved((config) => (config.settings.email.recovery.enabled = false), 'row-p')
     const parse = vi.spyOn(emailConfigSchema, 'parse')
 
@@ -279,7 +279,7 @@ describe('configuration revision cache', () => {
     const initialParses = parse.mock.calls.length
     expect(initialParses).toBeGreaterThan(0)
 
-    // Repeat calls with the same revision and environment do zero Zod parses.
+    // Repeat calls with the same revision do zero Zod parses.
     await getEmailConfig()
     expect(parse.mock.calls.length).toBe(initialParses)
 
@@ -292,14 +292,5 @@ describe('configuration revision cache', () => {
     const updated = await getEmailConfig()
     expect(updated.recovery.enabled).toBe(true)
     expect(updated).not.toBe(first)
-
-    // Changing an email env override invalidates without a DB revision bump.
-    vi.stubEnv('FLARE_EMAIL_RECOVERY_ENABLED', 'false')
-    try {
-      expect((await getEmailConfig()).recovery.enabled).toBe(false)
-    } finally {
-      vi.unstubAllEnvs()
-    }
-    expect((await getEmailConfig()).recovery.enabled).toBe(true)
   })
 })

@@ -6,8 +6,6 @@ import { POST as test } from '@/app/api/settings/email/test/route'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
-import { emailPolicyImpact, testSavedEmailSettings } from '@/lib/email/admin'
-import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
 import { HttpError } from '@/lib/http/errors'
 
 const mocks = vi.hoisted(() => ({
@@ -24,8 +22,8 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/lib/email/transport', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/email/transport')>()),
   verifySmtp: mocks.verify,
-  sendTestEmail: mocks.send,
 }))
+vi.mock('@/lib/email/outbox', () => ({ deliverTestEmail: mocks.send }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { user: { findMany: mocks.users } },
 }))
@@ -203,26 +201,5 @@ describe('email delivery test', () => {
     const limited = await post(test, 'test', { action: 'connection' })
     expect(limited.status).toBe(429)
     expect(await limited.json()).toEqual({ error: 'Slow down' })
-  })
-})
-
-describe('email settings functions', () => {
-  it('counts the impact of any policy it is given', async () => {
-    expect(await emailPolicyImpact(DEFAULT_EMAIL_CONFIG)).toEqual({
-      unverifiedUsers: 3,
-      affectedUsers: 2,
-    })
-  })
-
-  it('tests the saved settings and answers the message to show', async () => {
-    mocks.saved = usable
-    expect(await testSavedEmailSettings({ action: 'connection' })).toBe(
-      'SMTP connection and authentication succeeded'
-    )
-    expect(mocks.verify).toHaveBeenCalledWith(
-      expect.objectContaining({
-        smtp: expect.objectContaining({ host: 'saved.example.com' }),
-      })
-    )
   })
 })

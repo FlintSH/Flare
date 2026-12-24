@@ -295,7 +295,7 @@ function sameRevision(
   return current?.id === revision.id && current.xmin === revision.xmin
 }
 
-function deepFreeze<T>(value: T): T {
+export function deepFreeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value)
     for (const child of Object.values(value)) deepFreeze(child)
@@ -507,8 +507,4 @@ export async function applyConfigUpdate(
   })
   logger.info('Configuration updated successfully')
   return saved
-}
-
-export async function updateConfig(update: ConfigUpdate): Promise<FlareConfig> {
-  return prisma.$transaction((tx) => applyConfigUpdate(tx, update))
 }

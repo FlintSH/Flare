@@ -177,7 +177,6 @@ const unverified: AccountEmailStatus = {
   canChangeEmail: false,
   canEnroll: false,
   canResend: true,
-  hasPassword: true,
   requiresPassword: false,
   requiresOldEmail: false,
   resendSeconds: 60,

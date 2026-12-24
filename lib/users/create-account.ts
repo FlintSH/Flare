@@ -9,8 +9,6 @@ import { newUploadToken } from './credentials'
 import { claimEmail } from './email-claim'
 import { newUrlId } from './public-id-claim'
 
-type TransactionClient = Prisma.TransactionClient
-
 interface NewAccount {
   email: string
   name: string
@@ -61,7 +59,7 @@ export function verifiesNewAccounts(config: EmailConfig) {
  * Setup's first administrator passes no email settings.
  */
 export async function createAccount(
-  tx: TransactionClient,
+  tx: Prisma.TransactionClient,
   account: NewAccount,
   email: NewAccountEmail = { enabled: false }
 ): Promise<User | null> {
